@@ -28,9 +28,11 @@
        "@local/contextledger": "link:/Users/<你的用户名>/Documents/resido/packages/contextledger"
      },
      "dsh": {
-       "bundles": [
-         "@local/contextledger"
-       ]
+       "profile": {
+         "bundles": [
+           "@local/contextledger"
+         ]
+       }
      }
    }
    ```
@@ -118,9 +120,11 @@
        "@resido/dsh": "^0.2.0"
      },
      "dsh": {
-       "bundles": [
-         "@resido/dsh"
-       ]
+       "profile": {
+         "bundles": [
+           "@resido/dsh"
+         ]
+       }
      }
    }
    ```

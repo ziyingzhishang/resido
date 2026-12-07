@@ -8,7 +8,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { estimateTokens, defaultSessionFile } from "./distill.js";
 import { sessionGateCheck, gateState } from "../core/tools.js";
-import { resolveDataRoot } from "../core/paths.js";
+import { resolveDataRoot, auditLogPath } from "../core/paths.js";
 import { openStore } from "./store.js";
 import { readMustKeep } from "./mustkeep.js";
 import { isInternalSystemSession } from "./compact.js";
@@ -357,7 +357,7 @@ export function createGate(opts) {
 
   function audit(entry) {
     try {
-      (auditFn || ((e) => fs.appendFileSync(path.join(bridgeDir, "audit.jsonl"),
+      (auditFn || ((e) => fs.appendFileSync(auditLogPath(bridgeDir),
         JSON.stringify({ ts: new Date().toISOString(), ...e }) + "\n")))({ action: "gate-check", ...entry });
     } catch { /* 审计失败不影响放行 */ }
   }

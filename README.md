@@ -149,9 +149,11 @@ Resido currently runs natively as a **DeepSeek Harness (Cordis) plugin**—givin
        "@local/contextledger": "link:/absolute/path/to/resido/packages/contextledger"
      },
      "dsh": {
-       "bundles": [
-         "@local/contextledger"
-       ]
+       "profile": {
+         "bundles": [
+           "@local/contextledger"
+         ]
+       }
      }
    }
    ```
@@ -183,7 +185,9 @@ Resido currently runs natively as a **DeepSeek Harness (Cordis) plugin**—givin
        "@resido/dsh": "^0.2.0"
      },
      "dsh": {
-       "bundles": ["@resido/dsh"]
+       "profile": {
+         "bundles": ["@resido/dsh"]
+       }
      }
    }
    ```

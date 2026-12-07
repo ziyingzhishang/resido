@@ -12,7 +12,7 @@
  */
 import fs from "node:fs";
 import path from "node:path";
-import { resolveDataRoot } from "../core/paths.js";
+import { resolveDataRoot, auditLogPath } from "../core/paths.js";
 import { isCheckpointEvent, isRealUserEvent, SUMMARY_OPEN_TAG, SUMMARY_CLOSE_TAG } from "./compact.js";
 import { estimateTokens, extractStreamUsage } from "./tokens.js";
 
@@ -149,7 +149,7 @@ export function writeLlmDistillConfig(bridgeDir, patch) {
   fs.writeFileSync(path.join(root, "llm_distill.json"), JSON.stringify(next, null, 2) + "\n");
   fs.writeFileSync(path.join(root, "llm_distill_switch"), (next.enabled ? "on" : "off") + "\n");
   try {
-    fs.appendFileSync(path.join(bridgeDir, "audit.jsonl"),
+    fs.appendFileSync(auditLogPath(bridgeDir),
       JSON.stringify({
         ts: new Date().toISOString(),
         action: "llm-distill-config",

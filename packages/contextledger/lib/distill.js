@@ -20,7 +20,7 @@ import {
   isCheckpointEvent, isInternalSystemSession, eventDelta, DISTILL_PROVIDER,
 } from "./compact.js";
 import { gateState, sessionGateCheck } from "../core/tools.js";
-import { resolveDataRoot } from "../core/paths.js";
+import { resolveDataRoot, auditLogPath } from "../core/paths.js";
 import {
   effectiveLlmDistillSwitch,
   distillWithLlm,
@@ -575,7 +575,7 @@ export function createDistiller(opts) {
   function audit(entry) {
     try {
       (auditFn || ((e) => {
-        fs.appendFileSync(path.join(bridgeDir, "audit.jsonl"),
+        fs.appendFileSync(auditLogPath(bridgeDir),
           JSON.stringify({ ts: new Date().toISOString(), ...e }) + "\n");
       }))({ action: "distill-checkpoint", ...entry });
     } catch { /* 审计失败不影响主流程（官方产出已保留） */ }
@@ -1874,7 +1874,7 @@ const COMPACTIONS_TAIL_BYTES = 512 * 1024;   // 有限尾读上限（512KB）：
 export function readCompactions(bridgeDir) {
   const out = [];
   try {
-    const p = path.join(bridgeDir, "audit.jsonl");
+    const p = auditLogPath(bridgeDir);
     const st = fs.statSync(p);
     let raw = "";
     if (st.size <= COMPACTIONS_TAIL_BYTES) {

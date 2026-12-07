@@ -17,7 +17,7 @@ import { DatabaseSync } from "node:sqlite";
 import { openStore, effectiveV2Switch } from "../lib/store.js";
 import { selectSubTurnShadowSpan } from "../lib/compact.js";
 import { registerV2Routes } from "../lib/v2_api.js";
-import { defaultBridgeDir } from "../core/paths.js";
+import { defaultBridgeDir, defaultDataRoot, resolveDataRoot, auditLogPath } from "../core/paths.js";
 import { buildClientSource } from "../scripts/build-client.mjs";
 import { createPushRecall, RECALL_OPEN_TAG } from "../lib/recall.js";
 import { createDshContractSession } from "./helpers/dsh_contract.mjs";
@@ -49,6 +49,14 @@ try {
   }
   ok(defaultBridgeDir({ CL_BRIDGE_DIR: "/tmp/custom-cl-bridge" }) === "/tmp/custom-cl-bridge",
     "defaultBridgeDir 尊重 CL_BRIDGE_DIR 环境变量");
+  const missingBridge = path.join(tmpDir, "nonexistent-bridge-dir");
+  ok(resolveDataRoot(missingBridge, {}) === fs.realpathSync(defaultDataRoot()) || resolveDataRoot(missingBridge, {}) === defaultDataRoot(),
+    "独立仓库/npm 安装无 contextledger-bridge 时自动回落至 ~/.dsh/contextledger/data");
+  ok(resolveDataRoot(missingBridge, { RESIDO_DATA: dataDir }) === fs.realpathSync(dataDir),
+    "resolveDataRoot 尊重 RESIDO_DATA 环境变量");
+  ok(auditLogPath(tmpDir, {}) === path.join(tmpDir, "audit.jsonl")
+     && auditLogPath(missingBridge, { RESIDO_DATA: dataDir }) === path.join(fs.realpathSync(dataDir), "audit.jsonl"),
+    "auditLogPath 在 bridgeDir 缺失时安全落入数据根而非抛出 ENOENT");
 
   // ── 2. client.js 模块化构建同步 & dispose() 真实清理 ──────────────────────
   console.log("\n[2] client.js 模块化构建与 dispose() 清理");

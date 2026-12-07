@@ -11,7 +11,7 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { resolveDataRoot, defaultBridgeDir } from "./core/paths.js";
+import { resolveDataRoot, defaultBridgeDir, auditLogPath } from "./core/paths.js";
 import { createDistiller, writeStatus, effectiveSwitch } from "./lib/distill.js";
 import { createGate } from "./lib/gate.js";
 import { effectiveV2Switch, openStore } from "./lib/store.js";
@@ -62,7 +62,9 @@ export function apply(ctx, config) {
       const dataDir = path.join(resolveDataRoot(bridgeDir));
       fs.mkdirSync(dataDir, { recursive: true });
       fs.writeFileSync(path.join(dataDir, "plugin_gate"), state + "\n");
-      fs.appendFileSync(path.join(bridgeDir, "audit.jsonl"),
+      const auditFile = auditLogPath(bridgeDir);
+      fs.mkdirSync(path.dirname(auditFile), { recursive: true });
+      fs.appendFileSync(auditFile,
         JSON.stringify({ ts: new Date().toISOString(), action: "plugin_gate", state }) + "\n");
     } catch (e) {
       ctx.logger?.warn?.("contextledger: gate write failed: %s", e);

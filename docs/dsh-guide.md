@@ -28,9 +28,11 @@ This guide explains how **Resido** (`packages/contextledger/`, v2.8 / Schema v10
        "@local/contextledger": "link:/Users/<your-user>/Documents/resido/packages/contextledger"
      },
      "dsh": {
-       "bundles": [
-         "@local/contextledger"
-       ]
+       "profile": {
+         "bundles": [
+           "@local/contextledger"
+         ]
+       }
      }
    }
    ```
@@ -118,9 +120,11 @@ Once published, any DSH user can install Resido directly from npm without clonin
        "@resido/dsh": "^0.2.0"
      },
      "dsh": {
-       "bundles": [
-         "@resido/dsh"
-       ]
+       "profile": {
+         "bundles": [
+           "@resido/dsh"
+         ]
+       }
      }
    }
    ```

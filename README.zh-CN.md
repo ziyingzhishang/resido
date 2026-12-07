@@ -149,9 +149,11 @@ Resido 当前作为 **DeepSeek Harness（Cordis）原生插件**开箱即用，�
        "@local/contextledger": "link:/absolute/path/to/resido/packages/contextledger"
      },
      "dsh": {
-       "bundles": [
-         "@local/contextledger"
-       ]
+       "profile": {
+         "bundles": [
+           "@local/contextledger"
+         ]
+       }
      }
    }
    ```
@@ -182,7 +184,9 @@ Resido 当前作为 **DeepSeek Harness（Cordis）原生插件**开箱即用，�
        "@resido/dsh": "^0.2.0"
      },
      "dsh": {
-       "bundles": ["@resido/dsh"]
+       "profile": {
+         "bundles": ["@resido/dsh"]
+       }
      }
    }
    ```
