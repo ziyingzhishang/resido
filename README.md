@@ -1,9 +1,15 @@
+<div align="center">
+
 # Resido
 
 **Attention-budget context governance for long-running AI agents.**
 
+**English** | [简体中文](./README.zh-CN.md) · [DeepSeek Harness (DSH) Guide](./docs/dsh-guide.md) · [DSH 中文使用指南](./docs/dsh-guide.zh-CN.md) · [Technical Paper (ZH)](./docs/paper/ContextLedger_论文.md)
+
+</div>
+
 > *Context windows are not storage—they are scarce attention budgets.*  
-> Every token sitting in an agent's prompt pays an ongoing tax in attention dilution, inference latency, and reasoning interference. **Resido** *(formerly ContextLedger)* governs live agent sessions as an online weighted working set: it folds low-signal noise before hitting the compaction wall, guards hard constraints as immutable constitutional invariants, distills memory incrementally with zero compounding drift, and pages archived evidence back in on demand—all in pure **Node.js 24 + built-in `node:sqlite` (WAL + FTS5)** with zero Python dependencies.
+> Every token sitting in an agent's prompt pays an ongoing tax in attention dilution, inference latency, and reasoning interference. **Resido** *(formerly ContextLedger)* governs live agent sessions as an online weighted working set: it folds low-signal noise before hitting the compaction wall, guards hard constraints as immutable constitutional invariants, evolves memory incrementally with zero compounding drift, and pages archived evidence back in on demand—all in pure **Node.js 24 + built-in `node:sqlite` (Schema v10, WAL + FTS5)** with zero Python and zero external npm runtime dependencies.
 
 ---
 
@@ -20,6 +26,24 @@
 
 ---
 
+## Current Progress & Milestones
+
+Resido's core runtime has already completed **v2.8 (Phase 1–3 production hardening)** inside **DeepSeek Harness (DSH)** and is verified by **24 automated regression suites (`smoke_v44`–`smoke_v66`)** plus decoupled real-trace and live-LLM benchmarks.
+
+| Area | Status | What Is Already Shipped & Verified |
+|---|---|---|
+| **Single-File Native Storage** | ✅ Done | Pure Node 24 + built-in `node:sqlite` (**Schema v10**, `WAL + FTS5`, automatic WAL TRUNCATE). Legacy v1 Python (`cl.py`) fully retired; zero external npm runtime deps. |
+| **Foldable-Span SNR & Cold-Start Trigger** | ✅ Done | Zero-LLM (`0.35 ms`) 3-arm stateless trigger (`snr-degraded` / `snr-coldstart` / `capacity-ceiling`), 3 cold-start regimes, intra-turn tool pruner, sub-turn segmented compactor, idle background pre-distillation. |
+| **Delta v2 Memory Evolution Chain** | ✅ Done | Incremental `keep / drop / replace / add` + `supersedes_id` protocol (`M1..Mn`); non-user-locked memories evolve cleanly without old/new contradictions; `<70%` pressure LLM timeouts skip safely instead of blind-folding. |
+| **Language-Aware Metering & KV-Cache ROI** | ✅ Done | O(N) script-weighted tokenizer (`lib/tokens.js`: CJK `0.68`, ASCII `0.25`, code `0.35`, emoji surrogate pairs) + real LLM `usage` (`cachedInputTokens`) persisted in Schema v9/v10 to compute KV prefix rebuild cost, 3-step net savings, and break-even steps. |
+| **Constitutional Invariants & Sub-ms Gate** | ✅ Done | Tier-0a (`user_locked`) + Tier-0b zero-touch `auto_protected` + ≥3-fold auto-promotion to `scope='project'` with strict `project_key` isolation (`0.0%` cross-project leakage); 6-criterion outbound gate (`~1 ms` avg). |
+| **Reversible Dual-State Rollback** | ✅ Done | Pre-fold SQLite memory state snapshots (`memories_snapshot_json`) + async APFS `clonefile` COW transcript snapshots; atomic rollback restores both transcript and SQLite memory (preserving post-fold manual locks) with automatic compensation on `apply-failed`. |
+| **Feedback-Weighted 3-Channel Push Recall** | ✅ Done | Zero-LLM (`1–2 ms`) FTS5 + CJK 2-gram + semantic `tags` retrieval (`direct` / `focus-augmented` / `tool-discovery`), DSH claimed-batch compatible, auto-hides superseded items, Bayesian-smoothed `recall_hits`/`recall_cites` weighting, automatic secret redaction (`[REDACTED]`). |
+| **DSH 4-View Workbench & 7 Agent Tools** | ✅ Done | Modular frontend (`src/client/01..08.js` → `client.js` with SHA-256 `src-manifest`), 10 CSRF/Origin-guarded `/v2/*` routes, 7 pure-SQLite agent tools (`ledger_*`), subagent push-first inheritance, host instruction read-only mirror. |
+| **Standalone npm Packages (`@resido/*`)** | 🚧 Next (v0.2) | Extracting host-agnostic `@resido/core`, standard MCP server `@resido/mcp`, and npm-installable DSH adapter `@resido/dsh` (see [DSH & npm Guide](./docs/dsh-guide.md)). |
+
+---
+
 ## Why Resido?
 
 Bigger context windows increase *capacity*, not *attention*. In real coding and research agent sessions, a single user prompt routinely triggers 20–60 tool calls—dumping stack traces, full source files, and repeated host injections into the transcript. Leaving that noise in the window degrades reasoning ("lost in the middle" + interference from superseded plans); running generic threshold summarization silently erases hard constraints and precise numbers.
@@ -28,8 +52,8 @@ Bigger context windows increase *capacity*, not *attention*. In real coding and 
 |---|---|---|---|---|---|
 | **Trigger Signal** | Never | Byte / % wall (reactive) | Fixed N turns | Manual / per-turn | **Foldable-Span SNR + 3-regime cold-start** |
 | **Hard Constraints** | Buried in noise | Frequently summarized away | Erodes across folds | Competes with Top-K | **Constitutional invariants (Tier 0, fail-closed gate)** |
-| **Multi-Stage Drift** | None | High (summary of summary) | Medium–High | Unbounded staleness | **0.0% DR via incremental Delta (`M1..Mn`)** |
-| **Provenance** | Full raw text | Lost | Weak / none | Chunk-level only | **O(1) `seq` pointers + COW snapshot rollback** |
+| **Multi-Stage Drift** | None | High (summary of summary) | Medium–High | Unbounded staleness | **0.0% DR via Delta v2 (`M1..Mn` + `supersedes_id`)** |
+| **Provenance & Safety** | Full raw text | Lost | Weak / none | Chunk-level only | **O(1) `seq` pointers + dual-state COW rollback** |
 | **Hot-Path Cost** | Grows linearly | Spikes at wall | Periodic stalls | Embedding + vector DB | **`<3 ms` pure Node + SQLite WAL/FTS5** |
 
 ---
@@ -42,90 +66,93 @@ Resido formalizes session context management as **online weighted variable-size 
 
 - **Every token pays rent.** Process payloads (raw tool dumps, failed attempts, superseded hypotheses) do not belong in the resident window once consumed.
 - **Process is disposable; conclusions must survive.** Before folding a span, Resido extracts typed semantic slots (`GOAL`, `CONSTRAINT`, `DECISION`, `FACT`, `LESSON`, `OPEN`) and archives raw spans behind O(1) source pointers.
-- **Asymmetric penalty ($\lambda_2 \gg \lambda_1$).** Violating a single hard constraint costs far more than keeping a few extra tokens. Therefore, Resido physically separates the resident prompt into two layers:
+- **Asymmetric penalty ($\lambda_2 \gg \lambda_1$).** Violating a single hard constraint costs far more than keeping a few extra tokens. Resido physically separates the resident prompt into two layers:
   1. **Constitutional Kernel** — immutable/append-only invariants (`GOAL`, hard `CONSTRAINT`, user-locked rulings, active must-keep work items). Never evicted on focus shifts.
   2. **Focal Working Set** — dynamically paged under a strict token cap (default `2,500 tok`), with cold facts paged back in on cue.
 
----
-
 ### 2. Foldable-Span SNR Trigger & Cold-Start Governance (`0.35 ms`, Zero LLM)
 
-Fixed turn counters (`every 6 turns`) fail in production: a single tool storm dumps 40k–80k tokens while incrementing turn count by `+1`; six terse approvals (`"ok / proceed"`) shouldn't trigger folding; and process restarts wipe in-memory counters.
+Fixed turn counters (`every 6 turns`) fail in production: a single tool storm dumps 40k–80k tokens while incrementing turn count by `+1`; six terse approvals (`"ok / proceed"`) shouldn't trigger folding; and process restarts wipe in-memory counters. Naive raw-SNR triggers also fail on Turn-1 small denominators (`SNR < 1%`) and pure-prose high-SNR sessions (`SNR > 0.75`).
 
-Naive raw-SNR triggers also fail in two ways:
-1. **Small-denominator trap**: Turn 1 has a 15-word user prompt + a 2,500-token file read → `SNR < 1%`. Folding immediately destroys working context before intent stabilizes.
-2. **High-SNR blind spot**: 20+ turns of pure prose architecture design keep `SNR > 0.75` until the session crashes into the host's hard compaction wall.
-
-Resido solves both with a **stateless, zero-LLM 3-arm trigger evaluated strictly over the foldable span** (`shadow`, excluding protected `system` prompts and the most recent `keepRecentTurns` user turns):
+Resido evaluates a **stateless, zero-LLM 3-arm trigger strictly over the foldable span** (`shadow`, excluding protected `system` prompts and the most recent `keepRecentTurns` user turns):
 
 $$\text{SNR}(\text{shadow}) = \frac{T_{\text{sig}}}{\max(1,\; T_{\text{sig}} + T_{\text{noise}})}, \qquad T_{\text{new\_fold}} = \max(0,\; T_{\text{sig}} + T_{\text{noise}} - T_{\text{checkpoint}})$$
 
-- **Signal ($T_{\text{sig}}$)**: user messages, visible assistant conclusions (excluding raw reasoning traces), existing structured checkpoints, and compact tool headers.
-- **Noise ($T_{\text{noise}}$)**: stale host re-injections (`skill-catalog`, expired runtime blocks), consumed oversized tool outputs, and duplicate payloads detected via O(1) head/tail fingerprinting.
-- **Stateless hysteresis**: Because prior checkpoints count as signal rather than noise, $T_{\text{noise}}$ and $T_{\text{new\_fold}}$ mathematically equal the net delta since the last fold—**zero drift across restarts, no volatile counters**.
+- **Stateless hysteresis**: Because existing structured checkpoints count as signal rather than noise, $T_{\text{noise}}$ and $T_{\text{new\_fold}}$ mathematically equal the net delta since the last fold—**zero drift across restarts, no volatile counters**.
+- **Three-arm disjunction** (with 60s cooldown and delta debounce):
+  1. **`snr-degraded`**: `¬coldStart ∧ SNR < 0.35 ∧ T_noise ≥ 5,000 tok`
+  2. **`snr-coldstart`**: `coldStart ∧ (T_noise ≥ 3,500 tok ∨ T_fold ≥ 8,000 tok)`
+  3. **`capacity-ceiling`**: `T_new_fold ≥ 18,000 tok ∨ capRatio ≥ 0.42` *(acts proactively ahead of typical 50% host walls)*
+- **Three cold-start regimes**: Fresh short sessions are shielded against premature folding (`keepRecentTurns=2` + noise floors); restarted long sessions establish a baseline on Turn 1; early-turn tool storms (`≥15,000 tok` in Turn 1) dynamically shrink `keepRecentTurns` to `1` once Turn 2 opens, coordinated via a shared in-flight lock with the **intra-turn tool pruner** and **sub-turn segmented compactor**.
 
-**Three-arm disjunction** (with 60s cooldown and delta debounce):
-1. **`snr-degraded`**: `¬coldStart ∧ SNR < 0.35 ∧ T_noise ≥ 5,000 tok`
-2. **`snr-coldstart`**: `coldStart ∧ (T_noise ≥ 3,500 tok ∨ T_fold ≥ 8,000 tok)`
-3. **`capacity-ceiling`**: `T_new_fold ≥ 18,000 tok ∨ capRatio ≥ 0.42` *(acts proactively ahead of typical 50% host walls)*
+### 3. Constitutional Invariants, Delta v2 Evolution & Push Recall
 
-**Three explicit cold-start regimes**:
-- **Cold-Start A (Fresh short session)**: Protected by `keepRecentTurns=2` and noise/volume floors—zero premature folds.
-- **Cold-Start B (Restarted long session)**: Scans live surface on the first user turn and establishes a baseline immediately—zero waiting.
-- **Cold-Start C (Early-turn tool storm)**: If Turn 1 generates `≥15,000 tok` of noise, dynamically contracts `keepRecentTurns` to `1` once Turn 2 begins (folding closed Turn 1 while keeping live Turn 2 verbatim), coordinated via a shared in-flight lock with the **intra-turn tool pruner** and **sub-turn segmented compactor**.
-
----
-
-### 3. Constitutional Invariants & Zero-Drift Delta Distillation
-
-#### Two-Tier Constitutional Protection + Fail-Closed Gate
-Real deployments proved that relying solely on humans to click "Lock" leaves guardrails idle (`user_locked = 0`). Resido combines manual locks with **zero-touch automatic protection**:
-
-- **Tier 0a (`user_locked`)**: Manually pinned invariants. Physically undroppable by LLM distillation.
-- **Tier 0b (`auto_protected`)**: Hard constraints are auto-protected on Turn 1; `constraint` / `decision` items surviving `≥2` folds auto-protect and bypass the 2,500-token working-set eviction cap; items surviving `≥3` folds auto-promote to `scope='project'` strictly bound to normalized `project_key` (**100% same-project inheritance, 0.0% cross-project leakage**).
-- **Sub-Millisecond Outbound Gate (`0.68–0.94 ms` avg, `1 ms` p95)**: Before every `pre-step`, Resido runs a 6-criterion deterministic check verifying that `user_locked ∪ auto_protected` invariants and active session must-keep items are intact on the outbound prompt.
-
-#### Incremental Delta Distillation (`O(|Δ|)` instead of `O(|M|)`)
-Re-summarizing the entire working set on every fold causes latency to grow linearly and introduces compounding semantic drift (`16.7% DR` in just 3 stages).
-
-Once `≥3` active memories exist, Resido switches automatically to an **Incremental Delta Protocol**:
-- Existing slots are addressed by short IDs (`M1..Mn`); the distillation model emits only `keep` / `update` / `add` / `drop` operations.
-- `user_locked` items cannot be dropped; `auto_protected` items default to implicit `keep` unless explicitly superseded.
-- Head-tail anchored input (`buildDistillInput`) reserves dedicated quota for early user turns so Day-0 tool floods cannot crowd out opening constraints.
-- Background pre-distillation runs during user think-time for `<30 ms` zero-wait cache hits on the next turn.
-
-#### 3-Channel Push Auto-Recall & Verifiable Provenance (`1.03–2.01 ms`, Zero LLM)
-Folding out without paging back in is only half a memory system. On `pre-step`, Resido runs zero-LLM hybrid retrieval (**SQLite FTS5 + CJK 2-gram + semantic `tags`**) across three channels:
-1. **`direct`**: Cue-matched recall on turn entry (`≤500 tok` cap, 70% on-screen deduplication).
-2. **`focus-augmented`**: Triggered on continuation phrases (e.g., *"continue / review"*), strictly skipping small talk (`0.0% FPR`).
-3. **`tool-discovery`**: Captures newly read/written code identifiers during mid-turn steps (`step 2..6`, `≤280 tok`, at most once per turn).
-
-Every injected item tracks closed-loop citation (`cited`) against the subsequent assistant reply, links to O(1) source spans, and is protected by write-before APFS `clonefile` COW snapshots for instant rollback.
+- **Two-Tier Constitutional Protection + Fail-Closed Gate**: Tier 0a (`user_locked`) is physically undroppable; Tier 0b (`auto_protected`) automatically protects hard constraints on Turn 1, promotes surviving constraints/decisions across ≥3 folds to `scope='project'` bound strictly to `project_key` (`0.0%` cross-project leakage), and is verified before every model step by a 6-criterion deterministic gate (`0.68–0.94 ms` avg, `1 ms` p95).
+- **Delta v2 Evolution Protocol (`O(|Δ|)` instead of `O(|M|)`)**: Once `≥3` active memories exist, Resido emits compact `M1..Mn` operations (`keep / drop / replace / add` + `supersedes_id`) rather than rewriting the full working set—eliminating compounding drift (`0.0% DR`), speeding up Stage-3 distillation by **3.2×**, and preventing old/new rule contradictions.
+- **Citation-Feedback 3-Channel Push Recall (`1–2 ms`, Zero LLM)**: Hybrid FTS5 + CJK 2-gram + semantic `tags` retrieval across `direct`, `focus-augmented` (skipping small talk, `0.0% FPR`), and mid-turn `tool-discovery` channels, weighted by Bayesian-smoothed `recall_hits`/`recall_cites` feedback and protected by automatic secret redaction (`[REDACTED]`).
 
 ---
 
-## Architecture
+## Using Resido in DeepSeek Harness (DSH)
 
-```text
-┌───────────────────────────────────────────────────────────────────────────┐
-│                         Host Agent Runtime (Node 24+)                     │
-│                                                                           │
-│  user/message ──► [snr.js  0.35 ms, 0-LLM] ──► 3-Arm Stateless Trigger    │
-│  pre-step     ──► [gate.js 0.9 ms, 6-rule] + [recall.js 1–2 ms, 3-ch]     │
-│  in-turn      ──► [pruner.js] ◄── shared lock ──► [sub-turn compactor]    │
-│                           │                                               │
-│                           ▼ (async, non-blocking + idle pre-distill)      │
-│              [distill.js + llm_distill.js (Delta M1..Mn protocol)]        │
-│                   │ COW write-before snapshot          │ context refresh  │
-│                   ▼                                    ▼                  │
-│   ┌─────────────────────────────────┐   ┌──────────────────────────────┐  │
-│   │  ledger.db (built-in node:sqlite)│   │  Workbench & Host Surfaces   │  │
-│   │  WAL + FTS5 + 6 core tables     │◄─►│  • 4-view Workbench UI       │  │
-│   │  memories / checkpoints / gate  │   │  • 7 native agent tools      │  │
-│   │  recall / curation / provenance │   │  • REST API (/v2/*)          │  │
-│   └─────────────────────────────────┘   └──────────────────────────────┘  │
-└───────────────────────────────────────────────────────────────────────────┘
-```
+Resido currently runs natively as a **DeepSeek Harness (Cordis) plugin**—giving you automatic session governance, the 4-view Cockpit/Workbench/Timeline/Settings sidebar, and 7 agent tools (`ledger_*`), with one-click on/off switching for A/B comparison.
+
+> **Full Guide (Installation, Configuration, Switches, Tools, & npm Publishing Workflow):**  
+> 👉 [DeepSeek Harness (DSH) Usage & npm Guide](./docs/dsh-guide.md) | [DSH 使用与 npm 发布中文指南](./docs/dsh-guide.zh-CN.md)
+
+### Option A — Install Today from Local Clone (`link:`)
+
+1. Clone this repository outside your DSH workspace (e.g. `~/Documents/resido`):
+   ```bash
+   git clone https://github.com/ziyingzhishang/resido.git ~/Documents/resido
+   ```
+2. Register the plugin in `~/.dsh/profiles/desktop/package.json`:
+   ```json
+   {
+     "dependencies": {
+       "@local/contextledger": "link:/absolute/path/to/resido/packages/contextledger"
+     },
+     "dsh": {
+       "bundles": [
+         "@local/contextledger"
+       ]
+     }
+   }
+   ```
+3. Sync dependencies inside `~/.dsh/profiles/desktop` and restart DeepSeek Harness:
+   ```bash
+   cd ~/.dsh/profiles/desktop && pnpm install --prefer-offline
+   ```
+4. *(Optional)* Mount the 7 agent tools (`ledger_status`, `ledger_report`, `ledger_recall`, `ledger_live`, `ledger_ingest`, `ledger_workset`, `ledger_result`) inside your Agent Preset's `cordis.patch.yml`:
+   ```yaml
+   - id: contextledger-core
+     name: '@local/contextledger/core'
+     config: {}
+   ```
+5. Open the **Plugins** page in DeepSeek Harness and toggle **ContextLedger / Resido** on (writes `plugin_gate=on`; toggling off immediately sets `plugin_gate=off` with zero side effects).
+
+### Option B — Publish & Install via npm (for Community Distribution)
+
+`packages/contextledger/package.json` already exports the exact DSH Cordis entrypoints (`.`, `./core`, `./client`, `./icon` + `dsh.bundle.patch` & `dsh.client`). To publish as an npm package (e.g. `@resido/dsh` or `resido-dsh`):
+
+1. Update `packages/contextledger/package.json` (`"name": "@resido/dsh"`, remove `"private": true`) and point `cordis.patch.yml` to `"@resido/dsh"`.
+2. Publish to npm:
+   ```bash
+   cd packages/contextledger && npm publish --access public
+   ```
+3. Any DSH user can then install directly from npm in `~/.dsh/profiles/desktop/package.json` without cloning the repo:
+   ```json
+   {
+     "dependencies": {
+       "@resido/dsh": "^0.2.0"
+     },
+     "dsh": {
+       "bundles": ["@resido/dsh"]
+     }
+   }
+   ```
+
+See [docs/dsh-guide.md](./docs/dsh-guide.md) for the complete configuration reference (`~/.dsh/contextledger/data/*`), `$CL_DATA` override, 10 `/v2/*` HTTP routes, deployment rules, and one-click rollback.
 
 ---
 
@@ -145,7 +172,7 @@ Read-only replay of four real engineering sessions (`128,000 tok` window baselin
 | `resido-pruner` *(+ intra-turn pruner)* | 1,088,723,799 | 91.9% | 4,172 | 0 | 100.0% |
 | **`resido-full` *(+ sub-turn compaction)*** | **220,697,814** | **98.4%** | **532 (-89.2%)** | **0** | **100.0%** |
 
-- **Push Auto-Recall**: `Recall@4 = 91.7%` *(44/48)*, False Positive Rate `FPR = 0.0%` *(0/28 on confirmations/irrelevant prompts)*.
+- **Push Auto-Recall**: `Recall@4 = 91.7%` *(44/48)*, False Positive Rate `FPR = 0.0%` *(0/28)*.
 - **Peak Single-Turn Flattening**: Worst-case session peak dropped from `867,733 tok` (cross-turn + pruner) to `110,775 tok` (`-87.2%`).
 
 ### 2. Live E2E Multi-Stage Distillation & Drift (`deepseek-v4-flash`, Zero Pre-Seeded Memory)
@@ -158,10 +185,6 @@ Read-only replay of four real engineering sessions (`128,000 tok` window baselin
 | `official-live-summary` *(same model)* | 9/10 *(90.0%)* | 90.0% | 0.0% | 6,344 | 4,676 | 86.1% | 6,729 ms |
 | `resido-full-rewrite` *(legacy full rewrite)* | 7/10 *(70.0%)* | 87.3% | 16.7% | 7,064 | 7,823 | 81.0% | 15,242 ms |
 | **`resido-delta` *(incremental M1..Mn)*** | **10/10 (100.0%)** | **100.0%** | **0.0%** | **6,820** | **5,749** | **83.8%** | **8,972 ms** |
-
-Key takeaways:
-- Switching from full-rewrite to **Delta distillation** cut Stage-3 distillation time by **3.2×** (`8,816 ms → 2,759 ms`), reduced total distillation latency by **-41.1%**, and eliminated compounding drift (`16.7% → 0.0%`).
-- By Stage 3, `official-live-summary` had already lost the rationale behind a superseded Redis decision and could not enforce external must-keep invariants (`E10`).
 
 ### 3. Live 14-Question QA & Stress Guardrail Ablations (`deepseek-v4-flash`, 42 Live Calls)
 
@@ -186,28 +209,33 @@ See [`live_llm_eval_2026-12-04T15-06-59.md`](./contextledger-eval/reports/live_l
 | `gate` (6-criterion constitutional guard) | **0.68–0.94 ms avg · 1 ms p95** *(3.60 ms under 1.5 MB stress)* |
 | `recall` (3-channel Push auto-recall) | **1.03–2.01 ms** *(zero LLM)* |
 | Production `sub-turn` Delta distillation | **7.8 s avg** *(down from 17.8 s / **-56%**, zero failures)* |
-| Single-file SQLite cold start (Schema v7) | **4 KB · 27.5 ms** *(replaced 15,764 fragmented files / 209.5 MB)* |
+| Single-file SQLite cold start | **4 KB · 27.5 ms** *(replaced 15,764 fragmented files / 209.5 MB)* |
+| Local automated verification | **55/55 syntax checks · 24/24 v2 regression suites passing** |
 
 ---
 
-## Repository Layout & Quick Start
+## Repository Layout & Local Verification
 
 ### Prerequisites
 
-- **Node.js ≥ 24.0.0** (uses built-in `node:sqlite` with WAL + FTS5; zero external npm dependencies required to run the core engine and tests).
-
-### Directory Structure
+- **Node.js ≥ 24.0.0** (uses built-in `node:sqlite` with WAL + FTS5; zero external npm dependencies required).
 
 ```text
 resido/
-├── packages/contextledger/   # Core v2 engine (pure Node 24 + node:sqlite), 4-view workbench UI, & 24 v2 test suites
-│   ├── lib/                  # snr.js, store.js, distill.js, llm_distill.js, gate.js, recall.js, pruner.js, workset.js, ...
-│   ├── core/                 # paths.js, tools.js (7 native SQLite agent tools)
-│   ├── src/client/           # Modular 4-view workbench frontend sources (01..08)
-│   ├── scripts/              # build-client.mjs deterministic bundle sync
-│   └── tests/                # v2 regression test suites (smoke_v44..smoke_v66)
-├── contextledger-eval/       # Decoupled replay, live QA, and multi-stage drift benchmarks + verified reports
-└── docs/paper/               # Technical paper (v0.1–v0.5)
+├── README.md                 # English documentation (this file)
+├── README.zh-CN.md           # Simplified Chinese documentation
+├── docs/
+│   ├── dsh-guide.md          # DeepSeek Harness (DSH) usage & npm publishing guide (EN)
+│   ├── dsh-guide.zh-CN.md    # DeepSeek Harness (DSH) 使用与 npm 发布指南 (ZH)
+│   └── paper/                # Full technical paper (v0.1–v0.5)
+├── packages/contextledger/   # Core v2.8 engine (Schema v10), 4-view UI, 7 agent tools, 24 v2 suites
+│   ├── lib/                  # snr.js, store.js, distill.js, llm_distill.js, gate.js, recall.js, tokens.js, ...
+│   ├── core/                 # paths.js, tools.js (7 pure-SQLite agent tools)
+│   ├── src/client/           # Modular 4-view workbench frontend (01..08) → client.js
+│   ├── scripts/              # build-client.mjs deterministic bundler
+│   └── tests/                # 24 v2 regression suites (smoke_v44..smoke_v66)
+├── contextledger-eval/       # Decoupled replay, live QA, and multi-stage drift benchmarks + reports
+└── scripts/run-tests.mjs     # Zero-dependency Node test runner
 ```
 
 ### Run Verification & Benchmarks Locally
@@ -216,7 +244,7 @@ resido/
 git clone https://github.com/ziyingzhishang/resido.git
 cd resido
 
-# 1. Syntax check all JS/MJS modules + verify client.js bundle sync
+# 1. Syntax check all 55 JS/MJS files + verify client.js bundle sync
 npm run check
 
 # 2. Run all 24 v2 smoke & regression test suites (zero external dependencies)
@@ -226,7 +254,7 @@ npm test
 npm run eval:offline
 ```
 
-To run the live multi-stage drift & QA benchmarks against any OpenAI-compatible endpoint:
+Live multi-stage drift benchmark against any OpenAI-compatible endpoint:
 
 ```bash
 CL_EVAL_API_URL="https://<your-endpoint>/v1/chat/completions" \
@@ -239,19 +267,10 @@ CL_EVAL_MODEL="deepseek-chat" \
 
 ## Honest Limitations & Roadmap
 
-We prefer publishing exact boundaries over hand-waving:
-
-1. **Modular npm distribution (v0.2)**: This initial v0.1 open-source release preserves the battle-tested `packages/contextledger/` internal paths so every regression test and benchmark runs cleanly out of the box. Next milestone: extract standalone `@resido/core` (host-agnostic governance kernel), `@resido/mcp` (standard MCP server for Claude Code / Codex / Cursor), and `resido` CLI.
+1. **Modular npm distribution (v0.2)**: This v0.1 release preserves `packages/contextledger/` paths so existing DSH installs and all 24 suites run out of the box. Next milestone: publish `@resido/core` (host-agnostic kernel), `@resido/mcp` (standard MCP server for Claude Code / Codex / Cursor), and `@resido/dsh` (DSH adapter) to npm.
 2. **Cross-family & ultra-long blind evals**: Live E2E benchmarks are currently validated on `deepseek-v4-flash` (3-stage continuous distillation + 14-question QA). Expanding to 10–30 stage blind coding benchmarks across Claude, GPT, and open-weight long-context models is next.
-3. **Keep the core simple until scale demands complexity**: At hundreds of memory items per workspace, Delta distillation + Tier-0 auto-protection already achieves `0.0% DR`. Heavier graph diffusion (RWR/Leiden) and background LLM "dreaming" verification are intentionally gated behind scale thresholds rather than forced onto small local databases.
-4. **Sub-turn cooldown vs. KV-cache trade-off**: Optimizing intra-turn compaction cooldown (currently 90s default) jointly with provider prompt-cache hit rates remains an active calibration item.
-
----
-
-## Technical Paper & History
-
-Resido originated as **ContextLedger**, documented in the full technical paper [`docs/paper/ContextLedger_论文.md`](./docs/paper/ContextLedger_论文.md):  
-*Attention-Budget-Aware Session Context Governance: Architecture and Core Algorithms* (v0.1–v0.5).
+3. **Keep the core simple until scale demands complexity**: At hundreds of memory items per workspace, Delta v2 + Tier-0 auto-protection already achieves `0.0% DR`. Heavier graph diffusion (RWR/Leiden) and background LLM "dreaming" verification stay gated behind scale thresholds rather than bloating small local databases.
+4. **Sub-turn cooldown vs. KV-cache calibration**: Joint tuning of intra-turn compaction cooldown (default 90s) against provider prompt-cache hit rates remains an active measurement track (now instrumented via Schema v9/v10 real `usage` & KV ROI tracking).
 
 ---
 
