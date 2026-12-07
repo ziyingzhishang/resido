@@ -1,0 +1,26 @@
+# OS & Editor
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+
+# Dependencies & Build Artifacts
+node_modules/
+npm-debug.log*
+pnpm-debug.log*
+
+# Runtime SQLite & Local State
+*.db
+*.db-wal
+*.db-shm
+*.sqlite
+*.sqlite3
+*.jsonl
+*.jsonl.zstd
+.data-root
+tmp/
+.tmp-*
+.backup-*
+
+# Local Eval Outputs (keep curated reports/*.md)
+contextledger-eval/reports/*.json

@@ -1,0 +1,336 @@
+/** ContextLedger v2 宿主入口（纯 Node 24 + SQLite WAL/FTS5，零 Python 子进程，零测试台耦合）。
+ *
+ * 挂载闭环（全部 fail-soft，任何 seam 缺失/异常仅降级，绝不影响 DSH web boot）：
+ *   1. plugin_gate 治理总开关；
+ *   2. session/event(global)  → distiller（SNR + 冷启感知换页 + LLM 结构化蒸馏 + 语义标签）；
+ *   3. agent/pre-step(global) → gate（6 判据亚毫秒守门 + 自愈）；
+ *   4. agent/pre-step(global) + session/event(global) → pushRecall（自动召回 + 引用闭环）；
+ *   5. agent/pre-step(global) → intraPruner（轮内已消费大工具结果批量瘦身，与 distiller 共享在途锁避让）；
+ *   6. /api/contextledger/v2/*（9 条纯 SQLite + ctx.sessions 内存 HTTP 路由）。
+ */
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { resolveDataRoot, defaultBridgeDir } from "./core/paths.js";
+import { createDistiller, writeStatus, effectiveSwitch } from "./lib/distill.js";
+import { createGate } from "./lib/gate.js";
+import { effectiveV2Switch, openStore } from "./lib/store.js";
+import { registerV2Routes, captureSessionSnapshot } from "./lib/v2_api.js";
+import { createPushRecall } from "./lib/recall.js";
+import { createIntraTurnPruner } from "./lib/pruner.js";
+import { createSubagentGovernor } from "./lib/subagent.js";
+import { resolveSessionCwdFromProjCache } from "./lib/mustkeep.js";
+import { createLiveMemorySync } from "./lib/live_sync.js";
+
+export const inject = ["connection", "sessions", "agents", "sessionProjections", "llm", "sessionQuery"];
+
+/** 会话标题（只读）：取 DSH 宿主投影缓存 record.rows.title.val（mtime+size 记忆缓存，fail-soft）。 */
+const _titleCache = new Map();
+const TITLE_MAX_BYTES = 1.5 * 1024 * 1024;
+function titleDir() {
+  if (process.env.CL_TITLE_DIR) return process.env.CL_TITLE_DIR;
+  try { return path.join(os.homedir(), ".dsh", "storages", "session_projcache", "sessions"); }
+  catch { return ""; }
+}
+function readSessionTitle(sid) {
+  const dir = titleDir();
+  if (!dir || !sid) return "";
+  const f = path.join(dir, String(sid) + ".json");
+  try {
+    const st = fs.statSync(f);
+    if (st.size > TITLE_MAX_BYTES) return "";
+    const hit = _titleCache.get(f);
+    if (hit && hit.mtimeMs === st.mtimeMs && hit.size === st.size) return hit.title;
+    const j = JSON.parse(fs.readFileSync(f, "utf8"));
+    const val = (((j || {}).record || {}).rows || {}).title;
+    const t = String((val && val.val) || "").replace(/\s+/g, " ").trim();
+    const title = t.length > 80 ? t.slice(0, 80) + "…" : t;
+    if (_titleCache.size >= 512 && !_titleCache.has(f)) {
+      const oldest = _titleCache.keys().next().value;
+      if (oldest !== undefined) _titleCache.delete(oldest);
+    }
+    _titleCache.set(f, { mtimeMs: st.mtimeMs, size: st.size, title });
+    return title;
+  } catch { return ""; }
+}
+
+export function apply(ctx, config) {
+  const bridgeDir = config?.bridgeDir ?? defaultBridgeDir();
+
+  const setPluginGate = (state) => {
+    try {
+      const dataDir = path.join(resolveDataRoot(bridgeDir));
+      fs.mkdirSync(dataDir, { recursive: true });
+      fs.writeFileSync(path.join(dataDir, "plugin_gate"), state + "\n");
+      fs.appendFileSync(path.join(bridgeDir, "audit.jsonl"),
+        JSON.stringify({ ts: new Date().toISOString(), action: "plugin_gate", state }) + "\n");
+    } catch (e) {
+      ctx.logger?.warn?.("contextledger: gate write failed: %s", e);
+    }
+  };
+  setPluginGate("on");
+  ctx.logger?.info?.("contextledger: 插件开关=开启（v2 纯净引擎，治理总闸 on）");
+
+  const effects = [];
+  let distillerRef = null;
+  let gateRef = null;
+  let sharedStore = null;
+  let sharedPressureFn = null;
+  const v2Enabled = effectiveV2Switch(bridgeDir, config || {});
+
+  try {
+    sharedStore = openStore(bridgeDir);
+  } catch (e) {
+    ctx.logger?.warn?.("contextledger: v2 SQLite store open failed: %s", e);
+  }
+
+  /** 链式反查会话真实工作区 cwd（ctx.sessions 内存 → SQLite project_key → 1KB projCache 头部读取）。 */
+  const resolveSessionCwd = (targetSid) => {
+    const clean = String(targetSid || "").trim();
+    if (!clean) return "";
+    try {
+      const svc = ctx.sessions ?? (ctx.get && ctx.get("sessions"));
+      if (svc) {
+        const s = typeof svc.get === "function" ? svc.get(clean)
+          : (typeof svc.find === "function" ? svc.find(clean) : null);
+        const c = (s && s.header && s.header.cwd) || (s && s.cwd) || "";
+        if (c) return String(c);
+      }
+    } catch { /* ignore */ }
+    if (sharedStore && typeof sharedStore.getSessionProjectKey === "function") {
+      const sc = sharedStore.getSessionProjectKey(clean);
+      if (sc) return sc;
+    }
+    return resolveSessionCwdFromProjCache(clean) || "";
+  };
+
+  // ---- 1. 换页与结构化蒸馏引擎（SNR + 冷启感知 + B 路官方增强）----
+  try {
+    let tokenMeterReachable = false;
+    let pressureFn = null;
+    try {
+      const tm = ctx.tokenMeter ?? (ctx.get && ctx.get("tokenMeter"));
+      if (tm && typeof tm.contextPressure === "function") {
+        tokenMeterReachable = true;
+        pressureFn = (session) => tm.contextPressure(session);
+      }
+    } catch { /* tokenMeter 不可用 → 容量口径降级 requestContext */ }
+    sharedPressureFn = pressureFn;
+
+    const llmSvc = (() => {
+      try { return ctx.llm ?? (ctx.get && ctx.get("llm")) ?? null; }
+      catch { return null; }
+    })();
+
+    const distiller = createDistiller({
+      bridgeDir,
+      config: config || {},
+      pressureFn,
+      llm: llmSvc,
+      store: v2Enabled ? sharedStore : null,
+      resolveSessionCwd,
+      log: (m) => ctx.logger?.info?.("contextledger: " + m),
+    });
+    distillerRef = distiller;
+
+    let subscribed = null;
+    if (typeof ctx.on === "function") {
+      subscribed = ctx.on("session/event",
+        (session, event) => distiller.onSessionEvent(session, event),
+        { global: true });
+    }
+    effects.push(() => { try { subscribed?.(); } catch {} });
+
+    let compactionReachable = false;
+    try {
+      compactionReachable = !!(ctx.compaction ?? (ctx.get && ctx.get("compaction")));
+    } catch { compactionReachable = false; }
+
+    writeStatus(bridgeDir, {
+      registeredAt: new Date().toISOString(),
+      engineV2: v2Enabled && !!sharedStore,
+      subscribed: subscribed ? "session/event(global)" : null,
+      subscribedOk: !!subscribed,
+      configDistill: !!config?.distillCheckpoint,
+      switchOn: effectiveSwitch(bridgeDir, config || {}),
+      compactionReachable,
+      tokenMeterReachable,
+    });
+    ctx.logger?.info?.("contextledger: 换页接缝已注册（engine=%s，订阅=%s，switch=%s）",
+      (v2Enabled && sharedStore) ? "v2-sqlite" : "fallback",
+      subscribed ? "session/event(global)" : "失败",
+      effectiveSwitch(bridgeDir, config || {}) ? "on" : "off");
+  } catch (e) {
+    ctx.logger?.warn?.("contextledger: distill seam failed（回退官方 compaction）: %s", e);
+    writeStatus(bridgeDir, {
+      registeredAt: new Date().toISOString(),
+      subscribed: null,
+      subscribedOk: false,
+      registerError: String((e && e.message) || e).slice(0, 200),
+    });
+  }
+
+  // ---- 2. 超长单轮分段换页 + 轮内已消费大工具结果安全瘦身（先于守门执行，避免即将被瘦身的冗余先触发守门假警）----
+  if (v2Enabled && sharedStore && typeof ctx.on === "function") {
+    try {
+      const dSubTurn = ctx.on("agent/pre-step", async (payload, next) => {
+        try {
+          const session = payload && payload.agent && payload.agent.session;
+          if (session && distillerRef && typeof distillerRef.maybeSubTurnRefresh === "function") {
+            distillerRef.maybeSubTurnRefresh(session, { step: payload && payload.step });
+          }
+        } catch { /* fail-soft */ }
+        return next();
+      }, { global: true });
+      effects.push(() => { try { dSubTurn?.(); } catch {} });
+
+      const intraPruner = createIntraTurnPruner({
+        bridgeDir,
+        store: sharedStore,
+        isDistillActiveFn: (sid) => !!(distillerRef && distillerRef.isSessionDistilling(sid)),
+        log: (m) => ctx.logger?.info?.("contextledger: " + m),
+      });
+      const dPruner = ctx.on("agent/pre-step",
+        (payload, next) => intraPruner.middleware(payload, next),
+        { global: true });
+      effects.push(() => { try { dPruner?.(); } catch {} });
+      ctx.logger?.info?.("contextledger: 单轮分段换页与轮内大工具瘦身器已挂载（agent/pre-step + distill 互斥避让）");
+    } catch (e) {
+      ctx.logger?.warn?.("contextledger: 轮内治理挂载失败（回退直通）: %s", e);
+    }
+  }
+
+  // ---- 3. 每轮上下文守门（G1/G2，纯内存 + SQLite，<2ms，在 pruner 清理冗余之后评估）----
+  try {
+    const gate = createGate({
+      bridgeDir,
+      config: config || {},
+      store: v2Enabled ? sharedStore : null,
+      resolveSessionCwd,
+      repairFn: distillerRef
+        ? (payload, o) => distillerRef.triggerRefresh(payload && payload.agent && payload.agent.session, o)
+        : null,
+      log: (m) => ctx.logger?.info?.("contextledger: " + m),
+    });
+    gateRef = gate;
+    const dGate = (typeof ctx.on === "function")
+      ? ctx.on("agent/pre-step",
+          (payload, next) => gate.middleware(payload, next),
+          { global: true })
+      : null;
+    effects.push(() => { try { dGate?.(); } catch {} });
+  } catch (e) {
+    ctx.logger?.warn?.("contextledger: 守门检查器挂载失败（回退直通）: %s", e);
+  }
+
+  // ---- 4. Push 自动召回（Page-In，step===1 + step 2..6 工具发现 + assistant/message 引用闭环）与人工修订即时下发 ----
+  if (v2Enabled && sharedStore && typeof ctx.on === "function") {
+    try {
+      const pushRecall = createPushRecall({
+        bridgeDir,
+        store: sharedStore,
+        log: (m) => ctx.logger?.info?.("contextledger: " + m),
+      });
+      const dRecallPre = ctx.on("agent/pre-step",
+        (payload, next) => pushRecall.middleware(payload, next),
+        { global: true });
+      const dRecallEvt = ctx.on("session/event",
+        (session, event) => pushRecall.onSessionEvent(session, event),
+        { global: true });
+      effects.push(() => { try { dRecallPre?.(); } catch {} try { dRecallEvt?.(); } catch {} });
+      ctx.logger?.info?.("contextledger: Push 自动召回已挂载（agent/pre-step + citation-tracker）");
+
+      const liveMemSync = createLiveMemorySync({
+        bridgeDir,
+        store: sharedStore,
+        log: (m) => ctx.logger?.info?.("contextledger: " + m),
+      });
+      const dLiveSync = ctx.on("agent/pre-step",
+        (payload, next) => liveMemSync.middleware(payload, next),
+        { global: true });
+      effects.push(() => { try { dLiveSync?.(); } catch {} });
+      ctx.logger?.info?.("contextledger: 人工修订记忆即时下发通道已挂载（agent/pre-step memory-live）");
+    } catch (e) {
+      ctx.logger?.warn?.("contextledger: Push 自动召回挂载失败（回退直通）: %s", e);
+    }
+  }
+
+  // ---- 4b. 子代理 Push-First 自动治理（启动自动注入父会话精简工作集 + 结束自动回流结论）----
+  if (v2Enabled && sharedStore && typeof ctx.on === "function") {
+    try {
+      const subGov = createSubagentGovernor({
+        bridgeDir,
+        store: sharedStore,
+        resolveSessionCwd,
+        log: (m) => ctx.logger?.info?.("contextledger: " + m),
+      });
+      const dSubPre = ctx.on("agent/pre-step",
+        (payload, next) => subGov.middleware(payload, next),
+        { global: true });
+      const dSubEvt = ctx.on("session/event",
+        (session, event) => subGov.onSessionEvent(session, event),
+        { global: true });
+      effects.push(() => { try { dSubPre?.(); } catch {} try { dSubEvt?.(); } catch {} });
+      ctx.logger?.info?.("contextledger: 子代理 Push-First 自动治理已挂载（parent-workset + subagent-settled）");
+    } catch (e) {
+      ctx.logger?.warn?.("contextledger: 子代理治理挂载失败（回退直通）: %s", e);
+    }
+  }
+
+  // ---- 5. ContextLedger v2 工作台 HTTP API（10 条路由，全 SQLite + ctx.sessions + sessionQuery 零 Python）----
+  if (sharedStore) {
+    try {
+      const sessionQuerySvc = (() => {
+        try { return ctx.sessionQuery ?? (ctx.get && ctx.get("sessionQuery")) ?? null; }
+        catch { return null; }
+      })();
+      const disposeV2 = registerV2Routes(ctx, {
+        bridgeDir,
+        config: config || {},
+        store: sharedStore,
+        distillerRef: () => distillerRef,
+        gateRef: () => gateRef,
+        pressureFn: sharedPressureFn,
+        readSessionTitle,
+        resolveSessionCwd,
+        sessionQuery: sessionQuerySvc,
+      });
+      effects.push(() => { try { disposeV2?.(); } catch {} });
+
+      // 后台节流采集活会话压力/SNR 快照落盘（15s/会话，fail-soft，确保 DSH 重启后驾驶舱数据不归零）
+      if (typeof ctx.on === "function") {
+        const lastSnapAt = new Map();
+        const SNAP_MIN_MS = 15000;
+        const dSnap = ctx.on("session/event", (session, event) => {
+          try {
+            if (!session || !event) return;
+            const t = event.type;
+            if (t !== "turn/end" && t !== "assistant/message" && t !== "compaction/checkpoint" && t !== "compaction/prune") return;
+            const sid = String(session.id || session.sessionId || "");
+            if (!sid) return;
+            const nowMs = Date.now();
+            if ((nowMs - (lastSnapAt.get(sid) || 0)) < SNAP_MIN_MS && t !== "compaction/checkpoint") return;
+            if (lastSnapAt.size >= 512 && !lastSnapAt.has(sid)) {
+              const oldest = lastSnapAt.keys().next().value;
+              if (oldest !== undefined) lastSnapAt.delete(oldest);
+            }
+            lastSnapAt.set(sid, nowMs);
+            captureSessionSnapshot(session, { store: sharedStore, bridgeDir, pressureFn: sharedPressureFn });
+          } catch { /* fail-soft */ }
+        }, { global: true });
+        effects.push(() => { try { dSnap?.(); } catch {} });
+      }
+    } catch (e) {
+      ctx.logger?.warn?.("contextledger: v2 API routes failed: %s", e);
+    }
+  }
+
+  return () => {
+    try { gateRef?.flush?.(); } catch {}
+    setPluginGate("off");
+    for (const d of effects) { try { d(); } catch {} }
+    try { sharedStore?.walCheckpoint?.("PASSIVE"); } catch {}
+    try { sharedStore?.close?.(); } catch {}
+    ctx.logger?.info?.("contextledger: 插件开关=关闭（治理总闸 off）");
+  };
+}

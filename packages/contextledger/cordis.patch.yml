@@ -1,0 +1,10 @@
+# ContextLedger bundle 层：宿主开关入口（插件页可见/可切换）。
+# 开关语义：插件 enabled → 治理总闸开（写 gate=on）；disabled → dispose → gate=off。
+# core 工具子插件由 @local/superagent-mode 的 preset 挂载（见其 cordis.patch.yml）。
+- insert:
+    - id: contextledger
+      name: '@local/contextledger'
+      config:
+        # bridgeDir: optional; omit to auto-resolve via $CL_BRIDGE_DIR or relative path
+        # B 路推式生效开关（WI-133）：true=compaction checkpoint 用 ContextLedger 工作集改写（三闸 AND：此开关+plugin_gate+会话白名单）；回滚改回 false 即回官方 compaction
+        distillCheckpoint: true
