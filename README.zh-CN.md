@@ -66,7 +66,7 @@ Resido 将会话上下文治理形式化为**带有损压缩与无损指针的�
 
 - **每个 Token 都要付租金**：已消费的过程性载荷（大工具日志、失败尝试、被推翻方案）不应继续占据常驻窗口。
 - **过程可弃，结论必留，指针代全文**：换页前先蒸馏为类型化语义槽（`GOAL` / `CONSTRAINT` / `DECISION` / `FACT` / `LESSON` / `OPEN`），原文沉淀到归档层并保留 O(1) `seq` 指针。
-- **非对称惩罚（$\lambda_2 \gg \lambda_1$）**：违反一条硬约束的代价远高于多留若干 Token。因此常驻工作集在物理上拆为两层：
+- **非对称惩罚（λ₂ ≫ λ₁）**：违反一条硬约束的代价远高于多留若干 Token。因此常驻工作集在物理上拆为两层：
   1. **宪法内核（Constitutional Kernel）**：`GOAL`、硬 `CONSTRAINT`、人工锁定裁定、本会话活跃必保留事项，焦点切换永不驱逐。
   2. **焦点工作集（Focal Working Set）**：在严格预算帽（默认 `2,500 tok`）内动态换页，冷层事实按需换入。
 
@@ -76,9 +76,11 @@ Resido 将会话上下文治理形式化为**带有损压缩与无损指针的�
 
 Resido 只在受保护的 `system` 与最近 `keepRecentTurns` 真人轮之外的**可折叠区间 `shadow`** 上做零 LLM 确定性度量：
 
-$$\text{SNR}(\text{shadow}) = \frac{T_{\text{sig}}}{\max(1,\; T_{\text{sig}} + T_{\text{noise}})}, \qquad T_{\text{new\_fold}} = \max(0,\; T_{\text{sig}} + T_{\text{noise}} - T_{\text{checkpoint}})$$
+```math
+\mathrm{SNR}(\mathrm{shadow}) = \frac{T_{\mathrm{sig}}}{\max(1,\; T_{\mathrm{sig}} + T_{\mathrm{noise}})}, \qquad T_{\mathrm{new\_fold}} = \max(0,\; T_{\mathrm{sig}} + T_{\mathrm{noise}} - T_{\mathrm{checkpoint}})
+```
 
-- **无状态滞回**：既有结构化 checkpoint 归入信号量而非噪声量，使 $T_{\text{noise}}$ 与 $T_{\text{new\_fold}}$ 天然等于上次换页后的净增量——**宿主任意重启零漂移**。
+- **无状态滞回**：既有结构化 checkpoint 归入信号量而非噪声量，使 `T_noise` 与 `T_new_fold` 天然等于上次换页后的净增量——**宿主任意重启零漂移**。
 - **三臂析取触发**（带 60s 冷却与增量防抖）：
   1. **`snr-degraded`**：`¬coldStart ∧ SNR < 0.35 ∧ T_noise ≥ 5,000 tok`
   2. **`snr-coldstart`**：`coldStart ∧ (T_noise ≥ 3,500 tok ∨ T_fold ≥ 8,000 tok)`

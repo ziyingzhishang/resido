@@ -406,11 +406,11 @@ v0.4 之后的长期真实运行（2026-11—12，单会话日志规模达 70 MB
 
 **定义 12（可折叠区间信噪比，Foldable-Span SNR）**　对区间 `shadow` 内每个节点 `e` 做零 LLM 成本、O(N) 确定性分类：
 
-- **信号量** $T_{\text{sig}}$：真人用户输入（`source.kind="user"`）、助手可见结论文本（剔除 `thinking`/`reasoning` 思考链）、既有 `compact-checkpoint` 工作集摘要（已蒸馏状态不误判为噪声）、以及工具结果/调用参数的紧凑头部摘要（分别截断至 240 / 200 字符）；
-- **噪声量** $T_{\text{noise}} = T_{\text{host}} + T_{\text{tool}} + T_{\text{dup}}$：
-  1. **宿主历史重注入** $T_{\text{host}}$：旧轮残留的 `skill-catalog`、`runtime-context`、`dsh-mnemon`、`time-context`、`repeat-tool-reminder` 等系统注入消息（后续轮次已携带最新副本，旧副本 100% 冗余）；
-  2. **已消费工具载荷** $T_{\text{tool}}$：旧轮 `tool/result` 超限正文、`tool-call` 超长参数与旧轮隐式思考链；
-  3. **重复载荷** $T_{\text{dup}}$：通过 O(1) 首尾抽样指纹（仅截取首 140 字符 + 尾 80 字符 + 长度分桶，避免对多 MB 工具输出全串扫描）检出的重复读档与重复报错堆栈。
+- **信号量** $`T_{\mathrm{sig}}`$：真人用户输入（`source.kind="user"`）、助手可见结论文本（剔除 `thinking`/`reasoning` 思考链）、既有 `compact-checkpoint` 工作集摘要（已蒸馏状态不误判为噪声）、以及工具结果/调用参数的紧凑头部摘要（分别截断至 240 / 200 字符）；
+- **噪声量** $`T_{\mathrm{noise}} = T_{\mathrm{host}} + T_{\mathrm{tool}} + T_{\mathrm{dup}}`$：
+  1. **宿主历史重注入** $`T_{\mathrm{host}}`$：旧轮残留的 `skill-catalog`、`runtime-context`、`dsh-mnemon`、`time-context`、`repeat-tool-reminder` 等系统注入消息（后续轮次已携带最新副本，旧副本 100% 冗余）；
+  2. **已消费工具载荷** $`T_{\mathrm{tool}}`$：旧轮 `tool/result` 超限正文、`tool-call` 超长参数与旧轮隐式思考链；
+  3. **重复载荷** $`T_{\mathrm{dup}}`$：通过 O(1) 首尾抽样指纹（仅截取首 140 字符 + 尾 80 字符 + 长度分桶，避免对多 MB 工具输出全串扫描）检出的重复读档与重复报错堆栈。
 
 由此定义区间信噪比与净新增折叠体量：
 
@@ -418,7 +418,7 @@ SNR(shadow) = T_sig / max(1, T_sig + T_noise)　式(11)
 
 T_new_fold = max(0, T_sig + T_noise − T_checkpoint)　式(12)
 
-**无状态滞回性质**：每次换页以单条 `compact-checkpoint` 替换旧 `shadow` 后，该节点归入信号量 $T_{\text{checkpoint}}$ 而非噪声量；因此换页后新形成的 `shadow` 中，$T_{\text{noise}}$ 与 $T_{\text{new\_fold}}$ **在数学上天然等于上次换页后的净新增量**。系统无需维护任何易失内存计数器，宿主任意重启后触发状态零漂移。
+**无状态滞回性质**：每次换页以单条 `compact-checkpoint` 替换旧 `shadow` 后，该节点归入信号量 $`T_{\mathrm{checkpoint}}`$ 而非噪声量；因此换页后新形成的 `shadow` 中，$`T_{\mathrm{noise}}`$ 与 $`T_{\mathrm{new\_fold}}`$ **在数学上天然等于上次换页后的净新增量**。系统无需维护任何易失内存计数器，宿主任意重启后触发状态零漂移。
 
 **定义 13（三维触发与防抖状态机）**　设会话是否处于冷启无基线态为 `coldStart = (priorCheckpoints == 0 ∧ checkpointsOnSurface == 0)`，窗口占用率为 `capRatio = pressureTokens / contextWindow`。在满足冷却间隔 `Δt ≥ τ_min`（默认 60s，冷启态豁免）与增量防抖闸 `T_noise ≥ Δ_noise ∨ T_new_fold ≥ Δ_fold ∨ capRatio ≥ θ_cap`（默认 `Δ_noise=3,000`、`Δ_fold=6,000`）的前提下，触发判据为三臂析取：
 

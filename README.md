@@ -66,7 +66,7 @@ Resido formalizes session context management as **online weighted variable-size 
 
 - **Every token pays rent.** Process payloads (raw tool dumps, failed attempts, superseded hypotheses) do not belong in the resident window once consumed.
 - **Process is disposable; conclusions must survive.** Before folding a span, Resido extracts typed semantic slots (`GOAL`, `CONSTRAINT`, `DECISION`, `FACT`, `LESSON`, `OPEN`) and archives raw spans behind O(1) source pointers.
-- **Asymmetric penalty ($\lambda_2 \gg \lambda_1$).** Violating a single hard constraint costs far more than keeping a few extra tokens. Resido physically separates the resident prompt into two layers:
+- **Asymmetric penalty (λ₂ ≫ λ₁).** Violating a single hard constraint costs far more than keeping a few extra tokens. Resido physically separates the resident prompt into two layers:
   1. **Constitutional Kernel** — immutable/append-only invariants (`GOAL`, hard `CONSTRAINT`, user-locked rulings, active must-keep work items). Never evicted on focus shifts.
   2. **Focal Working Set** — dynamically paged under a strict token cap (default `2,500 tok`), with cold facts paged back in on cue.
 
@@ -76,9 +76,11 @@ Fixed turn counters (`every 6 turns`) fail in production: a single tool storm du
 
 Resido evaluates a **stateless, zero-LLM 3-arm trigger strictly over the foldable span** (`shadow`, excluding protected `system` prompts and the most recent `keepRecentTurns` user turns):
 
-$$\text{SNR}(\text{shadow}) = \frac{T_{\text{sig}}}{\max(1,\; T_{\text{sig}} + T_{\text{noise}})}, \qquad T_{\text{new\_fold}} = \max(0,\; T_{\text{sig}} + T_{\text{noise}} - T_{\text{checkpoint}})$$
+```math
+\mathrm{SNR}(\mathrm{shadow}) = \frac{T_{\mathrm{sig}}}{\max(1,\; T_{\mathrm{sig}} + T_{\mathrm{noise}})}, \qquad T_{\mathrm{new\_fold}} = \max(0,\; T_{\mathrm{sig}} + T_{\mathrm{noise}} - T_{\mathrm{checkpoint}})
+```
 
-- **Stateless hysteresis**: Because existing structured checkpoints count as signal rather than noise, $T_{\text{noise}}$ and $T_{\text{new\_fold}}$ mathematically equal the net delta since the last fold—**zero drift across restarts, no volatile counters**.
+- **Stateless hysteresis**: Because existing structured checkpoints count as signal rather than noise, `T_noise` and `T_new_fold` mathematically equal the net delta since the last fold—**zero drift across restarts, no volatile counters**.
 - **Three-arm disjunction** (with 60s cooldown and delta debounce):
   1. **`snr-degraded`**: `¬coldStart ∧ SNR < 0.35 ∧ T_noise ≥ 5,000 tok`
   2. **`snr-coldstart`**: `coldStart ∧ (T_noise ≥ 3,500 tok ∨ T_fold ≥ 8,000 tok)`
