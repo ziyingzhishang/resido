@@ -27,9 +27,11 @@
     "mcp"
   ],
   "scripts": {
-    "check": "bash packages/contextledger/check.sh",
+    "check": "node scripts/check-all.mjs",
     "build:client": "node packages/contextledger/scripts/build-client.mjs",
     "test": "node scripts/run-tests.mjs",
+    "test:mcp": "node packages/mcp/tests/smoke_mcp.mjs",
+    "mcp": "node packages/mcp/bin/resido-mcp.mjs",
     "eval:offline": "node contextledger-eval/live_llm_eval.mjs --offline-oracle"
   }
 }

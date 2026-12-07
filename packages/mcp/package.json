@@ -1,0 +1,38 @@
+{
+  "name": "@resido/mcp",
+  "version": "0.1.0",
+  "description": "Model Context Protocol (MCP) server for Resido — attention-budget context governance for AI agents (pure Node 24 + SQLite WAL/FTS5).",
+  "type": "module",
+  "license": "MIT",
+  "engines": {
+    "node": ">=24.0.0"
+  },
+  "bin": {
+    "resido-mcp": "./bin/resido-mcp.mjs"
+  },
+  "exports": {
+    ".": "./lib/server.mjs",
+    "./handlers": "./lib/handlers.mjs",
+    "./protocol": "./lib/protocol.mjs"
+  },
+  "files": [
+    "bin/",
+    "lib/",
+    "README.md"
+  ],
+  "keywords": [
+    "mcp",
+    "model-context-protocol",
+    "ai-agents",
+    "context-engineering",
+    "attention-budget",
+    "sqlite",
+    "fts5",
+    "claude-code",
+    "cursor"
+  ],
+  "scripts": {
+    "start": "node bin/resido-mcp.mjs",
+    "test": "node tests/smoke_mcp.mjs"
+  }
+}

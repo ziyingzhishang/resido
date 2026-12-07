@@ -1,0 +1,29 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  verify:
+    name: Syntax, Regression Suites & Offline Oracle (Node 24)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 24
+        uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+
+      - name: Syntax checks & client bundle verification
+        run: npm run check
+
+      - name: Run v2 & MCP regression test suites
+        run: npm test
+
+      - name: Run offline QA rubric oracle (zero API cost)
+        run: npm run eval:offline

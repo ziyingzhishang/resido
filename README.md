@@ -4,7 +4,11 @@
 
 **Attention-budget context governance for long-running AI agents.**
 
-**English** | [简体中文](./README.zh-CN.md) · [DeepSeek Harness (DSH) Guide](./docs/dsh-guide.md) · [DSH 中文使用指南](./docs/dsh-guide.zh-CN.md) · [Technical Paper (ZH)](./docs/paper/ContextLedger_论文.md)
+[![CI](https://github.com/ziyingzhishang/resido/actions/workflows/ci.yml/badge.svg)](https://github.com/ziyingzhishang/resido/actions/workflows/ci.yml)
+[![Node.js >=24](https://img.shields.io/badge/node-%3E%3D24.0.0-brightgreen.svg)](https://nodejs.org/)
+[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](./LICENSE)
+
+**English** | [简体中文](./README.zh-CN.md) · [MCP Server (`@resido/mcp`)](./packages/mcp/README.md) · [DeepSeek Harness (DSH) Guide](./docs/dsh-guide.md) · [Technical Paper (ZH)](./docs/paper/ContextLedger_论文.md)
 
 </div>
 
@@ -28,7 +32,7 @@
 
 ## Current Progress & Milestones
 
-Resido's core runtime has already completed **v2.8 (Phase 1–3 production hardening)** inside **DeepSeek Harness (DSH)** and is verified by **24 automated regression suites (`smoke_v44`–`smoke_v66`)** plus decoupled real-trace and live-LLM benchmarks.
+Resido's core runtime has completed **v2.8 (Phase 1–3 production hardening)** inside **DeepSeek Harness (DSH)**, now ships with a **zero-dependency Stdio MCP Server (`@resido/mcp`)** for universal AI agents, and is verified in CI by **25 automated regression suites (`smoke_v44`–`smoke_v66` + `smoke_mcp`)** plus decoupled real-trace and live-LLM benchmarks.
 
 | Area | Status | What Is Already Shipped & Verified |
 |---|---|---|
@@ -39,8 +43,9 @@ Resido's core runtime has already completed **v2.8 (Phase 1–3 production harde
 | **Constitutional Invariants & Sub-ms Gate** | ✅ Done | Tier-0a (`user_locked`) + Tier-0b zero-touch `auto_protected` + ≥3-fold auto-promotion to `scope='project'` with strict `project_key` isolation (`0.0%` cross-project leakage); 6-criterion outbound gate (`~1 ms` avg). |
 | **Reversible Dual-State Rollback** | ✅ Done | Pre-fold SQLite memory state snapshots (`memories_snapshot_json`) + async APFS `clonefile` COW transcript snapshots; atomic rollback restores both transcript and SQLite memory (preserving post-fold manual locks) with automatic compensation on `apply-failed`. |
 | **Feedback-Weighted 3-Channel Push Recall** | ✅ Done | Zero-LLM (`1–2 ms`) FTS5 + CJK 2-gram + semantic `tags` retrieval (`direct` / `focus-augmented` / `tool-discovery`), DSH claimed-batch compatible, auto-hides superseded items, Bayesian-smoothed `recall_hits`/`recall_cites` weighting, automatic secret redaction (`[REDACTED]`). |
+| **Universal MCP Server (`@resido/mcp`)** | ✅ Done | Zero-dependency JSON-RPC 2.0 stdio MCP server (`2024-11-05` & `2025-03-26`, NDJSON + `Content-Length`) exposing **8 `resido_*` tools, 3 `resido://` resources, and 2 prompts** for Claude Code, Cursor, Codex CLI, and Antigravity (`28/28` E2E assertions passing). |
 | **DSH 4-View Workbench & 7 Agent Tools** | ✅ Done | Modular frontend (`src/client/01..08.js` → `client.js` with SHA-256 `src-manifest`), 10 CSRF/Origin-guarded `/v2/*` routes, 7 pure-SQLite agent tools (`ledger_*`), subagent push-first inheritance, host instruction read-only mirror. |
-| **Standalone npm Packages (`@resido/*`)** | 🚧 Next (v0.2) | Extracting host-agnostic `@resido/core`, standard MCP server `@resido/mcp`, and npm-installable DSH adapter `@resido/dsh` (see [DSH & npm Guide](./docs/dsh-guide.md)). |
+| **npm Registry Publishing (`@resido/*`)** | 🚧 Next (v0.2) | Publishing standalone `@resido/core`, `@resido/mcp`, and `@resido/dsh` packages to npm (see [DSH & npm Guide](./docs/dsh-guide.md)). |
 
 ---
 
@@ -92,6 +97,35 @@ Resido evaluates a **stateless, zero-LLM 3-arm trigger strictly over the foldabl
 - **Two-Tier Constitutional Protection + Fail-Closed Gate**: Tier 0a (`user_locked`) is physically undroppable; Tier 0b (`auto_protected`) automatically protects hard constraints on Turn 1, promotes surviving constraints/decisions across ≥3 folds to `scope='project'` bound strictly to `project_key` (`0.0%` cross-project leakage), and is verified before every model step by a 6-criterion deterministic gate (`0.68–0.94 ms` avg, `1 ms` p95).
 - **Delta v2 Evolution Protocol (`O(|Δ|)` instead of `O(|M|)`)**: Once `≥3` active memories exist, Resido emits compact `M1..Mn` operations (`keep / drop / replace / add` + `supersedes_id`) rather than rewriting the full working set—eliminating compounding drift (`0.0% DR`), speeding up Stage-3 distillation by **3.2×**, and preventing old/new rule contradictions.
 - **Citation-Feedback 3-Channel Push Recall (`1–2 ms`, Zero LLM)**: Hybrid FTS5 + CJK 2-gram + semantic `tags` retrieval across `direct`, `focus-augmented` (skipping small talk, `0.0% FPR`), and mid-turn `tool-discovery` channels, weighted by Bayesian-smoothed `recall_hits`/`recall_cites` feedback and protected by automatic secret redaction (`[REDACTED]`).
+
+---
+
+## 60-Second Quick Start with Any AI Agent (MCP)
+
+Use **`@resido/mcp`** (`packages/mcp/`) to connect **Claude Code**, **Cursor**, **Codex CLI**, **Windsurf**, or **Antigravity** directly to Resido's Schema v10 SQLite engine—requiring only **Node.js ≥ 24** and zero `npm install` steps:
+
+```bash
+git clone https://github.com/ziyingzhishang/resido.git ~/Documents/resido
+```
+
+Add Resido to your MCP client configuration (or run `claude mcp add resido -- node ~/Documents/resido/packages/mcp/bin/resido-mcp.mjs --db ~/.resido/resido.db`):
+
+```json
+{
+  "mcpServers": {
+    "resido": {
+      "command": "node",
+      "args": [
+        "/absolute/path/to/resido/packages/mcp/bin/resido-mcp.mjs",
+        "--db", "~/.resido/resido.db",
+        "--budget", "2500"
+      ]
+    }
+  }
+}
+```
+
+Exposes **8 tools** (`resido_workset`, `resido_remember`, `resido_recall`, `resido_evolve`, `resido_govern`, `resido_snr_check`, `resido_fold`, `resido_status`), **3 resources** (`resido://workset`, `resido://constitution`, `resido://status`), and **2 prompts** (`resido-handoff`, `resido-distill`). See [`packages/mcp/README.md`](./packages/mcp/README.md) for full details.
 
 ---
 
@@ -212,7 +246,7 @@ See [`live_llm_eval_2026-12-04T15-06-59.md`](./contextledger-eval/reports/live_l
 | `recall` (3-channel Push auto-recall) | **1.03–2.01 ms** *(zero LLM)* |
 | Production `sub-turn` Delta distillation | **7.8 s avg** *(down from 17.8 s / **-56%**, zero failures)* |
 | Single-file SQLite cold start | **4 KB · 27.5 ms** *(replaced 15,764 fragmented files / 209.5 MB)* |
-| Local automated verification | **55/55 syntax checks · 24/24 v2 regression suites passing** |
+| Local automated verification | **65/65 syntax checks · 25/25 regression suites passing (v2 + MCP)** |
 
 ---
 
@@ -224,20 +258,18 @@ See [`live_llm_eval_2026-12-04T15-06-59.md`](./contextledger-eval/reports/live_l
 
 ```text
 resido/
+├── .github/workflows/ci.yml  # GitHub Actions CI (Node 24: check + 25 test suites + offline oracle)
 ├── README.md                 # English documentation (this file)
 ├── README.zh-CN.md           # Simplified Chinese documentation
 ├── docs/
 │   ├── dsh-guide.md          # DeepSeek Harness (DSH) usage & npm publishing guide (EN)
 │   ├── dsh-guide.zh-CN.md    # DeepSeek Harness (DSH) 使用与 npm 发布指南 (ZH)
 │   └── paper/                # Full technical paper (v0.1–v0.5)
-├── packages/contextledger/   # Core v2.8 engine (Schema v10), 4-view UI, 7 agent tools, 24 v2 suites
-│   ├── lib/                  # snr.js, store.js, distill.js, llm_distill.js, gate.js, recall.js, tokens.js, ...
-│   ├── core/                 # paths.js, tools.js (7 pure-SQLite agent tools)
-│   ├── src/client/           # Modular 4-view workbench frontend (01..08) → client.js
-│   ├── scripts/              # build-client.mjs deterministic bundler
-│   └── tests/                # 24 v2 regression suites (smoke_v44..smoke_v66)
+├── packages/
+│   ├── mcp/                  # Zero-dep Stdio MCP Server (@resido/mcp: 8 tools, 3 resources, 2 prompts)
+│   └── contextledger/        # Core v2.8 engine (Schema v10), 4-view UI, 7 DSH tools, 24 v2 suites
 ├── contextledger-eval/       # Decoupled replay, live QA, and multi-stage drift benchmarks + reports
-└── scripts/run-tests.mjs     # Zero-dependency Node test runner
+└── scripts/                  # check-all.mjs & run-tests.mjs (zero-dependency CI runners)
 ```
 
 ### Run Verification & Benchmarks Locally
@@ -246,10 +278,10 @@ resido/
 git clone https://github.com/ziyingzhishang/resido.git
 cd resido
 
-# 1. Syntax check all 55 JS/MJS files + verify client.js bundle sync
+# 1. Syntax check all 65 JS/MJS files + verify client.js bundle sync
 npm run check
 
-# 2. Run all 24 v2 smoke & regression test suites (zero external dependencies)
+# 2. Run all 25 regression test suites (24 v2 engine suites + MCP E2E stdio suite)
 npm test
 
 # 3. Run the offline QA rubric oracle (zero API cost)

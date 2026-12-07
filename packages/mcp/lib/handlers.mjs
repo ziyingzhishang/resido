@@ -1,0 +1,867 @@
+/**
+ * Resido MCP Tool, Resource, and Prompt Handlers.
+ *
+ * Directly backed by Resido's pure Node 24 + built-in node:sqlite (Schema v10)
+ * attention-budget governance engine (`packages/contextledger/lib/*`).
+ */
+import crypto from "node:crypto";
+import os from "node:os";
+import path from "node:path";
+import {
+  openStore,
+  VALID_SLOTS,
+  VALID_SCOPES,
+  redactSecrets,
+  normalizeProjectKey,
+  looksLikeHardConstraint,
+} from "../../contextledger/lib/store.js";
+import {
+  renderWorkingSet,
+  DEFAULT_WORKSET_MAX_TOKENS,
+} from "../../contextledger/lib/workset.js";
+import {
+  computeFeedbackMultiplier,
+} from "../../contextledger/lib/recall.js";
+import {
+  evaluateSnrTrigger,
+  DEFAULT_SNR_CONFIG,
+} from "../../contextledger/lib/snr.js";
+import {
+  estimateTokens,
+  computeKvAwareRoi,
+} from "../../contextledger/lib/tokens.js";
+
+export const DEFAULT_DB_PATH = path.join(os.homedir(), ".resido", "resido.db");
+
+export const TOOLS = Object.freeze([
+  {
+    name: "resido_workset",
+    description:
+      "Render Resido's deterministic attention-budgeted working set for a session/project. " +
+      "Tier-0a (user_locked) and Tier-0b (auto_protected) constitutional invariants are exempt from eviction; " +
+      "remaining memory slots are packed strictly within max_tokens.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        session_id: { type: "string", description: "Session identifier (defaults to server session)." },
+        project_key: { type: "string", description: "Workspace path or project identifier for strict isolation." },
+        max_tokens: { type: "integer", minimum: 100, maximum: 32000, description: "Attention budget cap in tokens (default: 2500)." },
+        include_shared: { type: "boolean", description: "Include same-project and global shared memories (default: true)." },
+      },
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "resido_remember",
+    description:
+      "Record a typed semantic memory slot into Resido's SQLite store with automatic secret redaction " +
+      "and strict project_key isolation. Hard constraints automatically activate Tier-0b auto-protection; " +
+      "pass lock=true to pin as a Tier-0a immutable constitutional invariant.",
+    inputSchema: {
+      type: "object",
+      required: ["content"],
+      properties: {
+        content: { type: "string", description: "Concise distilled conclusion, rule, decision, or fact (max 400 chars)." },
+        slot: {
+          type: "string",
+          enum: ["goal", "constraint", "decision", "progress", "open_issue", "next_step", "note"],
+          description: "Semantic slot type (default: constraint).",
+        },
+        scope: {
+          type: "string",
+          enum: ["session", "project", "global"],
+          description: "Visibility scope (default: session).",
+        },
+        lock: { type: "boolean", description: "Pin as Tier-0a user_locked constitutional invariant (default: false)." },
+        tags: { type: "array", items: { type: "string" }, description: "Optional semantic tags for zero-lexical-overlap recall." },
+        source_seqs: { type: "array", items: { type: "integer" }, description: "Optional provenance message sequence indices." },
+        session_id: { type: "string", description: "Session identifier." },
+        project_key: { type: "string", description: "Workspace path or project identifier." },
+      },
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "resido_recall",
+    description:
+      "Hybrid FTS5 + CJK substring + semantic tag recall across active and archived memories, " +
+      "strictly isolated by session/project_key, hiding superseded predecessors and weighting by Bayesian citation feedback.",
+    inputSchema: {
+      type: "object",
+      required: ["query"],
+      properties: {
+        query: { type: "string", description: "Search cue, keywords, code identifier, or topic." },
+        limit: { type: "integer", minimum: 1, maximum: 50, description: "Maximum memories to return (default: 8)." },
+        include_archived: { type: "boolean", description: "Also search archived/resolved cold recall pool (default: true)." },
+        cited_ids: {
+          type: "array",
+          items: { type: "string" },
+          description: "Optional memory IDs from a previous recall that proved useful (updates Bayesian feedback).",
+        },
+        session_id: { type: "string" },
+        project_key: { type: "string" },
+      },
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "resido_evolve",
+    description:
+      "Delta v2 memory evolution chain: atomically supersede an outdated memory with updated truth " +
+      "(archiving the predecessor and linking supersedes_id to prevent contradictions), or inspect a memory's lineage.",
+    inputSchema: {
+      type: "object",
+      required: ["memory_id"],
+      properties: {
+        mode: { type: "string", enum: ["supersede", "lineage"], description: "Operation mode (default: supersede)." },
+        memory_id: { type: "string", description: "Target memory ID to supersede or inspect." },
+        content: { type: "string", description: "Replacement memory content (required when mode=supersede)." },
+        slot: { type: "string", enum: ["goal", "constraint", "decision", "progress", "open_issue", "next_step", "note"] },
+        scope: { type: "string", enum: ["session", "project", "global"] },
+        lock: { type: "boolean", description: "Whether the replacement memory should be user_locked." },
+        tags: { type: "array", items: { type: "string" } },
+        source_seqs: { type: "array", items: { type: "integer" } },
+        session_id: { type: "string" },
+        project_key: { type: "string" },
+      },
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "resido_govern",
+    description:
+      "Constitutional lifecycle & safety governance: lock/unlock/unprotect/resolve/archive/delete/restore a memory, " +
+      "undo the last curation operation, or atomically roll back a fold checkpoint's SQLite memory snapshot.",
+    inputSchema: {
+      type: "object",
+      required: ["action"],
+      properties: {
+        action: {
+          type: "string",
+          enum: ["lock", "unlock", "unprotect", "resolve", "archive", "delete", "restore", "undo", "rollback_checkpoint"],
+          description: "Governance action to execute.",
+        },
+        memory_id: { type: "string", description: "Target memory ID (required for memory lifecycle actions)." },
+        checkpoint_id: { type: "string", description: "Checkpoint ID (optional for rollback_checkpoint; defaults to latest applied checkpoint)." },
+        session_id: { type: "string" },
+      },
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "resido_snr_check",
+    description:
+      "Run Resido's zero-LLM (<1 ms) Foldable-Span SNR & 3-Arm Cold-Start Trigger probe on a conversation transcript " +
+      "to decide whether the session should fold low-signal noise now.",
+    inputSchema: {
+      type: "object",
+      required: ["messages"],
+      properties: {
+        messages: {
+          type: "array",
+          description: "Ordered conversation messages from oldest to newest.",
+          items: {
+            type: "object",
+            required: ["role", "content"],
+            properties: {
+              role: { type: "string", enum: ["system", "user", "assistant", "tool"] },
+              content: { type: "string" },
+              is_checkpoint: { type: "boolean", description: "Mark message as an existing structured Resido checkpoint." },
+              is_host_injection: { type: "boolean", description: "Mark user/system message as redundant host runtime injection." },
+            },
+            additionalProperties: true,
+          },
+        },
+        context_window: { type: "integer", description: "Model context window in tokens (e.g. 128000)." },
+        keep_recent_turns: { type: "integer", minimum: 1, maximum: 10, description: "Recent user turns kept verbatim outside foldable span (default: 2)." },
+        has_prior_checkpoint: { type: "boolean", description: "Whether session already has a prior Resido checkpoint (default: inferred from SQLite if session_id given)." },
+        snr_threshold: { type: "number", minimum: 0.05, maximum: 0.95, description: "Fold when foldable-span SNR drops below this value (default: 0.35)." },
+        min_noise_tokens: { type: "integer", minimum: 100, description: "Minimum reclaimable noise floor in tokens (default: 5000)." },
+        session_id: { type: "string" },
+      },
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "resido_fold",
+    description:
+      "Atomically apply a structured Delta/Slot fold checkpoint into SQLite. Captures a pre-fold memory state snapshot " +
+      "(memories_snapshot_json) so the fold is 100% reversible via resido_govern(action='rollback_checkpoint'), never overwrites user_locked invariants, " +
+      "and records honest token/LLM usage accounting.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        session_id: { type: "string" },
+        project_key: { type: "string" },
+        goal: { type: "string" },
+        constraints: { type: "array", items: { type: "string" } },
+        decisions: { type: "array", items: { type: "string" } },
+        progress: { type: "array", items: { type: "string" } },
+        open_issues: { type: "array", items: { type: "string" } },
+        next_step: { type: "string" },
+        notes: { type: "array", items: { type: "string" } },
+        replacements: {
+          type: "array",
+          description: "Delta v2 explicit replacements archiving old_id and linking supersedes_id.",
+          items: {
+            type: "object",
+            required: ["old_id", "content"],
+            properties: {
+              old_id: { type: "string" },
+              content: { type: "string" },
+              slot: { type: "string", enum: ["goal", "constraint", "decision", "progress", "open_issue", "next_step", "note"] },
+              tags: { type: "array", items: { type: "string" } },
+            },
+          },
+        },
+        archive_missing: { type: "boolean", description: "Archive unmentioned non-locked session memories (default: false for additive MCP folds; true for full checkpoints)." },
+        before_tokens: { type: "integer", description: "Estimated tokens in folded span before compaction." },
+        trigger_source: { type: "string", description: "Trigger arm label (default: mcp-fold)." },
+        llm_input_tokens: { type: "integer", description: "Optional distillation prompt tokens for honest net ROI." },
+        llm_output_tokens: { type: "integer", description: "Optional distillation output tokens for honest net ROI." },
+        llm_cached_tokens: { type: "integer", description: "Optional cached input tokens." },
+        max_tokens: { type: "integer", description: "Working-set budget cap for rendered checkpoint output (default: 2500)." },
+      },
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "resido_status",
+    description:
+      "Inspect Resido SQLite database health, Schema v10 statistics, constitutional invariant counts, " +
+      "project isolation scope, latest checkpoint, recall summary, and KV-aware ROI metrics.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        session_id: { type: "string" },
+        project_key: { type: "string" },
+      },
+      additionalProperties: false,
+    },
+  },
+]);
+
+export const RESOURCES = Object.freeze([
+  {
+    uri: "resido://workset",
+    name: "Resido Working Set",
+    description: "Current attention-budgeted working set (constitutional invariants + active focal memory slots).",
+    mimeType: "text/markdown",
+  },
+  {
+    uri: "resido://constitution",
+    name: "Resido Constitutional Invariants",
+    description: "Active Tier-0a (user_locked) and Tier-0b (auto_protected) immutable invariants.",
+    mimeType: "text/markdown",
+  },
+  {
+    uri: "resido://status",
+    name: "Resido Engine Telemetry",
+    description: "JSON status of the Resido SQLite database, active memory counts, checkpoints, and recall metrics.",
+    mimeType: "application/json",
+  },
+]);
+
+export const PROMPTS = Object.freeze([
+  {
+    name: "resido-handoff",
+    description: "Generate a compact, attention-budgeted session handoff briefing from Resido's constitutional invariants and working set.",
+    arguments: [
+      { name: "session_id", description: "Optional session ID override", required: false },
+      { name: "max_tokens", description: "Optional token budget cap (default 2500)", required: false },
+    ],
+  },
+  {
+    name: "resido-distill",
+    description: "Build an incremental Delta v2 (M1..Mn) distillation prompt listing current active memories for calling resido_fold.",
+    arguments: [
+      { name: "session_id", description: "Optional session ID override", required: false },
+    ],
+  },
+]);
+
+function mapTranscriptToEvents(messages) {
+  const events = new Map();
+  const nodes = [];
+  let seq = 1;
+  let openToolCalls = 0;
+
+  const pushEv = (ev) => {
+    const rec = { seq, ...ev };
+    events.set(seq, rec);
+    nodes.push(seq);
+    seq += 1;
+  };
+
+  for (const m of messages || []) {
+    if (!m || typeof m !== "object") continue;
+    const role = String(m.role || "user");
+    const content = String(m.content || "");
+    if (role === "system") {
+      pushEv({ type: "system/message", data: { content } });
+    } else if (role === "tool") {
+      // Ensure tool/result events are paired with a preceding assistant tool-call so
+      // selectShadowSpan's tool-call pairing balance (cum === 0) holds for plain chat transcripts.
+      if (openToolCalls <= 0) {
+        pushEv({
+          type: "assistant/message",
+          data: { message: { content: [{ type: "tool-call", name: String(m.tool_name || "tool") }] } },
+        });
+        openToolCalls += 1;
+      }
+      pushEv({ type: "tool/result", data: { content } });
+      openToolCalls -= 1;
+    } else if (role === "assistant") {
+      const toolCalls = Array.isArray(m.tool_calls) ? m.tool_calls : [];
+      const blocks = [];
+      if (content) blocks.push({ type: "text", text: content });
+      for (const tc of toolCalls) {
+        blocks.push({ type: "tool-call", name: String((tc && tc.name) || "tool"), input: tc && tc.input });
+        openToolCalls += 1;
+      }
+      pushEv({
+        type: "assistant/message",
+        data: blocks.length ? { content, message: { content: blocks } } : { content },
+      });
+    } else {
+      const source = m.is_checkpoint
+        ? { kind: "compact-checkpoint", compactionId: "cl-mcp", provider: "contextledger" }
+        : m.is_host_injection
+          ? { kind: "runtime-context", form: "host-injection" }
+          : { kind: "user" };
+      pushEv({ type: "user/message", data: { source, content } });
+    }
+  }
+  return { nodes, eventAt: (s) => events.get(s) };
+}
+
+function getSupersededIds(memories) {
+  const out = new Set();
+  for (const m of memories || []) {
+    if (m && m.status === "active" && m.supersedesId) out.add(m.supersedesId);
+  }
+  return out;
+}
+
+function summarizeMemory(m) {
+  return {
+    id: m.id,
+    slot: m.slot,
+    scope: m.scope,
+    status: m.status,
+    content: m.content,
+    tags: m.tags || [],
+    userLocked: !!m.userLocked,
+    autoProtected: !!m.autoProtected,
+    survivalCount: m.survivalCount || 1,
+    projectKey: m.projectKey || null,
+    supersedesId: m.supersedesId || null,
+    sourceSeqs: m.sourceSeqs || [],
+    recallHits: m.recallHits || 0,
+    recallCites: m.recallCites || 0,
+  };
+}
+
+export function createResidoMcpHandlers(opts = {}) {
+  const dbPath = opts.dbPath || process.env.RESIDO_DB || DEFAULT_DB_PATH;
+  const defaultProjectKey = normalizeProjectKey(
+    opts.projectKey ?? opts.cwd ?? process.env.RESIDO_PROJECT ?? process.cwd(),
+  );
+  const defaultSessionId = String(opts.sessionId || process.env.RESIDO_SESSION || "default");
+  const defaultBudget = Math.max(
+    100,
+    Number(opts.maxTokens || process.env.RESIDO_BUDGET || DEFAULT_WORKSET_MAX_TOKENS) || DEFAULT_WORKSET_MAX_TOKENS,
+  );
+
+  const dataRoot = dbPath === ":memory:" ? os.tmpdir() : path.dirname(path.resolve(dbPath));
+  const store = openStore(null, { dataRoot, dbPath });
+
+  function resolveScope(args = {}) {
+    const sessionId = String((args && args.session_id) || defaultSessionId);
+    const hasExplicitPk = args && args.project_key !== undefined;
+    const projectKey = hasExplicitPk
+      ? normalizeProjectKey(args.project_key)
+      : defaultProjectKey;
+    return { sessionId, projectKey };
+  }
+
+  function handleWorkset(args = {}) {
+    const { sessionId, projectKey } = resolveScope(args);
+    const maxTokens = Math.max(100, Number(args.max_tokens) || defaultBudget);
+    const includeShared = args.include_shared !== false;
+    const memories = store.listMemories({
+      sessionId,
+      projectKey,
+      includeShared,
+      status: "active",
+      limit: 200,
+    });
+    const rendered = renderWorkingSet({ memories, maxTokens });
+    const text = (rendered && typeof rendered.text === "string") ? rendered.text : "";
+    const lockedCount = memories.filter((m) => m.userLocked).length;
+    const autoProtectedCount = memories.filter((m) => !m.userLocked && m.autoProtected).length;
+    const tokens = (rendered && Number.isFinite(rendered.tokens)) ? rendered.tokens : estimateTokens(text);
+    return {
+      sessionId,
+      projectKey,
+      maxTokens,
+      renderedTokens: tokens,
+      budgetRemaining: Math.max(0, maxTokens - tokens),
+      droppedByBudgetCap: (rendered && rendered.droppedCount) || 0,
+      activeCount: memories.length,
+      lockedCount,
+      autoProtectedCount,
+      counts: (rendered && rendered.counts) || null,
+      workingSet: text || "(empty working set — use resido_remember or resido_fold to populate)",
+      memories: memories.map(summarizeMemory),
+    };
+  }
+
+  function handleRemember(args = {}) {
+    const { sessionId, projectKey } = resolveScope(args);
+    const rawContent = String((args && args.content) || "").trim();
+    if (!rawContent) throw new Error("content is required");
+    const safeContent = redactSecrets(rawContent);
+    const redacted = safeContent !== rawContent;
+    const slot = VALID_SLOTS.has(args.slot) ? args.slot : "constraint";
+    const scope = VALID_SCOPES.has(args.scope) ? args.scope : "session";
+    const lock = Boolean(args.lock);
+    const created = store.createMemory({
+      sessionId,
+      projectKey,
+      slot,
+      scope,
+      content: safeContent,
+      tags: Array.isArray(args.tags) ? args.tags : [],
+      sourceSeqs: Array.isArray(args.source_seqs) ? args.source_seqs : [],
+      userLocked: lock,
+      origin: lock ? "user" : "mcp",
+    });
+    let finalMem = created;
+    if (!lock && slot === "constraint" && looksLikeHardConstraint(safeContent)) {
+      finalMem = store.updateMemory(created.id, { autoProtected: true, recordLog: false });
+    }
+    return {
+      ok: true,
+      secretRedacted: redacted,
+      memory: summarizeMemory(finalMem),
+    };
+  }
+
+  function handleRecall(args = {}) {
+    const { sessionId, projectKey } = resolveScope(args);
+    const rawQuery = String((args && args.query) || "").trim();
+    if (!rawQuery) throw new Error("query is required");
+    const safeQuery = redactSecrets(rawQuery);
+    const limit = Math.max(1, Math.min(50, Number(args.limit) || 8));
+    const includeArchived = args.include_archived !== false;
+
+    if (Array.isArray(args.cited_ids) && args.cited_ids.length) {
+      store.recordMemoryRecallOutcome({ citedIds: args.cited_ids.map(String) });
+    }
+
+    const activeAll = store.listMemories({ sessionId, projectKey, includeShared: true, status: "active", limit: 300 });
+    const supersededIds = getSupersededIds(activeAll);
+
+    const activeHits = store.searchMemories(safeQuery, { sessionId, projectKey, limit });
+    const poolHits = includeArchived
+      ? store.searchRecallPool(safeQuery, { sessionId, projectKey, limit })
+      : [];
+
+    const byId = new Map();
+    for (const m of [...activeHits, ...poolHits]) {
+      if (!m || byId.has(m.id) || supersededIds.has(m.id)) continue;
+      // Enforce strict session/project isolation on archived hits too
+      if (m.scope === "project" && projectKey && m.projectKey && m.projectKey !== projectKey) continue;
+      if (m.scope === "session" && m.sessionId !== sessionId) continue;
+      byId.set(m.id, m);
+    }
+
+    const now = Date.now();
+    const ranked = [...byId.values()]
+      .map((m) => {
+        const fb = computeFeedbackMultiplier(m, now);
+        const tierBoost = m.userLocked ? 1.5 : m.autoProtected ? 1.25 : 1.0;
+        const statusBoost = m.status === "active" ? 1.1 : 1.0;
+        return { mem: m, score: Number((fb.multiplier * tierBoost * statusBoost).toFixed(4)) };
+      })
+      .sort((a, b) => b.score - a.score)
+      .slice(0, limit);
+
+    const hitIds = ranked.map((r) => r.mem.id);
+    if (hitIds.length) {
+      store.recordMemoryRecallOutcome({ hitIds, now });
+    }
+
+    return {
+      query: safeQuery,
+      queryRedacted: safeQuery !== rawQuery,
+      sessionId,
+      projectKey,
+      count: ranked.length,
+      items: ranked.map((r) => ({ ...summarizeMemory(r.mem), score: r.score })),
+    };
+  }
+
+  function handleEvolve(args = {}) {
+    const mode = String((args && args.mode) || "supersede");
+    const memoryId = String((args && args.memory_id) || "").trim();
+    if (!memoryId) throw new Error("memory_id is required");
+
+    if (mode === "lineage") {
+      const lin = store.getMemoryLineage(memoryId);
+      if (!lin) throw new Error(`Memory not found: ${memoryId}`);
+      return {
+        mode: "lineage",
+        current: summarizeMemory(lin.current),
+        ancestors: lin.ancestors.map(summarizeMemory),
+        descendants: lin.descendants.map(summarizeMemory),
+        chain: lin.chain.map(summarizeMemory),
+      };
+    }
+
+    const rawContent = String((args && args.content) || "").trim();
+    if (!rawContent) throw new Error("content is required when mode=supersede");
+    const safeContent = redactSecrets(rawContent);
+    const { sessionId, projectKey } = resolveScope(args);
+    const res = store.supersedeMemory(memoryId, {
+      content: safeContent,
+      slot: args.slot,
+      scope: args.scope,
+      sessionId,
+      projectKey,
+      tags: Array.isArray(args.tags) ? args.tags : undefined,
+      sourceSeqs: Array.isArray(args.source_seqs) ? args.source_seqs : undefined,
+      userLocked: args.lock,
+      origin: args.lock ? "user" : "mcp",
+    });
+    return {
+      mode: "supersede",
+      secretRedacted: safeContent !== rawContent,
+      created: summarizeMemory(res.created),
+      superseded: summarizeMemory(res.superseded),
+    };
+  }
+
+  function handleGovern(args = {}) {
+    const action = String((args && args.action) || "").trim();
+    const { sessionId } = resolveScope(args);
+
+    if (action === "undo") {
+      return store.undoLastCuration(args.session_id ? sessionId : null);
+    }
+
+    if (action === "rollback_checkpoint") {
+      let ckId = args.checkpoint_id ? String(args.checkpoint_id).trim() : "";
+      if (!ckId) {
+        const latest = store.getLatestCheckpoint(sessionId, "applied");
+        if (!latest) return { restored: false, reason: "no-applied-checkpoint", sessionId };
+        ckId = latest.id;
+      }
+      const res = store.restoreSessionMemoriesSnapshot(ckId);
+      if (res && res.restored) {
+        store.markCheckpointStatus(ckId, "rolled_back");
+      }
+      return res;
+    }
+
+    const memoryId = String((args && args.memory_id) || "").trim();
+    if (!memoryId) throw new Error(`memory_id is required for action=${action}`);
+
+    const patchMap = {
+      lock: { userLocked: true },
+      unlock: { userLocked: false },
+      unprotect: { autoProtected: false },
+      resolve: { status: "resolved" },
+      archive: { status: "archived" },
+      delete: { status: "deleted" },
+      restore: { status: "active" },
+    };
+    const patch = patchMap[action];
+    if (!patch) throw new Error(`Unsupported govern action: ${action}`);
+    const updated = store.updateMemory(memoryId, patch);
+    return { ok: true, action, memory: summarizeMemory(updated) };
+  }
+
+  function handleSnrCheck(args = {}) {
+    const messages = Array.isArray(args.messages) ? args.messages : [];
+    const { nodes, eventAt } = mapTranscriptToEvents(messages);
+    const { sessionId } = resolveScope(args);
+
+    let hasPriorCheckpoint = Boolean(args.has_prior_checkpoint);
+    let lastCheckpointAt = 0;
+    if (args.has_prior_checkpoint === undefined && args.session_id) {
+      const latest = store.getLatestCheckpoint(sessionId, "applied");
+      if (latest) {
+        hasPriorCheckpoint = true;
+        lastCheckpointAt = Number(latest.createdAt) || 0;
+      }
+    }
+
+    const totalTokens = messages.reduce((acc, m) => acc + estimateTokens(String((m && m.content) || "")), 0);
+    const cfg = {
+      ...DEFAULT_SNR_CONFIG,
+      ...(args.keep_recent_turns != null ? { keepRecentTurns: Number(args.keep_recent_turns) } : {}),
+      ...(args.snr_threshold != null ? { snrThreshold: Number(args.snr_threshold) } : {}),
+      ...(args.min_noise_tokens != null ? { minNoiseTokens: Number(args.min_noise_tokens) } : {}),
+    };
+
+    const res = evaluateSnrTrigger({
+      nodes,
+      eventAt,
+      hasPriorCheckpoint,
+      lastCheckpointAt,
+      pressureTokens: totalTokens,
+      contextWindow: args.context_window != null ? Number(args.context_window) : null,
+      config: cfg,
+    });
+
+    return {
+      shouldTrigger: res.shouldTrigger,
+      triggerSource: res.triggerSource,
+      triggerBasis: res.triggerBasis,
+      coldStart: res.coldStart,
+      realTurns: res.realTurns,
+      effectiveKeepTurns: res.effectiveKeepTurns,
+      contractedEarlyTurn: res.contractedEarlyTurn,
+      hasFoldableSpan: res.hasFoldableSpan,
+      totalTranscriptTokens: totalTokens,
+      pressureRatio: res.pressureRatio,
+      metrics: res.metrics,
+      thresholds: res.thresholds,
+    };
+  }
+
+  function handleFold(args = {}) {
+    const { sessionId, projectKey } = resolveScope(args);
+    const maxTokens = Math.max(100, Number(args.max_tokens) || defaultBudget);
+    const redactArr = (arr) => (Array.isArray(arr) ? arr.map((x) => redactSecrets(String(x || ""))).filter(Boolean) : []);
+
+    const parsed = {
+      goal: args.goal ? redactSecrets(String(args.goal)) : "",
+      constraints: redactArr(args.constraints),
+      decisions: redactArr(args.decisions),
+      progress: redactArr(args.progress),
+      open_issues: redactArr(args.open_issues),
+      next_step: args.next_step ? redactSecrets(String(args.next_step)) : "",
+      notes: redactArr(args.notes),
+      replacements: Array.isArray(args.replacements)
+        ? args.replacements
+          .filter((r) => r && r.old_id && r.content)
+          .map((r) => ({
+            oldId: String(r.old_id),
+            content: redactSecrets(String(r.content)),
+            slot: r.slot,
+            tags: Array.isArray(r.tags) ? r.tags : undefined,
+          }))
+        : [],
+    };
+
+    // Capture pre-fold reversible SQLite memory snapshot BEFORE applying slots
+    const snap = store.captureSessionMemoriesSnapshot(sessionId, { projectKey });
+    const memoriesSnapshotJson = (typeof snap === "string" && snap.length > 0) ? snap : null;
+    const checkpointId = "ck_" + crypto.randomUUID().replace(/-/g, "").slice(0, 12);
+
+    const t0 = Date.now();
+    const applied = store.applyDistilledSlots(sessionId, parsed, {
+      projectKey,
+      checkpointId,
+      origin: "mcp-fold",
+      archiveMissing: args.archive_missing === true,
+    });
+
+    const rendered = renderWorkingSet({ memories: applied.memories, maxTokens });
+    const renderedText = (rendered && typeof rendered.text === "string") ? rendered.text : "";
+    const afterTokens = (rendered && Number.isFinite(rendered.tokens)) ? rendered.tokens : estimateTokens(renderedText);
+    const beforeTokens = Math.max(afterTokens, Number(args.before_tokens) || afterTokens);
+
+    store.recordCheckpoint({
+      id: checkpointId,
+      sessionId,
+      triggerSource: String(args.trigger_source || "mcp-fold"),
+      distillMode: parsed.replacements.length ? "mcp-delta" : "mcp-slots",
+      status: "applied",
+      beforeTokens,
+      afterTokens,
+      workingSet: renderedText,
+      diff: applied.diff,
+      durationMs: Date.now() - t0,
+      llmInputTokens: Number(args.llm_input_tokens) || 0,
+      llmOutputTokens: Number(args.llm_output_tokens) || 0,
+      llmCachedTokens: Number(args.llm_cached_tokens) || 0,
+      usageSource: (args.llm_input_tokens || args.llm_output_tokens) ? "reported" : null,
+      memoriesSnapshotJson,
+    });
+
+    const roi = computeKvAwareRoi({
+      savedTokens: Math.max(0, beforeTokens - afterTokens),
+      distillInputTokens: Number(args.llm_input_tokens) || 0,
+      distillOutputTokens: Number(args.llm_output_tokens) || 0,
+      distillCachedTokens: Number(args.llm_cached_tokens) || 0,
+      beforeTokens,
+      afterTokens,
+    });
+
+    return {
+      ok: true,
+      checkpointId,
+      reversible: Boolean(memoriesSnapshotJson),
+      sessionId,
+      projectKey,
+      beforeTokens,
+      afterTokens,
+      netSavedTokens: Math.max(0, beforeTokens - afterTokens),
+      roi,
+      diff: applied.diff,
+      workingSet: renderedText,
+    };
+  }
+
+  function handleStatus(args = {}) {
+    const { sessionId, projectKey } = resolveScope(args);
+    const dbStats = store.stats();
+    const latestCk = store.getLatestCheckpoint(sessionId, "applied");
+    const recallSummary = store.getRecallSummary(sessionId);
+    const active = store.listMemories({ sessionId, projectKey, includeShared: true, status: "active", limit: 300 });
+    return {
+      engine: "resido-mcp",
+      version: "0.1.0",
+      dbPath,
+      sessionId,
+      projectKey,
+      defaultBudget,
+      stats: dbStats,
+      sessionActiveMemories: active.length,
+      sessionLockedCount: active.filter((m) => m.userLocked).length,
+      sessionAutoProtectedCount: active.filter((m) => !m.userLocked && m.autoProtected).length,
+      latestCheckpoint: latestCk
+        ? {
+            id: latestCk.id,
+            triggerSource: latestCk.triggerSource,
+            distillMode: latestCk.distillMode,
+            beforeTokens: latestCk.beforeTokens,
+            afterTokens: latestCk.afterTokens,
+            createdAt: latestCk.createdAt,
+          }
+        : null,
+      recallSummary,
+    };
+  }
+
+  function callTool(name, args = {}) {
+    switch (name) {
+      case "resido_workset": return handleWorkset(args);
+      case "resido_remember": return handleRemember(args);
+      case "resido_recall": return handleRecall(args);
+      case "resido_evolve": return handleEvolve(args);
+      case "resido_govern": return handleGovern(args);
+      case "resido_snr_check": return handleSnrCheck(args);
+      case "resido_fold": return handleFold(args);
+      case "resido_status": return handleStatus(args);
+      default:
+        throw new Error(`Unknown tool: ${name}`);
+    }
+  }
+
+  function readResource(uri) {
+    if (uri === "resido://workset") {
+      const ws = handleWorkset({});
+      return {
+        uri,
+        mimeType: "text/markdown",
+        text: `# Resido Working Set (${ws.renderedTokens}/${ws.maxTokens} tok)\n\n${ws.workingSet}\n`,
+      };
+    }
+    if (uri === "resido://constitution") {
+      const all = store.listMemories({
+        sessionId: defaultSessionId,
+        projectKey: defaultProjectKey,
+        includeShared: true,
+        status: "active",
+        limit: 200,
+      });
+      const invariants = all.filter((m) => m.userLocked || m.autoProtected);
+      const lines = invariants.length
+        ? invariants.map((m) => `- [${m.userLocked ? "🔒 user_locked" : "🛡️ auto_protected"}] (${m.slot}/${m.scope}) ${m.content}`)
+        : ["- (no constitutional invariants recorded yet)"];
+      return {
+        uri,
+        mimeType: "text/markdown",
+        text: `# Resido Constitutional Invariants\n\n${lines.join("\n")}\n`,
+      };
+    }
+    if (uri === "resido://status") {
+      return {
+        uri,
+        mimeType: "application/json",
+        text: JSON.stringify(handleStatus({}), null, 2),
+      };
+    }
+    throw new Error(`Unknown resource URI: ${uri}`);
+  }
+
+  function getPrompt(name, args = {}) {
+    if (name === "resido-handoff") {
+      const ws = handleWorkset({
+        session_id: args.session_id,
+        max_tokens: args.max_tokens ? Number(args.max_tokens) : defaultBudget,
+      });
+      return {
+        description: "Attention-budgeted session handoff briefing",
+        messages: [
+          {
+            role: "user",
+            content: {
+              type: "text",
+              text:
+                `You are resuming a session governed by Resido (budget: ${ws.renderedTokens}/${ws.maxTokens} tokens).\n` +
+                `Treat all [🔒] and [🛡️] constraints as immutable constitutional invariants.\n\n` +
+                `${ws.workingSet}\n\n` +
+                `Confirm the active goal and constraints, then continue with the next step.`,
+            },
+          },
+        ],
+      };
+    }
+    if (name === "resido-distill") {
+      const { sessionId, projectKey } = resolveScope(args);
+      const mems = store.listMemories({ sessionId, projectKey, includeShared: true, status: "active", limit: 100 });
+      const catalog = mems.length
+        ? mems.map((m, i) => `M${i + 1} (${m.id}) [${m.slot}${m.userLocked ? ", LOCKED" : m.autoProtected ? ", AUTO_PROTECTED" : ""}]: ${m.content}`).join("\n")
+        : "(no existing memories yet)";
+      return {
+        description: "Incremental Delta v2 distillation instructions",
+        messages: [
+          {
+            role: "user",
+            content: {
+              type: "text",
+              text:
+                `Distill the recent conversation into a concise attention-budgeted checkpoint and call \`resido_fold\`.\n` +
+                `- Never drop LOCKED constitutional invariants.\n` +
+                `- When updating an existing non-locked memory, pass \`replacements: [{ old_id, content }]\` to preserve supersession lineage.\n` +
+                `- Keep conclusions, constraints, decisions, and open issues; discard raw process noise.\n\n` +
+                `Current Active Memory Catalog:\n${catalog}`,
+            },
+          },
+        ],
+      };
+    }
+    throw new Error(`Unknown prompt: ${name}`);
+  }
+
+  function close() {
+    store.close();
+  }
+
+  return {
+    tools: TOOLS,
+    resources: RESOURCES,
+    prompts: PROMPTS,
+    callTool,
+    readResource,
+    getPrompt,
+    close,
+    store,
+  };
+}

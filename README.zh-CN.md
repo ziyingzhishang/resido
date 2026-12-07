@@ -4,7 +4,11 @@
 
 **面向长会话 AI Agent 的注意力预算上下文治理引擎**
 
-[English](./README.md) | **简体中文** · [DSH 使用与 npm 发布指南](./docs/dsh-guide.zh-CN.md) · [DSH Guide (EN)](./docs/dsh-guide.md) · [技术论文](./docs/paper/ContextLedger_论文.md)
+[![CI](https://github.com/ziyingzhishang/resido/actions/workflows/ci.yml/badge.svg)](https://github.com/ziyingzhishang/resido/actions/workflows/ci.yml)
+[![Node.js >=24](https://img.shields.io/badge/node-%3E%3D24.0.0-brightgreen.svg)](https://nodejs.org/)
+[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](./LICENSE)
+
+[English](./README.md) | **简体中文** · [MCP Server（`@resido/mcp`）](./packages/mcp/README.md) · [DSH 使用与 npm 发布指南](./docs/dsh-guide.zh-CN.md) · [技术论文](./docs/paper/ContextLedger_论文.md)
 
 </div>
 
@@ -28,7 +32,7 @@
 
 ## 当前已取得的进展
 
-Resido 核心引擎已在 **DeepSeek Harness（DSH）** 真实生产环境中完成 **v2.8（Phase 1–3 完整加固版）** 落地，并通过 **24 套 v2 自动化回归套件（`smoke_v44`–`smoke_v66`）** 与独立真机轨迹/真网 LLM 评测验证：
+Resido 核心引擎已在 **DeepSeek Harness（DSH）** 真实生产环境中完成 **v2.8（Phase 1–3 完整加固版）** 落地，现已补齐面向通用 AI Agent 的**零依赖 Stdio MCP Server（`@resido/mcp`）**，并在 GitHub Actions CI 中通过 **25 套自动化回归套件（`smoke_v44`–`smoke_v66` + `smoke_mcp`）** 与独立真机轨迹/真网 LLM 评测验证：
 
 | 模块 | 当前状态 | 已落地并验证的能力 |
 |---|---|---|
@@ -39,8 +43,9 @@ Resido 核心引擎已在 **DeepSeek Harness（DSH）** 真实生产环境中完
 | **宪法不变量与亚毫秒守门** | ✅ 已完成 | Tier 0a（`user_locked` 不可覆盖）+ Tier 0b 零干预 `auto_protected` + 跨 ≥3 轮自动晋升 `scope='project'` 并严格绑定 `project_key`（异项目串味率 **0.0%**）；6 判据出站守门均值 **~1 ms**。 |
 | **双态可逆回滚** | ✅ 已完成 | 换页前同步拍摄 SQLite 记忆态快照（`memories_snapshot_json`）与异步 APFS `clonefile` COW 会话快照；一键回滚原子还原磁盘日志与记忆态（保留换页后人工锁定项），`apply-failed` 自动补偿。 |
 | **引用反馈加权三通道 Push 召回** | ✅ 已完成 | 零 LLM（`1–2 ms`）FTS5 + CJK 2-gram + 语义 `tags` 检索（`direct` / `focus-augmented` / `tool-discovery`），兼容 DSH claimed-batch 契约，自动屏蔽已被替代旧规，引入 `recall_hits`/`recall_cites` 贝叶斯平滑反馈加权与落库前密钥自动脱敏（`[REDACTED]`）。 |
+| **通用 MCP Server（`@resido/mcp`）** | ✅ 已完成 | 零外部依赖 JSON-RPC 2.0 Stdio MCP Server（兼容 `2024-11-05` & `2025-03-26`，同时支持 NDJSON 与 `Content-Length`），暴露 **8 个 `resido_*` 工具、3 个 `resido://` 资源与 2 个 Prompt 模板**，60 秒接入 Claude Code / Cursor / Codex CLI / Antigravity（`28/28` E2E 断言全绿）。 |
 | **DSH 四视图工作台与 7 个工具** | ✅ 已完成 | 前端拆分为 `src/client/01..08.js` 自动构建 `client.js`（带 SHA-256 `src-manifest`），10 条带 CSRF/Origin 守卫的 `/v2/*` 路由，7 个纯 SQLite Agent 工具（`ledger_*`），子代理 Push-First 继承与宿主指令只读镜像。 |
-| **通用 npm 拆包发布（`@resido/*`）** | 🚧 下一阶段（v0.2） | 从现有 v2.8 生产引擎抽离宿主无关内核 `@resido/core`、标准 MCP Server `@resido/mcp` 与 npm 可直接安装的 DSH 适配器 `@resido/dsh`（详见 [DSH 使用与 npm 发布指南](./docs/dsh-guide.zh-CN.md)）。 |
+| **npm 公开拆包发布（`@resido/*`）** | 🚧 下一阶段（v0.2） | 发布独立 npm 包 `@resido/core`、`@resido/mcp` 与 `@resido/dsh`（详见 [DSH 使用与 npm 发布指南](./docs/dsh-guide.zh-CN.md)）。 |
 
 ---
 
@@ -92,6 +97,35 @@ Resido 只在受保护的 `system` 与最近 `keepRecentTurns` 真人轮之外�
 - **双层自动保护 + 6 判据出站守门**：Tier 0a（`user_locked`）物理不可丢弃；Tier 0b（`auto_protected`）首轮自动保护硬约束，跨 ≥3 轮自动晋升 `scope='project'` 并按 `project_key` 严格隔离（异项目串味 **0.0%**）；每轮 `pre-step` 执行亚毫秒 6 判据守门（均值 `0.68–0.94 ms` / p95 `1 ms`）。
 - **Delta v2 增量演化协议（`O(|Δ|)` 替代 `O(|M|)`）**：活跃记忆 ≥3 条时自动切入 `M1..Mn` 增量差分（`keep / drop / replace / add` + `supersedes_id`），彻底归零多阶段累积漂移（`0.0% DR`），Stage-3 蒸馏提速 **3.2×**，真机 `sub-turn` 耗时由 `17.8s` 降至 `7.8s`（`-56%`）。
 - **引用反馈三通道 Push 召回（`1–2 ms`，零 LLM）**：FTS5 + CJK 2-gram + 语义 `tags` 精排，覆盖首步直召（`direct`）、续接焦点增强（`focus-augmented`，严格过滤寒暄 `0.0% FPR`）与轮内工具锚点发现（`tool-discovery`），结合 `recall_hits`/`recall_cites` 贝叶斯平滑反馈加权与落库前密钥脱敏（`[REDACTED]`）。
+
+---
+
+## 60 秒接入任意 AI Agent（标准 MCP Server）
+
+通过 **`@resido/mcp`**（`packages/mcp/`），只需 **Node.js ≥ 24**、无需 `npm install`，即可将 **Claude Code / Cursor / Codex CLI / Windsurf / Antigravity** 直接接入 Resido 的 Schema v10 单库引擎：
+
+```bash
+git clone https://github.com/ziyingzhishang/resido.git ~/Documents/resido
+```
+
+在 MCP 客户端配置中添加（或直接执行 `claude mcp add resido -- node ~/Documents/resido/packages/mcp/bin/resido-mcp.mjs --db ~/.resido/resido.db`）：
+
+```json
+{
+  "mcpServers": {
+    "resido": {
+      "command": "node",
+      "args": [
+        "/absolute/path/to/resido/packages/mcp/bin/resido-mcp.mjs",
+        "--db", "~/.resido/resido.db",
+        "--budget", "2500"
+      ]
+    }
+  }
+}
+```
+
+内置 **8 个工具**（`resido_workset` / `resido_remember` / `resido_recall` / `resido_evolve` / `resido_govern` / `resido_snr_check` / `resido_fold` / `resido_status`）、**3 个资源**（`resido://workset` / `resido://constitution` / `resido://status`）与 **2 个 Prompt 模板**（`resido-handoff` / `resido-distill`），完整参数见 [`packages/mcp/README.md`](./packages/mcp/README.md)。
 
 ---
 
@@ -211,10 +245,10 @@ Resido 当前作为 **DeepSeek Harness（Cordis）原生插件**开箱即用，�
 git clone https://github.com/ziyingzhishang/resido.git
 cd resido
 
-# 1. 全量 55 个 JS/MJS 语法检查 + client.js 构建一致性校验
+# 1. 全量 65 个 JS/MJS 语法检查 + client.js 构建一致性校验
 npm run check
 
-# 2. 运行全部 24 套 v2 回归测试（零外部依赖）
+# 2. 运行全部 25 套回归测试（24 套 v2 引擎套件 + MCP E2E 套件，零外部依赖）
 npm test
 
 # 3. 零 API 成本跑离线问答 Rubric 保真校验

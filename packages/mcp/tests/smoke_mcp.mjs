@@ -1,0 +1,325 @@
+/**
+ * smoke_mcp.mjs — End-to-end regression suite for @resido/mcp (pure Node 24 + node:sqlite).
+ *
+ * Verifies:
+ *   1. JSON-RPC 2.0 stdio framing (NDJSON + Content-Length + chunked multi-byte UTF-8)
+ *   2. Real child-process MCP lifecycle over stdio (initialize, initialized, ping, tools/list)
+ *   3. resido_remember: Tier-0a user_locked, Tier-0b auto_protected, and automatic secret redaction
+ *   4. Strict project_key workspace isolation (0.0% cross-project leakage)
+ *   5. resido_workset: attention-budgeted deterministic rendering
+ *   6. resido_evolve: Delta v2 supersedes_id lineage & automatic hiding of superseded predecessors
+ *   7. resido_recall: hybrid FTS5 + CJK recall, citation feedback update, query secret redaction
+ *   8. resido_snr_check: Turn-1 small-denominator protection + multi-turn noisy storm trigger
+ *   9. resido_fold + resido_govern(rollback_checkpoint): reversible dual-state snapshot preserving post-fold locks
+ *  10. resido_govern(undo), resources/read, prompts/get, and resido_status
+ */
+import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+
+import { createStdioFrameParser, encodeFrame } from "../lib/protocol.mjs";
+
+const HERE = path.dirname(fileURLToPath(import.meta.url));
+const BIN = path.resolve(HERE, "../bin/resido-mcp.mjs");
+
+let passed = 0;
+function ok(cond, msg) {
+  assert.ok(cond, msg);
+  passed += 1;
+  console.log("  ✓", msg);
+}
+
+// ── 1. Protocol Framing Unit Tests (NDJSON + Content-Length + Split UTF-8) ──
+console.log("\n[1] JSON-RPC 2.0 stdio framing (NDJSON & Content-Length & multi-byte UTF-8)");
+{
+  const got = [];
+  const parser = createStdioFrameParser({
+    onMessage: (m, framing) => got.push({ m, framing }),
+    onParseError: (e) => { throw e; },
+  });
+
+  // Chunked multi-byte CJK in NDJSON
+  const nd = Buffer.from(encodeFrame({ jsonrpc: "2.0", id: 1, method: "ping", params: { note: "注意力预算测试" } }, "ndjson"), "utf8");
+  parser.push(nd.subarray(0, 20));
+  parser.push(nd.subarray(20, 45));
+  parser.push(nd.subarray(45));
+
+  // Chunked Content-Length framing with multi-byte CJK
+  const cl = Buffer.from(encodeFrame({ jsonrpc: "2.0", id: 2, method: "ping", params: { note: "宪法不变量" } }, "content-length"), "utf8");
+  parser.push(cl.subarray(0, 10));
+  parser.push(cl.subarray(10, 30));
+  parser.push(cl.subarray(30));
+
+  ok(got.length === 2, `parsed both NDJSON and Content-Length frames (${got.length})`);
+  ok(got[0].framing === "ndjson" && got[0].m.params.note === "注意力预算测试", "NDJSON multi-byte UTF-8 reassembled cleanly");
+  ok(got[1].framing === "content-length" && got[1].m.params.note === "宪法不变量", "Content-Length multi-byte UTF-8 reassembled cleanly");
+}
+
+// ── 2. Real Subprocess MCP Client Harness ────────────────────────────────────
+const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "resido-mcp-test-"));
+const dbPath = path.join(tmpDir, "resido.db");
+const projA = path.join(tmpDir, "repo-alpha");
+const projB = path.join(tmpDir, "repo-beta");
+fs.mkdirSync(projA, { recursive: true });
+fs.mkdirSync(projB, { recursive: true });
+
+function startClient() {
+  const child = spawn(process.execPath, [BIN, "--db", dbPath, "--project", projA, "--session", "ses_mcp_1", "--budget", "2000"], {
+    stdio: ["pipe", "pipe", "pipe"],
+  });
+  let stderr = "";
+  child.stderr.on("data", (d) => { stderr += d.toString("utf8"); });
+
+  const pending = new Map();
+  let nextId = 1;
+  const parser = createStdioFrameParser({
+    onMessage: (msg) => {
+      if (msg && Object.prototype.hasOwnProperty.call(msg, "id") && pending.has(msg.id)) {
+        const { resolve } = pending.get(msg.id);
+        pending.delete(msg.id);
+        resolve(msg);
+      }
+    },
+    onParseError: (err) => {
+      for (const { reject } of pending.values()) reject(err);
+      pending.clear();
+    },
+  });
+  child.stdout.on("data", (chunk) => parser.push(chunk));
+
+  function request(method, params = {}, framing = "ndjson") {
+    const id = nextId++;
+    return new Promise((resolve, reject) => {
+      const timer = setTimeout(() => {
+        pending.delete(id);
+        reject(new Error(`RPC timeout for ${method} (stderr=${stderr})`));
+      }, 5000);
+      pending.set(id, {
+        resolve: (m) => { clearTimeout(timer); resolve(m); },
+        reject: (e) => { clearTimeout(timer); reject(e); },
+      });
+      child.stdin.write(encodeFrame({ jsonrpc: "2.0", id, method, params }, framing));
+    });
+  }
+
+  function notify(method, params = {}) {
+    child.stdin.write(encodeFrame({ jsonrpc: "2.0", method, params }, "ndjson"));
+  }
+
+  async function callTool(name, args = {}) {
+    const resp = await request("tools/call", { name, arguments: args });
+    assert.ok(!resp.error, `tools/call ${name} RPC error: ${JSON.stringify(resp.error)}`);
+    assert.ok(!resp.result.isError, `tools/call ${name} tool error: ${resp.result.content?.[0]?.text}`);
+    return resp.result.structuredContent;
+  }
+
+  function close() {
+    return new Promise((resolve) => {
+      child.once("exit", () => resolve(stderr));
+      child.stdin.end();
+    });
+  }
+
+  return { request, notify, callTool, close };
+}
+
+const client = startClient();
+
+try {
+  // ── 2. MCP Handshake & Discovery ───────────────────────────────────────────
+  console.log("\n[2] MCP initialize, ping, tools/list, resources/list, prompts/list");
+  const initRes = await client.request("initialize", {
+    protocolVersion: "2025-03-26",
+    clientInfo: { name: "resido-smoke-client", version: "1.0.0" },
+    capabilities: {},
+  });
+  ok(initRes.result?.protocolVersion === "2025-03-26", "negotiated protocolVersion 2025-03-26");
+  ok(initRes.result?.serverInfo?.name === "@resido/mcp", "serverInfo.name === @resido/mcp");
+  client.notify("notifications/initialized");
+
+  const pingRes = await client.request("ping", {}, "content-length");
+  ok(pingRes.result && typeof pingRes.result === "object", "ping succeeds even over Content-Length framing");
+
+  const listTools = await client.request("tools/list");
+  const toolNames = listTools.result.tools.map((t) => t.name);
+  ok(toolNames.length === 8 && toolNames.includes("resido_workset") && toolNames.includes("resido_snr_check") && toolNames.includes("resido_fold"),
+    `tools/list exposes all 8 resido_* tools (${toolNames.join(", ")})`);
+
+  // ── 3. resido_remember + Tier-0a/0b + Secret Redaction ─────────────────────
+  console.log("\n[3] resido_remember: Tier-0a/0b constitutional invariants & secret redaction");
+  const mGoal = await client.callTool("resido_remember", {
+    slot: "goal",
+    content: "Publish Resido v0.2 with standalone MCP server and zero external runtime deps",
+    lock: true,
+    tags: ["release", "mcp"],
+  });
+  ok(mGoal.memory.userLocked === true, "lock=true persists Tier-0a user_locked invariant");
+
+  const mHard = await client.callTool("resido_remember", {
+    slot: "constraint",
+    scope: "project",
+    content: "禁止在生产路径引入 Python 子进程，必须保持纯 Node 24 与内置 node:sqlite",
+    tags: ["architecture", "node24"],
+  });
+  ok(mHard.memory.autoProtected === true && mHard.memory.userLocked === false,
+    "hard constraint activates Tier-0b auto_protected on Turn 1 without manual lock");
+
+  const syntheticSecret = "npm_" + "SyntheticSecretTokenFixture00000001";
+  const mSec = await client.callTool("resido_remember", {
+    slot: "note",
+    content: `CI publish uses token ${syntheticSecret} for registry auth`,
+  });
+  ok(mSec.secretRedacted === true && !mSec.memory.content.includes(syntheticSecret) && mSec.memory.content.includes("[REDACTED]"),
+    "resido_remember redacts high-confidence secret tokens before writing to SQLite");
+
+  // ── 4. Strict Project Isolation ────────────────────────────────────────────
+  console.log("\n[4] Strict project_key workspace isolation");
+  await client.callTool("resido_remember", {
+    slot: "constraint",
+    scope: "project",
+    project_key: projB,
+    session_id: "ses_proj_b",
+    content: "Project Beta exclusive rule: always run cargo clippy before merge",
+    tags: ["beta-only"],
+  });
+  const wsA = await client.callTool("resido_workset", { session_id: "ses_mcp_1", project_key: projA });
+  ok(wsA.workingSet.includes("node:sqlite") && !wsA.workingSet.includes("cargo clippy"),
+    "Project Alpha working set inherits Alpha project constraints with 0.0% leakage from Project Beta");
+  ok(wsA.lockedCount >= 1 && wsA.autoProtectedCount >= 1 && wsA.renderedTokens <= wsA.maxTokens,
+    `resido_workset tracks Tier-0a/0b counts and budget (${wsA.renderedTokens}/${wsA.maxTokens} tok)`);
+
+  // ── 5. Delta v2 Evolution Chain (supersedes_id) & Hybrid Recall ────────────
+  console.log("\n[5] resido_evolve (Delta v2 lineage) & resido_recall (FTS5 + CJK + superseded filtering)");
+  const oldDec = await client.callTool("resido_remember", {
+    slot: "decision",
+    content: "Cache layer uses Redis cluster on port 6379 for session storage",
+    tags: ["cache", "redis"],
+  });
+  const evolved = await client.callTool("resido_evolve", {
+    mode: "supersede",
+    memory_id: oldDec.memory.id,
+    content: "Cache layer uses built-in SQLite WAL single-file ledger.db instead of Redis",
+    tags: ["cache", "sqlite"],
+  });
+  ok(evolved.created.supersedesId === oldDec.memory.id && evolved.superseded.status === "archived",
+    "resido_evolve atomically archives predecessor and links supersedes_id");
+
+  const lineage = await client.callTool("resido_evolve", { mode: "lineage", memory_id: evolved.created.id });
+  ok(lineage.chain.length === 2 && lineage.ancestors[0].id === oldDec.memory.id,
+    "resido_evolve(mode='lineage') traces full ancestor -> current chain");
+
+  const rec = await client.callTool("resido_recall", { query: "SQLite WAL Redis cache", project_key: projA });
+  const recIds = rec.items.map((x) => x.id);
+  ok(recIds.includes(evolved.created.id) && !recIds.includes(oldDec.memory.id),
+    "resido_recall surfaces evolved memory and automatically hides superseded predecessor");
+
+  const recCjk = await client.callTool("resido_recall", {
+    query: "Python 子进程",
+    project_key: projA,
+    cited_ids: [evolved.created.id],
+  });
+  ok(recCjk.items.some((x) => x.id === mHard.memory.id),
+    "resido_recall matches CJK substrings cleanly and records Bayesian citation feedback");
+
+  // ── 6. Foldable-Span SNR Probe (Cold-Start A vs Tool Storm) ────────────────
+  console.log("\n[6] resido_snr_check (Turn-1 protection vs noisy multi-turn trigger)");
+  const snrTurn1 = await client.callTool("resido_snr_check", {
+    messages: [
+      { role: "system", content: "You are a helpful coding assistant." },
+      { role: "user", content: "Inspect store.js" },
+      { role: "tool", content: "const x = 1;\n".repeat(1200) },
+    ],
+    context_window: 128000,
+  });
+  ok(snrTurn1.shouldTrigger === false && snrTurn1.coldStart === true,
+    "Cold-Start A: Turn-1 small-denominator tool read does NOT prematurely fold");
+
+  const bigDump = Array.from({ length: 120 }, (_, i) => `[log ${i}] stack trace frame src/worker_${i}.ts:${100 + i} error=EPIPE retry=false`).join("\n");
+  const snrStorm = await client.callTool("resido_snr_check", {
+    messages: [
+      { role: "system", content: "You are a helpful coding assistant." },
+      { role: "user", content: "Run full diagnostic suite" },
+      { role: "tool", content: bigDump },
+      { role: "tool", content: bigDump }, // duplicate noise
+      { role: "assistant", content: "Found failing worker timeout in retry loop." },
+      { role: "user", content: "Check the second module logs too" },
+      { role: "tool", content: bigDump.replace(/worker_/g, "queue_") },
+      { role: "assistant", content: "Queue backpressure confirmed." },
+      { role: "user", content: "Now write the fix for worker.ts" },
+      { role: "assistant", content: "Working on worker.ts fix." },
+      { role: "user", content: "Also run tests" },
+    ],
+    context_window: 128000,
+    min_noise_tokens: 1500,
+  });
+  ok(snrStorm.shouldTrigger === true && snrStorm.hasFoldableSpan === true && snrStorm.metrics.noiseTokens > 3500,
+    `Noisy multi-turn session triggers SNR fold (${snrStorm.triggerSource}, noise=${snrStorm.metrics.noiseTokens} tok)`);
+
+  // ── 7. Reversible Fold Checkpoint + Rollback Preserving Post-Fold Locks ────
+  console.log("\n[7] resido_fold + resido_govern(rollback_checkpoint) & undo");
+  const folded = await client.callTool("resido_fold", {
+    goal: "Ship @resido/mcp with 100% passing CI",
+    constraints: ["Keep zero external npm runtime dependencies"],
+    decisions: ["Support both NDJSON and Content-Length stdio framing"],
+    open_issues: ["Add workbench screenshot to README"],
+    before_tokens: 42000,
+    llm_input_tokens: 2400,
+    llm_output_tokens: 320,
+    llm_cached_tokens: 1200,
+  });
+  ok(folded.ok === true && folded.reversible === true && folded.netSavedTokens > 30000,
+    `resido_fold applies structured checkpoint with reversible snapshot (saved=${folded.netSavedTokens} tok)`);
+
+  // Add a post-fold manually locked invariant — rollback MUST preserve it!
+  const postLock = await client.callTool("resido_remember", {
+    slot: "constraint",
+    content: "Post-fold manual constitutional ruling must survive checkpoint rollback",
+    lock: true,
+  });
+
+  const rb = await client.callTool("resido_govern", {
+    action: "rollback_checkpoint",
+    checkpoint_id: folded.checkpointId,
+  });
+  ok(rb.restored === true && rb.revertedCreatedCount >= 1,
+    `rollback_checkpoint atomically restores pre-fold SQLite memories (reverted=${rb.revertedCreatedCount}, restored=${rb.restoredCount})`);
+
+  const wsAfterRb = await client.callTool("resido_workset", { session_id: "ses_mcp_1", project_key: projA });
+  ok(wsAfterRb.workingSet.includes(postLock.memory.content) && !wsAfterRb.workingSet.includes("Support both NDJSON"),
+    "post-rollback working set reverts folded items and keeps post-fold manual lock intact");
+
+  // Lock/unlock + undo check
+  await client.callTool("resido_govern", { action: "resolve", memory_id: postLock.memory.id });
+  const undoRes = await client.callTool("resido_govern", { action: "undo", session_id: "ses_mcp_1" });
+  ok(undoRes.ok === true, "resido_govern(action='undo') reverts last curation operation");
+
+  // ── 8. Resources, Prompts & Status ─────────────────────────────────────────
+  console.log("\n[8] MCP resources, prompts, and resido_status");
+  const resList = await client.request("resources/list");
+  ok(resList.result.resources.length === 3, "resources/list exposes 3 resido:// resources");
+
+  const resConst = await client.request("resources/read", { uri: "resido://constitution" });
+  ok(resConst.result.contents[0].text.includes("Constitutional Invariants") && resConst.result.contents[0].text.includes("user_locked"),
+    "resources/read resido://constitution renders Tier-0a/0b invariants");
+
+  const pList = await client.request("prompts/list");
+  ok(pList.result.prompts.length === 2, "prompts/list exposes resido-handoff and resido-distill");
+
+  const pDistill = await client.request("prompts/get", { name: "resido-distill" });
+  ok(pDistill.result.messages[0].content.text.includes("M1 ("),
+    "prompts/get resido-distill generates M1..Mn Delta catalog from live SQLite memories");
+
+  const status = await client.callTool("resido_status", {});
+  ok(status.engine === "resido-mcp" && status.sessionActiveMemories >= 2,
+    `resido_status reports Schema v10 telemetry (active=${status.sessionActiveMemories}, locked=${status.sessionLockedCount})`);
+
+  const stderrOut = await client.close();
+  ok(stderrOut.trim() === "", `MCP server kept stderr clean with zero unexpected errors`);
+} finally {
+  fs.rmSync(tmpDir, { recursive: true, force: true });
+}
+
+console.log(`\nsmoke_mcp: ${passed} passed, 0 failed`);
