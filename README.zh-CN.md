@@ -5,6 +5,9 @@
 **面向长会话 AI Agent 的注意力预算上下文治理引擎**
 
 [![CI](https://github.com/ziyingzhishang/resido/actions/workflows/ci.yml/badge.svg)](https://github.com/ziyingzhishang/resido/actions/workflows/ci.yml)
+[![npm @resido/mcp](https://img.shields.io/npm/v/@resido/mcp.svg?label=%40resido%2Fmcp)](https://www.npmjs.com/package/@resido/mcp)
+[![npm @resido/core](https://img.shields.io/npm/v/@resido/core.svg?label=%40resido%2Fcore)](https://www.npmjs.com/package/@resido/core)
+[![npm @resido/dsh](https://img.shields.io/npm/v/@resido/dsh.svg?label=%40resido%2Fdsh)](https://www.npmjs.com/package/@resido/dsh)
 [![Node.js >=24](https://img.shields.io/badge/node-%3E%3D24.0.0-brightgreen.svg)](https://nodejs.org/)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](./LICENSE)
 
@@ -45,7 +48,7 @@ Resido 核心引擎已在 **DeepSeek Harness（DSH）** 真实生产环境中完
 | **引用反馈加权三通道 Push 召回** | ✅ 已完成 | 零 LLM（`1–2 ms`）FTS5 + CJK 2-gram + 语义 `tags` 检索（`direct` / `focus-augmented` / `tool-discovery`），兼容 DSH claimed-batch 契约，自动屏蔽已被替代旧规，引入 `recall_hits`/`recall_cites` 贝叶斯平滑反馈加权与落库前密钥自动脱敏（`[REDACTED]`）。 |
 | **通用 MCP Server（`@resido/mcp`）** | ✅ 已完成 | 零外部依赖 JSON-RPC 2.0 Stdio MCP Server（依赖 `@resido/core`，兼容 `2024-11-05` & `2025-03-26`，同时支持 NDJSON 与 `Content-Length`），暴露 **8 个 `resido_*` 工具、3 个 `resido://` 资源与 2 个 Prompt 模板**，60 秒接入 Claude Code / Cursor / Codex CLI / Antigravity（`28/28` E2E 断言全绿）。 |
 | **DSH 四视图 5 语言工作台（`@resido/dsh`）** | ✅ 已完成 | 前端拆分为 `src/client/01..08.js` 自动构建 `client.js`（带 SHA-256 `src-manifest`），内置完整 **5 语言国际化（`zh-CN` / `en` / `zh-HK` / `zh-TW` / `ja`）**，10 条带 CSRF/Origin 守卫的 `/v2/*` 路由，7 个纯 SQLite Agent 工具（`ledger_*`），子代理 Push-First 继承与宿主指令只读镜像。 |
-| **3 包 Monorepo 与隔离打包门禁** | ✅ 已完成 | 拆分为独立可发布的 `@resido/core` + `@resido/mcp` + `@resido/dsh`（零第三方运行时依赖），通过 `/tmp` 隔离 `.tgz` 安装与真实运行校验（`npm run pack:verify`），随时可推送至 npm。 |
+| **公网 npm 三包发布（`@resido/*`）** | ✅ 已上线（`0.1.0`） | `@resido/core`、`@resido/mcp`、`@resido/dsh` 均已公开发布至 npm（零第三方运行时依赖），CI 内置 `/tmp` 隔离 tarball 安装验证门禁（`npm run pack:verify`）。 |
 
 ---
 
@@ -102,27 +105,36 @@ Resido 只在受保护的 `system` 与最近 `keepRecentTurns` 真人轮之外�
 
 ## 60 秒接入任意 AI Agent（标准 MCP Server）
 
-通过 **`@resido/mcp`**（`packages/mcp/`），只需 **Node.js ≥ 24**、无需 `npm install`，即可将 **Claude Code / Cursor / Codex CLI / Windsurf / Antigravity** 直接接入 Resido 的 Schema v10 单库引擎：
+通过已发布的 **`@resido/mcp`**，只需 **Node.js ≥ 24**、无需克隆代码，即可将 **Claude Code / Cursor / Codex CLI / Windsurf / Antigravity** 直接接入 Resido 的 Schema v10 单库引擎：
+
+#### Claude Code CLI 一键添加
 
 ```bash
-git clone https://github.com/ziyingzhishang/resido.git ~/Documents/resido
+claude mcp add resido -- npx -y @resido/mcp --db ~/.resido/resido.db --budget 2500
 ```
 
-在 MCP 客户端配置中添加（或直接执行 `claude mcp add resido -- node ~/Documents/resido/packages/mcp/bin/resido-mcp.mjs --db ~/.resido/resido.db`）：
+#### Claude Code / Cursor / Antigravity（`mcpServers` JSON）
 
 ```json
 {
   "mcpServers": {
     "resido": {
-      "command": "node",
+      "command": "npx",
       "args": [
-        "/absolute/path/to/resido/packages/mcp/bin/resido-mcp.mjs",
+        "-y",
+        "@resido/mcp",
         "--db", "~/.resido/resido.db",
         "--budget", "2500"
       ]
     }
   }
 }
+```
+
+也可以直接将宿主无关内核集成到自研 Node.js Agent：
+
+```bash
+npm install @resido/core
 ```
 
 内置 **8 个工具**（`resido_workset` / `resido_remember` / `resido_recall` / `resido_evolve` / `resido_govern` / `resido_snr_check` / `resido_fold` / `resido_status`）、**3 个资源**（`resido://workset` / `resido://constitution` / `resido://status`）与 **2 个 Prompt 模板**（`resido-handoff` / `resido-distill`），完整参数见 [`packages/mcp/README.md`](./packages/mcp/README.md)。
@@ -136,13 +148,29 @@ Resido 当前作为 **DeepSeek Harness（Cordis）原生插件**开箱即用，�
 > **完整安装、配置、开关语义、10 条 HTTP 路由、7 个工具与 npm 发布流程，请看专篇：**  
 > 👉 [DSH 使用与 npm 发布中文指南](./docs/dsh-guide.zh-CN.md) | [DSH Usage & npm Guide (EN)](./docs/dsh-guide.md)
 
-### 方式 A：当前直接从本地克隆挂载（`link:`）
+### 方式 A：直接从 npm 一键安装（推荐）
 
-1. 将本仓库克隆到独立目录（勿混入 DSH 工作区 worktree）：
-   ```bash
-   git clone https://github.com/ziyingzhishang/resido.git ~/Documents/resido
-   ```
-2. 在 `~/.dsh/profiles/desktop/package.json` 中登记插件依赖与 bundle：
+无需克隆源码，在 `~/.dsh/profiles/desktop/package.json` 添加 `@resido/dsh` 依赖：
+
+```json
+{
+  "dependencies": {
+    "@resido/dsh": "^0.1.0"
+  },
+  "dsh": {
+    "profile": {
+      "bundles": ["@resido/dsh"]
+    }
+  }
+}
+```
+
+在 `~/.dsh/profiles/desktop` 执行 `pnpm install`（*可选*：在 Agent Preset 的 `cordis.patch.yml` 挂载 `@resido/dsh/core` 暴露 7 个纯 SQLite 工具），重启 DeepSeek Harness 即可使用。
+
+### 方式 B：本地开发形态挂载（`link:`）
+
+1. 将仓库克隆到独立目录（如 `~/Documents/resido`），并在仓库根目录执行 `pnpm install --offline` 建立工作区软链。
+2. 在 `~/.dsh/profiles/desktop/package.json` 中登记本地 `link:` 与 bundle：
    ```json
    {
      "dependencies": {
@@ -157,10 +185,7 @@ Resido 当前作为 **DeepSeek Harness（Cordis）原生插件**开箱即用，�
      }
    }
    ```
-3. 先在 `~/Documents/resido` 执行 `pnpm install --offline` 建立工作区软链，再在 `~/.dsh/profiles/desktop` 同步依赖并**重启 DeepSeek Harness**：
-   ```bash
-   cd ~/.dsh/profiles/desktop && pnpm install --prefer-offline
-   ```
+3. 在 `~/.dsh/profiles/desktop` 执行 `pnpm install --prefer-offline` 并**重启 DeepSeek Harness**。
 4. *（可选）* 在你的 Agent Preset 的 `cordis.patch.yml` 中挂载 7 个工具（`ledger_status` / `ledger_report` / `ledger_recall` / `ledger_live` / `ledger_ingest` / `ledger_workset` / `ledger_result`）：
    ```yaml
    - id: contextledger-core
@@ -168,28 +193,6 @@ Resido 当前作为 **DeepSeek Harness（Cordis）原生插件**开箱即用，�
      config: {}
    ```
 5. 打开 DSH **插件页**开启开关即可生效（开启写 `plugin_gate=on`，关闭即置 `plugin_gate=off` 零副作用）。
-
-### 方式 B：发布至 npm 后在 DSH 中一键安装
-
-`packages/contextledger/package.json` 已完整声明 DSH Cordis 所需导出（`.`、`./core`、`./client`、`./icon` 以及 `dsh.bundle.patch` / `dsh.client`）。发布至 npm（如 `@resido/dsh`）只需两步：
-
-1. 将 `packages/contextledger/package.json` 的 `name` 改为 `@resido/dsh`、移除 `"private": true`，同步更新 `cordis.patch.yml` 中的包名后发布：
-   ```bash
-   cd packages/contextledger && npm publish --access public
-   ```
-2. 其他 DSH 用户无需克隆源码，直接在 `~/.dsh/profiles/desktop/package.json` 声明 npm 依赖即可：
-   ```json
-   {
-     "dependencies": {
-       "@resido/dsh": "^0.2.0"
-     },
-     "dsh": {
-       "profile": {
-         "bundles": ["@resido/dsh"]
-       }
-     }
-   }
-   ```
 
 详细配置项（`~/.dsh/contextledger/data/` 与 `$CL_DATA`）、升级重启规则及一键回滚见 [docs/dsh-guide.zh-CN.md](./docs/dsh-guide.zh-CN.md)。
 

@@ -5,6 +5,9 @@
 **Attention-budget context governance for long-running AI agents.**
 
 [![CI](https://github.com/ziyingzhishang/resido/actions/workflows/ci.yml/badge.svg)](https://github.com/ziyingzhishang/resido/actions/workflows/ci.yml)
+[![npm @resido/mcp](https://img.shields.io/npm/v/@resido/mcp.svg?label=%40resido%2Fmcp)](https://www.npmjs.com/package/@resido/mcp)
+[![npm @resido/core](https://img.shields.io/npm/v/@resido/core.svg?label=%40resido%2Fcore)](https://www.npmjs.com/package/@resido/core)
+[![npm @resido/dsh](https://img.shields.io/npm/v/@resido/dsh.svg?label=%40resido%2Fdsh)](https://www.npmjs.com/package/@resido/dsh)
 [![Node.js >=24](https://img.shields.io/badge/node-%3E%3D24.0.0-brightgreen.svg)](https://nodejs.org/)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](./LICENSE)
 
@@ -45,7 +48,7 @@ Resido's core runtime has completed **v2.8 (Phase 1–3 production hardening)** 
 | **Feedback-Weighted 3-Channel Push Recall** | ✅ Done | Zero-LLM (`1–2 ms`) FTS5 + CJK 2-gram + semantic `tags` retrieval (`direct` / `focus-augmented` / `tool-discovery`), DSH claimed-batch compatible, auto-hides superseded items, Bayesian-smoothed `recall_hits`/`recall_cites` weighting, automatic secret redaction (`[REDACTED]`). |
 | **Universal MCP Server (`@resido/mcp`)** | ✅ Done | Zero-dependency JSON-RPC 2.0 stdio MCP server (`2024-11-05` & `2025-03-26`, NDJSON + `Content-Length`) depending only on `@resido/core`, exposing **8 `resido_*` tools, 3 `resido://` resources, and 2 prompts** for Claude Code, Cursor, Codex CLI, and Antigravity (`28/28` E2E assertions passing). |
 | **DSH 4-View 5-Language Workbench (`@resido/dsh`)** | ✅ Done | Modular frontend (`src/client/01..08.js` → `client.js` with SHA-256 `src-manifest`) with full **5-language i18n (`zh-CN`, `en`, `zh-HK`, `zh-TW`, `ja`)**, 10 CSRF/Origin-guarded `/v2/*` routes, 7 pure-SQLite agent tools (`ledger_*`), subagent push-first inheritance, host instruction read-only mirror. |
-| **Monorepo 3-Package Split & Tarball Gate** | ✅ Done | Clean pnpm monorepo (`@resido/core` + `@resido/mcp` + `@resido/dsh`, zero external runtime deps) verified by isolated `/tmp` tarball install gate (`npm run pack:verify`) in CI; ready for npm registry publishing. |
+| **Published npm Packages (`@resido/*`)** | ✅ Live (`0.1.0`) | Published `@resido/core`, `@resido/mcp`, and `@resido/dsh` to public npm (zero external runtime deps), gated in CI by isolated `/tmp` tarball install checks (`npm run pack:verify`). |
 
 ---
 
@@ -102,27 +105,36 @@ Resido evaluates a **stateless, zero-LLM 3-arm trigger strictly over the foldabl
 
 ## 60-Second Quick Start with Any AI Agent (MCP)
 
-Use **`@resido/mcp`** (`packages/mcp/`) to connect **Claude Code**, **Cursor**, **Codex CLI**, **Windsurf**, or **Antigravity** directly to Resido's Schema v10 SQLite engine—requiring only **Node.js ≥ 24** and zero `npm install` steps:
+Use **`@resido/mcp`** to connect **Claude Code**, **Cursor**, **Codex CLI**, **Windsurf**, or **Antigravity** directly to Resido's Schema v10 SQLite engine—requiring only **Node.js ≥ 24** and zero cloning:
+
+#### Claude Code CLI
 
 ```bash
-git clone https://github.com/ziyingzhishang/resido.git ~/Documents/resido
+claude mcp add resido -- npx -y @resido/mcp --db ~/.resido/resido.db --budget 2500
 ```
 
-Add Resido to your MCP client configuration (or run `claude mcp add resido -- node ~/Documents/resido/packages/mcp/bin/resido-mcp.mjs --db ~/.resido/resido.db`):
+#### Claude Code / Cursor / Antigravity (`mcpServers` JSON)
 
 ```json
 {
   "mcpServers": {
     "resido": {
-      "command": "node",
+      "command": "npx",
       "args": [
-        "/absolute/path/to/resido/packages/mcp/bin/resido-mcp.mjs",
+        "-y",
+        "@resido/mcp",
         "--db", "~/.resido/resido.db",
         "--budget", "2500"
       ]
     }
   }
 }
+```
+
+Or install the host-agnostic kernel directly into your own Node.js agent:
+
+```bash
+npm install @resido/core
 ```
 
 Exposes **8 tools** (`resido_workset`, `resido_remember`, `resido_recall`, `resido_evolve`, `resido_govern`, `resido_snr_check`, `resido_fold`, `resido_status`), **3 resources** (`resido://workset`, `resido://constitution`, `resido://status`), and **2 prompts** (`resido-handoff`, `resido-distill`). See [`packages/mcp/README.md`](./packages/mcp/README.md) for full details.
@@ -136,13 +148,29 @@ Resido currently runs natively as a **DeepSeek Harness (Cordis) plugin**—givin
 > **Full Guide (Installation, Configuration, Switches, Tools, & npm Publishing Workflow):**  
 > 👉 [DeepSeek Harness (DSH) Usage & npm Guide](./docs/dsh-guide.md) | [DSH 使用与 npm 发布中文指南](./docs/dsh-guide.zh-CN.md)
 
-### Option A — Install Today from Local Clone (`link:`)
+### Option A — Install from npm (Recommended)
 
-1. Clone this repository outside your DSH workspace (e.g. `~/Documents/resido`):
-   ```bash
-   git clone https://github.com/ziyingzhishang/resido.git ~/Documents/resido
-   ```
-2. Register the plugin in `~/.dsh/profiles/desktop/package.json`:
+Add `@resido/dsh` directly to `~/.dsh/profiles/desktop/package.json` without cloning the repository:
+
+```json
+{
+  "dependencies": {
+    "@resido/dsh": "^0.1.0"
+  },
+  "dsh": {
+    "profile": {
+      "bundles": ["@resido/dsh"]
+    }
+  }
+}
+```
+
+Run `pnpm install` inside `~/.dsh/profiles/desktop`, *(optional)* mount `@resido/dsh/core` in your Agent Preset's `cordis.patch.yml` to expose all 7 pure-SQLite tools, and restart DeepSeek Harness.
+
+### Option B — Local Development Mode (`link:`)
+
+1. Clone this repository outside your DSH workspace (e.g. `~/Documents/resido`) and run `pnpm install --offline` inside it.
+2. Register the local link in `~/.dsh/profiles/desktop/package.json`:
    ```json
    {
      "dependencies": {
@@ -157,40 +185,14 @@ Resido currently runs natively as a **DeepSeek Harness (Cordis) plugin**—givin
      }
    }
    ```
-3. Link monorepo packages (`pnpm install --offline` inside `~/Documents/resido`), sync dependencies inside `~/.dsh/profiles/desktop`, and restart DeepSeek Harness:
-   ```bash
-   cd ~/.dsh/profiles/desktop && pnpm install --prefer-offline
-   ```
+3. Sync inside `~/.dsh/profiles/desktop` (`pnpm install --prefer-offline`) and restart DeepSeek Harness.
 4. *(Optional)* Mount the 7 agent tools (`ledger_status`, `ledger_report`, `ledger_recall`, `ledger_live`, `ledger_ingest`, `ledger_workset`, `ledger_result`) inside your Agent Preset's `cordis.patch.yml`:
    ```yaml
    - id: contextledger-core
      name: '@resido/dsh/core'
      config: {}
    ```
-5. Open the **Plugins** page in DeepSeek Harness and toggle **ContextLedger / Resido** on (writes `plugin_gate=on`; toggling off immediately sets `plugin_gate=off` with zero side effects).
-
-### Option B — Publish & Install via npm (for Community Distribution)
-
-`packages/contextledger/package.json` already exports the exact DSH Cordis entrypoints (`.`, `./core`, `./client`, `./icon` + `dsh.bundle.patch` & `dsh.client`). To publish as an npm package (e.g. `@resido/dsh` or `resido-dsh`):
-
-1. Update `packages/contextledger/package.json` (`"name": "@resido/dsh"`, remove `"private": true`) and point `cordis.patch.yml` to `"@resido/dsh"`.
-2. Publish to npm:
-   ```bash
-   cd packages/contextledger && npm publish --access public
-   ```
-3. Any DSH user can then install directly from npm in `~/.dsh/profiles/desktop/package.json` without cloning the repo:
-   ```json
-   {
-     "dependencies": {
-       "@resido/dsh": "^0.2.0"
-     },
-     "dsh": {
-       "profile": {
-         "bundles": ["@resido/dsh"]
-       }
-     }
-   }
-   ```
+5. Open the **Plugins** page in DeepSeek Harness and toggle **Resido / ContextLedger** on (writes `plugin_gate=on`; toggling off immediately sets `plugin_gate=off` with zero side effects).
 
 See [docs/dsh-guide.md](./docs/dsh-guide.md) for the complete configuration reference (`~/.dsh/contextledger/data/*`), `$CL_DATA` override, 10 `/v2/*` HTTP routes, deployment rules, and one-click rollback.
 

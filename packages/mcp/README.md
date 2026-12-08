@@ -14,11 +14,10 @@ Connect **Claude Code**, **Cursor**, **Codex CLI**, **Windsurf**, or **Antigravi
 
 ## Quick Start
 
-### 1. Run Directly from This Repository
+### 1. Run Directly via `npx` (Zero Cloning)
 
 ```bash
-git clone https://github.com/ziyingzhishang/resido.git ~/Documents/resido
-node ~/Documents/resido/packages/mcp/bin/resido-mcp.mjs --help
+npx -y @resido/mcp --help
 ```
 
 ### 2. Configure Your MCP Client
@@ -29,9 +28,10 @@ node ~/Documents/resido/packages/mcp/bin/resido-mcp.mjs --help
 {
   "mcpServers": {
     "resido": {
-      "command": "node",
+      "command": "npx",
       "args": [
-        "/absolute/path/to/resido/packages/mcp/bin/resido-mcp.mjs",
+        "-y",
+        "@resido/mcp",
         "--db", "~/.resido/resido.db",
         "--budget", "2500"
       ]
@@ -43,7 +43,7 @@ node ~/Documents/resido/packages/mcp/bin/resido-mcp.mjs --help
 #### Claude Code CLI
 
 ```bash
-claude mcp add resido -- node /absolute/path/to/resido/packages/mcp/bin/resido-mcp.mjs --db ~/.resido/resido.db
+claude mcp add resido -- npx -y @resido/mcp --db ~/.resido/resido.db
 ```
 
 #### CLI Options & Environment Variables

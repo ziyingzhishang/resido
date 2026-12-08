@@ -2,7 +2,7 @@
 
 [English](./dsh-guide.md) | [简体中文](./dsh-guide.zh-CN.md) · [Back to README](../README.md)
 
-This guide explains how **Resido** (`packages/contextledger/`, v2.8 / Schema v10) runs inside **DeepSeek Harness (DSH)** today, how to configure its switches, workbench UI, and 7 agent tools, and how to package and publish it to **npm** so other DSH users can install it without cloning the source repository.
+This guide explains how **Resido** (`@resido/dsh` / `packages/dsh/`, v2.8 / Schema v10, with 5-language i18n) runs inside **DeepSeek Harness (DSH)** via **npm** or local `link:` development mode, and how to configure its switches, workbench UI, and 7 agent tools.
 
 ---
 
@@ -15,109 +15,15 @@ This guide explains how **Resido** (`packages/contextledger/`, v2.8 / Schema v10
 
 ## 2. Installing in DeepSeek Harness
 
-### Option A: Local Source Link (`link:`) — Available Today
+### Option A: Install from npm (Recommended)
 
-1. Clone this repository into an independent local directory (outside your DSH workspace):
-   ```bash
-   git clone https://github.com/ziyingzhishang/resido.git ~/Documents/resido
-   ```
-2. Edit `~/.dsh/profiles/desktop/package.json` to add the local link dependency and register the DSH bundle:
+`@resido/dsh` is published on public npm with full DSH Cordis metadata (`.`, `./core`, `./client`, `./icon`, 5-language `./locale/*.json` & `./core/locale/*.json`, `dsh.bundle.patch`, `dsh.client`):
+
+1. Add `@resido/dsh` to `~/.dsh/profiles/desktop/package.json`:
    ```json
    {
      "dependencies": {
-       "@local/contextledger": "link:/Users/<your-user>/Documents/resido/packages/contextledger"
-     },
-     "dsh": {
-       "profile": {
-         "bundles": [
-           "@local/contextledger"
-         ]
-       }
-     }
-   }
-   ```
-3. Sync the profile lockfile inside `~/.dsh/profiles/desktop`:
-   ```bash
-   cd ~/.dsh/profiles/desktop
-   pnpm install --prefer-offline
-   ```
-   *(If `pnpm` is not on your global `PATH`, invoke DSH's bundled runtime: `$HOME/.dsh/dsh-runtimes/dsh-primary-runtime/dependencies/node/bin/node $HOME/.dsh/dsh-runtimes/dsh-primary-runtime/dependencies/pnpm/pnpm.mjs install --prefer-offline`.)*
-4. *(Optional)* Expose the 7 pure-SQLite agent tools inside your Agent Preset's `cordis.patch.yml`:
-   ```yaml
-   - id: contextledger-core
-     name: '@local/contextledger/core'
-     config: {}
-   ```
-5. **Restart DeepSeek Harness** so the host process loads `index.js`, `core/`, and `lib/`.
-6. Open the **Plugins** page in DSH and toggle the plugin **ON** (`plugin_gate=on`).
-
----
-
-### Option B: Publishing & Installing via npm (Recommended for Distribution)
-
-`packages/contextledger/package.json` already conforms to DSH's Cordis plugin manifest contract:
-
-```json
-{
-  "name": "@resido/dsh",
-  "version": "0.2.0",
-  "type": "module",
-  "exports": {
-    ".": "./index.js",
-    "./core": "./core/index.js",
-    "./icon": "./icon.svg",
-    "./client": "./client.js"
-  },
-  "files": [
-    "index.js",
-    "core/",
-    "lib/",
-    "src/",
-    "scripts/",
-    "client.js",
-    "cordis.patch.yml",
-    "icon.svg",
-    "README.md"
-  ],
-  "dsh": {
-    "bundle": { "patch": "./cordis.patch.yml" },
-    "client": {
-      "platform": "web",
-      "immediately": true,
-      "inject": ["@deepseek-ai/dsh-client-ui-theme"]
-    }
-  }
-}
-```
-
-#### Maintainer Publish Checklist
-
-1. In `packages/contextledger/package.json`:
-   - Change `"name"` from `"@local/contextledger"` to your public npm package name (e.g., `"@resido/dsh"` or `"resido-dsh"`).
-   - Remove `"private": true` and set `"license": "MIT"`, `"engines": { "node": ">=24.0.0" }`.
-2. In `packages/contextledger/cordis.patch.yml`:
-   - Update `name: '@local/contextledger'` to match your published npm package name (`name: '@resido/dsh'`).
-3. Verify syntax, client bundle sync, and all 24 suites before publishing:
-   ```bash
-   npm run check
-   npm test
-   ```
-4. Dry-run and publish to npm:
-   ```bash
-   cd packages/contextledger
-   npm pack --dry-run
-   npm publish --access public
-   ```
-
-#### End-User DSH Installation from npm
-
-Once published, any DSH user can install Resido directly from npm without cloning GitHub:
-
-1. Add the package to `~/.dsh/profiles/desktop/package.json`:
-   ```json
-   {
-     "dependencies": {
-       "@resido/dsh": "^0.2.0"
+       "@resido/dsh": "^0.1.0"
      },
      "dsh": {
        "profile": {
@@ -128,13 +34,52 @@ Once published, any DSH user can install Resido directly from npm without clonin
      }
    }
    ```
-2. *(Optional)* Add the core tools plugin to an Agent Preset `cordis.patch.yml`:
+   *(Note: If DSH's `pnpm-workspace.yaml` enforces `minimumReleaseAge` on freshly published packages, add `'- @resido/core@0.1.0'` and `'- @resido/dsh@0.1.0'` under `minimumReleaseAgeExclude`.)*
+2. *(Optional)* Add the 7 pure-SQLite agent tools to an Agent Preset `cordis.patch.yml`:
    ```yaml
-   - id: resido-core
+   - id: contextledger-core
      name: '@resido/dsh/core'
      config: {}
    ```
-3. Run `pnpm install` inside `~/.dsh/profiles/desktop` and restart DSH.
+3. Run `pnpm install` inside `~/.dsh/profiles/desktop` and **restart DeepSeek Harness**.
+
+---
+
+### Option B: Local Source Link (`link:`) — For Contributors / Local Development
+
+1. Clone this repository into an independent local directory (outside your DSH workspace) and link its workspace packages:
+   ```bash
+   git clone https://github.com/ziyingzhishang/resido.git ~/Documents/resido
+   cd ~/Documents/resido && pnpm install --offline
+   ```
+2. Edit `~/.dsh/profiles/desktop/package.json` to add the local link dependency and register the DSH bundle:
+   ```json
+   {
+     "dependencies": {
+       "@resido/dsh": "link:/Users/<your-user>/Documents/resido/packages/dsh"
+     },
+     "dsh": {
+       "profile": {
+         "bundles": [
+           "@resido/dsh"
+         ]
+       }
+     }
+   }
+   ```
+3. Sync the profile lockfile inside `~/.dsh/profiles/desktop`:
+   ```bash
+   cd ~/.dsh/profiles/desktop
+   pnpm install --prefer-offline
+   ```
+   *(If `pnpm` is not on your global `PATH`, invoke DSH's bundled runtime: `$HOME/.dsh/dsh-runtimes/dsh-primary-runtime/dependencies/node/bin/node $HOME/.dsh/dsh-runtimes/dsh-primary-runtime/dependencies/pnpm/bin/pnpm.mjs install --prefer-offline`.)*
+4. *(Optional)* Expose the 7 pure-SQLite agent tools inside your Agent Preset's `cordis.patch.yml`:
+   ```yaml
+   - id: contextledger-core
+     name: '@resido/dsh/core'
+     config: {}
+   ```
+5. **Restart DeepSeek Harness** and toggle **Resido / ContextLedger** ON in the Plugins page (`plugin_gate=on`).
 
 ---
 
