@@ -1,0 +1,193 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1120 710" width="1120" height="710" role="img" aria-labelledby="title desc">
+  <title id="title">Resido v0.6 / v0.2 Production Runtime Pipeline, Delta v2 Rollback &amp; Three-Package Architecture</title>
+  <desc id="desc">Exact mapping of packages/dsh/index.js middleware execution order, Delta v2 supersession with dual-state rollback, and the three-package @resido/core, @resido/mcp, @resido/dsh ecosystem.</desc>
+  <defs>
+    <style>
+      .font { font-family: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; }
+      .mono { font-family: 'SF Mono', ui-monospace, Menlo, Consolas, monospace; }
+      .title { font-size: 18.8px; font-weight: 700; fill: #0F172A; }
+      .subtitle { font-size: 11.8px; fill: #475569; }
+      .sec-title { font-size: 13px; font-weight: 700; fill: #0F172A; }
+      .pill { font-size: 12.2px; font-weight: 700; fill: #FFFFFF; }
+      .box-title { font-size: 12.2px; font-weight: 700; fill: #0F172A; }
+      .box-sub { font-size: 11px; fill: #334155; }
+      .small { font-size: 10.5px; fill: #475569; }
+      .badge { font-size: 10px; font-weight: 700; }
+    </style>
+    <marker id="arr-b" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#2563EB"/>
+    </marker>
+    <marker id="arr-a" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#D97706"/>
+    </marker>
+    <marker id="arr-g" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#16A34A"/>
+    </marker>
+  </defs>
+
+  <rect x="0" y="0" width="1120" height="710" rx="14" fill="#FFFFFF" stroke="#E2E8F0" stroke-width="1.5"/>
+
+  <!-- Header -->
+  <text x="32" y="38" class="font title">Figure 3. Resido v0.6 / v0.2 Production Runtime, Delta v2 Rollback &amp; Three-Package Topology</text>
+  <text x="32" y="58" class="font subtitle">100% grounded in shipped code (pure Node.js ≥ 24 + built-in <tspan class="mono">node:sqlite</tspan> WAL/FTS5, zero Python subprocesses, zero external runtime npm deps).</text>
+
+  <!-- ==================== LEFT HALF: RUNTIME DATAFLOW ==================== -->
+  <rect x="28" y="76" width="616" height="608" rx="12" fill="#F8FAFC" stroke="#CBD5E1" stroke-width="1.4"/>
+  <rect x="42" y="88" width="296" height="24" rx="6" fill="#1D4ED8"/>
+  <text x="52" y="105" class="font pill">A. Online Hot Path &amp; Async Fold Pipeline</text>
+  <text x="348" y="105" class="font small" fill="#1E40AF">Exact registration order in packages/dsh/index.js</text>
+
+  <!-- Hot Path Container -->
+  <rect x="44" y="124" width="584" height="258" rx="10" fill="#EFF6FF" stroke="#93C5FD" stroke-width="1.4"/>
+  <text x="58" y="145" class="font sec-title" fill="#1E3A8A">① <tspan class="mono">agent/pre-step</tspan> Synchronous Hot Path (Zero LLM, ~2.5 ms total)</text>
+
+  <!-- Step 1 -->
+  <rect x="58" y="158" width="556" height="44" rx="8" fill="#FFFFFF" stroke="#3B82F6" stroke-width="1.4"/>
+  <rect x="68" y="169" width="22" height="22" rx="11" fill="#2563EB"/>
+  <text x="75" y="184" class="font badge" fill="#FFFFFF">1</text>
+  <text x="100" y="176" class="font box-title">Sub-Turn Segmented Compactor &amp; Intra-Turn Tool Pruner (<tspan class="mono">pruner.js</tspan>)</text>
+  <text x="100" y="193" class="font small">step≥12 / 40k noise / 90s cooldown; shares <tspan class="mono">isSessionDistilling</tspan> mutex with async distiller</text>
+
+  <line x1="336" y1="202" x2="336" y2="212" stroke="#2563EB" stroke-width="1.8" marker-end="url(#arr-b)"/>
+
+  <!-- Step 2 -->
+  <rect x="58" y="214" width="556" height="44" rx="8" fill="#FFFFFF" stroke="#2563EB" stroke-width="1.6"/>
+  <rect x="68" y="225" width="22" height="22" rx="11" fill="#2563EB"/>
+  <text x="75" y="240" class="font badge" fill="#FFFFFF">2</text>
+  <text x="100" y="232" class="font box-title">6-Criterion Constitutional Gate (<tspan class="mono">gate.js</tspan> · 0.68–0.94 ms avg, 1 ms p95)</text>
+  <text x="100" y="249" class="font small">Audits Tier-0a (user_locked) + Tier-0b (auto_protected) + <tspan class="mono">mustKeep</tspan> + budget + redundancy + recency</text>
+
+  <line x1="336" y1="258" x2="336" y2="268" stroke="#2563EB" stroke-width="1.8" marker-end="url(#arr-b)"/>
+
+  <!-- Step 3 -->
+  <rect x="58" y="270" width="556" height="44" rx="8" fill="#FFFFFF" stroke="#0D9488" stroke-width="1.5"/>
+  <rect x="68" y="281" width="22" height="22" rx="11" fill="#0D9488"/>
+  <text x="75" y="296" class="font badge" fill="#FFFFFF">3</text>
+  <text x="100" y="288" class="font box-title">3-Channel Push Auto-Recall (<tspan class="mono">recall.js</tspan> · 1.03–2.01 ms, zero LLM)</text>
+  <text x="100" y="305" class="font small"><tspan class="mono">direct</tspan> / <tspan class="mono">focus-aug</tspan> / <tspan class="mono">tool-discovery</tspan> · hides superseded · Bayesian citation · <tspan class="mono">[REDACTED]</tspan></text>
+
+  <line x1="336" y1="314" x2="336" y2="324" stroke="#2563EB" stroke-width="1.8" marker-end="url(#arr-b)"/>
+
+  <!-- Step 4 -->
+  <rect x="58" y="326" width="556" height="44" rx="8" fill="#FFFFFF" stroke="#3B82F6" stroke-width="1.4"/>
+  <rect x="68" y="337" width="22" height="22" rx="11" fill="#2563EB"/>
+  <text x="75" y="352" class="font badge" fill="#FFFFFF">4</text>
+  <text x="100" y="344" class="font box-title">Live Memory Sync (<tspan class="mono">live_sync.js</tspan>) &amp; Subagent Push-First (<tspan class="mono">subagent.js</tspan>)</text>
+  <text x="100" y="361" class="font small">Pushes manual locks via <tspan class="mono">&lt;resido-live-memory&gt;</tspan>; injects ≤900 tok parent workset on subagent step 1</text>
+
+  <!-- Async Path Container -->
+  <rect x="44" y="396" width="584" height="274" rx="10" fill="#FFFBEB" stroke="#FCD34D" stroke-width="1.5"/>
+  <text x="58" y="417" class="font sec-title" fill="#92400E">② <tspan class="mono">session/event</tspan> Async Fold, Delta v2 Evolution &amp; Dual-State Rollback</text>
+
+  <!-- Async Row 1 -->
+  <rect x="58" y="430" width="144" height="84" rx="8" fill="#FFFFFF" stroke="#D97706" stroke-width="1.5"/>
+  <text x="70" y="450" class="font box-title">SNR Trigger</text>
+  <text x="70" y="468" class="font small"><tspan class="mono">snr.js</tspan> (0.35 ms)</text>
+  <text x="70" y="485" class="font small">3-arm stateless +</text>
+  <text x="70" y="501" class="font small">idle pre-distill</text>
+
+  <line x1="202" y1="472" x2="218" y2="472" stroke="#D97706" stroke-width="1.8" marker-end="url(#arr-a)"/>
+
+  <rect x="220" y="430" width="168" height="84" rx="8" fill="#FFFFFF" stroke="#D97706" stroke-width="1.5"/>
+  <text x="232" y="450" class="font box-title">Pre-Fold Snapshots</text>
+  <text x="232" y="468" class="font small">① SQLite memory JSON</text>
+  <text x="232" y="484" class="font small"><tspan class="mono">memories_snapshot</tspan></text>
+  <text x="232" y="501" class="font small">② APFS COW transcript</text>
+
+  <line x1="388" y1="472" x2="404" y2="472" stroke="#D97706" stroke-width="1.8" marker-end="url(#arr-a)"/>
+
+  <rect x="406" y="430" width="208" height="84" rx="8" fill="#FFFFFF" stroke="#B45309" stroke-width="1.8"/>
+  <text x="418" y="450" class="font box-title">Delta v2 Distillation</text>
+  <text x="418" y="468" class="font small"><tspan class="mono">M1..Mn</tspan>: <tspan class="mono">keep/drop/replace/add</tspan></text>
+  <text x="418" y="485" class="font small"><tspan class="mono">replace</tspan> → <tspan class="mono" font-weight="700">supersedes_id</tspan></text>
+  <text x="418" y="501" class="font small">Safe skip on &lt;70% LLM timeout</text>
+
+  <!-- Async Row 2 -->
+  <rect x="58" y="532" width="272" height="122" rx="8" fill="#FFFFFF" stroke="#16A34A" stroke-width="1.5"/>
+  <text x="70" y="553" class="font box-title" fill="#15803D">Decoupled Persist &amp; KV-ROI Usage</text>
+  <text x="70" y="572" class="font small">• Saves distilled rows even on <tspan class="mono">surface-changed</tspan></text>
+  <text x="70" y="590" class="font small">• Persists real <tspan class="mono">llm_input / output / cached</tspan></text>
+  <text x="70" y="608" class="font small">• <tspan class="mono">tokens.js</tspan> computes KV rebuild &amp; break-even</text>
+  <text x="70" y="626" class="font small">• Tracks <tspan class="mono">assistant/message</tspan> → <tspan class="mono">cited=1</tspan></text>
+  <text x="70" y="644" class="font small">• 15s throttled <tspan class="mono">session_snapshots</tspan> cache</text>
+
+  <rect x="344" y="532" width="270" height="122" rx="8" fill="#FEF2F2" stroke="#DC2626" stroke-width="1.5"/>
+  <text x="356" y="553" class="font box-title" fill="#B91C1C">Atomic Dual-State Rollback</text>
+  <text x="356" y="572" class="font small">• One-click rollback restores atomically:</text>
+  <text x="366" y="590" class="font small">① APFS COW transcript + ② SQLite memories</text>
+  <text x="356" y="608" class="font small">• <tspan font-weight="700" fill="#B91C1C">Preserves post-fold user_locked rules</tspan></text>
+  <text x="356" y="626" class="font small">• Auto-compensates on <tspan class="mono">apply-failed</tspan></text>
+  <text x="356" y="644" class="font small">• Full <tspan class="mono">curation_log</tspan> atomic undo stack</text>
+
+  <line x1="510" y1="514" x2="510" y2="530" stroke="#D97706" stroke-width="1.6" marker-end="url(#arr-a)"/>
+  <path d="M 480 514 L 480 522 L 194 522 L 194 530" fill="none" stroke="#16A34A" stroke-width="1.6" marker-end="url(#arr-g)"/>
+
+  <!-- ==================== RIGHT HALF: 3-PACKAGE ECOSYSTEM ==================== -->
+  <rect x="662" y="76" width="430" height="608" rx="12" fill="#F8FAFC" stroke="#CBD5E1" stroke-width="1.4"/>
+  <rect x="676" y="88" width="290" height="24" rx="6" fill="#0F766E"/>
+  <text x="688" y="105" class="font pill">B. Three-Package Open-Source Topology</text>
+
+  <!-- Core Package -->
+  <rect x="680" y="126" width="394" height="150" rx="10" fill="#ECFDF5" stroke="#16A34A" stroke-width="2"/>
+  <rect x="694" y="136" width="118" height="20" rx="5" fill="#15803D"/>
+  <text x="705" y="150" class="mono badge" fill="#FFFFFF">@resido/core</text>
+  <text x="820" y="150" class="font box-title">Host-Agnostic Kernel (9 Subpaths)</text>
+  <text x="694" y="174" class="mono small" fill="#166534">store · snr · workset · recall · compact</text>
+  <text x="694" y="191" class="mono small" fill="#166534">llm_distill · tokens · mustkeep · paths</text>
+
+  <rect x="694" y="202" width="366" height="62" rx="7" fill="#FFFFFF" stroke="#86EFAC" stroke-width="1.2"/>
+  <text x="704" y="219" class="font badge" fill="#15803D">resido.db · node:sqlite Schema v10 (WAL + FTS5)</text>
+  <text x="704" y="237" class="mono small">memories (+FTS5) · checkpoints · gate_events</text>
+  <text x="704" y="253" class="mono small">recall_events · curation_log · snapshots · meta</text>
+
+  <path d="M 780 276 L 780 302" fill="none" stroke="#16A34A" stroke-width="2" marker-end="url(#arr-g)"/>
+  <path d="M 974 276 L 974 302" fill="none" stroke="#16A34A" stroke-width="2" marker-end="url(#arr-g)"/>
+
+  <!-- MCP Package -->
+  <rect x="680" y="304" width="190" height="248" rx="10" fill="#F5F3FF" stroke="#7C3AED" stroke-width="1.8"/>
+  <rect x="692" y="314" width="112" height="20" rx="5" fill="#6D28D9"/>
+  <text x="702" y="328" class="mono badge" fill="#FFFFFF">@resido/mcp</text>
+  <text x="692" y="352" class="font box-title">Universal MCP Server</text>
+  <text x="692" y="370" class="font small">Zero-dep JSON-RPC 2.0</text>
+  <text x="692" y="386" class="font small">Stdio (NDJSON &amp;</text>
+  <text x="692" y="401" class="font small">Content-Length)</text>
+  <line x1="692" y1="412" x2="858" y2="412" stroke="#DDD6FE"/>
+  <text x="692" y="429" class="font small" font-weight="700" fill="#5B21B6">• 8 resido_* tools</text>
+  <text x="692" y="446" class="font small" font-weight="700" fill="#5B21B6">• 3 resido:// resources</text>
+  <text x="692" y="463" class="font small" font-weight="700" fill="#5B21B6">• 2 prompt templates</text>
+  <line x1="692" y1="474" x2="858" y2="474" stroke="#DDD6FE"/>
+  <text x="692" y="492" class="font small" fill="#4C1D95">60-sec agent setup:</text>
+  <text x="692" y="509" class="font small">Claude Code · Cursor</text>
+  <text x="692" y="525" class="font small">Codex · Antigravity</text>
+  <text x="692" y="542" class="font small" fill="#6D28D9" font-weight="600">28/28 E2E assertions</text>
+
+  <!-- DSH Package -->
+  <rect x="884" y="304" width="190" height="248" rx="10" fill="#EFF6FF" stroke="#2563EB" stroke-width="1.8"/>
+  <rect x="896" y="314" width="112" height="20" rx="5" fill="#1D4ED8"/>
+  <text x="906" y="328" class="mono badge" fill="#FFFFFF">@resido/dsh</text>
+  <text x="896" y="352" class="font box-title">Native DSH Plugin</text>
+  <text x="896" y="370" class="font small">Cordis lifecycle hooks</text>
+  <text x="896" y="386" class="font small">Format-1 Market Index</text>
+  <text x="896" y="401" class="font small">(<tspan class="mono">dsh-market.json</tspan>)</text>
+  <line x1="896" y1="412" x2="1062" y2="412" stroke="#BFDBFE"/>
+  <text x="896" y="429" class="font small" font-weight="700" fill="#1E40AF">• 4-view 5-lang UI</text>
+  <text x="896" y="446" class="font small" font-weight="700" fill="#1E40AF">• 10 CSRF HTTP routes</text>
+  <text x="896" y="463" class="font small" font-weight="700" fill="#1E40AF">• 7 auto-reg tools</text>
+  <line x1="896" y1="474" x2="1062" y2="474" stroke="#BFDBFE"/>
+  <text x="896" y="492" class="font small" fill="#1E3A8A">Zero-loss dual-track:</text>
+  <text x="896" y="509" class="font small">Auto-reuses ledger.db</text>
+  <text x="896" y="525" class="font small">Routes / tags / env</text>
+  <text x="896" y="542" class="font small" fill="#1D4ED8" font-weight="600">24/24 test suites pass</text>
+
+  <!-- Decoupled eval/ Box -->
+  <rect x="680" y="574" width="394" height="96" rx="10" fill="#FFFFFF" stroke="#64748B" stroke-width="1.5" stroke-dasharray="6,4"/>
+  <rect x="694" y="584" width="144" height="19" rx="4" fill="#F1F5F9"/>
+  <text x="702" y="597" class="font badge" fill="#334155">eval/ · Decoupled</text>
+  <text x="846" y="597" class="font box-title">Offline &amp; Live Benchmarks</text>
+  <text x="694" y="618" class="mono small">replay_bench · live_llm_eval · e2e_drift_eval</text>
+  <text x="694" y="637" class="font small">Read-only consumer of <tspan class="mono">@resido/core</tspan> for 5-arm replay, 14-Q live QA,</text>
+  <text x="694" y="654" class="font small">and 4-arm drift suites; never imported by runtime packages.</text>
+
+  <!-- Connector Left -> Right Core -->
+  <path d="M 628 472 L 652 472 L 652 232 L 678 232" fill="none" stroke="#16A34A" stroke-width="1.8" marker-end="url(#arr-g)"/>
+</svg>

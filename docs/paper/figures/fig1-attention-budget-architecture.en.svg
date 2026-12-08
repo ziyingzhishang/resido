@@ -1,0 +1,200 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1120 690" width="1120" height="690" role="img" aria-labelledby="title desc">
+  <title id="title">Resido Three-Plane Attention-Budget Architecture (Production Core vs. Scale-Gated Extensions)</title>
+  <desc id="desc">Shows Resido's Working-Set, Consolidation, and local Storage planes, explicitly distinguishing the shipped v0.2 production backbone (solid lines) from scale-gated research extensions (dashed lines).</desc>
+  <defs>
+    <style>
+      .font { font-family: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; }
+      .mono { font-family: 'SF Mono', ui-monospace, Menlo, Consolas, monospace; }
+      .title { font-size: 18.8px; font-weight: 700; fill: #0F172A; }
+      .subtitle { font-size: 11.8px; fill: #475569; }
+      .pill { font-size: 12.8px; font-weight: 700; fill: #FFFFFF; }
+      .box-title { font-size: 12.5px; font-weight: 700; fill: #0F172A; }
+      .box-title-muted { font-size: 12.5px; font-weight: 700; fill: #475569; }
+      .box-sub { font-size: 10.8px; fill: #334155; }
+      .box-sub-muted { font-size: 10.8px; fill: #64748B; }
+      .badge { font-size: 10px; font-weight: 700; }
+      .small { font-size: 10.5px; fill: #475569; }
+      .legend { font-size: 11px; fill: #334155; }
+    </style>
+    <marker id="arr-slate" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#475569"/>
+    </marker>
+    <marker id="arr-blue" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#2563EB"/>
+    </marker>
+    <marker id="arr-teal" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#0D9488"/>
+    </marker>
+    <marker id="arr-amber" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#D97706"/>
+    </marker>
+    <marker id="arr-muted" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#94A3B8"/>
+    </marker>
+  </defs>
+
+  <rect x="0" y="0" width="1120" height="690" rx="14" fill="#FFFFFF" stroke="#E2E8F0" stroke-width="1.5"/>
+
+  <!-- Header -->
+  <text x="32" y="38" class="font title">Figure 1. Resido Three-Plane Attention-Budget Architecture</text>
+  <text x="32" y="58" class="font subtitle">Context windows are scarce attention budgets — process is disposable, invariants survive (λ₂ ≫ λ₁).</text>
+
+  <!-- Legend -->
+  <g transform="translate(618, 20)">
+    <rect x="0" y="0" width="474" height="42" rx="8" fill="#F8FAFC" stroke="#CBD5E1" stroke-width="1"/>
+    <line x1="16" y1="21" x2="46" y2="21" stroke="#2563EB" stroke-width="2.2"/>
+    <text x="54" y="25" class="font legend" font-weight="600">Solid: Shipped v0.2 Production Core</text>
+    <line x1="256" y1="21" x2="286" y2="21" stroke="#94A3B8" stroke-width="2" stroke-dasharray="5,4"/>
+    <text x="294" y="25" class="font legend" fill="#64748B">Dashed: Scale-Gated Extension</text>
+  </g>
+
+  <!-- ==================== PLANE 1: WORKING-SET PLANE ==================== -->
+  <rect x="28" y="82" width="1064" height="186" rx="12" fill="#EFF6FF" stroke="#93C5FD" stroke-width="1.5"/>
+  <rect x="40" y="92" width="176" height="24" rx="6" fill="#1D4ED8"/>
+  <text x="52" y="109" class="font pill">Working-Set Plane</text>
+  <text x="228" y="109" class="font small" fill="#1E40AF">Resident prompt context Rₜ under strict token budget B, physically separating immutable invariants from paged focal state</text>
+
+  <!-- Box 1A -->
+  <rect x="44" y="126" width="322" height="126" rx="10" fill="#FFFFFF" stroke="#2563EB" stroke-width="2"/>
+  <rect x="56" y="136" width="114" height="20" rx="5" fill="#DBEAFE"/>
+  <text x="64" y="150" class="font badge" fill="#1D4ED8">Tier 0 · Immutable</text>
+  <text x="178" y="150" class="font box-title">Constitutional Kernel</text>
+  <text x="58" y="174" class="font box-sub">• Tier-0a: <tspan class="mono" font-weight="600">user_locked</tspan> (physically undroppable)</text>
+  <text x="58" y="194" class="font box-sub">• Tier-0b: <tspan class="mono" font-weight="600">auto_protected</tspan> (Turn-1 + ≥3-fold promote)</text>
+  <text x="58" y="214" class="font box-sub">• <tspan class="mono" font-weight="600">mustKeep</tspan> workitems + <tspan class="mono" font-weight="600">project_key</tspan> isolation</text>
+  <text x="58" y="236" class="font small" fill="#1D4ED8" font-weight="600">→ Verified pre-step by 6-rule gate (~0.68–0.94 ms)</text>
+
+  <!-- Box 1B -->
+  <rect x="384" y="126" width="336" height="126" rx="10" fill="#FFFFFF" stroke="#3B82F6" stroke-width="1.5"/>
+  <rect x="396" y="136" width="122" height="20" rx="5" fill="#E0F2FE"/>
+  <text x="404" y="150" class="font badge" fill="#0369A1">Paged · ≤2,500 tok</text>
+  <text x="526" y="150" class="font box-title">Focal Working Set (TL0)</text>
+  <text x="398" y="174" class="font box-sub">• 7 typed slots: <tspan class="mono">goal / constraint / decision /</tspan></text>
+  <text x="410" y="192" class="font box-sub"><tspan class="mono">progress / open_issue / next_step / note</tspan></text>
+  <text x="398" y="214" class="font box-sub">• Verbatim recent <tspan class="mono" font-weight="600">keepRecentTurns=2</tspan> turns</text>
+  <text x="398" y="236" class="font small" fill="#0369A1" font-weight="600">→ Density-greedy paging (Alg. 3) + O(1) seq pointers</text>
+
+  <!-- Box 1C -->
+  <rect x="738" y="126" width="338" height="126" rx="10" fill="#FFFFFF" stroke="#0D9488" stroke-width="1.5"/>
+  <rect x="750" y="136" width="120" height="20" rx="5" fill="#CCFBF1"/>
+  <text x="758" y="150" class="font badge" fill="#0F766E">Push-First · Pull Aux</text>
+  <text x="878" y="150" class="font box-title">3-Channel Recall &amp; Sync</text>
+  <text x="752" y="174" class="font box-sub">• <tspan class="mono">direct</tspan> / <tspan class="mono">focus-augmented</tspan> / <tspan class="mono">tool-discovery</tspan></text>
+  <text x="752" y="194" class="font box-sub">• FTS5 + CJK 2-gram + semantic <tspan class="mono">tags</tspan> (1–2 ms)</text>
+  <text x="752" y="214" class="font box-sub">• Bayesian citation feedback + <tspan class="mono">[REDACTED]</tspan></text>
+  <text x="752" y="236" class="font small" fill="#0F766E" font-weight="600">→ Hides superseded rules + immediate live_sync</text>
+
+  <line x1="738" y1="189" x2="722" y2="189" stroke="#0D9488" stroke-width="2" marker-end="url(#arr-teal)"/>
+
+  <!-- ==================== PLANE 2: CONSOLIDATION PLANE ==================== -->
+  <rect x="28" y="298" width="1064" height="168" rx="12" fill="#FFFBEB" stroke="#FCD34D" stroke-width="1.5"/>
+  <rect x="40" y="308" width="176" height="24" rx="6" fill="#B45309"/>
+  <text x="52" y="325" class="font pill">Consolidation Plane</text>
+  <text x="478" y="325" class="font small" fill="#92400E">Async non-blocking: 0-LLM SNR → Delta v2 evolution → KV-ROI</text>
+
+  <!-- Step 2A -->
+  <rect x="44" y="342" width="246" height="110" rx="10" fill="#FFFFFF" stroke="#D97706" stroke-width="1.6"/>
+  <text x="58" y="364" class="font box-title">1. SNR Probe &amp; 3-Arm Trigger</text>
+  <text x="58" y="384" class="font box-sub">• <tspan class="mono">snr.js</tspan> scans foldable <tspan class="mono">shadow</tspan> only</text>
+  <text x="58" y="403" class="font box-sub">• Zero LLM, measured <tspan font-weight="700" fill="#B45309">0.35 ms</tspan></text>
+  <text x="58" y="422" class="font box-sub">• 3 cold-start regimes + pruner/sub-turn</text>
+  <text x="58" y="441" class="font small" fill="#B45309">Stateless hysteresis across restarts</text>
+
+  <line x1="290" y1="397" x2="314" y2="397" stroke="#D97706" stroke-width="2" marker-end="url(#arr-amber)"/>
+
+  <!-- Step 2B -->
+  <rect x="316" y="342" width="280" height="110" rx="10" fill="#FFFFFF" stroke="#D97706" stroke-width="1.6"/>
+  <text x="330" y="364" class="font box-title">2. Delta v2 Evolution Distiller</text>
+  <text x="330" y="384" class="font box-sub">• <tspan class="mono">M1..Mn</tspan>: <tspan class="mono">keep/drop/replace/add</tspan></text>
+  <text x="330" y="403" class="font box-sub">• <tspan class="mono">replace</tspan> links <tspan class="mono" font-weight="600">supersedes_id</tspan></text>
+  <text x="330" y="422" class="font box-sub">• Head-tail anchor + persist/apply split</text>
+  <text x="330" y="441" class="font small" fill="#B45309">O(|Δ|) output: measured drift DR = 0.0%</text>
+
+  <line x1="596" y1="397" x2="620" y2="397" stroke="#D97706" stroke-width="2" marker-end="url(#arr-amber)"/>
+
+  <!-- Step 2C -->
+  <rect x="622" y="342" width="218" height="110" rx="10" fill="#FFFFFF" stroke="#D97706" stroke-width="1.6"/>
+  <text x="636" y="364" class="font box-title">3. Snapshots &amp; KV-ROI</text>
+  <text x="636" y="384" class="font box-sub">• Pre-fold SQLite memory snapshot</text>
+  <text x="636" y="403" class="font box-sub">• Async APFS COW log snapshot</text>
+  <text x="636" y="422" class="font box-sub">• Persists real LLM <tspan class="mono">usage</tspan></text>
+  <text x="636" y="441" class="font small" fill="#B45309">Tracks KV rebuild &amp; break-even</text>
+
+  <!-- Step 2D (Dashed) -->
+  <rect x="866" y="342" width="210" height="110" rx="10" fill="#F8FAFC" stroke="#94A3B8" stroke-width="1.6" stroke-dasharray="6,4"/>
+  <rect x="878" y="350" width="114" height="18" rx="4" fill="#E2E8F0"/>
+  <text x="885" y="363" class="font badge" fill="#475569">Scale-Gated Ext.</text>
+  <text x="878" y="384" class="font box-title-muted">Offline Audit &amp; Learning</text>
+  <text x="878" y="403" class="font box-sub-muted">• Sleep-time LLM dreaming (Alg. 4)</text>
+  <text x="878" y="422" class="font box-sub-muted">• Online bandit tuning (Alg. 7)</text>
+  <text x="878" y="441" class="font small" fill="#64748B">Enabled above multi-k entries</text>
+
+  <!-- ==================== PLANE 3: STORAGE PLANE ==================== -->
+  <rect x="28" y="496" width="1064" height="168" rx="12" fill="#F0FDF4" stroke="#86EFAC" stroke-width="1.5"/>
+  <rect x="40" y="506" width="216" height="24" rx="6" fill="#15803D"/>
+  <text x="52" y="523" class="font pill">Storage Plane (100% Local)</text>
+  <text x="364" y="523" class="font small" fill="#166534">Pure Node 24 node:sqlite (zero deps, zero Python)</text>
+
+  <!-- TL0 -->
+  <rect x="44" y="540" width="206" height="110" rx="10" fill="#FFFFFF" stroke="#16A34A" stroke-width="1.6"/>
+  <rect x="56" y="550" width="44" height="18" rx="4" fill="#DCFCE7"/>
+  <text x="65" y="563" class="font badge" fill="#15803D">TL0</text>
+  <text x="108" y="563" class="font box-title">Resident Tier</text>
+  <text x="56" y="585" class="font box-sub">• Constitution + focal state</text>
+  <text x="56" y="604" class="font box-sub">• Deterministic prompt render</text>
+  <text x="56" y="623" class="font box-sub">• Hard cap ≤ 2,500 tokens</text>
+  <text x="56" y="641" class="font small" fill="#15803D">v0.2 Production (workset.js)</text>
+
+  <!-- TL1 -->
+  <rect x="266" y="540" width="318" height="110" rx="10" fill="#FFFFFF" stroke="#16A34A" stroke-width="2"/>
+  <rect x="278" y="550" width="44" height="18" rx="4" fill="#DCFCE7"/>
+  <text x="287" y="563" class="font badge" fill="#15803D">TL1</text>
+  <text x="330" y="563" class="font box-title">Episodic SQLite · resido.db (v10)</text>
+  <text x="278" y="585" class="font box-sub">• <tspan class="mono">node:sqlite</tspan> (WAL+FTS5+CJK+TRUNCATE)</text>
+  <text x="278" y="604" class="font box-sub">• 7 tables: <tspan class="mono">memories(+FTS5) / checkpoints /</tspan></text>
+  <text x="290" y="622" class="font box-sub"><tspan class="mono">gate / recall / curation / snaps / meta</tspan></text>
+  <text x="278" y="641" class="font small" fill="#15803D" font-weight="600">v0.2 Authoritative Store (4 KB init, 27.5 ms)</text>
+
+  <!-- TL2 (Dashed) -->
+  <rect x="606" y="540" width="222" height="110" rx="10" fill="#F8FAFC" stroke="#94A3B8" stroke-width="1.6" stroke-dasharray="6,4"/>
+  <rect x="618" y="550" width="44" height="18" rx="4" fill="#E2E8F0"/>
+  <text x="627" y="563" class="font badge" fill="#475569">TL2</text>
+  <text x="670" y="563" class="font box-title-muted">Semantic Graph (Ext.)</text>
+  <text x="618" y="585" class="font box-sub-muted">• Taxonomy tree + DAG edges</text>
+  <text x="618" y="604" class="font box-sub-muted">• Leiden summaries + RWR walk</text>
+  <text x="618" y="623" class="font box-sub-muted">• Gated cascade (p95 34.8 ms)</text>
+  <text x="618" y="641" class="font small" fill="#64748B">Scale-Gated (large corpora)</text>
+
+  <!-- TL3 -->
+  <rect x="844" y="540" width="232" height="110" rx="10" fill="#FFFFFF" stroke="#16A34A" stroke-width="1.6"/>
+  <rect x="856" y="550" width="44" height="18" rx="4" fill="#DCFCE7"/>
+  <text x="865" y="563" class="font badge" fill="#15803D">TL3</text>
+  <text x="908" y="563" class="font box-title">Verbatim Archive Tier</text>
+  <text x="856" y="585" class="font box-sub">• Native host logs (<tspan class="mono">.jsonl.zstd</tspan>)</text>
+  <text x="856" y="604" class="font box-sub">• APFS <tspan class="mono">clonefile</tspan> COW snapshots</text>
+  <text x="856" y="623" class="font box-sub">• O(1) <tspan class="mono">source_seqs</tspan> provenance</text>
+  <text x="856" y="641" class="font small" fill="#15803D">v0.2 Production (atomic rollback)</text>
+
+  <!-- ==================== CLEAN NON-OVERLAPPING INTER-PLANE ARROWS ==================== -->
+  <line x1="242" y1="252" x2="242" y2="338" stroke="#2563EB" stroke-width="2.2" marker-end="url(#arr-blue)"/>
+  <rect x="92" y="274" width="142" height="18" rx="4" fill="#FFFFFF" stroke="#BFDBFE"/>
+  <text x="100" y="287" class="font small" fill="#1D4ED8">Event stream / shadow</text>
+
+  <line x1="456" y1="342" x2="456" y2="256" stroke="#D97706" stroke-width="2.2" marker-end="url(#arr-amber)"/>
+  <rect x="464" y="274" width="160" height="18" rx="4" fill="#FFFFFF" stroke="#FDE68A"/>
+  <text x="472" y="287" class="font small" fill="#B45309">Structured fold refresh Rₜ</text>
+
+  <path d="M 456 452 L 456 481 L 348 481 L 348 536" fill="none" stroke="#D97706" stroke-width="2.2" marker-end="url(#arr-amber)"/>
+  <rect x="286" y="472" width="156" height="18" rx="4" fill="#FFFFFF" stroke="#FDE68A"/>
+  <text x="294" y="485" class="font small" fill="#B45309">Persist Delta v2 &amp; usage</text>
+
+  <path d="M 731 452 L 731 481 L 960 481 L 960 536" fill="none" stroke="#475569" stroke-width="1.8" marker-end="url(#arr-slate)"/>
+  <rect x="866" y="472" width="150" height="18" rx="4" fill="#FFFFFF" stroke="#CBD5E1"/>
+  <text x="873" y="485" class="font small" fill="#334155">Pre-fold COW &amp; rollback</text>
+
+  <path d="M 584 595 L 595 595 L 595 481 L 853 481 L 853 256" fill="none" stroke="#0D9488" stroke-width="2.2" marker-end="url(#arr-teal)"/>
+  <rect x="862" y="274" width="188" height="18" rx="4" fill="#FFFFFF" stroke="#99F6E4"/>
+  <text x="869" y="287" class="font small" fill="#0F766E">FTS5/CJK page-in + citation loop</text>
+
+  <path d="M 971 452 L 971 464 L 717 464 L 717 536" fill="none" stroke="#94A3B8" stroke-width="1.5" stroke-dasharray="5,4" marker-end="url(#arr-muted)"/>
+</svg>

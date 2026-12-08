@@ -6,34 +6,13 @@ This document maps the 3-package monorepo, data flows, SQLite Schema v10 layout,
 
 ---
 
-## 1. Three-Package Monorepo Topology
+## 1. Three-Package Monorepo Topology & Production Runtime
 
-```text
-                ┌──────────────────────────────────────────────┐
-                │                 @resido/core                 │
-                │  Host-agnostic Node 24 + node:sqlite kernel  │
-                │  store · snr · workset · recall · compact    │
-                │  llm_distill · tokens · mustkeep · paths     │
-                └──────────────┬────────────────┬──────────────┘
-                               │                │
-               ┌───────────────▼───────┐  ┌─────▼──────────────────────────┐
-               │      @resido/mcp      │  │          @resido/dsh           │
-               │  Zero-dep Stdio MCP   │  │   DeepSeek Harness Plugin      │
-               │  8 tools · 3 res ·    │  │   distill · gate · pruner ·    │
-               │  2 prompts (JSON-RPC) │  │   subagent · live_sync ·       │
-               │  Claude / Cursor /    │  │   v2_api · 4-view 5-lang UI    │
-               │  Codex / Antigravity  │  │   7 auto-registered tools      │
-               └───────────────────────┘  └────────────────────────────────┘
-
-                ┌──────────────────────────────────────────────┐
-                │                     eval/                    │
-                │  Decoupled benchmarks (zero runtime import)  │
-                │  replay_bench · live_llm_eval · e2e_drift    │
-                └──────────────────────────────────────────────┘
-```
+![Resido v0.6 / v0.2 Production Runtime, Delta v2 Rollback & Three-Package Topology](./paper/figures/fig3-v2-runtime-delta-rollback.en.svg)
 
 - **Hard boundary 1**: `@resido/core` has zero host-specific code and zero third-party runtime dependencies.
 - **Hard boundary 2**: `eval/` imports `@resido/core` read-only for benchmarking and is never imported by production packages.
+- See also the [Three-Plane Attention-Budget Architecture](./paper/figures/fig1-attention-budget-architecture.en.svg) and [Foldable-Span SNR Trigger Diagram](./paper/figures/fig2-snr-trigger-coldstart.en.svg).
 
 ---
 

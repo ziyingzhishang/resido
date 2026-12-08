@@ -3,7 +3,7 @@
 # Resido: Attention-Budget-Aware Session Context Governance — Architecture and Core Algorithms
 
 **Resido：注意力预算视角下的长会话上下文治理架构与核心算法**  
-*(Formerly **ContextLedger** · Current Revision: **v0.6 / Resido v0.2** · Note: High-resolution vector SVG figures will replace the current ASCII diagrams in the next revision phase.)*
+*(Formerly **ContextLedger** · Current Revision: **v0.6 / Resido v0.2** · Includes 4 high-resolution vector SVG architecture and benchmark figures.)*
 
 ---
 
@@ -145,24 +145,9 @@ LLM observability has converged around OpenTelemetry GenAI semantic conventions 
 
 ### 4.1 Three-Plane Architecture
 
-**Figure 1 — Three-Plane Architecture** *(to be redrawn as vector SVG in the next phase)*
-```text
-┌────────────────────────────────────────────────────────────┐
-│                     Agent Runtime (Host)                   │
-│  Event Stream e_t ──► [Working-Set Plane] ◄── Cue Recall   │
-│                           │ R_t (Resident Context, Cap B)  │
-├───────────────────────────┼────────────────────────────────┤
-│                    [Consolidation Plane]                   │
-│   Segment & Tag → Salience Score → Route/Page → Delta/Merge│
-│   (Turn-boundary incremental) + Dreaming (sleep-time)      │
-├───────────────────────────┼────────────────────────────────┤
-│                     [Storage Plane] (100% Local)           │
-│   TL0 Resident   │ Task state + Constitution (in prompt)   │
-│   TL1 Episodic   │ SQLite WAL + FTS5 / vector index        │
-│   TL2 Semantic   │ Graph tier (entities/decisions/edges)   │
-│   TL3 Archive    │ Append-only event JSONL (hash-chained)  │
-└────────────────────────────────────────────────────────────┘
-```
+![Figure 1. Resido Three-Plane Attention-Budget Architecture (Production Core vs. Scale-Gated Extensions)](./figures/fig1-attention-budget-architecture.en.svg)
+
+*Figure 1: Resido three-plane attention-budget architecture. Solid lines denote the shipped v0.2 production backbone (pure Node.js 24 + `node:sqlite` WAL/FTS5, zero external runtime dependencies); dashed lines denote scale-gated research extensions (`TL2` graph diffusion and sleep-time LLM dreaming) kept off on small-to-medium local stores.*
 
 - **Working-Set Plane**: Maintains $R_t$—structured task state (goals, decisions, open items) + append-only constitutional block + recent $N$ verbatim user turns (preserving tone and implicit preferences) + on-demand recalled evidence.
 - **Consolidation Plane**: Executes "attention accounting"—incrementally segmenting, scoring, and routing new spans off the response critical path, with background consolidation and dreaming during idle windows.
@@ -464,6 +449,10 @@ T_{\mathrm{new\_fold}} = \max\big(0,\; T_{\mathrm{sig}} + T_{\mathrm{noise}} - T
 
 Production defaults: $\theta_{\mathrm{snr}} = 0.35$ (>65% noise), $N_{\min} = 5{,}000$ tok, $N_{\mathrm{cold}} = 3{,}500$ tok, $F_{\mathrm{cold}} = 8{,}000$ tok, $F_{\max} = 18{,}000$ tok, $\theta_{\mathrm{cap}} = 0.42$ (acting proactively ahead of typical 50% host walls). The three arms log distinctly as `snr-degraded`, `snr-coldstart`, and `capacity-ceiling`.
 
+![Figure 2. Foldable-Span SNR Anatomy, 3-Arm Stateless Trigger & Cold-Start Governance](./figures/fig2-snr-trigger-coldstart.en.svg)
+
+*Figure 2: Foldable-span `shadow` partitioning, deterministic signal/noise accounting, stateless hysteresis, 3-arm disjunction trigger, and three-regime cold-start governance (matching exact production defaults in `packages/core/src/snr.js`).*
+
 ### 8.3 Three-Regime Cold-Start Governance
 
 | Cold-Start Regime | Scenario | Core Risk | Governance Boundary |
@@ -474,24 +463,9 @@ Production defaults: $\theta_{\mathrm{snr}} = 0.35$ (>65% noise), $N_{\min} = 5{
 
 ### 8.4 Production v2 Core: Single-File SQLite, Structured Distillation & Human-in-the-Loop
 
-**Figure 2 — Resido v2 Production Runtime (Zero-Python In-Process Core)** *(to be redrawn as vector SVG in the next phase)*
-```text
-┌──────────────────────────────────────────────────────────────────────┐
-│                  DeepSeek Harness Runtime (Node.js 24)               │
-│  user/message ──► [snr.js Zero-LLM Probe <1ms] ──► 3-Arm Trigger     │
-│  pre-step     ──► [gate.js 6-Rule Gate <4ms] + [recall.js Push]      │
-│                          │ Trigger / Human Action                    │
-│                          ▼                                           │
-│  [distill.js Mutex + Persist/Apply Split] ──► [llm_distill.js]       │
-│        │ APFS clonefile COW Snapshot           │ applyContextRefresh │
-│        ▼                                       ▼                     │
-│  ┌────────────────────────────┐      ┌────────────────────────────┐  │
-│  │  resido.db (node:sqlite)   │◄────►│ 4-View 5-Lang Workbench    │  │
-│  │  WAL + FTS5 + Core Tables  │ HTTP │ Cockpit / Workbench /      │  │
-│  │  memories/ck/gate/recall   │ /v2/*│ Timeline / Settings        │  │
-│  └────────────────────────────┘      └────────────────────────────┘  │
-└──────────────────────────────────────────────────────────────────────┘
-```
+![Figure 3. Resido v0.6 / v0.2 Production Runtime, Delta v2 Rollback & Three-Package Topology](./figures/fig3-v2-runtime-delta-rollback.en.svg)
+
+*Figure 3: Shipped v0.6 / v0.2 runtime pipeline (left: exact `agent/pre-step` and `session/event` hook order in `packages/dsh/index.js`, Delta v2 `supersedes_id` evolution, and dual-state atomic rollback) and host-agnostic three-package open-source topology (right: `@resido/core`, `@resido/mcp`, `@resido/dsh`, and strictly decoupled `eval/`).*
 
 1. **In-Process Single-File SQLite (Zero Python)**: Powered by Node.js 24 built-in `node:sqlite` (`WAL + FTS5 + CJK LIKE fallback`), collapsing 15,700+ fragmented v1 files into one database (`meta`, `memories`+`memories_fts`, `checkpoints`, `gate_events`, `recall_events`, `curation_log`). Legacy migration applies a *minimal-hygiene rule*—importing only manually pinned/locked items while discarding thousands of noisy regex-extracted v1 atoms.
 2. **Structured LLM Distillation with Five Guardrails**: (i) disables implicit chain-of-thought (`reasoningEffort: "off"`) or raises `maxTokens ≥ 4096` if reasoning is forced; (ii) validates per-memory source `{text, seqs}` against transcript whitelists with deterministic lexical fallback; (iii) rejects `finish.reason="max-tokens"` truncations and falls back cleanly; (iv) decouples SQLite persistence from surface replacement so concurrent `surface-changed` races never waste distillation tokens; (v) unifies `shadowPriceTokens` and `resolveContextWindow`.
@@ -569,6 +543,10 @@ To serve the broader open-source ecosystem beyond a single host, **v0.6 (npm `v0
 | **Live 4-Arm E2E Multi-Stage Drift & Net Ledger** *(`deepseek-v4-flash`, zero pre-seeded memory)* | 3 consecutive live distillation stages + 6 canary DR checks + 10 E2E QA: **`resido-delta`** achieved **`10/10` (`100.0%`, Rubric `100.0%`)**, **`DR = 0.0%`**, **net total savings `83.8%` after deducting all `5,749` distill tokens** (`15,217` vs. `94,027` total tokens), cumulative distill time `8,972 ms` (Stage 3: `2,759 ms` / 672 chars, 3 live Push recalls); **`resido-full-rewrite`** dropped to `7/10` (`70.0%`), **`DR = 16.7%`**, Stage 3 bloated to `8,816 ms` (**3.2× slower**); **`official-live-summary`** scored `9/10` (`86.1%` net savings) but lost the rationale for dropping Redis and missed external `mustKeep`; **`raw-full`** scored `9/10` (`94,027` tok) | [`eval/e2e_drift_eval.mjs`](../../eval/e2e_drift_eval.mjs) (`e2e_drift_eval_2026-12-05T01-28-30.json`) |
 | **v0.6 / Resido v0.2 Hardening, MCP & 3-Package Gate** | Schema v10 (`supersedes_id` + real `usage`/KV-ROI), Bayesian citation weighting, dual-state rollback, secret redaction & CSRF guards shipped; zero-dep `@resido/mcp` passed `28/28` E2E assertions; `@resido/dsh` passed 5-language UI, auto tool registration & real DSH Format-1 market parser; CI **`25/25` suites green** + **`3/3` isolated `/tmp` npm tarball installs passing** | `scripts/run-tests.mjs`, `scripts/verify-tarballs.mjs`, `smoke_v61`–`smoke_v66`, `smoke_mcp` |
 
+![Figure 4. Multi-Stage Empirical Results](./figures/fig4-empirical-benchmarks.en.svg)
+
+*Figure 4: Summary of measured results across real-trace replay, live 3-stage continuous distillation, and live 14-question QA (all sourced from `eval/reports/`, deducting distillation tokens from all net savings).*
+
 ### 10.4 Honest Limitations
 
 1. **Cross-Family & Ultra-Long Horizons**: Live E2E benchmarks are currently verified on `deepseek-v4-flash` (3-stage continuous distillation + 14-question QA). While 3-stage rolling summaries still reach `9/10`, extending blind coding evaluations to 10–30 stages across Claude, GPT, and open-weight long-context families remains future work.
@@ -594,7 +572,7 @@ To serve the broader open-source ecosystem beyond a single host, **v0.6 (npm `v0
 
 ## 12. Conclusion
 
-Grounded in the **attention-budget** first principle, this paper argued that long-session context governance is not about "fitting more tokens", but ensuring every token earns its attention rent. We presented **Resido** *(formerly ContextLedger)*: replacing reactive byte-threshold summarization with Foldable-Span SNR accounting, replacing raw history accumulation with a constitutionally protected resident working set plus lossless provenance pointers, and replacing passive loss with push-first cue-ordered recall and Delta v2 incremental evolution. Across five architectural iterations—from v0.1 formalization and seven core algorithms, v0.3 runtime-form engineering, v0.4 topic switching and gated cascade recall, v0.5 Foldable-Span SNR and zero-Python `node:sqlite` unification, to **v0.6 / Resido v0.2** (`supersedes_id` evolution chains, script-aware token & KV-ROI telemetry, dual-state atomic rollback, and the three-package `@resido/{core,mcp,dsh}` open-source ecosystem)—Resido delivers **98.4% net token savings**, **-89.2% fewer 50%-wall hits**, and **100.0% Constraint Survival Rate** on real-trace 5-arm replay; achieves **10/10 (`100.0%`), `0.0%` cumulative drift, and `83.8%` net total savings (after distillation cost)** on live 3-stage `deepseek-v4-flash` distillation; and passes **25/25 CI regression suites** plus **3/3 isolated npm tarball installs**. Next-phase work focuses on cross-family ultra-long blind coding benchmarks, adaptive KV-cache cooldown calibration, and vector SVG technical illustrations.
+Grounded in the **attention-budget** first principle, this paper argued that long-session context governance is not about "fitting more tokens", but ensuring every token earns its attention rent. We presented **Resido** *(formerly ContextLedger)*: replacing reactive byte-threshold summarization with Foldable-Span SNR accounting, replacing raw history accumulation with a constitutionally protected resident working set plus lossless provenance pointers, and replacing passive loss with push-first cue-ordered recall and Delta v2 incremental evolution. Across five architectural iterations—from v0.1 formalization and seven core algorithms, v0.3 runtime-form engineering, v0.4 topic switching and gated cascade recall, v0.5 Foldable-Span SNR and zero-Python `node:sqlite` unification, to **v0.6 / Resido v0.2** (`supersedes_id` evolution chains, script-aware token & KV-ROI telemetry, dual-state atomic rollback, and the three-package `@resido/{core,mcp,dsh}` open-source ecosystem)—Resido delivers **98.4% net token savings**, **-89.2% fewer 50%-wall hits**, and **100.0% Constraint Survival Rate** on real-trace 5-arm replay; achieves **10/10 (`100.0%`), `0.0%` cumulative drift, and `83.8%` net total savings (after distillation cost)** on live 3-stage `deepseek-v4-flash` distillation; and passes **25/25 CI regression suites** plus **3/3 isolated npm tarball installs**. Next-phase work focuses on cross-family ultra-long blind coding benchmarks and adaptive KV-cache cooldown calibration.
 
 ---
 

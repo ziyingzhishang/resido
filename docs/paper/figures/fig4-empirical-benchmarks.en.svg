@@ -1,0 +1,159 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1120 560" width="1120" height="560" role="img" aria-labelledby="title desc">
+  <title id="title">Resido Multi-Stage Empirical Benchmarks (Real-Trace Replay, Live Continuous Distillation &amp; 14-Q QA)</title>
+  <desc id="desc">Measured results strictly sourced from eval/reports: 98.4% net token savings with 100% CSR on 5-arm replay; 10/10 E2E and 0.0% DR on live 3-stage distillation; matching raw-full accuracy on 14-Q live QA with -76.7% tokens and -20.7% p50 latency.</desc>
+  <defs>
+    <style>
+      .font { font-family: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; }
+      .mono { font-family: 'SF Mono', ui-monospace, Menlo, Consolas, monospace; }
+      .title { font-size: 18.8px; font-weight: 700; fill: #0F172A; }
+      .subtitle { font-size: 11.8px; fill: #475569; }
+      .panel-title { font-size: 13px; font-weight: 700; fill: #0F172A; }
+      .panel-sub { font-size: 10.6px; fill: #64748B; }
+      .label { font-size: 11px; font-weight: 600; fill: #1E293B; }
+      .val { font-size: 11.2px; font-weight: 700; fill: #0F172A; }
+      .small { font-size: 10.4px; fill: #475569; }
+    </style>
+  </defs>
+
+  <rect x="0" y="0" width="1120" height="560" rx="14" fill="#FFFFFF" stroke="#E2E8F0" stroke-width="1.5"/>
+
+  <!-- Header -->
+  <text x="32" y="38" class="font title">Figure 4. Multi-Stage Empirical Results (All Net Savings Deduct Resido's Own Distillation Tokens)</text>
+  <text x="32" y="58" class="font subtitle">100% sourced from <tspan class="mono">eval/reports/</tspan> (<tspan class="mono">replay_bench</tspan> · <tspan class="mono">e2e_drift_eval</tspan> · <tspan class="mono">live_llm_eval</tspan> on <tspan class="mono">deepseek-v4-flash</tspan>).</text>
+
+  <!-- ==================== PANEL A ==================== -->
+  <rect x="28" y="78" width="346" height="398" rx="12" fill="#F8FAFC" stroke="#CBD5E1" stroke-width="1.3"/>
+  <text x="44" y="102" class="font panel-title">A. 5-Arm Real-Trace Replay (4,995 Steps)</text>
+  <text x="44" y="120" class="font panel-sub">4 production long sessions (118 turns, 128k window)</text>
+
+  <text x="44" y="144" class="font small" font-weight="600">Net Token Savings vs. Raw (incl. distill overhead)</text>
+
+  <!-- A1 -->
+  <text x="44" y="168" class="mono label">raw-full</text>
+  <text x="356" y="168" text-anchor="end" class="font small">CSR 100% · 4,938 wall hits</text>
+  <rect x="44" y="175" width="248" height="18" rx="4" fill="#E2E8F0"/>
+  <rect x="44" y="175" width="4" height="18" rx="2" fill="#94A3B8"/>
+  <text x="298" y="188" class="font val" fill="#64748B">0.0%</text>
+
+  <!-- A2 -->
+  <text x="44" y="216" class="mono label">cadence-6</text>
+  <text x="356" y="216" text-anchor="end" class="font small" fill="#DC2626" font-weight="700">CSR drops to 51.2%!</text>
+  <rect x="44" y="223" width="248" height="18" rx="4" fill="#E2E8F0"/>
+  <rect x="44" y="223" width="174" height="18" rx="4" fill="#F87171"/>
+  <text x="298" y="236" class="font val" fill="#B91C1C">70.3%</text>
+
+  <!-- A3 -->
+  <text x="44" y="264" class="mono label">resido-snr</text>
+  <text x="356" y="264" text-anchor="end" class="font small" fill="#0369A1">CSR 100% · cross-turn</text>
+  <rect x="44" y="271" width="248" height="18" rx="4" fill="#E2E8F0"/>
+  <rect x="44" y="271" width="221" height="18" rx="4" fill="#60A5FA"/>
+  <text x="298" y="284" class="font val" fill="#1D4ED8">89.1%</text>
+
+  <!-- A4 -->
+  <text x="44" y="312" class="mono label">resido-pruner</text>
+  <text x="356" y="312" text-anchor="end" class="font small" fill="#0369A1">CSR 100% · +pruner</text>
+  <rect x="44" y="319" width="248" height="18" rx="4" fill="#E2E8F0"/>
+  <rect x="44" y="319" width="228" height="18" rx="4" fill="#3B82F6"/>
+  <text x="298" y="332" class="font val" fill="#1D4ED8">91.9%</text>
+
+  <!-- A5 -->
+  <text x="44" y="360" class="mono label" fill="#15803D">resido-full ★</text>
+  <text x="356" y="360" text-anchor="end" class="font small" fill="#15803D" font-weight="700">CSR 100% · +sub-turn</text>
+  <rect x="44" y="367" width="248" height="20" rx="4" fill="#DCFCE7"/>
+  <rect x="44" y="367" width="244" height="20" rx="4" fill="#16A34A"/>
+  <text x="298" y="381" class="font val" fill="#15803D">98.4%</text>
+
+  <rect x="44" y="404" width="314" height="58" rx="8" fill="#FFFFFF" stroke="#86EFAC" stroke-width="1.2"/>
+  <text x="56" y="423" class="font small" fill="#166534" font-weight="700">• 50% wall hits: 4,938 → 532 (-89.2%), 0 early folds</text>
+  <text x="56" y="440" class="font small" fill="#166534">• Peak turn flattened: 867,733 → 110,775 (-87.2%)</text>
+  <text x="56" y="456" class="font small" fill="#166534">• Push recall: Recall@4 = 91.7% · FPR = 0.0%</text>
+
+  <!-- ==================== PANEL B ==================== -->
+  <rect x="387" y="78" width="346" height="398" rx="12" fill="#F8FAFC" stroke="#CBD5E1" stroke-width="1.3"/>
+  <text x="403" y="102" class="font panel-title">B. Live 3-Stage Continuous Distillation</text>
+  <text x="403" y="120" class="font panel-sub">Zero pre-seeded memory → 6 DR canaries → 10 E2E QA</text>
+
+  <text x="403" y="144" class="font small" font-weight="600">E2E Pass Rate (out of 10) &amp; Cumulative Drift (DR)</text>
+
+  <!-- B1 -->
+  <text x="403" y="170" class="mono label">raw-full</text>
+  <text x="715" y="170" text-anchor="end" class="font small">DR 0.0% · 94,027 total tok</text>
+  <rect x="403" y="177" width="248" height="20" rx="4" fill="#E2E8F0"/>
+  <rect x="403" y="177" width="223" height="20" rx="4" fill="#94A3B8"/>
+  <text x="658" y="191" class="font val" fill="#475569">90%</text>
+
+  <!-- B2 -->
+  <text x="403" y="222" class="mono label">official-summary</text>
+  <text x="715" y="222" text-anchor="end" class="font small" fill="#B45309">Lost Redis drop rationale</text>
+  <rect x="403" y="229" width="248" height="20" rx="4" fill="#E2E8F0"/>
+  <rect x="403" y="229" width="223" height="20" rx="4" fill="#FBBF24"/>
+  <text x="658" y="243" class="font val" fill="#B45309">90%</text>
+
+  <!-- B3 -->
+  <text x="403" y="274" class="mono label">full-rewrite</text>
+  <text x="715" y="274" text-anchor="end" class="font small" fill="#DC2626" font-weight="700">Compounding DR = 16.7%!</text>
+  <rect x="403" y="281" width="248" height="20" rx="4" fill="#E2E8F0"/>
+  <rect x="403" y="281" width="174" height="20" rx="4" fill="#EF4444"/>
+  <text x="658" y="295" class="font val" fill="#B91C1C">70%</text>
+
+  <!-- B4 -->
+  <text x="403" y="326" class="mono label" fill="#15803D">resido-delta ★</text>
+  <text x="715" y="326" text-anchor="end" class="font small" fill="#15803D" font-weight="700">DR = 0.0% · 83.8% net saved</text>
+  <rect x="403" y="333" width="248" height="22" rx="4" fill="#DCFCE7"/>
+  <rect x="403" y="333" width="248" height="22" rx="4" fill="#16A34A"/>
+  <text x="658" y="348" class="font val" fill="#15803D">100%</text>
+
+  <rect x="403" y="376" width="314" height="86" rx="8" fill="#FFFFFF" stroke="#93C5FD" stroke-width="1.2"/>
+  <text x="415" y="396" class="font small" fill="#1E3A8A" font-weight="700">Delta vs. Legacy Full Rewrite (Live Gain):</text>
+  <text x="415" y="414" class="font small">• Cumulative Drift: <tspan font-weight="700" fill="#15803D">16.7% → 0.0%</tspan> (10/10 E2E)</text>
+  <text x="415" y="432" class="font small">• Stage-3 latency: <tspan font-weight="700" fill="#1D4ED8">3.2× faster</tspan> (8,816 → 2,759 ms)</text>
+  <text x="415" y="450" class="font small">• Net ledger (incl. 5,749 distill): 15,217 vs 94,027</text>
+
+  <!-- ==================== PANEL C ==================== -->
+  <rect x="746" y="78" width="346" height="398" rx="12" fill="#F8FAFC" stroke="#CBD5E1" stroke-width="1.3"/>
+  <text x="762" y="102" class="font panel-title">C. Live 14-Q 3-Arm QA (42 Live Calls)</text>
+  <text x="762" y="120" class="font panel-sub">Constraints / folded facts / semantic-tag recall / open items</text>
+
+  <text x="762" y="144" class="font small" font-weight="600">Automated Pass Rate &amp; Mean Prompt Tokens</text>
+
+  <!-- C1 -->
+  <text x="762" y="170" class="mono label">raw-full</text>
+  <text x="1074" y="170" text-anchor="end" class="font small">12,606 tok · p50 3,289 ms</text>
+  <rect x="762" y="177" width="240" height="20" rx="4" fill="#E2E8F0"/>
+  <rect x="762" y="177" width="206" height="20" rx="4" fill="#64748B"/>
+  <text x="1008" y="191" class="font val" fill="#334155">85.7%</text>
+
+  <!-- C2 -->
+  <text x="762" y="222" class="mono label">official-compact</text>
+  <text x="1074" y="222" text-anchor="end" class="font small" fill="#DC2626">0/13 engineering Qs audited</text>
+  <rect x="762" y="229" width="240" height="20" rx="4" fill="#E2E8F0"/>
+  <rect x="762" y="229" width="69" height="20" rx="4" fill="#EF4444"/>
+  <text x="1008" y="243" class="font val" fill="#B91C1C">28.6%</text>
+
+  <!-- C3 -->
+  <text x="762" y="274" class="mono label" fill="#15803D">resido ★</text>
+  <text x="1074" y="274" text-anchor="end" class="font small" fill="#15803D" font-weight="700">2,942 tok · p50 2,607 ms</text>
+  <rect x="762" y="281" width="240" height="22" rx="4" fill="#DCFCE7"/>
+  <rect x="762" y="281" width="206" height="22" rx="4" fill="#16A34A"/>
+  <text x="1008" y="296" class="font val" fill="#15803D">85.7%</text>
+
+  <rect x="762" y="320" width="150" height="50" rx="8" fill="#EFF6FF" stroke="#93C5FD"/>
+  <text x="774" y="340" class="font small" fill="#1E40AF">Mean Prompt Size</text>
+  <text x="774" y="360" class="font panel-title" fill="#1D4ED8">-76.7% tok</text>
+
+  <rect x="924" y="320" width="150" height="50" rx="8" fill="#ECFDF5" stroke="#86EFAC"/>
+  <text x="936" y="340" class="font small" fill="#166534">End-to-End p50</text>
+  <text x="936" y="360" class="font panel-title" fill="#15803D">-20.7% ms</text>
+
+  <rect x="762" y="382" width="312" height="80" rx="8" fill="#FFFFFF" stroke="#CBD5E1" stroke-width="1.2"/>
+  <text x="774" y="401" class="font small" fill="#0F172A" font-weight="700">Stress Guardrail Ablations (Resido vs. Baseline):</text>
+  <text x="774" y="419" class="font small">• Day-0 60×3 KB flood head-tail anchor: <tspan font-weight="700" fill="#15803D">3/3</tspan> vs 0/3</text>
+  <text x="774" y="437" class="font small">• Zero-touch Tier-0b (140-tok cap): <tspan font-weight="700" fill="#15803D">2/2</tspan> vs 0/2</text>
+  <text x="774" y="454" class="font small">• Schema v7 <tspan class="mono">project_key</tspan> cross-leakage: <tspan font-weight="700" fill="#15803D">0.0%</tspan></text>
+
+  <!-- ==================== BOTTOM FOOTNOTE ==================== -->
+  <rect x="28" y="492" width="1064" height="48" rx="10" fill="#FFFBEB" stroke="#FDE68A" stroke-width="1.2"/>
+  <text x="44" y="512" class="font small" fill="#92400E" font-weight="700">Hot-Path Latency &amp; Verification:</text>
+  <text x="220" y="512" class="font small" fill="#78350F">SNR probe <tspan font-weight="700">0.35 ms</tspan> · 6-rule gate <tspan font-weight="700">0.68–0.94 ms</tspan> · Push recall <tspan font-weight="700">1.03–2.01 ms</tspan> · CI 25/25 suites + 3/3 npm tarball installs passing.</text>
+  <text x="44" y="530" class="font small" fill="#92400E">Honest scope note: live LLM trials currently run on <tspan class="mono">deepseek-v4-flash</tspan> (3-stage / 14-Q); 10–30 stage cross-family evals (Claude/GPT/open models) are next.</text>
+</svg>

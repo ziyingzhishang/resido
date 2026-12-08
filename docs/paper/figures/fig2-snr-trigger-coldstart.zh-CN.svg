@@ -1,0 +1,143 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1120 676" width="1120" height="676" role="img" aria-labelledby="title desc">
+  <title id="title">可折叠区间 SNR 解剖、零 LLM 三臂无状态触发与三类冷启治理状态机</title>
+  <desc id="desc">精确映射 packages/core/src/snr.js 中的可折叠区间切分、信号/噪声构成、无状态滞回防抖、三臂析取触发条件与三类冷启边界。</desc>
+  <defs>
+    <style>
+      .font { font-family: 'Inter', -apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Segoe UI', sans-serif; }
+      .mono { font-family: 'SF Mono', ui-monospace, Menlo, Consolas, monospace; }
+      .title { font-size: 19.5px; font-weight: 700; fill: #0F172A; }
+      .subtitle { font-size: 12px; fill: #475569; }
+      .sec-title { font-size: 13.2px; font-weight: 700; fill: #0F172A; }
+      .box-title { font-size: 12.6px; font-weight: 700; fill: #0F172A; }
+      .box-sub { font-size: 11px; fill: #334155; }
+      .small { font-size: 10.6px; fill: #475569; }
+      .badge { font-size: 10.2px; font-weight: 700; }
+      .pill { font-size: 11px; font-weight: 700; fill: #FFFFFF; }
+      .eq { font-size: 11.8px; font-weight: 600; fill: #0F172A; }
+    </style>
+    <marker id="arr-s" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#475569"/>
+    </marker>
+    <marker id="arr-b" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#2563EB"/>
+    </marker>
+  </defs>
+
+  <rect x="0" y="0" width="1120" height="676" rx="14" fill="#FFFFFF" stroke="#E2E8F0" stroke-width="1.5"/>
+
+  <!-- Header -->
+  <text x="32" y="38" class="font title">图 2　可折叠区间信噪比（SNR）与零 LLM 三臂无状态触发 / 三类冷启状态机</text>
+  <text x="32" y="58" class="font subtitle">严格对齐 <tspan class="mono">packages/core/src/snr.js</tspan> 真实默认参数 · O(N) 确定性分类（实测 0.35 ms，零 LLM 调用，重启零漂移）</text>
+
+  <!-- ==================== SECTION A: LIVE SURFACE ANATOMY ==================== -->
+  <rect x="28" y="76" width="1064" height="202" rx="12" fill="#F8FAFC" stroke="#CBD5E1" stroke-width="1.2"/>
+  <text x="44" y="100" class="font sec-title">A. 会话活表面（Live Surface）切分与可折叠区间 shadow 度量</text>
+  <text x="530" y="100" class="font small" fill="#B91C1C" font-weight="600">核心约束：受保护系统提示与近轮原文严禁混入 SNR 分母</text>
+
+  <!-- Segment 1: System Protected -->
+  <rect x="44" y="114" width="164" height="84" rx="8" fill="#E2E8F0" stroke="#94A3B8" stroke-width="1.4"/>
+  <text x="58" y="138" class="font box-title" fill="#334155">System 提示词</text>
+  <text x="58" y="158" class="font small">受保护（不折叠）</text>
+  <text x="58" y="176" class="font small">不计入 SNR 分母</text>
+
+  <!-- Segment 2: Foldable Span shadow -->
+  <rect x="220" y="114" width="608" height="84" rx="8" fill="#FEF3C7" stroke="#D97706" stroke-width="2"/>
+  <rect x="232" y="122" width="222" height="20" rx="4" fill="#B45309"/>
+  <text x="241" y="136" class="font pill">可折叠区间 shadow（唯一 SNR 域）</text>
+  <text x="466" y="136" class="font small" fill="#92400E" font-weight="600">selectShadowSpan(surface, keepRecentTurns)</text>
+
+  <!-- Signal Sub-box -->
+  <rect x="232" y="148" width="286" height="42" rx="6" fill="#DCFCE7" stroke="#16A34A" stroke-width="1.2"/>
+  <text x="242" y="165" class="font badge" fill="#15803D">信号 T_sig（保留决策价值）</text>
+  <text x="242" y="182" class="font small" fill="#166534">真人提问 + 助手结论 + 既有 checkpoint + 工具短头</text>
+
+  <!-- Noise Sub-box -->
+  <rect x="528" y="148" width="288" height="42" rx="6" fill="#FEE2E2" stroke="#DC2626" stroke-width="1.2"/>
+  <text x="538" y="165" class="font badge" fill="#B91C1C">噪声 T_noise = T_host + T_tool + T_dup</text>
+  <text x="538" y="182" class="font small" fill="#991B1B">宿主历史重注入 + 超限工具体 + O(1) 重复指纹</text>
+
+  <!-- Segment 3: Protected Recent Turns -->
+  <rect x="840" y="114" width="236" height="84" rx="8" fill="#DBEAFE" stroke="#2563EB" stroke-width="1.6"/>
+  <text x="854" y="138" class="font box-title" fill="#1E3A8A">近轮保护区（硬保原文）</text>
+  <text x="854" y="158" class="font small" fill="#1E40AF">默认 <tspan class="mono" font-weight="700">keepRecentTurns = 2</tspan></text>
+  <text x="854" y="176" class="font small" fill="#1E40AF">仅冷启 C 在第 2 轮收缩为 <tspan class="mono" font-weight="700">1</tspan></text>
+
+  <!-- Formula Strip -->
+  <rect x="44" y="210" width="1032" height="54" rx="8" fill="#FFFFFF" stroke="#CBD5E1" stroke-width="1.2"/>
+  <text x="60" y="232" class="mono eq">SNR(shadow) = T_sig / max(1, T_sig + T_noise)</text>
+  <text x="450" y="232" class="mono eq">T_new_fold = max(0, T_sig + T_noise − T_checkpoint)</text>
+  <text x="60" y="253" class="font small" fill="#0F766E" font-weight="600">无状态滞回：换页后新生成的 compact-checkpoint 归入 T_sig 而非 T_noise ⇒ T_noise 与 T_new_fold 天然等于上次换页后的净新增量（重启零漂移）。</text>
+
+  <!-- ==================== SECTION B: GATE & 3-ARM TRIGGER ==================== -->
+  <line x1="560" y1="278" x2="560" y2="300" stroke="#475569" stroke-width="2" marker-end="url(#arr-s)"/>
+
+  <!-- Debounce Gate Bar (taller for clean 2-line layout, zero overflow!) -->
+  <rect x="28" y="302" width="1064" height="68" rx="10" fill="#EFF6FF" stroke="#3B82F6" stroke-width="1.5"/>
+  <rect x="42" y="320" width="144" height="32" rx="6" fill="#1D4ED8"/>
+  <text x="58" y="340" class="font pill">前置冷却与防抖闸</text>
+  <text x="204" y="324" class="font box-sub" font-weight="600">① 冷却间隔：<tspan class="mono">Δt ≥ 60 s</tspan>（冷启 B 豁免）　　② 增量防抖：<tspan class="mono">T_noise ≥ 3,000</tspan> ∨ <tspan class="mono">T_new_fold ≥ 6,000</tspan> ∨ <tspan class="mono">capRatio ≥ 42%</tspan></text>
+  <text x="204" y="344" class="font small">未通过防抖闸 → 直接跳过（记 <tspan class="mono">min-interval</tspan> / <tspan class="mono">below-delta-floor</tspan>），严防高频换页破坏厂商 KV Cache 前缀命中率</text>
+  <text x="204" y="361" class="font small" fill="#1D4ED8">通过防抖闸后，命中下方任意一条触发臂（三臂析取）即发起异步 Delta v2 蒸馏换页</text>
+
+  <line x1="200" y1="370" x2="200" y2="394" stroke="#2563EB" stroke-width="1.8" marker-end="url(#arr-b)"/>
+  <line x1="560" y1="370" x2="560" y2="394" stroke="#2563EB" stroke-width="1.8" marker-end="url(#arr-b)"/>
+  <line x1="920" y1="370" x2="920" y2="394" stroke="#2563EB" stroke-width="1.8" marker-end="url(#arr-b)"/>
+
+  <!-- Arm 1 -->
+  <rect x="28" y="396" width="340" height="110" rx="10" fill="#FFFFFF" stroke="#D97706" stroke-width="1.8"/>
+  <rect x="42" y="408" width="128" height="20" rx="5" fill="#FEF3C7"/>
+  <text x="50" y="422" class="font badge" fill="#B45309">臂 1 · snr-degraded</text>
+  <text x="178" y="422" class="font box-title">主力信噪比劣化</text>
+  <text x="42" y="446" class="mono box-sub" font-weight="600">¬coldStart ∧ SNR &lt; 0.35</text>
+  <text x="42" y="464" class="mono box-sub" font-weight="600">∧ T_noise ≥ 5,000 tok</text>
+  <text x="42" y="490" class="font small">噪声占比 &gt; 65% 且可回收量达标，单轮风暴立刻响应</text>
+
+  <circle cx="379" cy="451" r="11" fill="#F1F5F9" stroke="#94A3B8"/>
+  <text x="373" y="455" class="font badge" fill="#334155">∨</text>
+
+  <!-- Arm 2 -->
+  <rect x="390" y="396" width="340" height="110" rx="10" fill="#FFFFFF" stroke="#0D9488" stroke-width="1.8"/>
+  <rect x="404" y="408" width="132" height="20" rx="5" fill="#CCFBF1"/>
+  <text x="412" y="422" class="font badge" fill="#0F766E">臂 2 · snr-coldstart</text>
+  <text x="544" y="422" class="font box-title">冷启建基引导</text>
+  <text x="404" y="446" class="mono box-sub" font-weight="600">coldStart ∧ (T_noise ≥ 3,500</text>
+  <text x="404" y="464" class="mono box-sub" font-weight="600">∨ T_fold ≥ 8,000 tok)</text>
+  <text x="404" y="490" class="font small">无 SQLite 换页基线时按实测噪声/体量安全建基</text>
+
+  <circle cx="741" cy="451" r="11" fill="#F1F5F9" stroke="#94A3B8"/>
+  <text x="735" y="455" class="font badge" fill="#334155">∨</text>
+
+  <!-- Arm 3 -->
+  <rect x="752" y="396" width="340" height="110" rx="10" fill="#FFFFFF" stroke="#DC2626" stroke-width="1.8"/>
+  <rect x="766" y="408" width="144" height="20" rx="5" fill="#FEE2E2"/>
+  <text x="774" y="422" class="font badge" fill="#B91C1C">臂 3 · capacity-ceiling</text>
+  <text x="918" y="422" class="font box-title">体量与容量兜底</text>
+  <text x="766" y="446" class="mono box-sub" font-weight="600">T_new_fold ≥ 18,000 tok</text>
+  <text x="766" y="464" class="mono box-sub" font-weight="600">∨ capRatio ≥ 42%</text>
+  <text x="766" y="490" class="font small">消除高 SNR 纯文字漏折，抢在宿主 50% 硬压缩前换页</text>
+
+  <!-- ==================== SECTION C: THREE COLD-START REGIMES ==================== -->
+  <rect x="28" y="526" width="1064" height="130" rx="12" fill="#F8FAFC" stroke="#CBD5E1" stroke-width="1.2"/>
+  <text x="44" y="550" class="font sec-title">C. 三类冷启场景分层边界（彻底消除小分母误折与重启失忆）</text>
+
+  <!-- Regime A -->
+  <rect x="44" y="562" width="332" height="80" rx="8" fill="#FFFFFF" stroke="#16A34A" stroke-width="1.4"/>
+  <text x="58" y="582" class="font box-title" fill="#15803D">冷启 A：全新短会话（零误折）</text>
+  <text x="58" y="602" class="font small">1–3 轮刚读单文件（~2.5k tok，SNR&lt;1%）：</text>
+  <text x="58" y="620" class="font small"><tspan class="mono">keepRecentTurns=2</tspan> + 3,500/8,000 双底线拦截，</text>
+  <text x="58" y="636" class="font small" fill="#15803D" font-weight="600">绝不提前压毁正在使用的工作证据（误折率 0%）。</text>
+
+  <!-- Regime B -->
+  <rect x="394" y="562" width="332" height="80" rx="8" fill="#FFFFFF" stroke="#2563EB" stroke-width="1.4"/>
+  <text x="408" y="582" class="font box-title" fill="#1D4ED8">冷启 B：重启加载老长会话（零等待）</text>
+  <text x="408" y="602" class="font small">SQLite <tspan class="mono">checkpoints=0</tspan> 但活表面已堆数万 tok：</text>
+  <text x="408" y="620" class="font small">直接扫描 live surface，跳过 60s 冷却间隔，</text>
+  <text x="408" y="636" class="font small" fill="#1D4ED8" font-weight="600">首条真人消息即命中 snr-coldstart（唤醒率 100%）。</text>
+
+  <!-- Regime C -->
+  <rect x="744" y="562" width="332" height="80" rx="8" fill="#FFFFFF" stroke="#D97706" stroke-width="1.4"/>
+  <text x="758" y="582" class="font box-title" fill="#B45309">冷启 C：早轮工具风暴（≥15,000 tok）</text>
+  <text x="758" y="602" class="font small">第 1 轮在途中（<tspan class="mono">realTurns≤1</tspan>）：严禁强切→交 pruner；</text>
+  <text x="758" y="620" class="font small">进入第 2 轮后动态收缩 <tspan class="mono">keepRecentTurns 2→1</tspan>，</text>
+  <text x="758" y="636" class="font small" fill="#B45309" font-weight="600">仅折叠已闭环的第 1 轮，硬保当前第 2 轮原文。</text>
+</svg>

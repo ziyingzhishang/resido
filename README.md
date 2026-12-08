@@ -69,6 +69,8 @@ Bigger context windows increase *capacity*, not *attention*. In real coding and 
 
 ## Core Design
 
+![Resido Production Runtime, Delta v2 Rollback & Three-Package Topology](./docs/paper/figures/fig3-v2-runtime-delta-rollback.en.svg)
+
 ### 1. First Principle: Attention Budget
 
 Resido formalizes session context management as **online weighted variable-size paging with lossy compression and lossless pointers**:

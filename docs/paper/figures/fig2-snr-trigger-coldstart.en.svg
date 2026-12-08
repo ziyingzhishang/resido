@@ -1,0 +1,133 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1120 676" width="1120" height="676" role="img" aria-labelledby="title desc">
+  <title id="title">Foldable-Span SNR Anatomy, Zero-LLM Three-Arm Stateless Trigger &amp; Three-Regime Cold-Start State Machine</title>
+  <desc id="desc">Exact visual specification of packages/core/src/snr.js: foldable shadow span partitioning, signal vs. noise accounting, stateless hysteresis, three-arm disjunction trigger, and three cold-start regimes.</desc>
+  <defs>
+    <style>
+      .font { font-family: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; }
+      .mono { font-family: 'SF Mono', ui-monospace, Menlo, Consolas, monospace; }
+      .title { font-size: 18.8px; font-weight: 700; fill: #0F172A; }
+      .subtitle { font-size: 11.8px; fill: #475569; }
+      .sec-title { font-size: 13px; font-weight: 700; fill: #0F172A; }
+      .box-title { font-size: 12.2px; font-weight: 700; fill: #0F172A; }
+      .box-sub { font-size: 10.8px; fill: #334155; }
+      .small { font-size: 10.4px; fill: #475569; }
+      .badge { font-size: 10px; font-weight: 700; }
+      .pill { font-size: 10.8px; font-weight: 700; fill: #FFFFFF; }
+      .eq { font-size: 11.6px; font-weight: 600; fill: #0F172A; }
+    </style>
+    <marker id="arr-s" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#475569"/>
+    </marker>
+    <marker id="arr-b" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#2563EB"/>
+    </marker>
+  </defs>
+
+  <rect x="0" y="0" width="1120" height="676" rx="14" fill="#FFFFFF" stroke="#E2E8F0" stroke-width="1.5"/>
+
+  <!-- Header -->
+  <text x="32" y="38" class="font title">Figure 2. Foldable-Span SNR Anatomy, 3-Arm Stateless Trigger &amp; Cold-Start Governance</text>
+  <text x="32" y="58" class="font subtitle">Matches production defaults in <tspan class="mono">packages/core/src/snr.js</tspan> · O(N) deterministic classification (0.35 ms measured, zero LLM calls, restart-safe).</text>
+
+  <!-- ==================== SECTION A ==================== -->
+  <rect x="28" y="76" width="1064" height="202" rx="12" fill="#F8FAFC" stroke="#CBD5E1" stroke-width="1.2"/>
+  <text x="44" y="100" class="font sec-title">A. Live Surface Partitioning &amp; Foldable-Span (shadow) Accounting</text>
+  <text x="518" y="100" class="font small" fill="#B91C1C" font-weight="600">Invariant: protected system prompts &amp; recent turns are excluded from SNR denominator</text>
+
+  <rect x="44" y="114" width="164" height="84" rx="8" fill="#E2E8F0" stroke="#94A3B8" stroke-width="1.4"/>
+  <text x="56" y="138" class="font box-title" fill="#334155">System Prompts</text>
+  <text x="56" y="158" class="font small">Protected (never folded)</text>
+  <text x="56" y="176" class="font small">Excluded from SNR</text>
+
+  <rect x="220" y="114" width="608" height="84" rx="8" fill="#FEF3C7" stroke="#D97706" stroke-width="2"/>
+  <rect x="232" y="122" width="232" height="20" rx="4" fill="#B45309"/>
+  <text x="240" y="136" class="font pill">Foldable Span shadow (Sole SNR Scope)</text>
+  <text x="476" y="136" class="font small" fill="#92400E" font-weight="600">selectShadowSpan(surface, keepRecentTurns)</text>
+
+  <rect x="232" y="148" width="286" height="42" rx="6" fill="#DCFCE7" stroke="#16A34A" stroke-width="1.2"/>
+  <text x="242" y="165" class="font badge" fill="#15803D">Signal T_sig (Decision Value)</text>
+  <text x="242" y="182" class="font small" fill="#166534">User msgs + conclusions + checkpoints + tool hdr</text>
+
+  <rect x="528" y="148" width="288" height="42" rx="6" fill="#FEE2E2" stroke="#DC2626" stroke-width="1.2"/>
+  <text x="538" y="165" class="font badge" fill="#B91C1C">Noise T_noise = T_host + T_tool + T_dup</text>
+  <text x="538" y="182" class="font small" fill="#991B1B">Stale host injects + old tool/CoT + O(1) dup hash</text>
+
+  <rect x="840" y="114" width="236" height="84" rx="8" fill="#DBEAFE" stroke="#2563EB" stroke-width="1.6"/>
+  <text x="854" y="138" class="font box-title" fill="#1E3A8A">Protected Recent Window</text>
+  <text x="854" y="158" class="font small" fill="#1E40AF">Default <tspan class="mono" font-weight="700">keepRecentTurns = 2</tspan></text>
+  <text x="854" y="176" class="font small" fill="#1E40AF">Shrinks to <tspan class="mono" font-weight="700">1</tspan> only on Regime C Turn 2</text>
+
+  <rect x="44" y="210" width="1032" height="54" rx="8" fill="#FFFFFF" stroke="#CBD5E1" stroke-width="1.2"/>
+  <text x="60" y="232" class="mono eq">SNR(shadow) = T_sig / max(1, T_sig + T_noise)</text>
+  <text x="450" y="232" class="mono eq">T_new_fold = max(0, T_sig + T_noise − T_checkpoint)</text>
+  <text x="60" y="253" class="font small" fill="#0F766E" font-weight="600">Stateless Hysteresis: post-fold compact-checkpoint counts as T_sig (not noise) ⇒ T_noise &amp; T_new_fold equal exact net delta since last fold (zero restart drift).</text>
+
+  <!-- ==================== SECTION B ==================== -->
+  <line x1="560" y1="278" x2="560" y2="300" stroke="#475569" stroke-width="2" marker-end="url(#arr-s)"/>
+
+  <rect x="28" y="302" width="1064" height="68" rx="10" fill="#EFF6FF" stroke="#3B82F6" stroke-width="1.5"/>
+  <rect x="42" y="320" width="166" height="32" rx="6" fill="#1D4ED8"/>
+  <text x="53" y="340" class="font pill">Cooldown &amp; Debounce Gate</text>
+  <text x="224" y="324" class="font box-sub" font-weight="600">① Cooldown: <tspan class="mono">Δt ≥ 60 s</tspan> (waived on cold start)   ② Delta gate: <tspan class="mono">T_noise ≥ 3,000</tspan> ∨ <tspan class="mono">T_new_fold ≥ 6,000</tspan> ∨ <tspan class="mono">capRatio ≥ 42%</tspan></text>
+  <text x="224" y="344" class="font small">Blocked spans skip cleanly (<tspan class="mono">min-interval</tspan> / <tspan class="mono">below-delta-floor</tspan>), preventing frequent folds that thrash provider KV cache.</text>
+  <text x="224" y="361" class="font small" fill="#1D4ED8">Once cleared, matching any single arm below (3-arm disjunction) dispatches async Delta v2 distillation.</text>
+
+  <line x1="200" y1="370" x2="200" y2="394" stroke="#2563EB" stroke-width="1.8" marker-end="url(#arr-b)"/>
+  <line x1="560" y1="370" x2="560" y2="394" stroke="#2563EB" stroke-width="1.8" marker-end="url(#arr-b)"/>
+  <line x1="920" y1="370" x2="920" y2="394" stroke="#2563EB" stroke-width="1.8" marker-end="url(#arr-b)"/>
+
+  <!-- Arm 1 -->
+  <rect x="28" y="396" width="340" height="110" rx="10" fill="#FFFFFF" stroke="#D97706" stroke-width="1.8"/>
+  <rect x="42" y="408" width="128" height="20" rx="5" fill="#FEF3C7"/>
+  <text x="50" y="422" class="font badge" fill="#B45309">Arm 1 · snr-degraded</text>
+  <text x="178" y="422" class="font box-title">SNR Degradation</text>
+  <text x="42" y="446" class="mono box-sub" font-weight="600">¬coldStart ∧ SNR &lt; 0.35</text>
+  <text x="42" y="464" class="mono box-sub" font-weight="600">∧ T_noise ≥ 5,000 tok</text>
+  <text x="42" y="490" class="font small">Fires when noise exceeds 65% with ≥5k reclaimable tokens.</text>
+
+  <circle cx="379" cy="451" r="11" fill="#F1F5F9" stroke="#94A3B8"/>
+  <text x="373" y="455" class="font badge" fill="#334155">∨</text>
+
+  <!-- Arm 2 -->
+  <rect x="390" y="396" width="340" height="110" rx="10" fill="#FFFFFF" stroke="#0D9488" stroke-width="1.8"/>
+  <rect x="404" y="408" width="132" height="20" rx="5" fill="#CCFBF1"/>
+  <text x="412" y="422" class="font badge" fill="#0F766E">Arm 2 · snr-coldstart</text>
+  <text x="544" y="422" class="font box-title">Cold-Start Bootstrap</text>
+  <text x="404" y="446" class="mono box-sub" font-weight="600">coldStart ∧ (T_noise ≥ 3,500</text>
+  <text x="404" y="464" class="mono box-sub" font-weight="600">∨ T_fold ≥ 8,000 tok)</text>
+  <text x="404" y="490" class="font small">Bootstraps baseline when no prior checkpoint exists in SQLite.</text>
+
+  <circle cx="741" cy="451" r="11" fill="#F1F5F9" stroke="#94A3B8"/>
+  <text x="735" y="455" class="font badge" fill="#334155">∨</text>
+
+  <!-- Arm 3 -->
+  <rect x="752" y="396" width="340" height="110" rx="10" fill="#FFFFFF" stroke="#DC2626" stroke-width="1.8"/>
+  <rect x="766" y="408" width="144" height="20" rx="5" fill="#FEE2E2"/>
+  <text x="774" y="422" class="font badge" fill="#B91C1C">Arm 3 · capacity-ceiling</text>
+  <text x="918" y="422" class="font box-title">Capacity Backstop</text>
+  <text x="766" y="446" class="mono box-sub" font-weight="600">T_new_fold ≥ 18,000 tok</text>
+  <text x="766" y="464" class="mono box-sub" font-weight="600">∨ capRatio ≥ 42%</text>
+  <text x="766" y="490" class="font small">Catches high-SNR prose growth ahead of 50% host wall.</text>
+
+  <!-- ==================== SECTION C ==================== -->
+  <rect x="28" y="526" width="1064" height="130" rx="12" fill="#F8FAFC" stroke="#CBD5E1" stroke-width="1.2"/>
+  <text x="44" y="550" class="font sec-title">C. Three-Regime Cold-Start Governance (Eliminating Small-Denominator False Folds &amp; Restart Amnesia)</text>
+
+  <rect x="44" y="562" width="332" height="80" rx="8" fill="#FFFFFF" stroke="#16A34A" stroke-width="1.4"/>
+  <text x="58" y="582" class="font box-title" fill="#15803D">Regime A: Fresh Short Session</text>
+  <text x="58" y="602" class="font small">Turns 1–3 reading one ~2.5k file (SNR &lt; 1%):</text>
+  <text x="58" y="620" class="font small">Shielded by <tspan class="mono">keepRecentTurns=2</tspan> + 3.5k/8k floors.</text>
+  <text x="58" y="636" class="font small" fill="#15803D" font-weight="600">Zero premature folding (0.0% false-fold rate).</text>
+
+  <rect x="394" y="562" width="332" height="80" rx="8" fill="#FFFFFF" stroke="#2563EB" stroke-width="1.4"/>
+  <text x="408" y="582" class="font box-title" fill="#1D4ED8">Regime B: Restarted Long Session</text>
+  <text x="408" y="602" class="font small">SQLite <tspan class="mono">checkpoints=0</tspan>, bloated live surface:</text>
+  <text x="408" y="620" class="font small">Scans live surface directly, waives 60s cooldown.</text>
+  <text x="408" y="636" class="font small" fill="#1D4ED8" font-weight="600">Triggers snr-coldstart on Turn 1 (100% wakeup).</text>
+
+  <rect x="744" y="562" width="332" height="80" rx="8" fill="#FFFFFF" stroke="#D97706" stroke-width="1.4"/>
+  <text x="758" y="582" class="font box-title" fill="#B45309">Regime C: Early-Turn Storm (≥15k tok)</text>
+  <text x="758" y="602" class="font small">Mid-Turn 1 (<tspan class="mono">realTurns≤1</tspan>): never interrupts → pruner;</text>
+  <text x="758" y="620" class="font small">Once Turn 2 opens: shrinks <tspan class="mono">keepRecentTurns 2→1</tspan>,</text>
+  <text x="758" y="636" class="font small" fill="#B45309" font-weight="600">folds finished Turn 1 while protecting live Turn 2.</text>
+</svg>

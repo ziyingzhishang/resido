@@ -1,0 +1,201 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1120 710" width="1120" height="710" role="img" aria-labelledby="title desc">
+  <title id="title">Resido v0.6 / v0.2 真实生产运行链路、Delta v2 演化链、双态可逆回滚与三包架构</title>
+  <desc id="desc">严格对齐 packages/dsh/index.js 真实 middleware 注册顺序、Delta v2 替代演化链与双态快照回滚，以及 @resido/core、@resido/mcp、@resido/dsh 三包生态与 eval 解耦边界。</desc>
+  <defs>
+    <style>
+      .font { font-family: 'Inter', -apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Segoe UI', sans-serif; }
+      .mono { font-family: 'SF Mono', ui-monospace, Menlo, Consolas, monospace; }
+      .title { font-size: 19.5px; font-weight: 700; fill: #0F172A; }
+      .subtitle { font-size: 12.2px; fill: #475569; }
+      .sec-title { font-size: 13.5px; font-weight: 700; fill: #0F172A; }
+      .pill { font-size: 12.5px; font-weight: 700; fill: #FFFFFF; }
+      .box-title { font-size: 12.5px; font-weight: 700; fill: #0F172A; }
+      .box-sub { font-size: 11.2px; fill: #334155; }
+      .small { font-size: 10.8px; fill: #475569; }
+      .badge { font-size: 10.2px; font-weight: 700; }
+    </style>
+    <marker id="arr-b" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#2563EB"/>
+    </marker>
+    <marker id="arr-a" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#D97706"/>
+    </marker>
+    <marker id="arr-g" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#16A34A"/>
+    </marker>
+    <marker id="arr-s" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#475569"/>
+    </marker>
+    <marker id="arr-p" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#7C3AED"/>
+    </marker>
+  </defs>
+
+  <rect x="0" y="0" width="1120" height="710" rx="14" fill="#FFFFFF" stroke="#E2E8F0" stroke-width="1.5"/>
+
+  <!-- Header -->
+  <text x="32" y="38" class="font title">图 3　Resido v0.6 / v0.2 真实运行链路、Delta v2 双态回滚与三包开源架构</text>
+  <text x="32" y="58" class="font subtitle">100% 映射生产代码（纯 Node.js ≥ 24 + 原生 <tspan class="mono">node:sqlite</tspan> WAL/FTS5，零 Python 子进程，零外部 npm 运行时依赖）</text>
+
+  <!-- ==================== LEFT HALF: RUNTIME DATAFLOW (x: 28..640) ==================== -->
+  <rect x="28" y="76" width="616" height="608" rx="12" fill="#F8FAFC" stroke="#CBD5E1" stroke-width="1.4"/>
+  <rect x="42" y="88" width="290" height="24" rx="6" fill="#1D4ED8"/>
+  <text x="54" y="105" class="font pill">A. 在线热路径与异步换页（真实执行顺序）</text>
+  <text x="342" y="105" class="font small" fill="#1E40AF">严格对齐 packages/dsh/index.js 挂载顺序</text>
+
+  <!-- Hot Path Container: agent/pre-step -->
+  <rect x="44" y="124" width="584" height="258" rx="10" fill="#EFF6FF" stroke="#93C5FD" stroke-width="1.4"/>
+  <text x="58" y="145" class="font sec-title" fill="#1E3A8A">① <tspan class="mono">agent/pre-step</tspan> 同步热路径（零 LLM，合计实测 ~2.5 ms）</text>
+
+  <!-- Step 1 -->
+  <rect x="58" y="158" width="556" height="44" rx="8" fill="#FFFFFF" stroke="#3B82F6" stroke-width="1.4"/>
+  <rect x="68" y="169" width="22" height="22" rx="11" fill="#2563EB"/>
+  <text x="75" y="184" class="font badge" fill="#FFFFFF">1</text>
+  <text x="100" y="176" class="font box-title">超长单轮分段换页 + 轮内大工具瘦身（<tspan class="mono">pruner.js</tspan>）</text>
+  <text x="100" y="193" class="font small">step≥12 / 噪声≥40k / 90s 冷却；共享 <tspan class="mono">isSessionDistilling</tspan> 互斥锁避让蒸馏，消除假警</text>
+
+  <line x1="336" y1="202" x2="336" y2="212" stroke="#2563EB" stroke-width="1.8" marker-end="url(#arr-b)"/>
+
+  <!-- Step 2 -->
+  <rect x="58" y="214" width="556" height="44" rx="8" fill="#FFFFFF" stroke="#2563EB" stroke-width="1.6"/>
+  <rect x="68" y="225" width="22" height="22" rx="11" fill="#2563EB"/>
+  <text x="75" y="240" class="font badge" fill="#FFFFFF">2</text>
+  <text x="100" y="232" class="font box-title">6 判据宪法守门（<tspan class="mono">gate.js</tspan> · 实测 avg 0.68–0.94 ms / p95 1 ms）</text>
+  <text x="100" y="249" class="font small">校验 Tier-0a（人工锁）+ Tier-0b（自动保护）+ <tspan class="mono">mustKeep</tspan> + 预算 + 冗余 + 近轮完整性</text>
+
+  <line x1="336" y1="258" x2="336" y2="268" stroke="#2563EB" stroke-width="1.8" marker-end="url(#arr-b)"/>
+
+  <!-- Step 3 -->
+  <rect x="58" y="270" width="556" height="44" rx="8" fill="#FFFFFF" stroke="#0D9488" stroke-width="1.5"/>
+  <rect x="68" y="281" width="22" height="22" rx="11" fill="#0D9488"/>
+  <text x="75" y="296" class="font badge" fill="#FFFFFF">3</text>
+  <text x="100" y="288" class="font box-title">三通道 Push 自动召回（<tspan class="mono">recall.js</tspan> · 实测 1.03–2.01 ms，零 LLM）</text>
+  <text x="100" y="305" class="font small"><tspan class="mono">direct</tspan> / <tspan class="mono">focus-augmented</tspan> / <tspan class="mono">tool-discovery</tspan> · 隐藏已替代旧规 · 贝叶斯引用加权 · <tspan class="mono">[REDACTED]</tspan></text>
+
+  <line x1="336" y1="314" x2="336" y2="324" stroke="#2563EB" stroke-width="1.8" marker-end="url(#arr-b)"/>
+
+  <!-- Step 4 -->
+  <rect x="58" y="326" width="556" height="44" rx="8" fill="#FFFFFF" stroke="#3B82F6" stroke-width="1.4"/>
+  <rect x="68" y="337" width="22" height="22" rx="11" fill="#2563EB"/>
+  <text x="75" y="352" class="font badge" fill="#FFFFFF">4</text>
+  <text x="100" y="344" class="font box-title">人工修订即时下发（<tspan class="mono">live_sync.js</tspan>）&amp; 子代理 Push-First（<tspan class="mono">subagent.js</tspan>）</text>
+  <text x="100" y="361" class="font small">新锁定规则立即以 <tspan class="mono">&lt;resido-live-memory&gt;</tspan> 下发；子代理首步自动继承 ≤900 tok 同项目父工作集</text>
+
+  <!-- Async Path Container: session/event -->
+  <rect x="44" y="396" width="584" height="274" rx="10" fill="#FFFBEB" stroke="#FCD34D" stroke-width="1.5"/>
+  <text x="58" y="417" class="font sec-title" fill="#92400E">② <tspan class="mono">session/event</tspan> 异步换页、Delta v2 演化与双态可逆回滚</text>
+
+  <!-- Async Row 1: SNR -> Snapshot -> Delta v2 -->
+  <rect x="58" y="430" width="144" height="84" rx="8" fill="#FFFFFF" stroke="#D97706" stroke-width="1.5"/>
+  <text x="70" y="450" class="font box-title">SNR 探针触发</text>
+  <text x="70" y="468" class="font small"><tspan class="mono">snr.js</tspan> (0.35 ms)</text>
+  <text x="70" y="485" class="font small">三臂状态机 +</text>
+  <text x="70" y="501" class="font small">空窗后台预蒸馏</text>
+
+  <line x1="202" y1="472" x2="218" y2="472" stroke="#D97706" stroke-width="1.8" marker-end="url(#arr-a)"/>
+
+  <rect x="220" y="430" width="168" height="84" rx="8" fill="#FFFFFF" stroke="#D97706" stroke-width="1.5"/>
+  <text x="232" y="450" class="font box-title">写前双态快照</text>
+  <text x="232" y="468" class="font small">① SQLite 记忆快照</text>
+  <text x="232" y="484" class="font small"><tspan class="mono">memories_snapshot</tspan></text>
+  <text x="232" y="501" class="font small">② APFS COW 日志快照</text>
+
+  <line x1="388" y1="472" x2="404" y2="472" stroke="#D97706" stroke-width="1.8" marker-end="url(#arr-a)"/>
+
+  <rect x="406" y="430" width="208" height="84" rx="8" fill="#FFFFFF" stroke="#B45309" stroke-width="1.8"/>
+  <text x="418" y="450" class="font box-title">Delta v2 演化蒸馏</text>
+  <text x="418" y="468" class="font small"><tspan class="mono">M1..Mn</tspan>：<tspan class="mono">keep/drop/replace/add</tspan></text>
+  <text x="418" y="485" class="font small"><tspan class="mono">replace</tspan> → <tspan class="mono" font-weight="700">supersedes_id</tspan></text>
+  <text x="418" y="501" class="font small">&lt;70% 压力超时安全跳过</text>
+
+  <!-- Async Row 2: Apply + Usage + Rollback -->
+  <rect x="58" y="532" width="272" height="122" rx="8" fill="#FFFFFF" stroke="#16A34A" stroke-width="1.5"/>
+  <text x="70" y="553" class="font box-title" fill="#15803D">落库解耦 + 真实 usage / KV-ROI</text>
+  <text x="70" y="572" class="font small">• 即使发生 <tspan class="mono">surface-changed</tspan>，记忆仍安全落库</text>
+  <text x="70" y="590" class="font small">• 持久化真实 <tspan class="mono">llm_input / output / cached</tspan></text>
+  <text x="70" y="608" class="font small">• <tspan class="mono">tokens.js</tspan> 核算 KV 重建折损与回本步数</text>
+  <text x="70" y="626" class="font small">• 监听 <tspan class="mono">assistant/message</tspan> 回写 <tspan class="mono">cited=1</tspan></text>
+  <text x="70" y="644" class="font small">• 15s 节流采样 <tspan class="mono">session_snapshots</tspan></text>
+
+  <rect x="344" y="532" width="270" height="122" rx="8" fill="#FEF2F2" stroke="#DC2626" stroke-width="1.5"/>
+  <text x="356" y="553" class="font box-title" fill="#B91C1C">双态原子回滚 &amp; 失败自动补偿</text>
+  <text x="356" y="572" class="font small">• 一键回滚同步还原：</text>
+  <text x="366" y="590" class="font small">① APFS COW 会话日志 + ② SQLite 记忆态</text>
+  <text x="356" y="608" class="font small">• <tspan font-weight="700" fill="#B91C1C">自动保留换页后人工新增的 user_locked</tspan></text>
+  <text x="356" y="626" class="font small">• <tspan class="mono">apply-failed</tspan> 自动补偿回退，零状态分裂</text>
+  <text x="356" y="644" class="font small">• 全部变更入 <tspan class="mono">curation_log</tspan> 支持原子 Undo</text>
+
+  <line x1="510" y1="514" x2="510" y2="530" stroke="#D97706" stroke-width="1.6" marker-end="url(#arr-a)"/>
+  <path d="M 480 514 L 480 522 L 194 522 L 194 530" fill="none" stroke="#16A34A" stroke-width="1.6" marker-end="url(#arr-g)"/>
+
+  <!-- ==================== RIGHT HALF: 3-PACKAGE ECOSYSTEM & DB (x: 662..1092) ==================== -->
+  <rect x="662" y="76" width="430" height="608" rx="12" fill="#F8FAFC" stroke="#CBD5E1" stroke-width="1.4"/>
+  <rect x="676" y="88" width="268" height="24" rx="6" fill="#0F766E"/>
+  <text x="688" y="105" class="font pill">B. 跨宿主三包开源架构 &amp; 单库底座</text>
+
+  <!-- Core Package -->
+  <rect x="680" y="126" width="394" height="150" rx="10" fill="#ECFDF5" stroke="#16A34A" stroke-width="2"/>
+  <rect x="694" y="136" width="122" height="20" rx="5" fill="#15803D"/>
+  <text x="706" y="150" class="mono badge" fill="#FFFFFF">@resido/core</text>
+  <text x="824" y="150" class="font box-title">宿主无关核心内核（9 子路径）</text>
+  <text x="694" y="174" class="mono small" fill="#166534">store · snr · workset · recall · compact</text>
+  <text x="694" y="191" class="mono small" fill="#166534">llm_distill · tokens · mustkeep · paths</text>
+
+  <!-- Schema v10 inner card -->
+  <rect x="694" y="202" width="366" height="62" rx="7" fill="#FFFFFF" stroke="#86EFAC" stroke-width="1.2"/>
+  <text x="704" y="219" class="font badge" fill="#15803D">resido.db · node:sqlite Schema v10（WAL + FTS5）</text>
+  <text x="704" y="237" class="mono small">memories (+FTS5) · checkpoints · gate_events</text>
+  <text x="704" y="253" class="mono small">recall_events · curation_log · snapshots · meta</text>
+
+  <!-- Arrows from core to mcp and dsh -->
+  <path d="M 780 276 L 780 302" fill="none" stroke="#16A34A" stroke-width="2" marker-end="url(#arr-g)"/>
+  <path d="M 974 276 L 974 302" fill="none" stroke="#16A34A" stroke-width="2" marker-end="url(#arr-g)"/>
+
+  <!-- MCP Package -->
+  <rect x="680" y="304" width="190" height="248" rx="10" fill="#F5F3FF" stroke="#7C3AED" stroke-width="1.8"/>
+  <rect x="692" y="314" width="114" height="20" rx="5" fill="#6D28D9"/>
+  <text x="703" y="328" class="mono badge" fill="#FFFFFF">@resido/mcp</text>
+  <text x="692" y="352" class="font box-title">通用 MCP Server</text>
+  <text x="692" y="370" class="font small">零依赖 JSON-RPC 2.0</text>
+  <text x="692" y="386" class="font small">Stdio (NDJSON &amp;</text>
+  <text x="692" y="401" class="font small">Content-Length)</text>
+  <line x1="692" y1="412" x2="858" y2="412" stroke="#DDD6FE"/>
+  <text x="692" y="429" class="font small" font-weight="700" fill="#5B21B6">• 8 个 resido_* 工具</text>
+  <text x="692" y="446" class="font small" font-weight="700" fill="#5B21B6">• 3 个 resido:// 资源</text>
+  <text x="692" y="463" class="font small" font-weight="700" fill="#5B21B6">• 2 个 Prompt 模板</text>
+  <line x1="692" y1="474" x2="858" y2="474" stroke="#DDD6FE"/>
+  <text x="692" y="492" class="font small" fill="#4C1D95">60 秒接入任意客户端：</text>
+  <text x="692" y="509" class="font small">Claude Code · Cursor</text>
+  <text x="692" y="525" class="font small">Codex · Antigravity</text>
+  <text x="692" y="542" class="font small" fill="#6D28D9" font-weight="600">28/28 E2E 断言全绿</text>
+
+  <!-- DSH Package -->
+  <rect x="884" y="304" width="190" height="248" rx="10" fill="#EFF6FF" stroke="#2563EB" stroke-width="1.8"/>
+  <rect x="896" y="314" width="114" height="20" rx="5" fill="#1D4ED8"/>
+  <text x="907" y="328" class="mono badge" fill="#FFFFFF">@resido/dsh</text>
+  <text x="896" y="352" class="font box-title">DSH 原生插件</text>
+  <text x="896" y="370" class="font small">Cordis 生命周期钩子</text>
+  <text x="896" y="386" class="font small">Format-1 市场索引</text>
+  <text x="896" y="401" class="font small">(<tspan class="mono">dsh-market.json</tspan>)</text>
+  <line x1="896" y1="412" x2="1062" y2="412" stroke="#BFDBFE"/>
+  <text x="896" y="429" class="font small" font-weight="700" fill="#1E40AF">• 4 视图 5 语言工作台</text>
+  <text x="896" y="446" class="font small" font-weight="700" fill="#1E40AF">• 10 条 CSRF HTTP 路由</text>
+  <text x="896" y="463" class="font small" font-weight="700" fill="#1E40AF">• 自动注册 7 工具</text>
+  <line x1="896" y1="474" x2="1062" y2="474" stroke="#BFDBFE"/>
+  <text x="896" y="492" class="font small" fill="#1E3A8A">双轨无损兼容：</text>
+  <text x="896" y="509" class="font small">自动沿用存量 ledger.db</text>
+  <text x="896" y="525" class="font small">路由 / 标签 / 环境变量</text>
+  <text x="896" y="542" class="font small" fill="#1D4ED8" font-weight="600">24/24 回归套件全绿</text>
+
+  <!-- Decoupled eval/ Box -->
+  <rect x="680" y="574" width="394" height="96" rx="10" fill="#FFFFFF" stroke="#64748B" stroke-width="1.5" stroke-dasharray="6,4"/>
+  <rect x="694" y="584" width="132" height="19" rx="4" fill="#F1F5F9"/>
+  <text x="702" y="597" class="font badge" fill="#334155">eval/ · 严格解耦</text>
+  <text x="834" y="597" class="font box-title">独立评测基准（生产零引入）</text>
+  <text x="694" y="618" class="mono small">replay_bench · live_llm_eval · e2e_drift_eval</text>
+  <text x="694" y="637" class="font small">只读引用 <tspan class="mono">@resido/core</tspan> 做五臂回放、三臂问答与四臂连续漂移评测，</text>
+  <text x="694" y="654" class="font small">绝不进入生产插件主路径与工作台侧边栏。</text>
+
+  <!-- Subtle connector between Left DB usage and Right @resido/core -->
+  <path d="M 628 472 L 652 472 L 652 232 L 678 232" fill="none" stroke="#16A34A" stroke-width="1.8" marker-end="url(#arr-g)"/>
+</svg>

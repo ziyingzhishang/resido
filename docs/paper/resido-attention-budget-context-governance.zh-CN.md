@@ -3,7 +3,7 @@
 # Resido：注意力预算视角下的长会话上下文治理架构与核心算法
 
 **Resido: Attention-Budget-Aware Session Context Governance — Architecture and Core Algorithms**  
-*(原名 **ContextLedger** · 当前版本：**v0.6 / Resido v0.2** · 注：正文插图将在下一阶段统一重绘为高分辨率矢量 SVG)*
+*(原名 **ContextLedger** · 当前版本：**v0.6 / Resido v0.2** · 含 4 幅高分辨率矢量 SVG 架构与实测图)*
 
 ---
 
@@ -137,24 +137,9 @@ LLM 应用的可观测性已形成事实标准：OpenTelemetry GenAI 语义约�
 
 ### 4.1 三平面架构
 
-图 1　三平面架构
-```
-┌────────────────────────────────────────────────────────────┐
-│                     智能体运行时（DSH）                       │
-│  会话事件流 e_t ──► [工作集平面] ◄── 线索召回 / 常驻刷新       │
-│                        │ R_t（常驻上下文，预算 B）             │
-├────────────────────────┼───────────────────────────────────┤
-│                   [巩固平面]                                  │
-│   分段标注 → 显著性评分 → 路由换页 → 增量巩固/冲突消解          │
-│   （回合边界触发）＋ 梦验/全量整理（sleep-time 后台）            │
-├────────────────────────┼───────────────────────────────────┤
-│                   [存储平面]（全本地）                         │
-│   TL0 常驻层    │ 任务状态 + 约束块（注入上下文）               │
-│   TL1 情景层    │ SQLite + 向量索引（会话原子 + 指针）           │
-│   TL2 语义图层  │ 嵌入式图库（实体/决策/约束 + 时序/因果边）      │
-│   TL3 归档层    │ 事件原文 JSONL（append-only，哈希链）          │
-└────────────────────────────────────────────────────────────┘
-```
+![图 1　Resido 三平面注意力预算架构（生产主干 vs. 规模门控扩展）](./figures/fig1-attention-budget-architecture.zh-CN.svg)
+
+*图 1：Resido 三平面注意力预算架构。实线表示 v0.2 已上线生产主干（纯 Node.js 24 + `node:sqlite` WAL/FTS5，零外部运行时依赖），虚线表示在数百条记忆规模下暂无需开启、按规模阈值启闭的研究扩展层（TL2 图扩散与离线 LLM 梦验）。*
 
 **工作集平面**维护常驻上下文 R_t：任务状态（目标、决策、未决问题）+ 约束块（append-only）+ 最近 N 轮原文窗口（保留语气、隐含偏好等软性信息）+ 按需注入的召回块。
 
@@ -429,6 +414,10 @@ Trigger(shadow) = (¬coldStart ∧ SNR < θ_snr ∧ T_noise ≥ N_min) ∨ (cold
 
 生产缺省参数：`θ_snr = 0.35`（噪声占比 > 65%）、`N_min = 5,000` tok、`N_cold = 3,500` tok、`F_cold = 8,000` tok、`F_max = 18,000` tok、`θ_cap = 0.42`（抢在宿主 50% 强压缩前主动结构化换页）。三条触发臂分别记作 `snr-degraded`、`snr-coldstart` 与 `capacity-ceiling`，全程写入审计与时间线。
 
+![图 2　可折叠区间信噪比（SNR）与零 LLM 三臂无状态触发 / 三类冷启状态机](./figures/fig2-snr-trigger-coldstart.zh-CN.svg)
+
+*图 2：可折叠区间 `shadow` 切分、信号/噪声确定性核算、无状态滞回防抖、三臂析取触发与三类冷启边界（严格对齐 `packages/core/src/snr.js` 真实默认参数）。*
+
 ### 8.3 三类冷启场景的分层治理
 
 冷启并非单一状态，v0.5 按会话历史长度与在途边界拆分为三类显式处置：
@@ -441,24 +430,9 @@ Trigger(shadow) = (¬coldStart ∧ SNR < θ_snr ∧ T_noise ≥ N_min) ∨ (cold
 
 ### 8.4 v2 生产化底座：进程内单库、LLM 增量蒸馏与人机协同
 
-图 2　ContextLedger v2 生产化架构（在线零 Python）
-```
-┌──────────────────────────────────────────────────────────────────────┐
-│                     DeepSeek Harness 运行时（Node 24）                │
-│  user/message ──► [snr.js 零成本探针 <1ms] ──► 三维触发状态机          │
-│  pre-step     ──► [gate.js 6判据守门 <4ms] + [recall.js Push自动召回]  │
-│                          │ 触发/人工动作                               │
-│                          ▼                                           │
-│  [distill.js 互斥锁+落库写回解耦] ──► [llm_distill.js 推理控制+精确溯源]│
-│        │ APFS clonefile COW 写前快照         │ applyContextRefresh    │
-│        ▼                                     ▼                       │
-│  ┌────────────────────────────┐      ┌────────────────────────────┐  │
-│  │  ledger.db (node:sqlite)   │◄────►│ 3 视图人机协同工作台        │  │
-│  │  WAL + FTS5 + 6 核心表      │ HTTP │ 工作台(CRUD/Diff/溯源/SNR) │  │
-│  │  memories/ck/gate/recall   │ /v2/*│ 时间线(召回引用/一键回滚)   │  │
-│  └────────────────────────────┘      └────────────────────────────┘  │
-└──────────────────────────────────────────────────────────────────────┘
-```
+![图 3　Resido v0.6 / v0.2 真实运行链路、Delta v2 双态回滚与三包开源架构](./figures/fig3-v2-runtime-delta-rollback.zh-CN.svg)
+
+*图 3：Resido v0.6 / v0.2 真实生产运行链路（左侧严格对齐 `packages/dsh/index.js` 中 `agent/pre-step` 与 `session/event` 挂载顺序）与跨宿主三包开源架构（右侧 `@resido/core`、`@resido/mcp`、`@resido/dsh` 及严格解耦的 `eval/`）。*
 
 1. **进程内单库存储（在线零 Python）**：利用宿主原生 Node 24 `node:sqlite`（WAL 模式 + FTS5 全文索引 + CJK `LIKE` 兜底），将 15,700+ 碎片文件收敛为单文件 `ledger.db`（6 张表：`meta` / `memories`+`memories_fts` / `checkpoints` / `gate_events` / `recall_events` / `curation_log`）。升级迁移实行**最小清洗原则**：仅迁移历史 `pinned`/`user_locked` 人工锚定项，彻底隔绝旧正则启发式产生的数千条噪声原子。未结事项直读 `superagent-mode/{attention,workitems}.json` 并做 `mtime+size` 缓存，彻底消灭在线 `cl.py` 子进程（旧脚本仅保留为离线回放与 `engine_v2_switch=off` 逃生阀）。
 2. **LLM 结构化增量蒸馏、精确溯源与落库解耦**：真实宿主解包审计发现，推理模型运行时会将 `system` 映射为 `developer` 角色，且默认启用隐式思考链易耗尽 `maxTokens` 导致 JSON 截断。`llm_distill.js` 引入五重护栏：① 通过 `ctx.llm.prepareCall` 优先设置 `reasoningEffort: "off"`，若模型强制推理则自动抬升 `maxTokens ≥ 4096` 并移除 `temperature`；② `system` 与 `user` 双通道携带结构化契约指令，支持每条记忆独立返回 `{text, seqs}` 并以白名单校验防幻觉，未返回时由零 LLM 成本词元匹配兜底精准绑定 1–3 条来源 `seq`；③ 显式拒收 `finish.reason="max-tokens"` 截断产物并降级为确定性保底工作集；④ 蒸馏落库与换页写回解耦——即便 10–15s 异步等待期间发生 `surface-changed` 竞态而跳过表面替换，已提炼记忆仍安全落入 SQLite 不再白烧模型调用；⑤ 统一 `shadowPriceTokens` 与 `resolveContextWindow`（读取 `Session.requestContext().contextWindow`，杜绝将输出上限 `maxTokens` 错当上下文窗口）。
@@ -547,6 +521,10 @@ Trigger(shadow) = (¬coldStart ∧ SNR < θ_snr ∧ T_noise ≥ N_min) ∨ (cold
 | 端到端连续蒸馏抗漂移与总成本账本实测（`deepseek-v4-flash`，零预填记忆） | **四臂 3 阶段连续真实压缩/蒸馏 + 6 金丝雀 DR 核验 + 10 题 E2E 问答**：① **`cl-v2-delta`（Iter 12A 增量差分）** 达成 **10/10（100.0%，Rubric 100.0%）**、累积漂移率 **DR = 0.0%**、**计入蒸馏自身全部输入/输出消耗（5,749 tok）后净总省 83.8%**（总账 15,217 vs `raw-full` 94,027 tok），累计蒸馏耗时 **8,972ms**（Stage 3 仅 2,759ms / 672 字符，Push 召回活体命中 3 次）；② **`cl-v2-full-rewrite`（旧全量重写）** 仅 **7/10（70.0%）**、发生真实累积漂移 **DR = 16.7%**（丢弃 `15,764`、抹除推翻 Redis 决策及 `1600/400/cosineSet`），且 Stage 3 膨胀至 **8,816ms / 2,246 字符**（累计 15,242ms、蒸馏耗 7,823 tok、总净省 81.0%），实证 Delta 协议将蒸馏耗时压降 **-41.1%**（Stage 3 提速 **3.2×**）并彻底归零累积漂移；③ **`official-live-summary`（同模型真实滚动摘要）** 在 3 阶段短链路下达 **9/10（90.0%）**、总净省 86.1%（6,729ms），但已在第 3 阶段丢失“推翻 Redis 的原因”（模型明言“未给出具体原因”）且无法感知外部 `mustKeep`（E10 失分）；④ **`raw-full`** 9/10（90.0%，无外部 `mustKeep`，总耗 94,027 tok） | `eval/e2e_drift_eval.mjs --live` (`e2e_drift_eval_2026-12-05T01-28-30.json`) |
 | v0.6 / Resido v0.2 全链路加固、MCP 协议层与三包隔离验收 | Schema v10 演化链（`supersedes_id`）、分语言 Token 与 KV-ROI 实测 `usage`、贝叶斯引用反馈、双态可逆回滚、自动密钥脱敏与 CSRF 守卫全部落地；零依赖 `@resido/mcp` Stdio Server 28/28 断言全绿；`@resido/dsh` 5 语言 UI + 自动工具注册 + Format-1 市场索引通过 DSH 真校验器；CI 全量 **25/25 回归套件全绿**、**3/3 npm tarball 隔离 `/tmp` 安装验证通过** | `scripts/run-tests.mjs` + `scripts/verify-tarballs.mjs` + `smoke_v61`–`smoke_v66` + `smoke_mcp` |
 
+![图 4　Resido 多阶段实测结果总览](./figures/fig4-empirical-benchmarks.zh-CN.svg)
+
+*图 4：Resido 多阶段实测核心指标对比（全部数据直接取自 `eval/reports/`，净节省率均已扣除蒸馏自身 Token 开销）。*
+
 **遗留与限制**（如实声明）：① **多模型与超长周期多阶段连续蒸馏**——已完成 `deepseek-v4-flash` 单模型 14 题三臂实测（42 次调用）与 3 阶段零预填连续蒸馏四臂实测（DR=0.0%，净总省 83.8%），但 3 阶段短链路下同模型滚动摘要亦可达 9/10，10–30 阶段超长周期与跨模型家族（Claude/GPT/开源长上下文模型）真实编程任务盲评仍待扩展；② **高阶认知层按需触发边界**——当前实测记忆规模（数百条量级）下，增量 Delta 协议 + `auto_protected` 已将真网连续蒸馏漂移率压至 **DR = 0.0%**，表明后台 LLM 梦验、图谱 RWR/Leiden 与在线 Bandit 在中小记忆库上并非瓶颈，应保持极简 SQLite 主干，待跨项目记忆库突破数千条后再按需启用轻量向量或冲突巡检；③ **单轮内冷却参数真机长周期校准**——五臂离线回放以 6 步模拟单轮分段换页冷却，真机默认 90s 冷却与 KV Cache 命中率的最优折中仍需数周长任务数据继续标定。
 
 **预期**：TSR 达 60%~80%（与 [18] 报告的 3~6 倍文本压缩、工具密集型 5~40 倍同量级）；CSR 不低于全量基线（P2 与人工锁定双保障）；长会话任务成功率持平或上升；DR 在启用人机协同纠偏与梦验后逐轮下降。
@@ -570,7 +548,7 @@ Trigger(shadow) = (¬coldStart ∧ SNR < θ_snr ∧ T_noise ≥ N_min) ∨ (cold
 
 ## 12 结论
 
-本文从"注意力预算"第一性原理出发，论证了长会话上下文治理的目标不是"装得更多"而是"让每个 token 都在为当前任务支付注意力"，并据此提出上下文治理引擎 **Resido**（原名 **ContextLedger**）：以显著性驱动的实时整理取代阈值式压缩，以"常驻工作集 + 分层指针存储"取代全量历史携带，以"多路线索召回 + 受控刷新"取代被动摘要。从 v0.1 形式化与七大核心算法、v0.3 运行形态工程与活体证据原则、v0.4 主题切换与门控级联召回、v0.5 可折叠区间 SNR 五层调度与原生 SQLite 单库重构，演进至 **v0.6（Resido v0.2）** 的 Delta v2 显式替代演化链（`supersedes_id`）、分语言 Token 与 KV-ROI 真实计量、双态原子可逆回滚，以及跨宿主三包开源架构（`@resido/core` + `@resido/mcp` + `@resido/dsh`），Resido 在独立五臂真实轨迹回放中实现 **98.4% 净 Token 节省**、50% 撞墙步降幅 **-89.2%** 与 **100.0% 约束金丝雀存活率**；在真网 `deepseek-v4-flash` 3 阶段零预填连续蒸馏中达成 **10/10（100.0%）、累积漂移率 DR = 0.0% 与扣蒸馏开销后总净省 83.8%**，全仓通过 **25/25 回归套件**与 **3/3 npm tarball 隔离安装验证**。实证表明，在数百条记忆规模下，增量 Delta v2 协议与结构化自动保护已可实现零累积漂移，高阶图谱/梦验机制无需过早引入；后续工作将聚焦于跨模型家族超长周期盲评、单轮冷却与 KV Cache 命中率的自适应联合标定，以及高分辨率架构与算法矢量插图体系的完善。
+本文从"注意力预算"第一性原理出发，论证了长会话上下文治理的目标不是"装得更多"而是"让每个 token 都在为当前任务支付注意力"，并据此提出上下文治理引擎 **Resido**（原名 **ContextLedger**）：以显著性驱动的实时整理取代阈值式压缩，以"常驻工作集 + 分层指针存储"取代全量历史携带，以"多路线索召回 + 受控刷新"取代被动摘要。从 v0.1 形式化与七大核心算法、v0.3 运行形态工程与活体证据原则、v0.4 主题切换与门控级联召回、v0.5 可折叠区间 SNR 五层调度与原生 SQLite 单库重构，演进至 **v0.6（Resido v0.2）** 的 Delta v2 显式替代演化链（`supersedes_id`）、分语言 Token 与 KV-ROI 真实计量、双态原子可逆回滚，以及跨宿主三包开源架构（`@resido/core` + `@resido/mcp` + `@resido/dsh`），Resido 在独立五臂真实轨迹回放中实现 **98.4% 净 Token 节省**、50% 撞墙步降幅 **-89.2%** 与 **100.0% 约束金丝雀存活率**；在真网 `deepseek-v4-flash` 3 阶段零预填连续蒸馏中达成 **10/10（100.0%）、累积漂移率 DR = 0.0% 与扣蒸馏开销后总净省 83.8%**，全仓通过 **25/25 回归套件**与 **3/3 npm tarball 隔离安装验证**。实证表明，在数百条记忆规模下，增量 Delta v2 协议与结构化自动保护已可实现零累积漂移，高阶图谱/梦验机制无需过早引入；后续工作将聚焦于跨模型家族超长周期盲评以及单轮冷却与 KV Cache 命中率的自适应联合标定。
 
 ---
 

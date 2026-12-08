@@ -6,34 +6,13 @@
 
 ---
 
-## 1. 三包 Monorepo 依赖拓扑
+## 1. 三包 Monorepo 拓扑与真实生产运行链路
 
-```text
-                ┌──────────────────────────────────────────────┐
-                │                 @resido/core                 │
-                │  宿主无关的 Node 24 + node:sqlite 核心内核    │
-                │  store · snr · workset · recall · compact    │
-                │  llm_distill · tokens · mustkeep · paths     │
-                └──────────────┬────────────────┬──────────────┘
-                               │                │
-               ┌───────────────▼───────┐  ┌─────▼──────────────────────────┐
-               │      @resido/mcp      │  │          @resido/dsh           │
-               │  零依赖 Stdio MCP 服务 │  │   DeepSeek Harness 原生插件   │
-               │  8 工具 · 3 资源 ·    │  │   distill · gate · pruner ·    │
-               │  2 Prompt（JSON-RPC）  │  │   subagent · live_sync ·       │
-               │  Claude / Cursor /    │  │   v2_api · 4 视图 5 语言 UI    │
-               │  Codex / Antigravity  │  │   7 个自动注册 Agent 工具      │
-               └───────────────────────┘  └────────────────────────────────┘
-
-                ┌──────────────────────────────────────────────┐
-                │                     eval/                    │
-                │  完全解耦的离线/真网评测套件（零生产引用）     │
-                │  replay_bench · live_llm_eval · e2e_drift    │
-                └──────────────────────────────────────────────┘
-```
+![Resido v0.6 / v0.2 真实运行链路、Delta v2 双态回滚与三包开源架构](./paper/figures/fig3-v2-runtime-delta-rollback.zh-CN.svg)
 
 - **架构红线 1**：`@resido/core` 严禁包含宿主耦合逻辑与任何第三方运行时依赖。
 - **架构红线 2**：`eval/` 仅只读引用 `@resido/core` 执行评测，严禁被生产运行时反向导入。
+- 延伸图示：[三平面注意力预算架构](./paper/figures/fig1-attention-budget-architecture.zh-CN.svg) · [可折叠区间 SNR 与三类冷启状态机](./paper/figures/fig2-snr-trigger-coldstart.zh-CN.svg)。
 
 ---
 

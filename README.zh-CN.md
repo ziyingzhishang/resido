@@ -69,6 +69,8 @@ Resido 核心引擎已在 **DeepSeek Harness（DSH）** 真实生产环境中完
 
 ## 核心架构原理
 
+![Resido 真实运行链路、Delta v2 双态回滚与三包开源架构](./docs/paper/figures/fig3-v2-runtime-delta-rollback.zh-CN.svg)
+
 ### 1. 第一性原理：注意力预算
 
 Resido 将会话上下文治理形式化为**带有损压缩与无损指针的在线加权可变大小分页问题**：
