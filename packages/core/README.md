@@ -2,7 +2,7 @@
 
 > **Host-agnostic attention-budget context governance kernel for long-running AI agents.**  
 > Pure **Node.js ≥ 24** + built-in **`node:sqlite`** (`Schema v10`, `WAL + FTS5`) · **Zero external runtime dependencies**.  
-> [Main Docs](https://github.com/ziyingzhishang/resido#readme) · [简体中文说明](https://github.com/ziyingzhishang/resido/blob/main/README.zh-CN.md) · [MCP Server (`@resido/mcp`)](https://www.npmjs.com/package/@resido/mcp) · [DSH Plugin (`@resido/dsh`)](https://www.npmjs.com/package/@resido/dsh)
+> [Main Docs](https://github.com/ziyingzhishang/resido#readme) · [简体中文 README](./README.zh-CN.md) · [Architecture](https://github.com/ziyingzhishang/resido/blob/main/docs/architecture.md) · [MCP Server (`@resido/mcp`)](https://www.npmjs.com/package/@resido/mcp) · [DSH Plugin (`@resido/dsh`)](https://www.npmjs.com/package/@resido/dsh)
 
 ---
 
@@ -121,5 +121,6 @@ store.close();
 ## Documentation & Links
 
 - **Repository & Benchmarks**: [github.com/ziyingzhishang/resido](https://github.com/ziyingzhishang/resido)
-- **Technical Paper (ZH)**: [ContextLedger_论文.md](https://github.com/ziyingzhishang/resido/blob/main/docs/paper/ContextLedger_%E8%AE%BA%E6%96%87.md)
+- **Technical Paper**: [English](https://github.com/ziyingzhishang/resido/blob/main/docs/paper/resido-attention-budget-context-governance.en.md) · [简体中文](https://github.com/ziyingzhishang/resido/blob/main/docs/paper/resido-attention-budget-context-governance.zh-CN.md)
+- **Changelog & Contributing**: [CHANGELOG.md](https://github.com/ziyingzhishang/resido/blob/main/CHANGELOG.md) · [CONTRIBUTING.md](https://github.com/ziyingzhishang/resido/blob/main/CONTRIBUTING.md)
 - **License**: MIT

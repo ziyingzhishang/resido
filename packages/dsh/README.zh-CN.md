@@ -88,6 +88,7 @@ dsh plugin --profile desktop update @resido/dsh@latest
 ## 开发与延伸文档
 
 - **本地开发（`link:`）与完整配置参考**：[docs/dsh-guide.zh-CN.md](https://github.com/ziyingzhishang/resido/blob/main/docs/dsh-guide.zh-CN.md)
+- **架构导读与更新日志**：[architecture.zh-CN.md](https://github.com/ziyingzhishang/resido/blob/main/docs/architecture.zh-CN.md) · [CHANGELOG.zh-CN.md](https://github.com/ziyingzhishang/resido/blob/main/CHANGELOG.zh-CN.md)
 - **历史研发演进归档（v1 / v10–WI-205）**：[docs/dev/dsh-changelog-archive.md](https://github.com/ziyingzhishang/resido/blob/main/docs/dev/dsh-changelog-archive.md)
-- **技术论文**：[ContextLedger_论文.md](https://github.com/ziyingzhishang/resido/blob/main/docs/paper/ContextLedger_%E8%AE%BA%E6%96%87.md)
+- **技术论文**：[简体中文](https://github.com/ziyingzhishang/resido/blob/main/docs/paper/resido-attention-budget-context-governance.zh-CN.md) · [English](https://github.com/ziyingzhishang/resido/blob/main/docs/paper/resido-attention-budget-context-governance.en.md)
 - **开源协议**：MIT

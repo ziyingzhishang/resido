@@ -12,7 +12,7 @@
 [![Node.js >=24](https://img.shields.io/badge/node-%3E%3D24.0.0-brightgreen.svg)](https://nodejs.org/)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](./LICENSE)
 
-**English** | [简体中文](./README.zh-CN.md) · [MCP Server (`@resido/mcp`)](./packages/mcp/README.md) · [DeepSeek Harness (DSH) Guide](./docs/dsh-guide.md) · [Technical Paper (ZH)](./docs/paper/ContextLedger_论文.md)
+**English** | [简体中文](./README.zh-CN.md) · [Architecture](./docs/architecture.md) · [MCP Server (`@resido/mcp`)](./packages/mcp/README.md) · [DSH Guide](./docs/dsh-guide.md) · [Technical Paper (EN](./docs/paper/resido-attention-budget-context-governance.en.md) | [ZH)](./docs/paper/resido-attention-budget-context-governance.zh-CN.md) · [Changelog](./CHANGELOG.md) · [Contributing](./CONTRIBUTING.md)
 
 </div>
 
@@ -244,14 +244,18 @@ See [`live_llm_eval_2026-12-04T15-06-59.md`](./eval/reports/live_llm_eval_2026-1
 
 ```text
 resido/
-├── .github/workflows/ci.yml  # GitHub Actions CI (Node 24: check + 25 suites + tarball gate + oracle)
+├── .github/                  # CI workflow + issue/PR templates
 ├── pnpm-workspace.yaml       # 3-package pnpm monorepo (packages/*)
-├── README.md                 # English documentation (this file)
-├── README.zh-CN.md           # Simplified Chinese documentation
+├── dsh-market.json           # Format-1 DSH Plugin Market index
+├── README.md / README.zh-CN.md
+├── CHANGELOG.md / CHANGELOG.zh-CN.md
+├── CONTRIBUTING.md / CONTRIBUTING.zh-CN.md
+├── SECURITY.md / CODE_OF_CONDUCT.md
 ├── docs/
-│   ├── dsh-guide.md          # DeepSeek Harness (DSH) usage & npm publishing guide (EN)
-│   ├── dsh-guide.zh-CN.md    # DeepSeek Harness (DSH) 使用与 npm 发布指南 (ZH)
-│   └── paper/                # Full technical paper (v0.1–v0.5)
+│   ├── architecture.md / architecture.zh-CN.md
+│   ├── dsh-guide.md / dsh-guide.zh-CN.md
+│   ├── dev/                  # Historical engineering log archive
+│   └── paper/                # Full technical paper v0.6 (EN + ZH)
 ├── packages/
 │   ├── core/                 # @resido/core — host-agnostic Node 24 + SQLite (Schema v10) kernel
 │   ├── mcp/                  # @resido/mcp  — zero-dep Stdio MCP Server (8 tools, 3 resources, 2 prompts)

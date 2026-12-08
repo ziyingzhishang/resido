@@ -1,0 +1,44 @@
+# 更新日志（Changelog）
+
+[English](./CHANGELOG.md) | **简体中文**
+
+本文件记录 **Resido**（`@resido/core`、`@resido/mcp`、`@resido/dsh`）的所有重要变更。
+
+格式遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号遵循 [语义化版本（SemVer）](https://semver.org/lang/zh-CN/)。
+
+---
+
+## [0.2.0] - 2026-12-08
+
+### 新增（Added）
+- **DSH 7 个 Agent 工具零配置自动注册**：`@resido/dsh` 启动时通过 `ctx.inject(["tools"], ...)` 自动注册全部 7 个纯 SQLite `resido_*` 工具，并内置 `WeakSet` 幂等防重保护，用户安装插件后无需再手改任何 Agent Preset 的 `cordis.patch.yml`。
+- **DSH 插件市场 Format-1 索引清单**：新增 [`dsh-market.json`](./dsh-market.json)，严格符合 `@deepseek-ai/dsh-plugin-market-index` Format 1 规范（已通过 DSH 运行时真校验器 `parseMarketIndex` 实测）。
+- **DSH 原生中英文详情页（`meta.detail`）**：新增 `packages/dsh/README.zh-CN.md`，并在 `packages/dsh/locale/{en,zh,zh-HK,zh-TW,ja}.json` 配置 `meta.detail`，使 DeepSeek Harness 按界面语言自动展示本地化插件详情。
+- **完整 DSH 插件规范元数据**：在 `packages/dsh/package.json` 补齐顶层 `icon`、`main`、`author`、`engines.dsh: ">=0.2.0-rc.2"`、`exports["./cordis.patch.yml"]` 及社区检索关键词（`dsh`、`deepseek-harness-plugin`、`cordis`、`agent-memory`、`context-management` 等）。
+- **双轨向后兼容回归测试**：在 `smoke_v66_post_restart_hardening.mjs` 新增针对 `resido.db`/`ledger.db` 自动无损识别、`RESIDO_*`/`CL_*` 环境变量回退、旧协议标签识别、自动注册 7 工具与 Format-1 索引的自动化断言。
+
+### 变更（Changed）
+- **全仓品牌与协议统一标准化（`Resido`）**：
+  - 全端 5 语言 UI（`zh-CN`、`en`、`zh-HK`、`zh-TW`、`ja`）、插件元信息与文档统一使用品牌名 `Resido`（读音 `/ˈrɛzɪdoʊ/`）。
+  - 7 个 DSH Agent 工具由 `ledger_*` 更名为 `resido_status`、`resido_report`、`resido_recall`、`resido_live`、`resido_ingest`、`resido_workset`、`resido_result`（与 `@resido/mcp` 命名体系一致）。
+  - DSH 主 HTTP 路由切换为 `/api/resido/v2/*`，并自动挂载 `/api/contextledger/v2/*` 兼容别名。
+  - 新生成的模型协议标签与换页 ID 切换为 `<resido-recall>`、`<resido-live-memory>`、`<resido-parent-workset>`、`[Resido 轮内瘦身`、`resido-<uuid>`、`provider: "resido"`；解析与去重器永久双识别新旧 `contextledger` / `cl-` 标记。
+  - 环境变量优先读取 `RESIDO_*`（`RESIDO_DATA`、`RESIDO_TITLE_DIR`、`RESIDO_SESSIONS_ROOT`、`RESIDO_AUTO_PRUNE_MS`、`RESIDO_SNAP_MIN_INTERVAL_SEC`、`RESIDO_SNAP_BEFORE`、`RESIDO_EVAL_*`），全部自动向后兼容旧 `CL_*`。
+  - 全新安装默认落库 `~/.dsh/resido/data/resido.db`；若检测到存量 `~/.dsh/contextledger/data/ledger.db` 则自动无损沿用（零迁移、零丢数）。
+  - 评测目录 `contextledger-eval/` 更名为 `eval/`。
+- **重写三包产品文档并归档研发历史**：以「痛点 → 核心能力 → 一键/CLI 用法 → 路线图」重写 `packages/{core,mcp,dsh}/README.md`；将原 `packages/dsh/README.md` 中 730 行历史研发日志迁出归档至 `docs/dev/dsh-changelog-archive.md`。
+- **精简 `@resido/dsh` 发布包**：从 npm tarball 移除开发期 `src/` 与 `scripts/` 目录（包内文件由 50 个收敛至 37 个）。
+
+### 修复（Fixed）
+- 修复 `smoke_v62_phase2_arch_and_client.mjs` 在全新 CI 环境（`~/.dsh` 尚未创建）下调用 `fs.realpathSync` 触发 `ENOENT` 的问题。
+
+---
+
+## [0.1.0] - 2026-12-08
+
+### 新增（Added）
+- **独立三包 pnpm Monorepo** 首次公开发布至 npm（`@resido/*`）：
+  - `@resido/core`：宿主无关的纯 Node.js ≥ 24 + 原生 `node:sqlite`（Schema v10，WAL + FTS5）注意力预算上下文治理内核，零第三方运行时依赖。
+  - `@resido/mcp`：零依赖 JSON-RPC 2.0 Stdio MCP Server（兼容 `2024-11-05` & `2025-03-26`，同时支持 NDJSON 与 `Content-Length`），暴露 8 个 `resido_*` 工具、3 个 `resido://` 资源与 2 个 Prompt 模板。
+  - `@resido/dsh`：DeepSeek Harness 原生 Cordis 插件（v2.8），包含 4 视图 5 语言工作台、可折叠区间 SNR 触发器、Delta v2 记忆演化链、分语言 Token 计量与 KV Cache ROI、Tier 0a/0b 宪法不变量、6 判据亚毫秒守门、引用反馈加权三通道 Push 自动召回、轮内工具瘦身、子代理 Push-First 继承与双态 COW 一键回滚。
+- **自动化验证与评测体系**：`scripts/check-all.mjs`、25 套回归测试（`smoke_v44`–`smoke_v66` + `smoke_mcp`）、`/tmp` 隔离 tarball 安装门禁（`scripts/verify-tarballs.mjs`）及独立离线/真网评测脚手架（`eval/`）。

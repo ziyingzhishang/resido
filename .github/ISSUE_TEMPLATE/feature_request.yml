@@ -1,0 +1,31 @@
+name: Feature Request
+description: Propose a new capability, integration, or benchmark
+title: "[Feature]: "
+labels: ["enhancement"]
+body:
+  - type: dropdown
+    id: area
+    attributes:
+      label: Target Area / 目标模块
+      options:
+        - "@resido/core (Kernel / Algorithms)"
+        - "@resido/mcp (MCP Server / Client Integration)"
+        - "@resido/dsh (DSH Plugin / Workbench UI)"
+        - "eval / Benchmarks"
+        - "Docs / i18n / Paper"
+    validations:
+      required: true
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem Statement / 要解决的真实痛点
+      description: What problem does this solve? Avoid jumping straight to an implementation without explaining the root cause.
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed Design / 建议方案
+      description: Describe the desired API, UX, or behavior and any trade-offs / backward-compatibility considerations.
+    validations:
+      required: true

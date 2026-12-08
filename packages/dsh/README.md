@@ -112,6 +112,7 @@ Runtime configuration and SQLite storage default to **`~/.dsh/resido/data/resido
 - **Verification**: Run `npm run check`, `npm test` (24 DSH suites + MCP suite), and `npm run pack:verify` from the monorepo root.
 - **Full Guides & Historical Dev Archive**:
   - [DeepSeek Harness Guide (EN)](https://github.com/ziyingzhishang/resido/blob/main/docs/dsh-guide.md) · [DSH 中文指南](https://github.com/ziyingzhishang/resido/blob/main/docs/dsh-guide.zh-CN.md)
+  - [Architecture Overview](https://github.com/ziyingzhishang/resido/blob/main/docs/architecture.md) · [Changelog](https://github.com/ziyingzhishang/resido/blob/main/CHANGELOG.md)
   - [Historical Engineering Log Archive (v1 / v10–WI-205)](https://github.com/ziyingzhishang/resido/blob/main/docs/dev/dsh-changelog-archive.md)
-  - [Technical Paper (ZH)](https://github.com/ziyingzhishang/resido/blob/main/docs/paper/ContextLedger_%E8%AE%BA%E6%96%87.md)
+  - [Technical Paper (EN)](https://github.com/ziyingzhishang/resido/blob/main/docs/paper/resido-attention-budget-context-governance.en.md) · [技术论文 (ZH)](https://github.com/ziyingzhishang/resido/blob/main/docs/paper/resido-attention-budget-context-governance.zh-CN.md)
 - **License**: MIT

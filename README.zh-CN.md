@@ -12,7 +12,7 @@
 [![Node.js >=24](https://img.shields.io/badge/node-%3E%3D24.0.0-brightgreen.svg)](https://nodejs.org/)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](./LICENSE)
 
-[English](./README.md) | **简体中文** · [MCP Server（`@resido/mcp`）](./packages/mcp/README.md) · [DSH 使用与 npm 发布指南](./docs/dsh-guide.zh-CN.md) · [技术论文](./docs/paper/ContextLedger_论文.md)
+[English](./README.md) | **简体中文** · [架构导读](./docs/architecture.zh-CN.md) · [MCP Server（`@resido/mcp`）](./packages/mcp/README.zh-CN.md) · [DSH 指南](./docs/dsh-guide.zh-CN.md) · [技术论文（中](./docs/paper/resido-attention-budget-context-governance.zh-CN.md) | [英）](./docs/paper/resido-attention-budget-context-governance.en.md) · [更新日志](./CHANGELOG.zh-CN.md) · [参与贡献](./CONTRIBUTING.zh-CN.md)
 
 </div>
 
@@ -138,7 +138,7 @@ claude mcp add resido -- npx -y @resido/mcp --db ~/.resido/resido.db --budget 25
 npm install @resido/core
 ```
 
-内置 **8 个工具**（`resido_workset` / `resido_remember` / `resido_recall` / `resido_evolve` / `resido_govern` / `resido_snr_check` / `resido_fold` / `resido_status`）、**3 个资源**（`resido://workset` / `resido://constitution` / `resido://status`）与 **2 个 Prompt 模板**（`resido-handoff` / `resido-distill`），完整参数见 [`packages/mcp/README.md`](./packages/mcp/README.md)。
+内置 **8 个工具**（`resido_workset` / `resido_remember` / `resido_recall` / `resido_evolve` / `resido_govern` / `resido_snr_check` / `resido_fold` / `resido_status`）、**3 个资源**（`resido://workset` / `resido://constitution` / `resido://status`）与 **2 个 Prompt 模板**（`resido-handoff` / `resido-distill`），完整参数见 [`packages/mcp/README.zh-CN.md`](./packages/mcp/README.zh-CN.md)。
 
 ---
 
