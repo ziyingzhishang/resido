@@ -49,7 +49,7 @@ Resido 核心引擎已在 **DeepSeek Harness（DSH）** 真实生产环境中完
 | **引用反馈加权三通道 Push 召回** | ✅ 已完成 | 零 LLM（`1–2 ms`）FTS5 + CJK 2-gram + 语义 `tags` 检索（`direct` / `focus-augmented` / `tool-discovery`），兼容 DSH claimed-batch 契约，自动屏蔽已被替代旧规，引入 `recall_hits`/`recall_cites` 贝叶斯平滑反馈加权与落库前密钥自动脱敏（`[REDACTED]`）。 |
 | **通用 MCP Server（`@resido/mcp`）** | ✅ 已完成 | 零外部依赖 JSON-RPC 2.0 Stdio MCP Server（依赖 `@resido/core`，兼容 `2024-11-05` & `2025-03-26`，同时支持 NDJSON 与 `Content-Length`），暴露 **8 个 `resido_*` 工具、3 个 `resido://` 资源与 2 个 Prompt 模板**，60 秒接入 Claude Code / Cursor / Codex CLI / Antigravity（`28/28` E2E 断言全绿）。 |
 | **DSH 四视图 5 语言工作台（`@resido/dsh`）** | ✅ 已完成 | 前端拆分为 `src/client/01..08.js` 自动构建 `client.js`（带 SHA-256 `src-manifest`），内置完整 **5 语言国际化（`zh-CN` / `en` / `zh-HK` / `zh-TW` / `ja`）**，10 条带 CSRF/Origin 守卫的 `/api/resido/v2/*` 路由（自动兼容 `/api/contextledger/v2/*`），7 个纯 SQLite Agent 工具（`resido_*`），子代理 Push-First 继承与宿主指令只读镜像。 |
-| **公网 npm 三包发布（`@resido/*`）** | ✅ 已上线（`0.1.0`） | `@resido/core`、`@resido/mcp`、`@resido/dsh` 均已公开发布至 npm（零第三方运行时依赖），CI 内置 `/tmp` 隔离 tarball 安装验证门禁（`npm run pack:verify`）。 |
+| **公网 npm 三包发布（`@resido/*`）** | ✅ 已上线（`0.2.0`） | `@resido/core`、`@resido/mcp`、`@resido/dsh` 均已公开发布至 npm（零第三方运行时依赖），CI 内置 `/tmp` 隔离 tarball 安装验证门禁（`npm run pack:verify`）。 |
 
 ---
 

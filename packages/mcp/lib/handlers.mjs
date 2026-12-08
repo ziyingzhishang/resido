@@ -725,7 +725,7 @@ export function createResidoMcpHandlers(opts = {}) {
     const active = store.listMemories({ sessionId, projectKey, includeShared: true, status: "active", limit: 300 });
     return {
       engine: "resido-mcp",
-      version: "0.1.0",
+      version: "0.2.0",
       dbPath,
       sessionId,
       projectKey,

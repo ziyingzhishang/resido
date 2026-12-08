@@ -1,6 +1,6 @@
 {
   "name": "@resido/mcp",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Model Context Protocol (MCP) server for Resido \u2014 attention-budget context governance for AI agents (pure Node 24 + SQLite WAL/FTS5).",
   "type": "module",
   "license": "MIT",

@@ -49,7 +49,7 @@ Resido's core runtime has completed **v2.8 (Phase 1–3 production hardening)** 
 | **Feedback-Weighted 3-Channel Push Recall** | ✅ Done | Zero-LLM (`1–2 ms`) FTS5 + CJK 2-gram + semantic `tags` retrieval (`direct` / `focus-augmented` / `tool-discovery`), DSH claimed-batch compatible, auto-hides superseded items, Bayesian-smoothed `recall_hits`/`recall_cites` weighting, automatic secret redaction (`[REDACTED]`). |
 | **Universal MCP Server (`@resido/mcp`)** | ✅ Done | Zero-dependency JSON-RPC 2.0 stdio MCP server (`2024-11-05` & `2025-03-26`, NDJSON + `Content-Length`) depending only on `@resido/core`, exposing **8 `resido_*` tools, 3 `resido://` resources, and 2 prompts** for Claude Code, Cursor, Codex CLI, and Antigravity (`28/28` E2E assertions passing). |
 | **DSH 4-View 5-Language Workbench (`@resido/dsh`)** | ✅ Done | Modular frontend (`src/client/01..08.js` → `client.js` with SHA-256 `src-manifest`) with full **5-language i18n (`zh-CN`, `en`, `zh-HK`, `zh-TW`, `ja`)**, 10 CSRF/Origin-guarded `/api/resido/v2/*` routes (with `/api/contextledger/v2/*` compat aliases), 7 pure-SQLite agent tools (`resido_*`), subagent push-first inheritance, host instruction read-only mirror. |
-| **Published npm Packages (`@resido/*`)** | ✅ Live (`0.1.0`) | Published `@resido/core`, `@resido/mcp`, and `@resido/dsh` to public npm (zero external runtime deps), gated in CI by isolated `/tmp` tarball install checks (`npm run pack:verify`). |
+| **Published npm Packages (`@resido/*`)** | ✅ Live (`0.2.0`) | Published `@resido/core`, `@resido/mcp`, and `@resido/dsh` to public npm (zero external runtime deps), gated in CI by isolated `/tmp` tarball install checks (`npm run pack:verify`). |
 
 ---
 
