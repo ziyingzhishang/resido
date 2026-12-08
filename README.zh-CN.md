@@ -43,9 +43,9 @@ Resido 核心引擎已在 **DeepSeek Harness（DSH）** 真实生产环境中完
 | **宪法不变量与亚毫秒守门** | ✅ 已完成 | Tier 0a（`user_locked` 不可覆盖）+ Tier 0b 零干预 `auto_protected` + 跨 ≥3 轮自动晋升 `scope='project'` 并严格绑定 `project_key`（异项目串味率 **0.0%**）；6 判据出站守门均值 **~1 ms**。 |
 | **双态可逆回滚** | ✅ 已完成 | 换页前同步拍摄 SQLite 记忆态快照（`memories_snapshot_json`）与异步 APFS `clonefile` COW 会话快照；一键回滚原子还原磁盘日志与记忆态（保留换页后人工锁定项），`apply-failed` 自动补偿。 |
 | **引用反馈加权三通道 Push 召回** | ✅ 已完成 | 零 LLM（`1–2 ms`）FTS5 + CJK 2-gram + 语义 `tags` 检索（`direct` / `focus-augmented` / `tool-discovery`），兼容 DSH claimed-batch 契约，自动屏蔽已被替代旧规，引入 `recall_hits`/`recall_cites` 贝叶斯平滑反馈加权与落库前密钥自动脱敏（`[REDACTED]`）。 |
-| **通用 MCP Server（`@resido/mcp`）** | ✅ 已完成 | 零外部依赖 JSON-RPC 2.0 Stdio MCP Server（兼容 `2024-11-05` & `2025-03-26`，同时支持 NDJSON 与 `Content-Length`），暴露 **8 个 `resido_*` 工具、3 个 `resido://` 资源与 2 个 Prompt 模板**，60 秒接入 Claude Code / Cursor / Codex CLI / Antigravity（`28/28` E2E 断言全绿）。 |
-| **DSH 四视图工作台与 7 个工具** | ✅ 已完成 | 前端拆分为 `src/client/01..08.js` 自动构建 `client.js`（带 SHA-256 `src-manifest`），10 条带 CSRF/Origin 守卫的 `/v2/*` 路由，7 个纯 SQLite Agent 工具（`ledger_*`），子代理 Push-First 继承与宿主指令只读镜像。 |
-| **npm 公开拆包发布（`@resido/*`）** | 🚧 下一阶段（v0.2） | 发布独立 npm 包 `@resido/core`、`@resido/mcp` 与 `@resido/dsh`（详见 [DSH 使用与 npm 发布指南](./docs/dsh-guide.zh-CN.md)）。 |
+| **通用 MCP Server（`@resido/mcp`）** | ✅ 已完成 | 零外部依赖 JSON-RPC 2.0 Stdio MCP Server（依赖 `@resido/core`，兼容 `2024-11-05` & `2025-03-26`，同时支持 NDJSON 与 `Content-Length`），暴露 **8 个 `resido_*` 工具、3 个 `resido://` 资源与 2 个 Prompt 模板**，60 秒接入 Claude Code / Cursor / Codex CLI / Antigravity（`28/28` E2E 断言全绿）。 |
+| **DSH 四视图 5 语言工作台（`@resido/dsh`）** | ✅ 已完成 | 前端拆分为 `src/client/01..08.js` 自动构建 `client.js`（带 SHA-256 `src-manifest`），内置完整 **5 语言国际化（`zh-CN` / `en` / `zh-HK` / `zh-TW` / `ja`）**，10 条带 CSRF/Origin 守卫的 `/v2/*` 路由，7 个纯 SQLite Agent 工具（`ledger_*`），子代理 Push-First 继承与宿主指令只读镜像。 |
+| **3 包 Monorepo 与隔离打包门禁** | ✅ 已完成 | 拆分为独立可发布的 `@resido/core` + `@resido/mcp` + `@resido/dsh`（零第三方运行时依赖），通过 `/tmp` 隔离 `.tgz` 安装与真实运行校验（`npm run pack:verify`），随时可推送至 npm。 |
 
 ---
 
@@ -146,25 +146,25 @@ Resido 当前作为 **DeepSeek Harness（Cordis）原生插件**开箱即用，�
    ```json
    {
      "dependencies": {
-       "@local/contextledger": "link:/absolute/path/to/resido/packages/contextledger"
+       "@resido/dsh": "link:/absolute/path/to/resido/packages/dsh"
      },
      "dsh": {
        "profile": {
          "bundles": [
-           "@local/contextledger"
+           "@resido/dsh"
          ]
        }
      }
    }
    ```
-3. 在 `~/.dsh/profiles/desktop` 同步依赖并**重启 DeepSeek Harness**：
+3. 先在 `~/Documents/resido` 执行 `pnpm install --offline` 建立工作区软链，再在 `~/.dsh/profiles/desktop` 同步依赖并**重启 DeepSeek Harness**：
    ```bash
    cd ~/.dsh/profiles/desktop && pnpm install --prefer-offline
    ```
 4. *（可选）* 在你的 Agent Preset 的 `cordis.patch.yml` 中挂载 7 个工具（`ledger_status` / `ledger_report` / `ledger_recall` / `ledger_live` / `ledger_ingest` / `ledger_workset` / `ledger_result`）：
    ```yaml
    - id: contextledger-core
-     name: '@local/contextledger/core'
+     name: '@resido/dsh/core'
      config: {}
    ```
 5. 打开 DSH **插件页**开启开关即可生效（开启写 `plugin_gate=on`，关闭即置 `plugin_gate=off` 零副作用）。
@@ -248,14 +248,18 @@ Resido 当前作为 **DeepSeek Harness（Cordis）原生插件**开箱即用，�
 ```bash
 git clone https://github.com/ziyingzhishang/resido.git
 cd resido
+pnpm install --offline
 
-# 1. 全量 65 个 JS/MJS 语法检查 + client.js 构建一致性校验
+# 1. 全量 76 个 JS/MJS 语法检查 + 5 语言 client.js 构建一致性校验
 npm run check
 
-# 2. 运行全部 25 套回归测试（24 套 v2 引擎套件 + MCP E2E 套件，零外部依赖）
+# 2. 运行全部 25 套回归测试（24 套核心/DSH 套件 + MCP E2E 套件，零外部依赖）
 npm test
 
-# 3. 零 API 成本跑离线问答 Rubric 保真校验
+# 3. 打包全部 3 个 @resido/* tarball 并在隔离 /tmp 目录验证安装与运行
+npm run pack:verify
+
+# 4. 零 API 成本跑离线问答 Rubric 保真校验
 npm run eval:offline
 ```
 

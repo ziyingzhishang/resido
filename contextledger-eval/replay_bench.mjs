@@ -24,12 +24,12 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { selectShadowSpan, isRealUserEvent, isCheckpointEvent } from "../packages/contextledger/lib/compact.js";
-import { measureSpanSnr, evaluateSnrTrigger, evaluateSubTurnTrigger, DEFAULT_SNR_CONFIG } from "../packages/contextledger/lib/snr.js";
-import { openStore } from "../packages/contextledger/lib/store.js";
-import { evaluatePushRecall, extractCueTokens } from "../packages/contextledger/lib/recall.js";
-import { renderWorkingSet } from "../packages/contextledger/lib/workset.js";
-import { pruneConsumedToolResults, DEFAULT_PRUNER_CONFIG } from "../packages/contextledger/lib/pruner.js";
+import { selectShadowSpan, isRealUserEvent, isCheckpointEvent } from "../packages/core/src/compact.js";
+import { measureSpanSnr, evaluateSnrTrigger, evaluateSubTurnTrigger, DEFAULT_SNR_CONFIG } from "../packages/core/src/snr.js";
+import { openStore } from "../packages/core/src/store.js";
+import { evaluatePushRecall, extractCueTokens } from "../packages/core/src/recall.js";
+import { renderWorkingSet } from "../packages/core/src/workset.js";
+import { pruneConsumedToolResults, DEFAULT_PRUNER_CONFIG } from "../packages/dsh/lib/pruner.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const REPORT_DIR = path.join(__dirname, "reports");

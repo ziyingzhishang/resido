@@ -1,0 +1,51 @@
+{
+  "name": "@resido/core",
+  "version": "0.1.0",
+  "description": "Attention-budget context governance kernel for long-running AI agents (pure Node 24 + built-in node:sqlite WAL/FTS5).",
+  "type": "module",
+  "license": "MIT",
+  "engines": {
+    "node": ">=24.0.0"
+  },
+  "publishConfig": {
+    "access": "public"
+  },
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/ziyingzhishang/resido.git",
+    "directory": "packages/core"
+  },
+  "homepage": "https://github.com/ziyingzhishang/resido#readme",
+  "bugs": {
+    "url": "https://github.com/ziyingzhishang/resido/issues"
+  },
+  "exports": {
+    ".": "./src/index.js",
+    "./paths": "./src/paths.js",
+    "./tokens": "./src/tokens.js",
+    "./compact": "./src/compact.js",
+    "./store": "./src/store.js",
+    "./mustkeep": "./src/mustkeep.js",
+    "./workset": "./src/workset.js",
+    "./snr": "./src/snr.js",
+    "./llm-distill": "./src/llm_distill.js",
+    "./recall": "./src/recall.js",
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "src/",
+    "README.md",
+    "LICENSE"
+  ],
+  "keywords": [
+    "ai-agents",
+    "llm",
+    "context-engineering",
+    "attention-budget",
+    "context-governance",
+    "working-set",
+    "sqlite",
+    "fts5",
+    "resido"
+  ]
+}

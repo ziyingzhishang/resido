@@ -9,8 +9,9 @@ import { fileURLToPath } from "node:url";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const SCAN_ROOTS = [
-  "packages/contextledger",
+  "packages/core",
   "packages/mcp",
+  "packages/dsh",
   "contextledger-eval",
   "scripts",
 ];
@@ -38,11 +39,11 @@ for (const f of files) {
   }
 }
 
-const buildScript = path.join(ROOT, "packages", "contextledger", "scripts", "build-client.mjs");
+const buildScript = path.join(ROOT, "packages", "dsh", "scripts", "build-client.mjs");
 const syncRes = spawnSync(process.execPath, [buildScript, "--check"], { stdio: "inherit" });
 if (syncRes.status !== 0) {
   failures += 1;
-  console.error("[check] client.js is out of sync with src/client/* — run npm run build:client");
+  console.error("[check] packages/dsh/client.js is out of sync with src/client/* — run npm run build:client");
 }
 
 if (failures === 0) {

@@ -8,22 +8,33 @@ on:
 
 jobs:
   verify:
-    name: Syntax, Regression Suites & Offline Oracle (Node 24)
+    name: Syntax, Regression Suites, Tarball Isolation & Offline Oracle (Node 24)
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 10
 
       - name: Setup Node.js 24
         uses: actions/setup-node@v4
         with:
           node-version: "24"
 
+      - name: Link monorepo workspace packages
+        run: pnpm install --offline || pnpm install
+
       - name: Syntax checks & client bundle verification
         run: npm run check
 
       - name: Run v2 & MCP regression test suites
         run: npm test
+
+      - name: Verify isolated npm tarballs (@resido/core, @resido/mcp, @resido/dsh)
+        run: npm run pack:verify
 
       - name: Run offline QA rubric oracle (zero API cost)
         run: npm run eval:offline

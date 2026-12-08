@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * Run all Resido v2 engine & MCP smoke/regression suites (Node 24+ built-in node:sqlite).
+ * Run all Resido v2 engine (@resido/core + @resido/dsh) & @resido/mcp smoke/regression suites.
  */
 import fs from "node:fs";
 import path from "node:path";
@@ -8,14 +8,14 @@ import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
-const CL_TESTS_DIR = path.join(ROOT, "packages", "contextledger", "tests");
+const DSH_TESTS_DIR = path.join(ROOT, "packages", "dsh", "tests");
 const MCP_TEST = path.join(ROOT, "packages", "mcp", "tests", "smoke_mcp.mjs");
 
 const suites = fs
-  .readdirSync(CL_TESTS_DIR)
+  .readdirSync(DSH_TESTS_DIR)
   .filter((f) => /^smoke_v\d+.*\.mjs$/.test(f))
   .sort()
-  .map((f) => ({ label: `contextledger/${f}`, fullPath: path.join(CL_TESTS_DIR, f) }));
+  .map((f) => ({ label: `dsh/${f}`, fullPath: path.join(DSH_TESTS_DIR, f) }));
 
 if (fs.existsSync(MCP_TEST)) {
   suites.push({ label: "mcp/smoke_mcp.mjs", fullPath: MCP_TEST });

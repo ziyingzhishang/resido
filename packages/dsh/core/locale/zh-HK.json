@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "ContextLedger 核心工具集",
+    "description": "為智能體註冊 ledger_* 結構化記憶檢索與查詢工具，與 ContextLedger 主引擎協同運作。"
+  }
+}

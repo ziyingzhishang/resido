@@ -43,9 +43,9 @@ Resido's core runtime has completed **v2.8 (Phase 1–3 production hardening)** 
 | **Constitutional Invariants & Sub-ms Gate** | ✅ Done | Tier-0a (`user_locked`) + Tier-0b zero-touch `auto_protected` + ≥3-fold auto-promotion to `scope='project'` with strict `project_key` isolation (`0.0%` cross-project leakage); 6-criterion outbound gate (`~1 ms` avg). |
 | **Reversible Dual-State Rollback** | ✅ Done | Pre-fold SQLite memory state snapshots (`memories_snapshot_json`) + async APFS `clonefile` COW transcript snapshots; atomic rollback restores both transcript and SQLite memory (preserving post-fold manual locks) with automatic compensation on `apply-failed`. |
 | **Feedback-Weighted 3-Channel Push Recall** | ✅ Done | Zero-LLM (`1–2 ms`) FTS5 + CJK 2-gram + semantic `tags` retrieval (`direct` / `focus-augmented` / `tool-discovery`), DSH claimed-batch compatible, auto-hides superseded items, Bayesian-smoothed `recall_hits`/`recall_cites` weighting, automatic secret redaction (`[REDACTED]`). |
-| **Universal MCP Server (`@resido/mcp`)** | ✅ Done | Zero-dependency JSON-RPC 2.0 stdio MCP server (`2024-11-05` & `2025-03-26`, NDJSON + `Content-Length`) exposing **8 `resido_*` tools, 3 `resido://` resources, and 2 prompts** for Claude Code, Cursor, Codex CLI, and Antigravity (`28/28` E2E assertions passing). |
-| **DSH 4-View Workbench & 7 Agent Tools** | ✅ Done | Modular frontend (`src/client/01..08.js` → `client.js` with SHA-256 `src-manifest`), 10 CSRF/Origin-guarded `/v2/*` routes, 7 pure-SQLite agent tools (`ledger_*`), subagent push-first inheritance, host instruction read-only mirror. |
-| **npm Registry Publishing (`@resido/*`)** | 🚧 Next (v0.2) | Publishing standalone `@resido/core`, `@resido/mcp`, and `@resido/dsh` packages to npm (see [DSH & npm Guide](./docs/dsh-guide.md)). |
+| **Universal MCP Server (`@resido/mcp`)** | ✅ Done | Zero-dependency JSON-RPC 2.0 stdio MCP server (`2024-11-05` & `2025-03-26`, NDJSON + `Content-Length`) depending only on `@resido/core`, exposing **8 `resido_*` tools, 3 `resido://` resources, and 2 prompts** for Claude Code, Cursor, Codex CLI, and Antigravity (`28/28` E2E assertions passing). |
+| **DSH 4-View 5-Language Workbench (`@resido/dsh`)** | ✅ Done | Modular frontend (`src/client/01..08.js` → `client.js` with SHA-256 `src-manifest`) with full **5-language i18n (`zh-CN`, `en`, `zh-HK`, `zh-TW`, `ja`)**, 10 CSRF/Origin-guarded `/v2/*` routes, 7 pure-SQLite agent tools (`ledger_*`), subagent push-first inheritance, host instruction read-only mirror. |
+| **Monorepo 3-Package Split & Tarball Gate** | ✅ Done | Clean pnpm monorepo (`@resido/core` + `@resido/mcp` + `@resido/dsh`, zero external runtime deps) verified by isolated `/tmp` tarball install gate (`npm run pack:verify`) in CI; ready for npm registry publishing. |
 
 ---
 
@@ -146,25 +146,25 @@ Resido currently runs natively as a **DeepSeek Harness (Cordis) plugin**—givin
    ```json
    {
      "dependencies": {
-       "@local/contextledger": "link:/absolute/path/to/resido/packages/contextledger"
+       "@resido/dsh": "link:/absolute/path/to/resido/packages/dsh"
      },
      "dsh": {
        "profile": {
          "bundles": [
-           "@local/contextledger"
+           "@resido/dsh"
          ]
        }
      }
    }
    ```
-3. Sync dependencies inside `~/.dsh/profiles/desktop` and restart DeepSeek Harness:
+3. Link monorepo packages (`pnpm install --offline` inside `~/Documents/resido`), sync dependencies inside `~/.dsh/profiles/desktop`, and restart DeepSeek Harness:
    ```bash
    cd ~/.dsh/profiles/desktop && pnpm install --prefer-offline
    ```
 4. *(Optional)* Mount the 7 agent tools (`ledger_status`, `ledger_report`, `ledger_recall`, `ledger_live`, `ledger_ingest`, `ledger_workset`, `ledger_result`) inside your Agent Preset's `cordis.patch.yml`:
    ```yaml
    - id: contextledger-core
-     name: '@local/contextledger/core'
+     name: '@resido/dsh/core'
      config: {}
    ```
 5. Open the **Plugins** page in DeepSeek Harness and toggle **ContextLedger / Resido** on (writes `plugin_gate=on`; toggling off immediately sets `plugin_gate=off` with zero side effects).
@@ -250,7 +250,7 @@ See [`live_llm_eval_2026-12-04T15-06-59.md`](./contextledger-eval/reports/live_l
 | `recall` (3-channel Push auto-recall) | **1.03–2.01 ms** *(zero LLM)* |
 | Production `sub-turn` Delta distillation | **7.8 s avg** *(down from 17.8 s / **-56%**, zero failures)* |
 | Single-file SQLite cold start | **4 KB · 27.5 ms** *(replaced 15,764 fragmented files / 209.5 MB)* |
-| Local automated verification | **65/65 syntax checks · 25/25 regression suites passing (v2 + MCP)** |
+| Local automated verification | **76/76 syntax checks · 25/25 regression suites · 3/3 isolated tarball installs passing** |
 
 ---
 
@@ -262,7 +262,8 @@ See [`live_llm_eval_2026-12-04T15-06-59.md`](./contextledger-eval/reports/live_l
 
 ```text
 resido/
-├── .github/workflows/ci.yml  # GitHub Actions CI (Node 24: check + 25 test suites + offline oracle)
+├── .github/workflows/ci.yml  # GitHub Actions CI (Node 24: check + 25 suites + tarball gate + oracle)
+├── pnpm-workspace.yaml       # 3-package pnpm monorepo (packages/*)
 ├── README.md                 # English documentation (this file)
 ├── README.zh-CN.md           # Simplified Chinese documentation
 ├── docs/
@@ -270,10 +271,11 @@ resido/
 │   ├── dsh-guide.zh-CN.md    # DeepSeek Harness (DSH) 使用与 npm 发布指南 (ZH)
 │   └── paper/                # Full technical paper (v0.1–v0.5)
 ├── packages/
-│   ├── mcp/                  # Zero-dep Stdio MCP Server (@resido/mcp: 8 tools, 3 resources, 2 prompts)
-│   └── contextledger/        # Core v2.8 engine (Schema v10), 4-view UI, 7 DSH tools, 24 v2 suites
+│   ├── core/                 # @resido/core — host-agnostic Node 24 + SQLite (Schema v10) kernel
+│   ├── mcp/                  # @resido/mcp  — zero-dep Stdio MCP Server (8 tools, 3 resources, 2 prompts)
+│   └── dsh/                  # @resido/dsh  — DSH plugin (4-view 5-language UI, 7 tools, 24 v2 suites)
 ├── contextledger-eval/       # Decoupled replay, live QA, and multi-stage drift benchmarks + reports
-└── scripts/                  # check-all.mjs & run-tests.mjs (zero-dependency CI runners)
+└── scripts/                  # check-all.mjs, run-tests.mjs, verify-tarballs.mjs
 ```
 
 ### Run Verification & Benchmarks Locally
@@ -281,14 +283,18 @@ resido/
 ```bash
 git clone https://github.com/ziyingzhishang/resido.git
 cd resido
+pnpm install --offline
 
-# 1. Syntax check all 65 JS/MJS files + verify client.js bundle sync
+# 1. Syntax check all 76 JS/MJS files + verify 5-language client.js bundle sync
 npm run check
 
-# 2. Run all 25 regression test suites (24 v2 engine suites + MCP E2E stdio suite)
+# 2. Run all 25 regression test suites (24 engine/DSH suites + MCP E2E stdio suite)
 npm test
 
-# 3. Run the offline QA rubric oracle (zero API cost)
+# 3. Pack all 3 @resido/* tarballs & verify isolated /tmp consumer install + runtime
+npm run pack:verify
+
+# 4. Run the offline QA rubric oracle (zero API cost)
 npm run eval:offline
 ```
 

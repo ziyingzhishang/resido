@@ -23,10 +23,10 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { openStore } from "../packages/contextledger/lib/store.js";
-import { renderWorkingSet } from "../packages/contextledger/lib/workset.js";
-import { evaluatePushRecall } from "../packages/contextledger/lib/recall.js";
-import { buildDistillInput } from "../packages/contextledger/lib/llm_distill.js";
+import { openStore } from "../packages/core/src/store.js";
+import { renderWorkingSet } from "../packages/core/src/workset.js";
+import { evaluatePushRecall } from "../packages/core/src/recall.js";
+import { buildDistillInput } from "../packages/core/src/llm_distill.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const REPORT_DIR = path.join(__dirname, "reports");

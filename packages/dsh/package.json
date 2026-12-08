@@ -1,0 +1,73 @@
+{
+  "name": "@resido/dsh",
+  "version": "0.1.0",
+  "description": "Resido (formerly ContextLedger) v2.8 plugin for DeepSeek Harness \u2014 attention-budget context governance, 4-view 5-language workbench UI, and 7 SQLite agent tools.",
+  "type": "module",
+  "license": "MIT",
+  "engines": {
+    "node": ">=24.0.0"
+  },
+  "publishConfig": {
+    "access": "public"
+  },
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/ziyingzhishang/resido.git",
+    "directory": "packages/dsh"
+  },
+  "homepage": "https://github.com/ziyingzhishang/resido#readme",
+  "bugs": {
+    "url": "https://github.com/ziyingzhishang/resido/issues"
+  },
+  "dependencies": {
+    "@resido/core": "workspace:*"
+  },
+  "exports": {
+    ".": "./index.js",
+    "./core": "./core/index.js",
+    "./core/locale/*.json": "./core/locale/*.json",
+    "./locale/*.json": "./locale/*.json",
+    "./icon": "./icon.svg",
+    "./client": "./client.js",
+    "./package.json": "./package.json"
+  },
+  "scripts": {
+    "build:client": "node scripts/build-client.mjs",
+    "check": "bash ./check.sh"
+  },
+  "files": [
+    "index.js",
+    "core/",
+    "lib/",
+    "src/",
+    "scripts/",
+    "client.js",
+    "cordis.patch.yml",
+    "locale/",
+    "icon.svg",
+    "README.md",
+    "LICENSE"
+  ],
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    },
+    "client": {
+      "platform": "web",
+      "immediately": true,
+      "inject": [
+        "@deepseek-ai/dsh-client-ui-theme"
+      ]
+    }
+  },
+  "keywords": [
+    "deepseek-harness",
+    "dsh-plugin",
+    "ai-agents",
+    "context-governance",
+    "attention-budget",
+    "sqlite",
+    "resido",
+    "contextledger"
+  ]
+}

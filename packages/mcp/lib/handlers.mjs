@@ -14,22 +14,22 @@ import {
   redactSecrets,
   normalizeProjectKey,
   looksLikeHardConstraint,
-} from "../../contextledger/lib/store.js";
+} from "@resido/core/store";
 import {
   renderWorkingSet,
   DEFAULT_WORKSET_MAX_TOKENS,
-} from "../../contextledger/lib/workset.js";
+} from "@resido/core/workset";
 import {
   computeFeedbackMultiplier,
-} from "../../contextledger/lib/recall.js";
+} from "@resido/core/recall";
 import {
   evaluateSnrTrigger,
   DEFAULT_SNR_CONFIG,
-} from "../../contextledger/lib/snr.js";
+} from "@resido/core/snr";
 import {
   estimateTokens,
   computeKvAwareRoi,
-} from "../../contextledger/lib/tokens.js";
+} from "@resido/core/tokens";
 
 export const DEFAULT_DB_PATH = path.join(os.homedir(), ".resido", "resido.db");
 
