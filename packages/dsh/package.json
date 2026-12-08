@@ -1,11 +1,15 @@
 {
   "name": "@resido/dsh",
   "version": "0.1.0",
-  "description": "Resido (formerly ContextLedger) v2.8 plugin for DeepSeek Harness \u2014 attention-budget context governance, 4-view 5-language workbench UI, and 7 SQLite agent tools.",
+  "description": "Resido v2.8 plugin for DeepSeek Harness — attention-budget context governance, 4-view 5-language workbench UI, and 7 SQLite agent tools.",
+  "author": "ziyingzhishang",
+  "icon": "./icon.svg",
   "type": "module",
+  "main": "./index.js",
   "license": "MIT",
   "engines": {
-    "node": ">=24.0.0"
+    "node": ">=24.0.0",
+    "dsh": ">=0.2.0-rc.2"
   },
   "publishConfig": {
     "access": "public"
@@ -29,6 +33,7 @@
     "./locale/*.json": "./locale/*.json",
     "./icon": "./icon.svg",
     "./client": "./client.js",
+    "./cordis.patch.yml": "./cordis.patch.yml",
     "./package.json": "./package.json"
   },
   "scripts": {
@@ -39,13 +44,12 @@
     "index.js",
     "core/",
     "lib/",
-    "src/",
-    "scripts/",
     "client.js",
     "cordis.patch.yml",
     "locale/",
     "icon.svg",
     "README.md",
+    "README.zh-CN.md",
     "LICENSE"
   ],
   "dsh": {
@@ -61,13 +65,19 @@
     }
   },
   "keywords": [
+    "dsh",
     "deepseek-harness",
+    "deepseek-harness-plugin",
     "dsh-plugin",
+    "cordis",
+    "plugin",
     "ai-agents",
+    "agent-memory",
+    "context-management",
     "context-governance",
     "attention-budget",
+    "working-memory",
     "sqlite",
-    "resido",
-    "contextledger"
+    "resido"
   ]
 }

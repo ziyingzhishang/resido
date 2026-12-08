@@ -149,51 +149,30 @@ Resido 当前作为 **DeepSeek Harness（Cordis）原生插件**开箱即用，�
 > **完整安装、配置、开关语义、10 条 HTTP 路由、7 个工具与 npm 发布流程，请看专篇：**  
 > 👉 [DSH 使用与 npm 发布中文指南](./docs/dsh-guide.zh-CN.md) | [DSH Usage & npm Guide (EN)](./docs/dsh-guide.md)
 
-### 方式 A：直接从 npm 一键安装（推荐）
+### 方式 A：DSH 桌面端 / 网页端一键安装（推荐）
 
-无需克隆源码，在 `~/.dsh/profiles/desktop/package.json` 添加 `@resido/dsh` 依赖：
+1. 打开 DeepSeek Harness **设置 → 插件（Plugins）→ 添加插件（Add plugin）**；
+2. 输入 **`@resido/dsh`** 点击 **安装（Install）** *(或在 **插件市场 → 添加索引源** 中填入 `https://raw.githubusercontent.com/ziyingzhishang/resido/main/dsh-market.json`，即可浏览中文详情页并一键安装)*；
+3. 重启 DeepSeek Harness 并在插件页开启 **Resido** 开关（开启写 `plugin_gate=on`，关闭即置 `plugin_gate=off` 零副作用）。
 
-```json
-{
-  "dependencies": {
-    "@resido/dsh": "^0.1.0"
-  },
-  "dsh": {
-    "profile": {
-      "bundles": ["@resido/dsh"]
-    }
-  }
-}
+安装后 8 大自动治理机制、4 视图 5 语言工作台与 7 个纯 SQLite `resido_*` Agent 工具全部自动启用，**无需手改 `package.json` 或任何 Preset YAML**。
+
+### 方式 B：DSH CLI 一行命令安装 / 更新
+
+```bash
+# 桌面版安装
+dsh plugin --profile desktop add @resido/dsh
+
+# 网页版安装
+dsh plugin --profile web add @resido/dsh
+
+# 升级到最新版
+dsh plugin --profile desktop update @resido/dsh@latest
 ```
 
-在 `~/.dsh/profiles/desktop` 执行 `pnpm install`（*可选*：在 Agent Preset 的 `cordis.patch.yml` 挂载 `@resido/dsh/core` 暴露 7 个纯 SQLite 工具），重启 DeepSeek Harness 即可使用。
+### 方式 C：本地开发形态挂载（`link:`）
 
-### 方式 B：本地开发形态挂载（`link:`）
-
-1. 将仓库克隆到独立目录（如 `~/Documents/resido`），并在仓库根目录执行 `pnpm install --offline` 建立工作区软链。
-2. 在 `~/.dsh/profiles/desktop/package.json` 中登记本地 `link:` 与 bundle：
-   ```json
-   {
-     "dependencies": {
-       "@resido/dsh": "link:/absolute/path/to/resido/packages/dsh"
-     },
-     "dsh": {
-       "profile": {
-         "bundles": [
-           "@resido/dsh"
-         ]
-       }
-     }
-   }
-   ```
-3. 在 `~/.dsh/profiles/desktop` 执行 `pnpm install --prefer-offline` 并**重启 DeepSeek Harness**。
-4. *（可选）* 在你的 Agent Preset 的 `cordis.patch.yml` 中挂载 7 个工具（`resido_status` / `resido_report` / `resido_recall` / `resido_live` / `resido_ingest` / `resido_workset` / `resido_result`）：
-   ```yaml
-   - id: resido-core
-     name: '@resido/dsh/core'
-     config: {}
-   ```
-5. 打开 DSH **插件页**开启 **Resido** 开关即可生效（开启写 `plugin_gate=on`，关闭即置 `plugin_gate=off` 零副作用）。
+如需二次开发，将仓库克隆到独立目录后执行 `pnpm install --offline`，在 `~/.dsh/profiles/desktop/package.json` 中登记 `"@resido/dsh": "link:/absolute/path/to/resido/packages/dsh"` 与 bundle，再执行 `pnpm install --prefer-offline` 并重启 DSH。
 
 详细配置项（`~/.dsh/resido/data/`，自动兼容历史 `~/.dsh/contextledger/data/ledger.db`，支持 `$RESIDO_DATA`）、升级重启规则及一键回滚见 [docs/dsh-guide.zh-CN.md](./docs/dsh-guide.zh-CN.md)。
 

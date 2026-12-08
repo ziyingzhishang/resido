@@ -1,0 +1,89 @@
+{
+  "format": 1,
+  "title": {
+    "en": "Resido Plugins for DeepSeek Harness",
+    "zh": "Resido — DeepSeek Harness 插件源"
+  },
+  "description": {
+    "en": "Official DeepSeek Harness plugin market index for Resido — attention-budget context governance and observability workbench.",
+    "zh": "Resido 官方 DeepSeek Harness 插件市场索引 — 面向长会话 AI Agent 的注意力预算上下文治理引擎与可视化工作台。"
+  },
+  "metadata": {
+    "categories": {
+      "context": {
+        "title": {
+          "en": "Context & Memory",
+          "zh": "上下文与记忆"
+        }
+      }
+    },
+    "labels": {
+      "zero-deps": {
+        "title": {
+          "en": "Zero Runtime Deps",
+          "zh": "零外部依赖"
+        }
+      },
+      "local-first": {
+        "title": {
+          "en": "Local-First SQLite",
+          "zh": "本地 SQLite 优先"
+        }
+      }
+    },
+    "sortKeys": {}
+  },
+  "plugins": [
+    {
+      "name": "@resido/dsh",
+      "title": {
+        "en": "Resido",
+        "zh": "Resido"
+      },
+      "description": {
+        "en": "Attention-budget context governance engine and 4-view 5-language workbench: foldable-span SNR paging, Delta v2 memory evolution, intra-turn tool pruning, 6-criteria gate, Push auto-recall, and 7 SQLite agent tools.",
+        "zh": "长会话上下文治理引擎与四视图 5 语言工作台：可折叠区间 SNR 换页、Delta v2 增量演化蒸馏、轮内大工具瘦身、6 判据实时守门、Push 自动召回与 7 个纯 SQLite Agent 工具。"
+      },
+      "icon": "./packages/dsh/icon.svg",
+      "author": "ziyingzhishang",
+      "homepage": "https://github.com/ziyingzhishang/resido#readme",
+      "repository": {
+        "url": "https://github.com/ziyingzhishang/resido.git",
+        "directory": "packages/dsh"
+      },
+      "metadata": {
+        "category": "context",
+        "keywords": [
+          "dsh",
+          "deepseek-harness",
+          "deepseek-harness-plugin",
+          "dsh-plugin",
+          "cordis",
+          "agent-memory",
+          "context-management",
+          "context-governance",
+          "attention-budget",
+          "working-memory",
+          "sqlite",
+          "resido"
+        ],
+        "labels": [
+          "zero-deps",
+          "local-first"
+        ]
+      },
+      "versions": [
+        {
+          "version": "0.1.0",
+          "publishTimestamp": 1796697908,
+          "source": {
+            "type": "npm"
+          },
+          "engines": {
+            "dsh": ">=0.2.0-rc.2"
+          }
+        }
+      ]
+    }
+  ]
+}

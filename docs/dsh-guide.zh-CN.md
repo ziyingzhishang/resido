@@ -15,37 +15,36 @@
 
 ## 2. 在 DeepSeek Harness 中安装
 
-### 方式 A：从 npm 一键安装（推荐）
+### 方式 A：图形化一键安装（推荐）
 
-`@resido/dsh` 已公开发布至 npm，内置完整 DSH Cordis 导出（`.`、`./core`、`./client`、`./icon`、5 语言 `./locale/*.json` 与 `./core/locale/*.json`、`dsh.bundle.patch`、`dsh.client`）：
+`@resido/dsh` 完整遵循 DeepSeek Harness 插件规范（`engines.dsh`、顶层 `icon`、`dsh.bundle.patch`、`dsh.client`、5 语言 `locale/*.json` 含中文 `meta.detail`，以及自动注册 7 个 `resido_*` 工具）：
 
-1. 在 `~/.dsh/profiles/desktop/package.json` 添加依赖与 bundle：
-   ```json
-   {
-     "dependencies": {
-       "@resido/dsh": "^0.1.0"
-     },
-     "dsh": {
-       "profile": {
-         "bundles": [
-           "@resido/dsh"
-         ]
-       }
-     }
-   }
-   ```
-   *（注：若本机 DSH 的 `pnpm-workspace.yaml` 启用了 `minimumReleaseAge` 新包冷静期，在 `minimumReleaseAgeExclude` 中加入 `'- @resido/core@0.1.0'` 与 `'- @resido/dsh@0.1.0'` 即可立即安装。）*
-2. *（可选）* 在 Agent Preset 的 `cordis.patch.yml` 的 `plugins` 中挂载 7 个纯 SQLite Agent 工具：
-   ```yaml
-   - id: contextledger-core
-     name: '@resido/dsh/core'
-     config: {}
-   ```
-3. 在 `~/.dsh/profiles/desktop` 执行 `pnpm install`，**重启 DeepSeek Harness** 即可生效。
+1. 打开 DeepSeek Harness **设置 → 插件（Plugins）→ 添加插件（Add plugin）**；
+2. 输入 **`@resido/dsh`** 点击 **安装（Install）** *(或前往 **插件市场 → 添加索引源** 填入 `https://raw.githubusercontent.com/ziyingzhishang/resido/main/dsh-market.json` 直接浏览中文详情页并一键安装)*；
+3. **重启 DeepSeek Harness** 并在插件页开启 **Resido** 开关（自动写入 `plugin_gate=on`）。
+
+全部 8 大自动治理机制、四视图 5 语言工作台与 7 个 `resido_*` 工具会自动启用，**无需手动编辑 `package.json` 或任何 Preset YAML**。
 
 ---
 
-### 方式 B：本地源码挂载（`link:`，适合二次开发/本地联调）
+### 方式 B：DSH CLI 一行命令安装 / 更新
+
+```bash
+# 桌面版安装
+dsh plugin --profile desktop add @resido/dsh
+
+# 网页版安装
+dsh plugin --profile web add @resido/dsh
+
+# 一键升级到最新版
+dsh plugin --profile desktop update @resido/dsh@latest
+```
+
+*（注：若本机 DSH 的 `pnpm-workspace.yaml` 启用了 `minimumReleaseAge` 新包冷静期，在 `minimumReleaseAgeExclude` 中加入 `'- @resido/core@<ver>'` 与 `'- @resido/dsh@<ver>'` 即可立即安装。）*
+
+---
+
+### 方式 C：本地源码挂载（`link:`，适合二次开发/本地联调）
 
 1. 将仓库克隆到独立目录（不要放进 DSH 工作区 worktree），并在仓库根目录建立工作区软链：
    ```bash
@@ -73,13 +72,7 @@
    pnpm install --prefer-offline
    ```
    *（若全局 `PATH` 未安装 `pnpm`，可直接调用 DSH 内置运行时：`$HOME/.dsh/dsh-runtimes/dsh-primary-runtime/dependencies/node/bin/node $HOME/.dsh/dsh-runtimes/dsh-primary-runtime/dependencies/pnpm/bin/pnpm.mjs install --prefer-offline`。）*
-4. *（可选）* 在对应 Agent Preset 的 `cordis.patch.yml` 追加：
-   ```yaml
-   - id: contextledger-core
-     name: '@resido/dsh/core'
-     config: {}
-   ```
-5. **重启 DeepSeek Harness**，在插件页开启 **Resido** 开关（自动写入 `plugin_gate=on`）。
+4. **重启 DeepSeek Harness**，在插件页开启 **Resido** 开关（自动写入 `plugin_gate=on`）。*（7 个 `resido_*` 工具随主插件自动注册；旧 Preset 的 `@resido/dsh/core` 挂载仍完全兼容且内置防重复注册保护。）*
 
 ---
 

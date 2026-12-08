@@ -19,6 +19,8 @@ import { evaluatePushRecall, createPushRecall } from "../lib/recall.js";
 import { registerV2Routes } from "../lib/v2_api.js";
 import { isResidoCheckpointEvent, isContextLedgerCheckpointEvent, makeCompactionId } from "../lib/compact.js";
 import { evaluateLiveMemoryPatch } from "../lib/live_sync.js";
+import { apply as applyDshPlugin } from "../index.js";
+import { registerTools } from "../core/tools.js";
 
 let passed = 0;
 function ok(cond, msg) {
@@ -221,6 +223,66 @@ try {
   const dedupPatch = evaluateLiveMemoryPatch({ store, session: { id: sidCompat }, sessionId: sidCompat, messages: [legacyMsg] });
   ok(!dedupPatch.shouldInject && dedupPatch.skipReason === "already-injected",
     "evaluateLiveMemoryPatch 自动识别历史 <contextledger-live-memory hash> 并幂等去重");
+
+  // ── 6. DSH 插件规范、工具零配置自动注册与 Format-1 市场索引校验 ───────────
+  console.log("\n[6] DSH 插件规范、工具零配置自动注册与 Format-1 市场索引校验");
+  const dshPkgDir = path.resolve(path.dirname(new URL(import.meta.url).pathname), "..");
+  const dshPkg = JSON.parse(fs.readFileSync(path.join(dshPkgDir, "package.json"), "utf8"));
+  ok(dshPkg.icon === "./icon.svg" && fs.existsSync(path.join(dshPkgDir, "icon.svg"))
+     && dshPkg.main === "./index.js" && typeof dshPkg.author === "string" && dshPkg.author.length > 0
+     && dshPkg.engines && typeof dshPkg.engines.dsh === "string"
+     && dshPkg.exports && dshPkg.exports["./cordis.patch.yml"] === "./cordis.patch.yml"
+     && Array.isArray(dshPkg.keywords) && dshPkg.keywords.includes("dsh") && dshPkg.keywords.includes("deepseek-harness-plugin"),
+    "packages/dsh/package.json 完整符合 DSH 插件规范（icon/main/author/engines.dsh/exports/keywords）");
+
+  for (const locName of ["en.json", "zh.json", "zh-HK.json", "zh-TW.json", "ja.json"]) {
+    const locObj = JSON.parse(fs.readFileSync(path.join(dshPkgDir, "locale", locName), "utf8"));
+    ok(locObj.meta && typeof locObj.meta.detail === "string" && fs.existsSync(path.join(dshPkgDir, locObj.meta.detail)),
+      `locale/${locName} 声明有效 meta.detail (${locObj.meta && locObj.meta.detail})`);
+  }
+
+  // 验证 apply() 通过 ctx.inject(['tools']) 自动注册全部 7 个 resido_* 工具，且重复调用 registerTools 幂等防重
+  const autoTools = [];
+  const toolSvc = {
+    register(t) {
+      autoTools.push(t.name);
+      return () => {
+        const idx = autoTools.indexOf(t.name);
+        if (idx >= 0) autoTools.splice(idx, 1);
+      };
+    },
+  };
+  const fakeAutoCtx = {
+    connection: { fetch: { register: () => () => {} } },
+    sessions: { list: () => [], get: () => null },
+    on: () => () => {},
+    inject(deps, fn) {
+      if (Array.isArray(deps) && deps.includes("tools")) return fn({ tools: toolSvc });
+      return () => {};
+    },
+  };
+  const disposeAuto = applyDshPlugin(fakeAutoCtx, { bridgeDir });
+  ok(autoTools.length === 7 && autoTools.includes("resido_status") && autoTools.includes("resido_recall") && autoTools.includes("resido_result"),
+    `主插件 apply() 零配置自动注册全部 7 个 resido_* 工具（实际 ${autoTools.length} 个）`);
+  const dupDispose = registerTools({ tools: toolSvc }, { bridgeDir });
+  ok(autoTools.length === 7, "旧 preset 重复挂载 @resido/dsh/core 时幂等防重（不重复注册）");
+  dupDispose();
+  disposeAuto();
+  ok(autoTools.length === 0, "dispose() 完整注销自动注册的 7 个工具");
+
+  // 验证仓库根目录 dsh-market.json Format-1 插件市场索引
+  const repoRoot = path.resolve(dshPkgDir, "..", "..");
+  const marketPath = path.join(repoRoot, "dsh-market.json");
+  if (fs.existsSync(marketPath)) {
+    const market = JSON.parse(fs.readFileSync(marketPath, "utf8"));
+    const p0 = market.plugins && market.plugins[0];
+    ok(market.format === 1 && market.title && market.title.en && market.title.zh
+       && p0 && p0.name === "@resido/dsh" && Array.isArray(p0.versions) && p0.versions.length >= 1
+       && p0.versions[0].source && p0.versions[0].source.type === "npm"
+       && p0.versions[0].engines && typeof p0.versions[0].engines.dsh === "string"
+       && fs.existsSync(path.resolve(repoRoot, p0.icon)),
+      "dsh-market.json 符合 DSH Plugin Market Format-1 索引结构且图标路径存在");
+  }
 
   closeAllStores();
   console.log(`\n✅ smoke_v66_post_restart_hardening 全部通过 (${passed} 项断言)`);

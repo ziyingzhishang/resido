@@ -15,37 +15,36 @@ This guide explains how **Resido** (`@resido/dsh` / `packages/dsh/`, v2.8 / Sche
 
 ## 2. Installing in DeepSeek Harness
 
-### Option A: Install from npm (Recommended)
+### Option A: One-Click GUI Install (Recommended)
 
-`@resido/dsh` is published on public npm with full DSH Cordis metadata (`.`, `./core`, `./client`, `./icon`, 5-language `./locale/*.json` & `./core/locale/*.json`, `dsh.bundle.patch`, `dsh.client`):
+`@resido/dsh` follows the full DeepSeek Harness plugin specification (`engines.dsh`, `icon`, `dsh.bundle.patch`, `dsh.client`, 5-language `locale/*.json` with localized `meta.detail`, and auto-registered `resido_*` tools):
 
-1. Add `@resido/dsh` to `~/.dsh/profiles/desktop/package.json`:
-   ```json
-   {
-     "dependencies": {
-       "@resido/dsh": "^0.1.0"
-     },
-     "dsh": {
-       "profile": {
-         "bundles": [
-           "@resido/dsh"
-         ]
-       }
-     }
-   }
-   ```
-   *(Note: If DSH's `pnpm-workspace.yaml` enforces `minimumReleaseAge` on freshly published packages, add `'- @resido/core@0.1.0'` and `'- @resido/dsh@0.1.0'` under `minimumReleaseAgeExclude`.)*
-2. *(Optional)* Add the 7 pure-SQLite agent tools to an Agent Preset `cordis.patch.yml`:
-   ```yaml
-   - id: contextledger-core
-     name: '@resido/dsh/core'
-     config: {}
-   ```
-3. Run `pnpm install` inside `~/.dsh/profiles/desktop` and **restart DeepSeek Harness**.
+1. Open **Settings → Plugins → Add plugin** in DeepSeek Harness Desktop or Web.
+2. Enter **`@resido/dsh`** and click **Install** *(or add `https://raw.githubusercontent.com/ziyingzhishang/resido/main/dsh-market.json` under **Plugin Market → Indexes** to browse and install in one click)*.
+3. **Restart DeepSeek Harness** and toggle **Resido** ON in the Plugins page (`plugin_gate=on`).
+
+All 8 governance mechanisms, the 4-view 5-language workbench, and all 7 `resido_*` agent tools activate automatically—no manual `package.json` or `cordis.patch.yml` edits are required.
 
 ---
 
-### Option B: Local Source Link (`link:`) — For Contributors / Local Development
+### Option B: One-Line `dsh` CLI
+
+```bash
+# Desktop profile
+dsh plugin --profile desktop add @resido/dsh
+
+# Web profile
+dsh plugin --profile web add @resido/dsh
+
+# Upgrade to latest
+dsh plugin --profile desktop update @resido/dsh@latest
+```
+
+*(Note: If your DSH profile enforces `minimumReleaseAge` on freshly published npm packages, add `'- @resido/core@<ver>'` and `'- @resido/dsh@<ver>'` under `minimumReleaseAgeExclude` in `pnpm-workspace.yaml`.)*
+
+---
+
+### Option C: Local Source Link (`link:`) — For Contributors / Local Development
 
 1. Clone this repository into an independent local directory (outside your DSH workspace) and link its workspace packages:
    ```bash
@@ -73,13 +72,7 @@ This guide explains how **Resido** (`@resido/dsh` / `packages/dsh/`, v2.8 / Sche
    pnpm install --prefer-offline
    ```
    *(If `pnpm` is not on your global `PATH`, invoke DSH's bundled runtime: `$HOME/.dsh/dsh-runtimes/dsh-primary-runtime/dependencies/node/bin/node $HOME/.dsh/dsh-runtimes/dsh-primary-runtime/dependencies/pnpm/bin/pnpm.mjs install --prefer-offline`.)*
-4. *(Optional)* Expose the 7 pure-SQLite agent tools inside your Agent Preset's `cordis.patch.yml`:
-   ```yaml
-   - id: contextledger-core
-     name: '@resido/dsh/core'
-     config: {}
-   ```
-5. **Restart DeepSeek Harness** and toggle **Resido** ON in the Plugins page (`plugin_gate=on`).
+4. **Restart DeepSeek Harness** and toggle **Resido** ON in the Plugins page (`plugin_gate=on`). *(The 7 `resido_*` tools register automatically; the legacy `@resido/dsh/core` subpath remains supported with duplicate-registration protection.)*
 
 ---
 

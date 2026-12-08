@@ -97,7 +97,17 @@ function toolGate(bridgeDir, sessionPath) {
   return null;
 }
 
+const _registeredToolSvcs = new WeakSet();
+
 export function registerTools(ctx, config) {
+  if (!ctx || !ctx.tools || typeof ctx.tools.register !== "function") {
+    return () => {};
+  }
+  if (_registeredToolSvcs.has(ctx.tools)) {
+    return () => {};
+  }
+  _registeredToolSvcs.add(ctx.tools);
+
   const bridgeDir = (config && config.bridgeDir) || defaultBridgeDir();
   const getStore = () => openStore(bridgeDir);
 
@@ -393,5 +403,8 @@ export function registerTools(ctx, config) {
   };
 
   const disposers = Object.values(tools).map((t) => ctx.tools.register(t));
-  return () => disposers.forEach((d) => { try { d(); } catch {} });
+  return () => {
+    _registeredToolSvcs.delete(ctx.tools);
+    disposers.forEach((d) => { try { d(); } catch {} });
+  };
 }

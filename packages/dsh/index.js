@@ -21,6 +21,7 @@ import { createIntraTurnPruner } from "./lib/pruner.js";
 import { createSubagentGovernor } from "./lib/subagent.js";
 import { resolveSessionCwdFromProjCache } from "./lib/mustkeep.js";
 import { createLiveMemorySync } from "./lib/live_sync.js";
+import { registerTools } from "./core/tools.js";
 
 export const inject = ["connection", "sessions", "agents", "sessionProjections", "llm", "sessionQuery"];
 
@@ -327,6 +328,36 @@ export function apply(ctx, config) {
     } catch (e) {
       ctx.logger?.warn?.("resido: v2 API routes failed: %s", e);
     }
+  }
+
+  // ---- 6. 零配置自动注册 7 个 resido_* Agent 工具（fail-soft：根包即用，同时兼容旧 preset 手动挂载 ./core）----
+  try {
+    const mountTools = (scope) => {
+      try {
+        const dTools = registerTools(scope, config || {});
+        if (typeof dTools === "function") effects.push(dTools);
+        ctx.logger?.info?.("resido: 已自动注册 7 个 resido_* Agent 工具");
+      } catch (e) {
+        ctx.logger?.warn?.("resido: Agent 工具注册失败（不影响主治理）: %s", e);
+      }
+    };
+    const directTools = (() => {
+      try { return ctx.tools ?? (typeof ctx.get === "function" ? ctx.get("tools") : null); }
+      catch { return null; }
+    })();
+    if (directTools && typeof directTools.register === "function") {
+      mountTools({ ...ctx, tools: directTools });
+    } else if (typeof ctx.inject === "function") {
+      const dInj = ctx.inject(["tools"], (scope) => {
+        const dTools = registerTools(scope, config || {});
+        if (typeof dTools === "function") effects.push(dTools);
+        ctx.logger?.info?.("resido: 已通过 ctx.inject 自动注册 7 个 resido_* Agent 工具");
+        return dTools;
+      });
+      if (typeof dInj === "function") effects.push(dInj);
+    }
+  } catch (e) {
+    ctx.logger?.warn?.("resido: Agent 工具自动挂载跳过: %s", e);
   }
 
   return () => {
