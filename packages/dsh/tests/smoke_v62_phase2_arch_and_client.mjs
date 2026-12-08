@@ -50,8 +50,15 @@ try {
   ok(defaultBridgeDir({ CL_BRIDGE_DIR: "/tmp/custom-cl-bridge" }) === "/tmp/custom-cl-bridge",
     "defaultBridgeDir 尊重 CL_BRIDGE_DIR 环境变量");
   const missingBridge = path.join(tmpDir, "nonexistent-bridge-dir");
-  ok(resolveDataRoot(missingBridge, {}) === fs.realpathSync(defaultDataRoot()) || resolveDataRoot(missingBridge, {}) === defaultDataRoot(),
-    "独立仓库/npm 安装无 contextledger-bridge 时自动回落至 ~/.dsh/contextledger/data");
+  const defRoot = defaultDataRoot();
+  const resolvedDef = resolveDataRoot(missingBridge, {});
+  const canonicalPath = (p) => {
+    try { return fs.realpathSync(p); } catch { /* not created yet */ }
+    const parent = path.dirname(p);
+    return parent === p ? p : path.join(canonicalPath(parent), path.basename(p));
+  };
+  ok(resolvedDef === canonicalPath(defRoot),
+    "独立仓库/npm 安装无 contextledger-bridge 时自动回落至默认用户数据根（不要求 ~/.dsh 预先存在）");
   ok(resolveDataRoot(missingBridge, { RESIDO_DATA: dataDir }) === fs.realpathSync(dataDir),
     "resolveDataRoot 尊重 RESIDO_DATA 环境变量");
   ok(auditLogPath(tmpDir, {}) === path.join(tmpDir, "audit.jsonl")
