@@ -3,7 +3,7 @@
 # Resido
 
 **Attention-budget context governance for long-running AI agents.**  
-*Pronounced `/ˈrɛzɪdoʊ/` (**REH-zi-doh**, from resident working set + Latin resīdō) · Chinese name: **留度** (Liúdù — "retain the essential, keep within budget").*
+*Pronounced `/ˈrɛzɪdoʊ/` (**REH-zi-doh**, from resident working set + Latin resīdō).*
 
 [![CI](https://github.com/ziyingzhishang/resido/actions/workflows/ci.yml/badge.svg)](https://github.com/ziyingzhishang/resido/actions/workflows/ci.yml)
 [![npm @resido/mcp](https://img.shields.io/npm/v/@resido/mcp.svg?label=%40resido%2Fmcp)](https://www.npmjs.com/package/@resido/mcp)

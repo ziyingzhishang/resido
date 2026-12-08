@@ -87,7 +87,7 @@ export function buildClientSource(srcDir = SRC_DIR) {
   const manifestHash = hash.digest("hex").slice(0, 16);
 
   const header = [
-    "/* Resido (留度) 工作台客户端（4 视图原生 DSH 协作与观测界面 · 5 语言 i18n）。",
+    "/* Resido 工作台客户端（4 视图原生 DSH 协作与观测界面 · 5 语言 i18n）。",
     " *   视图 0：全局驾驶舱   — 多会话 KPI + 活会话实时风险象限 + 真实时间桶趋势 + 四大机制诊断 + 会话排行与自观测",
     " *   视图 1：上下文工作台 — 当前活会话健康条 + 6 判据 + 所见即所得工作集内联协作 + 原文溯源 & 换页 Diff",
     " *   视图 2：运作时间线   — 换页/跳过/守门告警/人工修订统一时间轴 + 一键回滚",

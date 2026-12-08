@@ -1,38 +1,125 @@
 # `@resido/core`
 
-Host-agnostic attention-budget context governance kernel for long-running AI agents.
+> **Host-agnostic attention-budget context governance kernel for long-running AI agents.**  
+> Pure **Node.js ≥ 24** + built-in **`node:sqlite`** (`Schema v10`, `WAL + FTS5`) · **Zero external runtime dependencies**.  
+> [Main Docs](https://github.com/ziyingzhishang/resido#readme) · [简体中文说明](https://github.com/ziyingzhishang/resido/blob/main/README.zh-CN.md) · [MCP Server (`@resido/mcp`)](https://www.npmjs.com/package/@resido/mcp) · [DSH Plugin (`@resido/dsh`)](https://www.npmjs.com/package/@resido/dsh)
 
-- **Pure Node.js ≥ 24** + built-in `node:sqlite` (Schema v10, `WAL + FTS5`)
-- **Zero external runtime dependencies**
-- Foldable-span SNR & 3-arm cold-start trigger (`@resido/core/snr`)
-- Tier-0a/0b constitutional invariants & Delta v2 lineage store (`@resido/core/store`)
-- Deterministic budget-capped working-set renderer (`@resido/core/workset`)
-- Hybrid FTS5 + CJK + Bayesian citation-feedback recall (`@resido/core/recall`)
-- Language-aware token metering & KV-cache ROI (`@resido/core/tokens`)
+---
 
-## Install
+## What Problem It Solves
+
+Long-running coding and research agents fail in three predictable ways:
+
+1. **Attention dilution & latency bloat**: Tool outputs, logs, and superseded plans pile up inside the context window, degrading reasoning long before the hard token limit.
+2. **Summary drift & forgotten constraints**: Generic threshold summarization repeatedly rewrites summaries into summaries, silently erasing hard constraints, exact constants, and prior architecture decisions.
+3. **Heavy memory infrastructure**: Typical vector-DB / embedding pipelines add latency, external services, and opaque chunk retrieval with no rollback path.
+
+`@resido/core` solves this as an embedded, deterministic, sub-millisecond working-set engine: it measures **Foldable-Span SNR** without calling an LLM, guards hard constraints as **Tier-0 constitutional invariants**, evolves memory incrementally via **Delta v2 (`M1..Mn` + `supersedes_id`)**, and retrieves archived evidence on demand with **hybrid FTS5 + CJK + Bayesian citation feedback**.
+
+---
+
+## Modules & Capabilities
+
+Every subsystem is exported both from `@resido/core` and as a focused subpath import:
+
+| Subpath | Responsibility |
+|---|---|
+| `@resido/core/store` | Single-file SQLite WAL + FTS5 engine (`Schema v10`): typed slots (`goal`, `constraint`, `decision`, `progress`, `open_issue`, `next_step`, `note`), `project_key` workspace isolation, Tier-0a (`user_locked`) & Tier-0b (`auto_protected`), Delta v2 `supersedes_id` lineage, reversible pre-fold snapshots (`memories_snapshot_json`), secret redaction (`[REDACTED]`). |
+| `@resido/core/snr` | Zero-LLM (`<1 ms`) Foldable-Span SNR probe and 3-arm cold-start trigger (`snr-degraded`, `snr-coldstart`, `capacity-ceiling`) with 3 cold-start regimes. |
+| `@resido/core/workset` | Deterministic attention-budgeted working-set renderer (`≤ maxTokens`) with Tier-0 budget exemption and slot priority ordering. |
+| `@resido/core/recall` | 3-channel Push auto-recall engine (`direct`, `focus-augmented`, `tool-discovery`): hybrid FTS5 + CJK 2-gram + semantic `tags`, superseded-rule hiding, and Bayesian citation-feedback weighting. |
+| `@resido/core/compact` | Tool-call pairing invariant checker (`eventDelta`), balanced foldable-span selector (`selectShadowSpan` / `selectSubTurnShadowSpan`), and constitutional `preserveSeqs` protection. |
+| `@resido/core/llm_distill` | Delta v2 (`keep / drop / replace / add`) prompt builder and tolerant JSON parser with head-tail anchoring for oversized tool floods. |
+| `@resido/core/tokens` | O(N) script-aware token estimator (CJK `0.68`, ASCII `0.25`, code `0.35`, emoji surrogate pairs) and KV-cache-aware ROI / break-even calculator. |
+| `@resido/core/mustkeep` | Fail-closed open workitem/attention reader with strict session & workspace scoping. |
+| `@resido/core/paths` | Portable data-root resolver (`$RESIDO_DATA`, default `~/.dsh/resido/data/resido.db`, with automatic zero-loss detection of legacy `~/.dsh/contextledger/data/ledger.db`). |
+
+---
+
+## Quick Start
+
+### Install
 
 ```bash
 npm install @resido/core
 ```
 
-## Quick Usage
+> **Requirement:** Node.js **≥ 24.0.0** (uses built-in `node:sqlite`).
+
+### Minimal End-to-End Example
 
 ```js
-import { openStore, renderWorkingSet, evaluateSnrTrigger } from "@resido/core";
+import {
+  openStore,
+  renderWorkingSet,
+  evaluateSnrTrigger,
+  evaluatePushRecall,
+} from "@resido/core";
 
-const store = openStore(null, { dataRoot: "/tmp/resido-demo", dbPath: "/tmp/resido-demo/resido.db" });
+// 1. Open single-file SQLite store (WAL + FTS5, Schema v10)
+const store = openStore(null, {
+  dataRoot: "/tmp/resido-demo",
+  dbPath: "/tmp/resido-demo/resido.db",
+});
+
+const sessionId = "ses_demo";
+const projectKey = process.cwd();
+
+// 2. Record a constitutional constraint (auto-protected + user-locked)
 store.createMemory({
-  sessionId: "ses_1",
-  projectKey: process.cwd(),
+  sessionId,
+  projectKey,
   slot: "constraint",
   scope: "project",
   content: "Never introduce Python subprocesses on the hot path.",
   userLocked: true,
 });
-const ws = renderWorkingSet({ memories: store.listMemories({ sessionId: "ses_1", projectKey: process.cwd() }), maxTokens: 2500 });
+
+// 3. Render a deterministic attention-budgeted working set (<= 2,500 tokens)
+const active = store.listMemories({ sessionId, projectKey, status: "active", includeShared: true });
+const ws = renderWorkingSet({ memories: active, maxTokens: 2500 });
 console.log(ws.text);
+
+// 4. Probe whether a conversation span should fold (zero LLM, <1 ms)
+const trigger = evaluateSnrTrigger({
+  nodes: [],
+  eventAt: () => undefined,
+  pressureTokens: 62000,
+  contextWindow: 128000,
+});
+console.log(trigger.shouldTrigger, trigger.reason);
+
+// 5. Sub-millisecond Push recall against archived & cross-session pools
+const recalled = evaluatePushRecall({
+  store,
+  sessionId,
+  cue: "Python subprocess hot path rule",
+});
+console.log(recalled.injected, recalled.items.length);
+
 store.close();
 ```
 
-See the full documentation and benchmarks at [github.com/ziyingzhishang/resido](https://github.com/ziyingzhishang/resido).
+### Environment Variables
+
+| Variable | Description |
+|---|---|
+| `RESIDO_DATA` | Override runtime data directory (also falls back to legacy `CL_DATA`). |
+| `RESIDO_TITLE_DIR` | Optional session title cache directory (also falls back to legacy `CL_TITLE_DIR`). |
+
+---
+
+## Roadmap
+
+- **TypeScript declarations (`.d.ts`)**: Ship first-class JSDoc-generated `.d.ts` definitions for all subpath exports while keeping zero build overhead.
+- **Pluggable storage adapters**: Keep `node:sqlite` as the zero-dep default while allowing custom persistence backends for multi-node cloud agents.
+- **Cross-family calibration presets**: Expose empirically tuned SNR / KV-ROI presets for Claude, GPT, DeepSeek, and open-weight long-context models.
+- **Scale-gated graph diffusion**: Optional lightweight memory graph clustering only activated above thousands of active workspace entries.
+
+---
+
+## Documentation & Links
+
+- **Repository & Benchmarks**: [github.com/ziyingzhishang/resido](https://github.com/ziyingzhishang/resido)
+- **Technical Paper (ZH)**: [ContextLedger_论文.md](https://github.com/ziyingzhishang/resido/blob/main/docs/paper/ContextLedger_%E8%AE%BA%E6%96%87.md)
+- **License**: MIT

@@ -1,28 +1,39 @@
-# `@resido/mcp` — Resido MCP Server
+# `@resido/mcp`
 
-Zero-dependency **Model Context Protocol (MCP)** stdio server backed directly by Resido's **Node.js 24 + built-in `node:sqlite` (Schema v10, WAL + FTS5)** attention-budget context governance engine.
-
-Connect **Claude Code**, **Cursor**, **Codex CLI**, **Windsurf**, or **Antigravity** to Resido in under 60 seconds.
+> **Zero-dependency Model Context Protocol (MCP) server for attention-budget context governance.**  
+> Backed by `@resido/core` (**Node.js ≥ 24 + built-in `node:sqlite`**, `Schema v10`, `WAL + FTS5`).  
+> [Main Docs](https://github.com/ziyingzhishang/resido#readme) · [简体中文说明](https://github.com/ziyingzhishang/resido/blob/main/README.zh-CN.md) · [Core Kernel (`@resido/core`)](https://www.npmjs.com/package/@resido/core) · [DSH Plugin (`@resido/dsh`)](https://www.npmjs.com/package/@resido/dsh)
 
 ---
 
-## Requirements
+## What Problem It Solves
 
-- **Node.js ≥ 24.0.0** (uses built-in `node:sqlite`; zero `npm install` runtime dependencies).
+Generic "memory MCP" servers act like passive key-value stores or vector RAG boxes—they dump unbounded snippets into your prompt, let outdated rules contradict new decisions, and offer no visibility into context bloat or rollback safety.
+
+`@resido/mcp` brings Resido's **attention-budget working-set engine** to any MCP-compatible agent (**Claude Code**, **Cursor**, **Codex CLI**, **Windsurf**, **Antigravity**) in under 60 seconds:
+
+- **Hard constraints never get forgotten**: Tier-0a (`user_locked`) and Turn-1 Tier-0b (`auto_protected`) invariants are exempt from budget truncation.
+- **Zero-drift rule evolution**: Superseded decisions are atomically archived via `supersedes_id` lineage (`resido_evolve`), preventing old/new rule contradictions.
+- **Proactive fold & safe rollback**: Check context signal-to-noise ratio in `<1 ms` (`resido_snr_check`), fold cleanly with a pre-fold memory snapshot (`resido_fold`), and undo or roll back anytime (`resido_govern`).
+- **Strict workspace isolation & secret redaction**: Normalized `project_key` guarantees `0.0%` cross-project leakage; API tokens/keys are automatically redacted as `[REDACTED]` before hitting disk.
 
 ---
 
 ## Quick Start
 
-### 1. Run Directly via `npx` (Zero Cloning)
+### Requirements
+
+- **Node.js ≥ 24.0.0** (uses built-in `node:sqlite`; zero third-party runtime dependencies).
+
+### 1. Verify via `npx` (No Cloning Required)
 
 ```bash
 npx -y @resido/mcp --help
 ```
 
-### 2. Configure Your MCP Client
+### 2. Connect Your MCP Client
 
-#### Claude Code / Cursor / Antigravity (`mcpServers` JSON)
+#### Claude Code / Cursor / Windsurf / Antigravity (`mcpServers` JSON)
 
 ```json
 {
@@ -46,14 +57,26 @@ npx -y @resido/mcp --help
 claude mcp add resido -- npx -y @resido/mcp --db ~/.resido/resido.db
 ```
 
-#### CLI Options & Environment Variables
+### 3. CLI Options & Environment Variables
 
 | Flag | Env Var | Default | Description |
 |---|---|---|---|
 | `--db <path>` | `RESIDO_DB` | `~/.resido/resido.db` | Single-file SQLite database path (`WAL + FTS5`) |
-| `--project <dir>` | `RESIDO_PROJECT` | `process.cwd()` | Normalized workspace key for strict `0.0%` cross-project isolation |
+| `--project <dir>` | `RESIDO_PROJECT` | `process.cwd()` | Normalized workspace key for strict cross-project isolation |
 | `--session <id>` | `RESIDO_SESSION` | `default` | Default session identifier |
 | `--budget <tokens>` | `RESIDO_BUDGET` | `2500` | Default working-set attention budget cap |
+
+---
+
+## Typical Agent Workflow
+
+1. **Session start / handoff**: Read `resido://workset` (or call `resido_workset`) to load protected invariants + typed active slots within your token budget.
+2. **During work**:
+   - Call `resido_remember` when a hard constraint, architectural decision, or open issue emerges.
+   - Call `resido_recall` when you need historical evidence from archived or cross-session memories.
+   - Call `resido_evolve` whenever a newer decision replaces an earlier rule (keeps lineage, hides the outdated rule from recall).
+3. **Long-session compaction**: Call `resido_snr_check` on the current transcript; when folding is advised, invoke `resido-distill` + `resido_fold` to commit a reversible checkpoint.
+4. **Recovery**: Call `resido_govern` (`undo` or `rollback_checkpoint`) if a fold or edit needs to be reverted without losing newer manual locks.
 
 ---
 
@@ -61,16 +84,16 @@ claude mcp add resido -- npx -y @resido/mcp --db ~/.resido/resido.db
 
 ### 8 Tools (`resido_*`)
 
-| Tool | Role |
+| Tool | Purpose |
 |---|---|
-| `resido_workset` | Render deterministic attention-budgeted working set (`≤ max_tokens`), exempting Tier-0a (`user_locked`) and Tier-0b (`auto_protected`) invariants |
-| `resido_remember` | Store a typed slot (`goal`, `constraint`, `decision`, `progress`, `open_issue`, `next_step`, `note`) with automatic secret redaction (`[REDACTED]`), project isolation, and Turn-1 hard-constraint auto-protection |
-| `resido_recall` | Hybrid FTS5 + CJK substring + semantic tag recall across active and cold archived pools, hiding superseded predecessors and updating Bayesian citation feedback |
-| `resido_evolve` | Delta v2 memory evolution: atomically supersede an outdated rule (`supersedes_id`) or inspect full ancestor/descendant lineage (`mode="lineage"`) |
-| `resido_govern` | Lock/unlock/unprotect/resolve/archive/delete/restore memories, `undo` last curation, or `rollback_checkpoint` atomically preserving post-fold manual locks |
-| `resido_snr_check` | Run Resido's `<1 ms`, zero-LLM Foldable-Span SNR & 3-Arm Cold-Start Trigger probe on a conversation transcript |
-| `resido_fold` | Atomically apply a structured Delta/Slot fold checkpoint with pre-fold reversible `memories_snapshot_json` snapshot and honest KV-aware ROI accounting |
-| `resido_status` | Inspect Schema v10 DB health, invariant counts, latest checkpoint, and recall summary |
+| `resido_workset` | Render a deterministic attention-budgeted working set (`≤ max_tokens`), exempting Tier-0a (`user_locked`) and Tier-0b (`auto_protected`) invariants. |
+| `resido_remember` | Store a typed slot (`goal`, `constraint`, `decision`, `progress`, `open_issue`, `next_step`, `note`) with automatic secret redaction, project isolation, and Turn-1 hard-constraint auto-protection. |
+| `resido_recall` | Hybrid FTS5 + CJK substring + semantic tag recall across active and archived pools, hiding superseded rules and updating Bayesian citation feedback. |
+| `resido_evolve` | Delta v2 memory evolution: atomically supersede an outdated rule (`supersedes_id`) or inspect full ancestor/descendant lineage (`mode="lineage"`). |
+| `resido_govern` | Lock, unlock, unprotect, resolve, archive, delete, restore memories, `undo` last curation, or `rollback_checkpoint` while preserving post-fold manual locks. |
+| `resido_snr_check` | Run Resido's `<1 ms`, zero-LLM Foldable-Span SNR & 3-Arm Cold-Start Trigger probe on a transcript. |
+| `resido_fold` | Atomically commit a structured Delta/Slot fold checkpoint with pre-fold reversible `memories_snapshot_json` snapshot and KV-aware ROI accounting. |
+| `resido_status` | Inspect Schema v10 DB health, invariant counts, latest checkpoint, and recall summary. |
 
 ### 3 Resources
 
@@ -80,13 +103,26 @@ claude mcp add resido -- npx -y @resido/mcp --db ~/.resido/resido.db
 
 ### 2 Prompts
 
-- `resido-handoff` — Generates a compact session handoff prompt with invariants + working set
+- `resido-handoff` — Generates a compact session handoff prompt carrying invariants + working set
 - `resido-distill` — Generates the live `M1..Mn` Delta v2 catalog prompt for calling `resido_fold`
 
 ---
 
-## Verification
+## Roadmap
+
+- **Streamable HTTP / SSE transport**: Optional remote server mode alongside zero-config stdio for shared team workspaces.
+- **MCP sampling integration**: Optional client-delegated distillation so `resido_fold` can auto-distill transcripts when the host supports MCP sampling.
+- **Multi-workspace dashboard CLI**: Lightweight `npx @resido/mcp inspect` TUI/web viewer for browsing local SQLite memories and lineage outside DSH.
+
+---
+
+## Verification & Development
 
 ```bash
+# Run end-to-end stdio JSON-RPC 2.0 test suite (28 assertions)
 node packages/mcp/tests/smoke_mcp.mjs
 ```
+
+- **Protocol compatibility**: MCP `2024-11-05` & `2025-03-26`, both NDJSON and `Content-Length` framing.
+- **Repository & Architecture**: [github.com/ziyingzhishang/resido](https://github.com/ziyingzhishang/resido)
+- **License**: MIT

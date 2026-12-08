@@ -1,4 +1,4 @@
-/** core/tools.js — Resido (留度) 纯 Node + SQLite Agent 工具集（零 Python 子进程）。
+/** core/tools.js — Resido 纯 Node + SQLite Agent 工具集（零 Python 子进程）。
  * 闸门语义：plugin_gate=off 时工具返回"已关闭"；plugin_gate=on 时按 ROOT/data/sessions.json
  * 与 observe.json 预检会话权限，所有读写均严格走 SQLite + project_key 隔离。
  */
@@ -104,7 +104,7 @@ export function registerTools(ctx, config) {
   const tools = {
     resido_status: {
       name: "resido_status",
-      description: "Resido (留度) 状态：插件开关、SQLite 单库概况、未结必保留与守门统计。",
+      description: "Resido 状态：插件开关、SQLite 单库概况、未结必保留与守门统计。",
       parameters: { type: "object", additionalProperties: false, properties: {} },
       output: {
         schema: { type: "object", properties: { text: { type: "string" } } },

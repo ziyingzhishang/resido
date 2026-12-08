@@ -1,6 +1,6 @@
 {
   "meta": {
-    "title": "Resido 留度核心工具集",
-    "description": "为智能体注册 resido_* 结构化记忆检索与查询工具，与 Resido 留度主引擎协同工作。"
+    "title": "Resido 核心工具集",
+    "description": "为智能体注册 resido_* 结构化记忆检索与查询工具，与 Resido 主引擎协同工作。"
   }
 }

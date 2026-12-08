@@ -1,4 +1,4 @@
-/** Resido (留度) DSH 宿主入口（纯 Node 24 + SQLite WAL/FTS5，零 Python 子进程，零测试台耦合）。
+/** Resido DSH 宿主入口（纯 Node 24 + SQLite WAL/FTS5，零 Python 子进程，零测试台耦合）。
  *
  * 挂载闭环（全部 fail-soft，任何 seam 缺失/异常仅降级，绝不影响 DSH web boot）：
  *   1. plugin_gate 治理总开关；

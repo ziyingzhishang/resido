@@ -79,7 +79,7 @@
      name: '@resido/dsh/core'
      config: {}
    ```
-5. **重启 DeepSeek Harness**，在插件页开启 **Resido 留度** 开关（自动写入 `plugin_gate=on`）。
+5. **重启 DeepSeek Harness**，在插件页开启 **Resido** 开关（自动写入 `plugin_gate=on`）。
 
 ---
 

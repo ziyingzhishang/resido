@@ -1,9 +1,9 @@
 <div align="center">
 
-# Resido 留度
+# Resido
 
 **面向长会话 AI Agent 的注意力预算上下文治理引擎**  
-*读音 `/ˈrɛzɪdoʊ/`（**REH-zi-doh**，源自 resident 常驻工作集与拉丁语 resīdō“沉淀、留驻”）· 中文名：**留度**（留其精要，守其有度）*
+*读音 `/ˈrɛzɪdoʊ/`（**REH-zi-doh**，口语可读作「瑞斯多」，源自 resident 常驻工作集与拉丁语 resīdō“沉淀、留驻”）*
 
 [![CI](https://github.com/ziyingzhishang/resido/actions/workflows/ci.yml/badge.svg)](https://github.com/ziyingzhishang/resido/actions/workflows/ci.yml)
 [![npm @resido/mcp](https://img.shields.io/npm/v/@resido/mcp.svg?label=%40resido%2Fmcp)](https://www.npmjs.com/package/@resido/mcp)
@@ -193,7 +193,7 @@ Resido 当前作为 **DeepSeek Harness（Cordis）原生插件**开箱即用，�
      name: '@resido/dsh/core'
      config: {}
    ```
-5. 打开 DSH **插件页**开启 **Resido 留度** 开关即可生效（开启写 `plugin_gate=on`，关闭即置 `plugin_gate=off` 零副作用）。
+5. 打开 DSH **插件页**开启 **Resido** 开关即可生效（开启写 `plugin_gate=on`，关闭即置 `plugin_gate=off` 零副作用）。
 
 详细配置项（`~/.dsh/resido/data/`，自动兼容历史 `~/.dsh/contextledger/data/ledger.db`，支持 `$RESIDO_DATA`）、升级重启规则及一键回滚见 [docs/dsh-guide.zh-CN.md](./docs/dsh-guide.zh-CN.md)。
 

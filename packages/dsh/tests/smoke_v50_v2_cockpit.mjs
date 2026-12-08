@@ -288,17 +288,17 @@ store.updateMemory(m1.id, { content: "严禁绕过沙箱与生产写保护" });
   const textDump = JSON.stringify(tree);
   ok(textDump.includes("全局驾驶舱") && textDump.includes("全局时间线") && textDump.includes("策略与模型") && !textDump.includes("上下文工作台"),
      "client.js 全局面板收敛为纯粹 3 Tab（全局驾驶舱 / 全局时间线 / 策略与模型）");
-  ok(convViewSlot && convViewSlot.spec.id === "contextledger-session" && convViewSlot.spec.label() === "留度",
-     "client.js 在 conversation.view 注册专属品牌名「留度」（绝不与“上下文”泛词冲突）");
+  ok(convViewSlot && convViewSlot.spec.id === "contextledger-session" && convViewSlot.spec.label() === "Resido",
+     "client.js 在 conversation.view 注册专属品牌名「Resido」（绝不与“上下文”泛词冲突）");
   const convProps = typeof convViewSlot.spec.inject === "function" ? convViewSlot.spec.inject(sid1) : {};
   const convTree = convViewSlot.comp(convProps);
   const convTreeDump = JSON.stringify(convTree);
-  ok(convTreeDump.includes("留度") && convTreeDump.includes("工作记忆") && convTreeDump.includes("运作记录")
+  ok(convTreeDump.includes("Resido") && convTreeDump.includes("工作记忆") && convTreeDump.includes("运作记录")
      && convTreeDump.includes("clv2-in-conv") && convTree.props["data-cl-hide-composer"] === "true",
-     "会话顶栏「留度」正确渲染工作记忆/运作记录分段并自动隐藏底部会话输入框");
-  ok(registeredRightTypes.some((d) => d.id === "@resido/dsh/sidebar" && d.kind === "contextledger" && d.title() === "留度")
+     "会话顶栏「Resido」正确渲染工作记忆/运作记录分段并自动隐藏底部会话输入框");
+  ok(registeredRightTypes.some((d) => d.id === "@resido/dsh/sidebar" && d.kind === "contextledger" && d.title() === "Resido")
      && rightPaneSlot && rightPaneSlot.spec.key === "@resido/dsh/sidebar",
-     "右侧分栏 sidebarRightTabs + sidebar.right.pane.tab 同源注册「留度」");
+     "右侧分栏 sidebarRightTabs + sidebar.right.pane.tab 同源注册「Resido」");
   const sbProps = typeof rightPaneSlot.spec.inject === "function" ? rightPaneSlot.spec.inject(sid1) : {};
   const sbTree = rightPaneSlot.comp(sbProps);
   const sbTreeDump = JSON.stringify(sbTree);
