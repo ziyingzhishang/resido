@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1120 690" width="1120" height="690" role="img" aria-labelledby="title desc">
   <title id="title">Resido 三平面注意力预算架构（生产主干与规模门控扩展边界）</title>
-  <desc id="desc">展示 Resido 的工作集平面、巩固平面与本地存储平面，严格区分 v0.2 已上线生产主干（实线）与按规模门控的研究扩展层（虚线）。</desc>
+  <desc id="desc">展示 Resido 的工作集平面、巩固平面与本地存储平面，严格区分 v0.3 已上线生产主干（实线）与按规模门控的研究扩展层（虚线）。</desc>
   <defs>
     <style>
       .font { font-family: 'Inter', -apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Segoe UI', sans-serif; }
@@ -40,10 +40,10 @@
   <text x="32" y="59" class="font subtitle">第一性原理：上下文窗口是稀缺的注意力预算而非存储容量；过程可弃、结论必留、宪法不可变（λ₂ ≫ λ₁）</text>
 
   <!-- Legend -->
-  <g transform="translate(658, 20)">
-    <rect x="0" y="0" width="434" height="42" rx="8" fill="#F8FAFC" stroke="#CBD5E1" stroke-width="1"/>
+  <g transform="translate(644, 20)">
+    <rect x="0" y="0" width="448" height="42" rx="8" fill="#F8FAFC" stroke="#CBD5E1" stroke-width="1"/>
     <line x1="16" y1="21" x2="46" y2="21" stroke="#2563EB" stroke-width="2.2"/>
-    <text x="54" y="25" class="font legend" font-weight="600">实线：v0.2 生产已上线主干</text>
+    <text x="54" y="25" class="font legend" font-weight="600">实线：v0.3 生产已上线主干</text>
     <line x1="216" y1="21" x2="246" y2="21" stroke="#94A3B8" stroke-width="2" stroke-dasharray="5,4"/>
     <text x="254" y="25" class="font legend" fill="#64748B">虚线：规模门控扩展（Scale-Gated）</text>
   </g>
@@ -97,7 +97,7 @@
   <text x="58" y="364" class="font box-title">1. SNR 探针 &amp; 三臂触发</text>
   <text x="58" y="384" class="font box-sub">• <tspan class="mono">snr.js</tspan> 仅扫可折叠区 <tspan class="mono">shadow</tspan></text>
   <text x="58" y="403" class="font box-sub">• 零 LLM，稳态实测 <tspan font-weight="700" fill="#B45309">0.35 ms</tspan></text>
-  <text x="58" y="422" class="font box-sub">• 三类冷启 + 轮内瘦身 + 单轮分段</text>
+  <text x="58" y="422" class="font box-sub">• 三类冷启 + 截图卸载 + 单轮分段</text>
   <text x="58" y="441" class="font small" fill="#B45309">无状态滞回，宿主重启零漂移</text>
 
   <line x1="290" y1="397" x2="314" y2="397" stroke="#D97706" stroke-width="2" marker-end="url(#arr-amber)"/>
@@ -114,9 +114,9 @@
 
   <!-- Step 2C -->
   <rect x="622" y="342" width="218" height="110" rx="10" fill="#FFFFFF" stroke="#D97706" stroke-width="1.6"/>
-  <text x="636" y="364" class="font box-title">3. 双态快照 &amp; KV-ROI</text>
+  <text x="636" y="364" class="font box-title">3. 零拷贝锚点 &amp; KV-ROI</text>
   <text x="636" y="384" class="font box-sub">• 换页前拍 SQLite 记忆快照</text>
-  <text x="636" y="403" class="font box-sub">• 异步 APFS COW 日志快照</text>
+  <text x="636" y="403" class="font box-sub">• 0B 热路径拷贝（记 <tspan class="mono">pre_fold_seq</tspan>）</text>
   <text x="636" y="422" class="font box-sub">• 持久化真实 LLM <tspan class="mono">usage</tspan></text>
   <text x="636" y="441" class="font small" fill="#B45309">核算 KV 重建折损与回本步数</text>
 
@@ -143,17 +143,17 @@
   <text x="56" y="585" class="font box-sub">• 宪法段 + 焦点工作集</text>
   <text x="56" y="604" class="font box-sub">• 确定性 Prompt 渲染</text>
   <text x="56" y="623" class="font box-sub">• 预算封顶 ≤ 2,500 tok</text>
-  <text x="56" y="641" class="font small" fill="#15803D">v0.2 生产核心（workset.js）</text>
+  <text x="56" y="641" class="font small" fill="#15803D">v0.3 生产核心（workset.js）</text>
 
   <!-- TL1 -->
   <rect x="266" y="540" width="318" height="110" rx="10" fill="#FFFFFF" stroke="#16A34A" stroke-width="2"/>
   <rect x="278" y="550" width="44" height="18" rx="4" fill="#DCFCE7"/>
   <text x="287" y="563" class="font badge" fill="#15803D">TL1</text>
-  <text x="330" y="563" class="font box-title">单库情景层 · resido.db (v10)</text>
+  <text x="330" y="563" class="font box-title">单库情景层 · resido.db (v11)</text>
   <text x="278" y="585" class="font box-sub">• <tspan class="mono">node:sqlite</tspan>（WAL+FTS5+CJK+TRUNCATE）</text>
   <text x="278" y="604" class="font box-sub">• 7 表：<tspan class="mono">memories(+FTS5) / checkpoints /</tspan></text>
   <text x="290" y="622" class="font box-sub"><tspan class="mono">gate / recall / curation / snaps / meta</tspan></text>
-  <text x="278" y="641" class="font small" fill="#15803D" font-weight="600">v0.2 唯一权威单库（4 KB 冷启，27.5 ms）</text>
+  <text x="278" y="641" class="font small" fill="#15803D" font-weight="600">v0.3 唯一权威单库（4 KB 冷启，27.5 ms）</text>
 
   <!-- TL2 (Dashed) -->
   <rect x="606" y="540" width="222" height="110" rx="10" fill="#F8FAFC" stroke="#94A3B8" stroke-width="1.6" stroke-dasharray="6,4"/>
@@ -171,9 +171,9 @@
   <text x="865" y="563" class="font badge" fill="#15803D">TL3</text>
   <text x="908" y="563" class="font box-title">原文归档与溯源层</text>
   <text x="856" y="585" class="font box-sub">• 宿主原生会话日志（<tspan class="mono">.jsonl.zstd</tspan>）</text>
-  <text x="856" y="604" class="font box-sub">• APFS <tspan class="mono">clonefile</tspan> COW 写前快照</text>
+  <text x="856" y="604" class="font box-sub">• 零拷贝 Zstd 帧截断 + <tspan class="mono">.tail.zstd</tspan></text>
   <text x="856" y="623" class="font box-sub">• <tspan class="mono">source_seqs</tspan> O(1) 精确溯源</text>
-  <text x="856" y="641" class="font small" fill="#15803D">v0.2 生产核心（一键原子回滚）</text>
+  <text x="856" y="641" class="font small" fill="#15803D">v0.3 生产核心（全平台零拷贝回滚）</text>
 
   <!-- ==================== CLEAN NON-OVERLAPPING INTER-PLANE ARROWS ==================== -->
   <!-- 1. Working-Set -> Consolidation (x=242, cleanly right of Consolidation pill x=40..216) -->
@@ -191,10 +191,10 @@
   <rect x="292" y="472" width="144" height="18" rx="4" fill="#FFFFFF" stroke="#FDE68A"/>
   <text x="300" y="485" class="font small" fill="#B45309">落库 Delta v2 &amp; usage</text>
 
-  <!-- 4. Consolidation -> TL3 (APFS COW Snapshot, routed cleanly along y=481 gap) -->
+  <!-- 4. Consolidation -> TL3 (Zero-copy Zstd frame rollback, routed cleanly along y=481 gap) -->
   <path d="M 731 452 L 731 481 L 960 481 L 960 536" fill="none" stroke="#475569" stroke-width="1.8" marker-end="url(#arr-slate)"/>
   <rect x="866" y="472" width="138" height="18" rx="4" fill="#FFFFFF" stroke="#CBD5E1"/>
-  <text x="873" y="485" class="font small" fill="#334155">写前 COW 快照与回滚</text>
+  <text x="873" y="485" class="font small" fill="#334155">零拷贝 Zstd 帧回滚</text>
 
   <!-- 5. TL1 -> Recall (clean channel x=595 -> y=481 -> x=853 between Box 2C & 2D -> up to Box 1C!) -->
   <path d="M 584 595 L 595 595 L 595 481 L 853 481 L 853 256" fill="none" stroke="#0D9488" stroke-width="2.2" marker-end="url(#arr-teal)"/>

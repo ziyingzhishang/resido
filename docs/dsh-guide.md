@@ -2,7 +2,7 @@
 
 [English](./dsh-guide.md) | [简体中文](./dsh-guide.zh-CN.md) · [Back to README](../README.md)
 
-This guide explains how **Resido** (`@resido/dsh` / `packages/dsh/`, v2.8 / Schema v10, with 5-language i18n) runs inside **DeepSeek Harness (DSH)** via **npm** or local `link:` development mode, and how to configure its switches, workbench UI, and 7 agent tools.
+This guide explains how **Resido** (`@resido/dsh` / `packages/dsh/`, v2.8 / Schema v11, with 5-language i18n) runs inside **DeepSeek Harness (DSH)** via **npm** or local `link:` development mode, and how to configure its switches, workbench UI, and 7 agent tools.
 
 ---
 
@@ -92,9 +92,10 @@ All live configuration files live inside the data root and take effect immediate
 | `plugin_gate` | Master governance switch (automatically synced when toggling plugin in DSH Plugins UI) | `on` |
 | `distill_switch` | Unified toggle for SNR paging, Delta v2 distillation, idle pre-distill, and Day-0 adoption | `on` |
 | `gate_switch` | 6-criterion outbound constitutional guard mode (`act` / `check` / `off`) | `act` |
-| `trigger.json` | SNR threshold (`0.35`), `minNoiseTokens` (`5000`), `coldStartNoiseTokens` (`3500`), `maxFoldTokens` (`18000`), `pressureRatioCeiling` (`0.42`), `preDistillEnabled`, `subTurnEnabled` | Built-in defaults |
+| `trigger.json` | SNR threshold (`0.35`), `minNoiseTokens` (`5000`), `coldStartNoiseTokens` (`3500`), `maxFoldTokens` (`18000`), `pressureRatioCeiling` (`0.42`), `preDistillEnabled`, `subTurnEnabled`, `maxShadowImages` (`4`), `protectUserTurnImages` (`true`) | Built-in defaults |
 | `recall.json` | 3-channel Push auto-recall enablement, Top-K cap, token budget (`≤500 tok`) | `enabled: true` |
-| `pruner.json` | Intra-turn oversized tool-result pruner (`keepRecentToolResults=4`, `triggerNoiseTokens=12000`, `thresholdChars=3000`) | `enabled: true` |
+| `pruner.json` | Intra-turn text tool pruner (`keepRecentToolResults=4`, `triggerNoiseTokens=12000`, `thresholdChars=3000`) & batched native screenshot offload (`imageOffloadEnabled=true`, `keepRecentToolImages=2`, `imageOffloadMinTokens=3000`, `imageOffloadMinCount=3`) | `enabled: true` |
+| `storage.json` | Zero-copy Zstd frame rollback & maintenance policy (`rollbackMode="zero-copy"` \| `"cow-snapshot"`, `tailBackupMaxTotalMb=32`, `tailBackupMaxPerSession=5`, `auditMaxBytes=2MB`, `auditKeepBytes=512KB`) | `rollbackMode: "zero-copy"` |
 | `llm_distill.json` | Distillation model policy (`inherit` current session model or `custom` dedicated model) | `inherit` |
 | `observe.json` + `sessions.json` | Observation scope: `global` (all sessions) or `allowlist` (fail-closed per-session allowlist) | `global` |
 
@@ -107,13 +108,13 @@ All live configuration files live inside the data root and take effect immediate
 Once enabled, Resido adds a native theme-aligned sidebar tab with 4 views:
 - **Cockpit**: Global KPIs, real LLM `usage` (`cachedInputTokens`), KV-cache-aware ROI (3-step net savings & break-even steps), live SNR quadrant, multi-granularity time buckets.
 - **Workspace**: Per-session health bar, 6-criterion gate status, deterministic working-set preview, inline memory CRUD (`Lock 🔒` / `Unprotect 🛡️` / `Supersede` / `Lineage` / `Undo`), folding Diff, and O(1) raw source viewer.
-- **Timeline**: Unified audit stream (folds, tool pruning, Push recalls with `cited` badges, gate events, manual curations) with composite same-ms cursor pagination and **one-click dual-state rollback** (restores both transcript snapshot and SQLite memory state).
-- **Settings & Cold Sessions**: Live policy editor, distillation model selector, and zero-decompress discovery (`~3 ms`) + selective read-only import of unmanaged historical `.jsonl.zstd` sessions.
+- **Timeline**: Unified audit stream (folds, tool pruning, screenshot offloads, Push recalls with `cited` badges, gate events, manual curations) with composite same-ms cursor pagination and **one-click zero-copy dual-state rollback** (truncates Zstd frames cleanly with `.tail.zstd` delta backup and restores SQLite memory state).
+- **Settings & Cold Sessions**: Live policy editor (including multimodal image offload / user-image protection controls, zero-copy vs. COW rollback mode, `.tail.zstd` / `audit.jsonl` limits, and one-click snapshot/orphan cleanup), distillation model selector, and zero-decompress discovery (`~3 ms`) + selective read-only import of unmanaged historical `.jsonl.zstd` sessions.
 
 ### 7 Pure-SQLite Agent Tools
 
 Exposed via `@resido/dsh/core` (gated by `plugin_gate` and strict `project_key` isolation):
-- `resido_status` — Master gate, Schema v10 DB footprint, active/locked/auto-protected counts, gate & must-keep summary.
+- `resido_status` — Master gate, Schema v11 DB footprint, active/locked/auto-protected counts, gate & must-keep summary.
 - `resido_report` — Read-only working-set token breakdown, slot distribution, gate/recall stats, and cold session overview.
 - `resido_recall` — Read-only hybrid FTS5 + CJK substring recall (strictly session/project-isolated).
 - `resido_live` — Inspect the deterministic rendered working set for the active session.
@@ -126,7 +127,7 @@ Exposed via `@resido/dsh/core` (gated by `plugin_gate` and strict `project_key` 
 All routes also expose backward-compatible `/api/contextledger/v2/*` aliases. All `POST` routes enforce a lightweight CSRF/Origin guard (allowing internal IPC, loopback, and Electron origins while rejecting cross-site external web origins):
 - `GET /v2/sessions` · `GET /v2/workspace` · `GET /v2/source` · `GET /v2/timeline` · `GET /v2/cockpit`
 - `POST /v2/memories` · `POST /v2/memories/act` · `POST /v2/memories/undo`
-- `POST /v2/actions` (`distill-now` / `apply-memories` / `rollback` / `prune` / `prune-noise` / `adopt-cold`)
+- `POST /v2/actions` (`distill-now` / `apply-memories` / `rollback` / `prune` / `prune-noise` / `prune-snapshots` / `adopt-cold`)
 - `GET|POST /v2/settings`
 
 ---

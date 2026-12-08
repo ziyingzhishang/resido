@@ -13,7 +13,7 @@
 ## Verification Checklist / 验证清单
 
 - [ ] `npm run check` passes (syntax + `client.js` sync + Markdown link check)
-- [ ] `npm test` passes (all 25 regression suites)
+- [ ] `npm test` passes (all 26 regression suites)
 - [ ] `npm run pack:verify` passes (if `package.json`, `exports`, `files`, or runtime code changed)
 - [ ] Zero new external runtime dependencies added
 - [ ] Backward compatibility preserved (SQLite schema, `ledger.db`, `CL_*` env vars, `/api/contextledger/v2/*` routes)

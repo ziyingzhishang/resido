@@ -2,7 +2,7 @@
 
 [English](./dsh-guide.md) | **简体中文** · [返回中文 README](../README.zh-CN.md)
 
-本文档说明 **Resido**（`@resido/dsh` / `packages/dsh/`，当前 v2.8 / Schema v10，支持 5 语言国际化）在 **DeepSeek Harness（DSH）** 中通过 **npm 一键安装**或**本地开发态挂载**的完整用法，以及配置开关、工作台与 7 个 Agent 工具说明。
+本文档说明 **Resido**（`@resido/dsh` / `packages/dsh/`，当前 v2.8 / Schema v11，支持 5 语言国际化）在 **DeepSeek Harness（DSH）** 中通过 **npm 一键安装**或**本地开发态挂载**的完整用法，以及配置开关、工作台与 7 个 Agent 工具说明。
 
 ---
 
@@ -92,9 +92,10 @@ dsh plugin --profile desktop update @resido/dsh@latest
 | `plugin_gate` | 治理总闸（随 DSH 插件页启停自动切换） | `on` |
 | `distill_switch` | 自动换页、SNR 触发、Delta v2 蒸馏、空窗预蒸馏与冷会话接管统一开关 | `on` |
 | `gate_switch` | 6 判据亚毫秒出站守门模式（`act` / `check` / `off`） | `act` |
-| `trigger.json` | SNR 阈值（`0.35`）、`minNoiseTokens`（`5000`）、`coldStartNoiseTokens`（`3500`）、`maxFoldTokens`（`18000`）、`pressureRatioCeiling`（`0.42`）、`preDistillEnabled`、`subTurnEnabled` | 内置默认 |
+| `trigger.json` | SNR 阈值（`0.35`）、`minNoiseTokens`（`5000`）、`coldStartNoiseTokens`（`3500`）、`maxFoldTokens`（`18000`）、`pressureRatioCeiling`（`0.42`）、`preDistillEnabled`、`subTurnEnabled`、`maxShadowImages`（`4`）、`protectUserTurnImages`（`true`） | 内置默认 |
 | `recall.json` | 三通道 Push 自动召回开关、条数与预算帽（`≤500 tok`） | `enabled: true` |
-| `pruner.json` | 轮内大工具输出瘦身开关（`keepRecentToolResults=4`、`triggerNoiseTokens=12000`、`thresholdChars=3000`） | `enabled: true` |
+| `pruner.json` | 轮内大工具输出瘦身（`keepRecentToolResults=4`、`triggerNoiseTokens=12000`、`thresholdChars=3000`）与原生截图像素卸载（`imageOffloadEnabled=true`、`keepRecentToolImages=2`、`imageOffloadMinTokens=3000`、`imageOffloadMinCount=3`） | `enabled: true` |
+| `storage.json` | 零拷贝 Zstd 帧级回滚与存储维护策略（`rollbackMode="zero-copy"` \| `"cow-snapshot"`、`tailBackupMaxTotalMb=32`、`tailBackupMaxPerSession=5`、`auditMaxBytes=2MB`、`auditKeepBytes=512KB`） | `rollbackMode: "zero-copy"` |
 | `llm_distill.json` | 蒸馏模型策略（`inherit` 跟随当前会话模型 / `custom` 指定专用模型） | `inherit` |
 | `observe.json` + `sessions.json` | 观测范围：`global`（全局观测）或 `allowlist`（按会话白名单 fail-closed） | `global` |
 
@@ -107,13 +108,13 @@ dsh plugin --profile desktop update @resido/dsh@latest
 启用插件后，DSH 侧边栏自动出现原生主题对齐的 4 视图工作台：
 - **全局驾驶舱（Cockpit）**：聚合 KPI、真实 LLM `usage`（含 `cachedInputTokens`）、KV Cache 感知 ROI（3 步净省与回本步数）、实时 SNR 象限与多粒度时间桶。
 - **上下文工作台（Workspace）**：单会话健康条、6 判据守门状态、确定性工作集预览、记忆内联 CRUD（`🔒 人工锁定` / `🛡️ 自动保护解除` / `演进替代` / `演化链 lineage` / `撤销 Undo`）、换页 Diff 与 O(1) 原文溯源。
-- **运作时间线（Timeline）**：换页、轮内瘦身、Push 召回（含 `cited` 引用徽章）、守门与人工修订统一时间线，支持同毫秒复合游标分页与**双态一键回滚**（同时原子回滚磁盘日志与 SQLite 记忆态）。
-- **策略与冷会话（Settings）**：可视化开关与阈值调节、蒸馏模型策略配置，以及零解压（`~3 ms`）扫描本地未接管 `.jsonl.zstd` 历史冷会话并按需只读精选导入。
+- **运作时间线（Timeline）**：换页、轮内瘦身、工具截图卸载、Push 召回（含 `cited` 引用徽章）、守门与人工修订统一时间线，支持同毫秒复合游标分页与**零拷贝双态一键回滚**（精准截断 Zstd 帧、留存 `.tail.zstd` 差分备份并同步还原 SQLite 记忆态）。
+- **策略与冷会话（Settings）**：可视化开关与阈值调节（涵盖多模态图片卸载、当轮用户图硬保护、零拷贝/COW 回滚模式、差分备份与审计轮转上限及一键快照清理）、蒸馏模型策略配置，以及零解压（`~3 ms`）扫描本地未接管 `.jsonl.zstd` 历史冷会话并按需只读精选导入。
 
 ### 7 个纯 SQLite Agent 工具
 
 经 `@resido/dsh/core` 暴露（受 `plugin_gate` 与 `project_key` 严格隔离）：
-- `resido_status`：查看总闸、Schema v10 单库体积、活跃/锁定/自动保护计数、守门与必保留概况。
+- `resido_status`：查看总闸、Schema v11 单库体积、活跃/锁定/自动保护计数、守门与必保留概况。
 - `resido_report`：单会话工作集常驻 Token、槽位分布、守门/召回真实统计与冷会话概况（只读）。
 - `resido_recall`：按线索执行 FTS5 + 中文子串双通道召回（严格会话/项目隔离，只读）。
 - `resido_live`：读取当前会话确定性渲染工作集。
@@ -126,7 +127,7 @@ dsh plugin --profile desktop update @resido/dsh@latest
 所有路由同步提供向后兼容的 `/api/contextledger/v2/*` 别名。所有 `POST` 写路由均内置跨站 CSRF/Origin 守卫（放行内部 IPC、本地环回与 Electron 协议，拒绝外网跨站请求）：
 - `GET /v2/sessions` · `GET /v2/workspace` · `GET /v2/source` · `GET /v2/timeline` · `GET /v2/cockpit`
 - `POST /v2/memories` · `POST /v2/memories/act` · `POST /v2/memories/undo`
-- `POST /v2/actions`（`distill-now` / `apply-memories` / `rollback` / `prune` / `prune-noise` / `adopt-cold`）
+- `POST /v2/actions`（`distill-now` / `apply-memories` / `rollback` / `prune` / `prune-noise` / `prune-snapshots` / `adopt-cold`）
 - `GET|POST /v2/settings`
 
 ---

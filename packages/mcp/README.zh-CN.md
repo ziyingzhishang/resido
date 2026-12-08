@@ -1,7 +1,7 @@
 # `@resido/mcp`
 
 > **零外部依赖的 Model Context Protocol（MCP）注意力预算上下文治理服务端。**  
-> 由 `@resido/core`（**Node.js ≥ 24 + 内置 `node:sqlite`**，`Schema v10`，`WAL + FTS5`）直接驱动。  
+> 由 `@resido/core`（**Node.js ≥ 24 + 内置 `node:sqlite`**，`Schema v11`，`WAL + FTS5`）直接驱动。  
 > [English README](./README.md) · [项目主页](https://github.com/ziyingzhishang/resido/blob/main/README.zh-CN.md) · [Core (`@resido/core`)](https://www.npmjs.com/package/@resido/core) · [DSH (`@resido/dsh`)](https://www.npmjs.com/package/@resido/dsh)
 
 ---
@@ -90,10 +90,10 @@ claude mcp add resido -- npx -y @resido/mcp --db ~/.resido/resido.db
 | `resido_remember` | 写入 7 类语义槽位（`goal` / `constraint` / `decision` / `progress` / `open_issue` / `next_step` / `note`），自带密钥脱敏、项目隔离与首轮硬约束自动保护。 |
 | `resido_recall` | FTS5 + 中文子串 + 语义标签混合召回（覆盖活跃与归档池），屏蔽已被替代旧规并更新贝叶斯引用反馈。 |
 | `resido_evolve` | Delta v2 记忆演化：原子替代旧规则（`supersedes_id`）或查询完整祖先/后代演化链（`mode="lineage"`）。 |
-| `resido_govern` | 锁定/解锁/解除自动保护/已解决/归档/删除/恢复、`undo` 上次修订或 `rollback_checkpoint` 原子回滚。 |
-| `resido_snr_check` | 在对话轨迹上运行 `<1 ms` 零 LLM 的可折叠区间 SNR 与三臂冷启触发探测。 |
-| `resido_fold` | 原子提交结构化 Delta/槽位换页点，自动留存换页前可逆快照与 KV Cache ROI 核算。 |
-| `resido_status` | 查看 Schema v10 数据库健康度、受保护条目计数、最近换页与召回汇总。 |
+| `resido_govern` | 锁定/解锁/解除自动保护/已解决/归档/删除/恢复、`undo` 上次修订或 `rollback_checkpoint` 原子回滚（保留换页后人工锁定项并返回逻辑 `preFoldSeq` 与 `rollbackKind`）。 |
+| `resido_snr_check` | 在纯文本或**多模态**对话轨迹（兼容 OpenAI / Anthropic / MCP / DSH 图片块）上运行 `<1 ms` 零 LLM 的可折叠区间 SNR 与冷启探测，计入视觉 Token 并输出历史工具截图的 `mediaOffload` 卸载建议。 |
+| `resido_fold` | 原子提交结构化 Delta/槽位换页点，自动留存换页前可逆快照、可选逻辑 `pre_fold_seq`（`rollbackKind="logical"`，零宿主日志拷贝）与 KV Cache ROI 核算。 |
+| `resido_status` | 查看 Schema v11 数据库健康度、受保护条目计数、最近换页与召回汇总。 |
 
 ### 3 个资源（Resources）
 
@@ -119,7 +119,7 @@ claude mcp add resido -- npx -y @resido/mcp --db ~/.resido/resido.db
 ## 验证与协议
 
 ```bash
-# 运行 JSON-RPC 2.0 Stdio 端到端回归测试（28 项断言）
+# 运行 JSON-RPC 2.0 Stdio 端到端回归测试（30 项断言）
 node packages/mcp/tests/smoke_mcp.mjs
 ```
 

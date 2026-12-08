@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1120 690" width="1120" height="690" role="img" aria-labelledby="title desc">
   <title id="title">Resido Three-Plane Attention-Budget Architecture (Production Core vs. Scale-Gated Extensions)</title>
-  <desc id="desc">Shows Resido's Working-Set, Consolidation, and local Storage planes, explicitly distinguishing the shipped v0.2 production backbone (solid lines) from scale-gated research extensions (dashed lines).</desc>
+  <desc id="desc">Shows Resido's Working-Set, Consolidation, and local Storage planes, explicitly distinguishing the shipped v0.3 production backbone (solid lines) from scale-gated research extensions (dashed lines).</desc>
   <defs>
     <style>
       .font { font-family: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; }
@@ -43,7 +43,7 @@
   <g transform="translate(618, 20)">
     <rect x="0" y="0" width="474" height="42" rx="8" fill="#F8FAFC" stroke="#CBD5E1" stroke-width="1"/>
     <line x1="16" y1="21" x2="46" y2="21" stroke="#2563EB" stroke-width="2.2"/>
-    <text x="54" y="25" class="font legend" font-weight="600">Solid: Shipped v0.2 Production Core</text>
+    <text x="54" y="25" class="font legend" font-weight="600">Solid: Shipped v0.3 Production Core</text>
     <line x1="256" y1="21" x2="286" y2="21" stroke="#94A3B8" stroke-width="2" stroke-dasharray="5,4"/>
     <text x="294" y="25" class="font legend" fill="#64748B">Dashed: Scale-Gated Extension</text>
   </g>
@@ -97,7 +97,7 @@
   <text x="58" y="364" class="font box-title">1. SNR Probe &amp; 3-Arm Trigger</text>
   <text x="58" y="384" class="font box-sub">• <tspan class="mono">snr.js</tspan> scans foldable <tspan class="mono">shadow</tspan> only</text>
   <text x="58" y="403" class="font box-sub">• Zero LLM, measured <tspan font-weight="700" fill="#B45309">0.35 ms</tspan></text>
-  <text x="58" y="422" class="font box-sub">• 3 cold-start regimes + pruner/sub-turn</text>
+  <text x="58" y="422" class="font box-sub">• 3 cold-starts + offload/sub-turn</text>
   <text x="58" y="441" class="font small" fill="#B45309">Stateless hysteresis across restarts</text>
 
   <line x1="290" y1="397" x2="314" y2="397" stroke="#D97706" stroke-width="2" marker-end="url(#arr-amber)"/>
@@ -114,9 +114,9 @@
 
   <!-- Step 2C -->
   <rect x="622" y="342" width="218" height="110" rx="10" fill="#FFFFFF" stroke="#D97706" stroke-width="1.6"/>
-  <text x="636" y="364" class="font box-title">3. Snapshots &amp; KV-ROI</text>
-  <text x="636" y="384" class="font box-sub">• Pre-fold SQLite memory snapshot</text>
-  <text x="636" y="403" class="font box-sub">• Async APFS COW log snapshot</text>
+  <text x="636" y="364" class="font box-title">3. Zero-Copy &amp; KV-ROI</text>
+  <text x="636" y="384" class="font box-sub">• Pre-fold SQLite mem snapshot</text>
+  <text x="636" y="403" class="font box-sub">• 0B log copy (<tspan class="mono">pre_fold_seq</tspan>)</text>
   <text x="636" y="422" class="font box-sub">• Persists real LLM <tspan class="mono">usage</tspan></text>
   <text x="636" y="441" class="font small" fill="#B45309">Tracks KV rebuild &amp; break-even</text>
 
@@ -133,7 +133,7 @@
   <rect x="28" y="496" width="1064" height="168" rx="12" fill="#F0FDF4" stroke="#86EFAC" stroke-width="1.5"/>
   <rect x="40" y="506" width="216" height="24" rx="6" fill="#15803D"/>
   <text x="52" y="523" class="font pill">Storage Plane (100% Local)</text>
-  <text x="364" y="523" class="font small" fill="#166534">Pure Node 24 node:sqlite (zero deps, zero Python)</text>
+  <text x="356" y="523" class="font small" fill="#166534">Pure Node 24 node:sqlite (0 deps, 0 Python)</text>
 
   <!-- TL0 -->
   <rect x="44" y="540" width="206" height="110" rx="10" fill="#FFFFFF" stroke="#16A34A" stroke-width="1.6"/>
@@ -143,17 +143,17 @@
   <text x="56" y="585" class="font box-sub">• Constitution + focal state</text>
   <text x="56" y="604" class="font box-sub">• Deterministic prompt render</text>
   <text x="56" y="623" class="font box-sub">• Hard cap ≤ 2,500 tokens</text>
-  <text x="56" y="641" class="font small" fill="#15803D">v0.2 Production (workset.js)</text>
+  <text x="56" y="641" class="font small" fill="#15803D">v0.3 Production (workset.js)</text>
 
   <!-- TL1 -->
   <rect x="266" y="540" width="318" height="110" rx="10" fill="#FFFFFF" stroke="#16A34A" stroke-width="2"/>
   <rect x="278" y="550" width="44" height="18" rx="4" fill="#DCFCE7"/>
   <text x="287" y="563" class="font badge" fill="#15803D">TL1</text>
-  <text x="330" y="563" class="font box-title">Episodic SQLite · resido.db (v10)</text>
+  <text x="330" y="563" class="font box-title">Episodic SQLite · resido.db (v11)</text>
   <text x="278" y="585" class="font box-sub">• <tspan class="mono">node:sqlite</tspan> (WAL+FTS5+CJK+TRUNCATE)</text>
   <text x="278" y="604" class="font box-sub">• 7 tables: <tspan class="mono">memories(+FTS5) / checkpoints /</tspan></text>
   <text x="290" y="622" class="font box-sub"><tspan class="mono">gate / recall / curation / snaps / meta</tspan></text>
-  <text x="278" y="641" class="font small" fill="#15803D" font-weight="600">v0.2 Authoritative Store (4 KB init, 27.5 ms)</text>
+  <text x="278" y="641" class="font small" fill="#15803D" font-weight="600">v0.3 Authoritative Store (4 KB init, 27.5 ms)</text>
 
   <!-- TL2 (Dashed) -->
   <rect x="606" y="540" width="222" height="110" rx="10" fill="#F8FAFC" stroke="#94A3B8" stroke-width="1.6" stroke-dasharray="6,4"/>
@@ -171,9 +171,9 @@
   <text x="865" y="563" class="font badge" fill="#15803D">TL3</text>
   <text x="908" y="563" class="font box-title">Verbatim Archive Tier</text>
   <text x="856" y="585" class="font box-sub">• Native host logs (<tspan class="mono">.jsonl.zstd</tspan>)</text>
-  <text x="856" y="604" class="font box-sub">• APFS <tspan class="mono">clonefile</tspan> COW snapshots</text>
+  <text x="856" y="604" class="font box-sub">• Zero-copy Zstd frame + <tspan class="mono">.tail</tspan></text>
   <text x="856" y="623" class="font box-sub">• O(1) <tspan class="mono">source_seqs</tspan> provenance</text>
-  <text x="856" y="641" class="font small" fill="#15803D">v0.2 Production (atomic rollback)</text>
+  <text x="856" y="641" class="font small" fill="#15803D">v0.3 Production (zero-copy)</text>
 
   <!-- ==================== CLEAN NON-OVERLAPPING INTER-PLANE ARROWS ==================== -->
   <line x1="242" y1="252" x2="242" y2="338" stroke="#2563EB" stroke-width="2.2" marker-end="url(#arr-blue)"/>
@@ -190,7 +190,7 @@
 
   <path d="M 731 452 L 731 481 L 960 481 L 960 536" fill="none" stroke="#475569" stroke-width="1.8" marker-end="url(#arr-slate)"/>
   <rect x="866" y="472" width="150" height="18" rx="4" fill="#FFFFFF" stroke="#CBD5E1"/>
-  <text x="873" y="485" class="font small" fill="#334155">Pre-fold COW &amp; rollback</text>
+  <text x="873" y="485" class="font small" fill="#334155">Zero-copy Zstd rollback</text>
 
   <path d="M 584 595 L 595 595 L 595 481 L 853 481 L 853 256" fill="none" stroke="#0D9488" stroke-width="2.2" marker-end="url(#arr-teal)"/>
   <rect x="862" y="274" width="188" height="18" rx="4" fill="#FFFFFF" stroke="#99F6E4"/>

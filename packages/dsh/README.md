@@ -1,7 +1,7 @@
 # `@resido/dsh`
 
 > **Native DeepSeek Harness (DSH) plugin for Resido (v2.8) — automatic long-session context governance & 4-view 5-language workbench.**  
-> Pure **Node.js ≥ 24** + built-in **`node:sqlite`** (`Schema v10`, `WAL + FTS5`) · **Zero Python subprocesses, zero external npm runtime dependencies**.  
+> Pure **Node.js ≥ 24** + built-in **`node:sqlite`** (`Schema v11`, `WAL + FTS5`) · **Zero Python subprocesses, zero external npm runtime dependencies**.  
 > [DSH 中文使用指南](https://github.com/ziyingzhishang/resido/blob/main/docs/dsh-guide.zh-CN.md) · [DSH Guide (EN)](https://github.com/ziyingzhishang/resido/blob/main/docs/dsh-guide.md) · [Main Docs](https://github.com/ziyingzhishang/resido#readme) · [Core (`@resido/core`)](https://www.npmjs.com/package/@resido/core) · [MCP (`@resido/mcp`)](https://www.npmjs.com/package/@resido/mcp)
 
 ---
@@ -24,13 +24,13 @@ Long engineering sessions in DeepSeek Harness routinely trigger 20–60 tool cal
 
 | Mechanism | Hook | What It Does |
 |---|---|---|
-| **Foldable-Span SNR & 3-Regime Cold-Start** | `session/event` | Measures signal-to-noise ratio in `<1 ms` (no LLM) and triggers before the compaction wall while ignoring internal background system sessions (`mnemon-run-*`). |
-| **Delta v2 Evolution Distillation** | `session/event` | Uses incremental `M1..Mn` (`keep / drop / replace / add` + `supersedes_id`) to eliminate compounding drift (`0.0% DR`) and old/new rule contradictions; skips safely on `<70%` pressure LLM timeout. |
-| **Intra-Turn Tool Pruner & Sub-Turn Compaction** | `agent/pre-step` | Batch-prunes consumed oversized tool results while preserving KV-cache stability and recent steps; splits runaway single turns safely without breaking tool-call pairs. |
+| **Foldable-Span SNR & 3-Regime Cold-Start** | `session/event` | Measures signal-to-noise ratio (including vision-token `mediaNoiseTokens` & `maxShadowImages=4` cap) in `<1 ms` (no LLM) and triggers before the compaction wall while ignoring internal background system sessions (`mnemon-run-*`). |
+| **Delta v2 Evolution Distillation** | `session/event` | Uses incremental `M1..Mn` (`keep / drop / replace / add` + `supersedes_id`) to eliminate compounding drift (`0.0% DR`) and old/new rule contradictions, preserving structured `[image: ... · ref=...]` placeholders; skips safely on `<70%` pressure LLM timeout. |
+| **Intra-Turn Tool & Screenshot Pruner + Sub-Turn Compaction** | `agent/pre-step` | Batch-prunes consumed oversized text tool results and offloads stale `tool/result` screenshots via native DSH `image/offload` (`keepRecentToolImages=2`, non-destructive); splits runaway single turns safely while hard-protecting the active turn's opening `user/message` reference image (`protectUserTurnImages=true`). |
 | **6-Criterion Outbound Gate** | `agent/pre-step` | Sub-millisecond (`~1 ms`) check guarding Tier-0a (`user_locked`), Tier-0b (`auto_protected`), open workitems (`mustKeep`), budget, redundancy, and recent turns. |
 | **3-Channel Push Auto-Recall** | `agent/pre-step` + `session/event` | Zero-LLM (`1–2 ms`) FTS5 + CJK + semantic-tag recall (`direct` / `focus-augmented` / `tool-discovery`) with Bayesian citation-feedback weighting and automatic secret redaction (`[REDACTED]`). |
 | **Subagent Push-First & Live Sync** | `agent/pre-step` + `session/event` | Auto-injects a compact parent working set (`≤900 tok`) on subagent step 1, auto-ingests settled subagent summaries, and delivers manual UI edits immediately on the next step. |
-| **Reversible Dual-State Rollback** | Pre-fold / `rollback` | Captures both SQLite `memories_snapshot_json` and async APFS `clonefile` COW transcript snapshots so one-click rollback restores disk log and memory state atomically (preserving post-fold locks). |
+| **Cross-Platform Zero-Copy Reversible Rollback** | Pre-fold / `rollback` | **0-byte copy on fold hot paths** (`rollbackMode="zero-copy"`, cross macOS/Linux/Windows), recording SQLite `memories_snapshot_json` + logical `pre_fold_seq`; on rollback, `zstd_rollback.js` performs fail-closed Zstd frame truncation (including 200 ms coalesced mixed-frame splitting) with tiny `.tail.zstd` delta backups and atomically restores SQLite memories (preserving post-fold locks). Auto-prunes orphan `latest-*.json` / legacy v1 files and rotates `audit.jsonl` (`>2 MB` → `512 KB`). |
 
 ### 2. Native 4-View, 5-Language Workbench
 
@@ -38,14 +38,14 @@ Follows DSH's native theme tokens (`--dsw-alias-*`), macOS titlebar clearance (`
 
 - **Global Cockpit**: Multi-session KPIs, real LLM `usage` (`cachedInputTokens`), KV-cache-aware ROI (3-step net savings & break-even steps), live SNR quadrant, multi-granularity time buckets.
 - **Session Workspace** *(conversation top bar & right sidebar pin)*: Live health bar, 6-criterion gate readout, WYSIWYG working-set preview, inline memory CRUD (`🔒 Lock`, `🛡️ Unprotect`, `Supersede`, `Lineage`, `Undo`), fold Diff, and O(1) source provenance viewer.
-- **Operations Timeline**: Unified audit stream (folds, tool prunes, Push recalls with `cited` badges, gate alerts, manual edits) with same-ms composite cursor pagination and one-click rollback.
-- **Settings & Cold Sessions**: Live policy editor, distillation model selector (`inherit` / `custom`), and zero-decompress discovery (`~3 ms`) + read-only selective import of unmanaged `.jsonl.zstd` sessions.
+- **Operations Timeline**: Unified audit stream (folds, tool prunes, screenshot offloads, Push recalls with `cited` badges, gate alerts, manual edits) with same-ms composite cursor pagination and one-click zero-copy rollback.
+- **Settings & Cold Sessions**: Live policy editor (including multimodal image offload / user-image protection toggles, zero-copy vs. COW rollback mode, `.tail.zstd` / `audit.jsonl` caps, and one-click snapshot/orphan cleanup), distillation model selector (`inherit` / `custom`), and zero-decompress discovery (`~3 ms`) + read-only selective import of unmanaged `.jsonl.zstd` sessions.
 
 ### 3. 7 Pure-SQLite Agent Tools (Auto-Registered)
 
 Installed and registered automatically with `@resido/dsh` (zero manual preset YAML editing required; gated by `plugin_gate` and strict `project_key` isolation; `@resido/dsh/core` subpath also remains available for explicit preset mounting):
 
-- `resido_status` — Master gate, Schema v10 DB footprint, invariant counts, and gate/must-keep summary.
+- `resido_status` — Master gate, Schema v11 DB footprint, invariant counts, and gate/must-keep summary.
 - `resido_report` — Read-only working-set token breakdown, slot distribution, and gate/recall metrics.
 - `resido_recall` — Hybrid FTS5 + CJK substring recall (strictly session/project isolated).
 - `resido_live` — Deterministic rendered working set for the current session.
@@ -98,7 +98,7 @@ Runtime configuration and SQLite storage default to **`~/.dsh/resido/data/resido
 
 ## Roadmap
 
-- **Cross-model KV-ROI calibration**: Auto-tune sub-turn compaction cooldown and thresholds per provider prompt-cache policy using persisted Schema v10 `usage` telemetry.
+- **Cross-model KV-ROI calibration**: Auto-tune sub-turn compaction cooldown and thresholds per provider prompt-cache policy using persisted Schema v11 `usage` telemetry.
 - **Session handoff export**: One-click export of a session's constitutional invariants and active working set into `@resido/mcp` or Markdown handoff briefs.
 - **Expanded i18n & accessibility**: Keyboard shortcuts for workspace curation and automated a11y checks across all 4 views.
 - **Decoupled host adapter interface**: Extract DSH-specific Cordis bindings cleanly to make building adapters for other desktop agent hosts straightforward.
@@ -109,7 +109,7 @@ Runtime configuration and SQLite storage default to **`~/.dsh/resido/data/resido
 
 - **Frontend build**: Edit modular sources under `src/client/01-constants.js`–`08-workbench.js` (never hand-edit `client.js`), then run `node scripts/build-client.mjs` to regenerate `client.js` with a verified SHA-256 `src-manifest`.
 - **Host-side edits (`index.js`, `core/`, `lib/`)**: Restart DeepSeek Harness to load updated routes and hooks.
-- **Verification**: Run `npm run check`, `npm test` (24 DSH suites + MCP suite), and `npm run pack:verify` from the monorepo root.
+- **Verification**: Run `npm run check`, `npm test` (25 DSH suites + MCP suite), and `npm run pack:verify` from the monorepo root.
 - **Full Guides & Historical Dev Archive**:
   - [DeepSeek Harness Guide (EN)](https://github.com/ziyingzhishang/resido/blob/main/docs/dsh-guide.md) · [DSH 中文指南](https://github.com/ziyingzhishang/resido/blob/main/docs/dsh-guide.zh-CN.md)
   - [Architecture Overview](https://github.com/ziyingzhishang/resido/blob/main/docs/architecture.md) · [Changelog](https://github.com/ziyingzhishang/resido/blob/main/CHANGELOG.md)

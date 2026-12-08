@@ -1,7 +1,7 @@
 # `@resido/core`
 
 > **宿主无关的 AI Agent 注意力预算上下文治理内核。**  
-> 纯 **Node.js ≥ 24** + 内置 **`node:sqlite`**（`Schema v10`，`WAL + FTS5`）· **零外部 npm 运行时依赖**。  
+> 纯 **Node.js ≥ 24** + 内置 **`node:sqlite`**（`Schema v11`，`WAL + FTS5`）· **零外部 npm 运行时依赖**。  
 > [English README](./README.md) · [项目主页](https://github.com/ziyingzhishang/resido/blob/main/README.zh-CN.md) · [架构导读](https://github.com/ziyingzhishang/resido/blob/main/docs/architecture.zh-CN.md) · [MCP (`@resido/mcp`)](https://www.npmjs.com/package/@resido/mcp) · [DSH (`@resido/dsh`)](https://www.npmjs.com/package/@resido/dsh)
 
 ---
@@ -24,12 +24,13 @@
 
 | 子路径 | 核心职责 |
 |---|---|
-| `@resido/core/store` | 单库 SQLite WAL + FTS5 存储引擎（`Schema v10`）：7 语义槽位、`project_key` 项目隔离、Tier-0a/0b 保护、Delta v2 `supersedes_id` 演化链、换页前可逆快照（`memories_snapshot_json`）与自动密钥脱敏（`[REDACTED]`）。 |
-| `@resido/core/snr` | 零 LLM（`<1 ms`）可折叠区间 SNR 探针与三臂触发器（`snr-degraded` / `snr-coldstart` / `capacity-ceiling`），覆盖三类冷启治理。 |
+| `@resido/core/store` | 单库 SQLite WAL + FTS5 存储引擎（`Schema v11`）：7 语义槽位、`project_key` 项目隔离、Tier-0a/0b 保护、Delta v2 `supersedes_id` 演化链、逻辑回滚锚点（`pre_fold_seq` / `rollback_kind`）、换页前可逆快照（`memories_snapshot_json`）与自动密钥脱敏（`[REDACTED]`）。 |
+| `@resido/core/media` | 跨 LLM 多模态图片归一化器：统一兼容 DSH（`attachment`）、Anthropic（`source`）、OpenAI（`image_url` / `input_image`）与 MCP（`mimeType`/`data`）四类图片块，支持 `offloaded` 幂等识别、512×512 瓦片视觉 Token 估算、溯源占位符与轮内工具截图批量卸载筛选。 |
+| `@resido/core/snr` | 零 LLM（`<1 ms`）可折叠区间 SNR 探针（计入 `mediaNoiseTokens` 与 `maxShadowImages=4` 活跃图片上限）与三臂触发器（`snr-degraded` / `snr-coldstart` / `capacity-ceiling`），覆盖三类冷启治理。 |
 | `@resido/core/workset` | 确定性注意力预算工作集渲染器（`≤ maxTokens`），支持 Tier-0 预算豁免与槽位优先级排序。 |
 | `@resido/core/recall` | 三通道 Push 自动召回引擎（`direct` / `focus-augmented` / `tool-discovery`）：FTS5 + 中文 2-gram + 语义 `tags`，自动隐藏已替代旧规并应用引用反馈加权。 |
-| `@resido/core/compact` | tool-call 配对平衡校验（`eventDelta`）、安全折叠区间选择（`selectShadowSpan` / `selectSubTurnShadowSpan`）与宪法段 `preserveSeqs` 保护。 |
-| `@resido/core/llm_distill` | Delta v2（`keep / drop / replace / add`）提示词构造器与容错 JSON 解析器，内置工具洪流首尾锚定策略。 |
+| `@resido/core/compact` | tool-call 配对平衡校验（`eventDelta`）、安全折叠区间选择（`selectShadowSpan` / `selectSubTurnShadowSpan`）、当轮用户参考图硬保护（`protectUserTurnImages`）与宪法段 `preserveSeqs` 保护。 |
+| `@resido/core/llm-distill` | Delta v2（`keep / drop / replace / add`）提示词构造器（保留纯图回合 `[图片: ... · ref=...]` 占位符）与容错 JSON 解析器，内置工具洪流首尾锚定策略。 |
 | `@resido/core/tokens` | O(N) 分语言加权 Token 估算器（CJK `0.68` / ASCII `0.25` / 代码 `0.35` / Emoji 代理对）与 KV Cache ROI / 回本步数计算器。 |
 | `@resido/core/mustkeep` | fail-closed 作用域隔离的未结事项（workitems/attention）读取器。 |
 | `@resido/core/paths` | 可移植数据根目录解析（`$RESIDO_DATA`，默认 `~/.dsh/resido/data/resido.db`，自动无损兼容存量 `~/.dsh/contextledger/data/ledger.db`）。 |
@@ -56,7 +57,7 @@ import {
   evaluatePushRecall,
 } from "@resido/core";
 
-// 1. 打开单文件 SQLite 记忆库（WAL + FTS5，Schema v10）
+// 1. 打开单文件 SQLite 记忆库（WAL + FTS5，Schema v11）
 const store = openStore(null, {
   dataRoot: "/tmp/resido-demo",
   dbPath: "/tmp/resido-demo/resido.db",

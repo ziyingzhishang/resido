@@ -18,7 +18,7 @@ pnpm install --offline
 
 # 运行完整本地验证门禁
 npm run check         # 全量 JS/MJS 语法 + client.js 同步 + Markdown 内部链接校验
-npm test              # 全部 25 套回归套件（24 套核心/DSH + 1 套 MCP Stdio 端到端）
+npm test              # 全部 26 套回归套件（25 套核心/DSH + 1 套 MCP Stdio 端到端）
 npm run pack:verify   # 打包全部 3 个 @resido/* tarball 并在隔离 /tmp 验证安装与运行
 npm run eval:offline  # 零 API 成本离线问答与护栏消融基准
 ```

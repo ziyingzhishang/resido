@@ -160,6 +160,6 @@
   <!-- ==================== BOTTOM FOOTNOTE / HONESTY BAR ==================== -->
   <rect x="28" y="492" width="1064" height="48" rx="10" fill="#FFFBEB" stroke="#FDE68A" stroke-width="1.2"/>
   <text x="44" y="512" class="font small" fill="#92400E" font-weight="700">热路径延迟与诚实口径声明：</text>
-  <text x="200" y="512" class="font small" fill="#78350F">SNR 探针 <tspan font-weight="700">0.35 ms</tspan> · 6 判据守门 <tspan font-weight="700">0.68–0.94 ms</tspan> · Push 召回 <tspan font-weight="700">1.03–2.01 ms</tspan> · CI 25/25 套件 + 3/3 tarball 验证全绿。</text>
+  <text x="200" y="512" class="font small" fill="#78350F">SNR <tspan font-weight="700">0.35 ms</tspan> · 守门 <tspan font-weight="700">0.68–0.94 ms</tspan> · 召回 <tspan font-weight="700">1.03–2.01 ms</tspan> · 75.5MB 零拷贝回滚 <tspan font-weight="700">23.2 ms (-99.6%)</tspan> · CI <tspan font-weight="700">26/26</tspan> + 3/3 tarball 全绿。</text>
   <text x="44" y="530" class="font small" fill="#92400E">局限如实声明：真网实验当前基于 <tspan class="mono">deepseek-v4-flash</tspan>（3 阶段 / 14 题），跨 Claude / GPT / 开源长上下文模型的 10–30 阶段盲评为下一阶段工作。</text>
 </svg>

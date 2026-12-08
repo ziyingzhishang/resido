@@ -3,13 +3,13 @@
 # Resido：注意力预算视角下的长会话上下文治理架构与核心算法
 
 **Resido: Attention-Budget-Aware Session Context Governance — Architecture and Core Algorithms**  
-*(原名 **ContextLedger** · 当前版本：**v0.6 / Resido v0.2** · 含 4 幅高分辨率矢量 SVG 架构与实测图)*
+*(原名 **ContextLedger** · 当前版本：**v0.6 / Resido v0.2–v0.3** · 含 4 幅高分辨率矢量 SVG 架构与实测图)*
 
 ---
 
-**摘要**：大语言模型智能体在长会话中面临"上下文膨胀"困境：随对话推进，大量已失去决策价值的过程性信息（工具输出、失败尝试、被推翻的方案）持续占据上下文窗口。本文提出"注意力预算"视角——上下文窗口的本质是稀缺的注意力预算而非存储容量，问题的核心不是"装不下"，而是无用信息稀释注意力、污染推理。据此，本文设计了长会话上下文治理引擎 **Resido**（原名 **ContextLedger**，最初作为 DeepSeek Harness 原生插件孵化，现演进为跨宿主三包开源架构 `@resido/core` + `@resido/mcp` + `@resido/dsh`）：在会话进行中实时对上下文做"注意力会计"，将信息蒸馏为精准的常驻工作集（Resident Working Set），其余内容以带溯源指针的形式分层存储；需要时按线索多路召回，并以受控方式刷新常驻上下文。论文给出问题的在线形式化（带压缩的加权可变大小分页），提出七个核心算法：增量分段与语义类型标注、显著性评分（含来源可信度与遗忘—复诵动力学）、预算换页、增量巩固与冲突消解（含"梦验"校验）、四层存储与溯源协议、线索有序召回、效用反馈在线学习；并给出复杂度分析、漂移控制论证与评测方案。本文第二版（v0.3/v0.4）基于真实环境实测补充了运行形态工程与主题切换机制；第三版（v0.5）提出**可折叠区间信噪比（SNR）驱动的三维触发与冷启治理模型**（零 LLM 成本、稳态 `<1 ms`），并完成纯 Node 24 + 原生 `node:sqlite`（WAL + FTS5）单库重构与增量 Delta 蒸馏；第四版（**v0.6 / Resido v0.2**）进一步补齐 **Delta v2 显式替代演化链（`supersedes_id`）**、**分语言精准 Token 计量与 KV Cache 感知 ROI 核算**（Schema v9/v10 持久化真实 `usage` 与 `cachedInputTokens`）、**双态原子可逆回滚**（换页前 SQLite 记忆快照 + APFS COW 日志快照）、**引用反馈贝叶斯平滑召回与自动密钥脱敏**，以及面向任意 MCP 客户端的零依赖通用服务端 **`@resido/mcp`** 与完整遵循 DeepSeek Harness 插件规范（Format-1 市场索引、自动工具注册、5 语言 UI）的 **`@resido/dsh`**。
+**摘要**：大语言模型智能体在长会话中面临"上下文膨胀"困境：随对话推进，大量已失去决策价值的过程性信息（工具输出、高清过程截图、失败尝试、被推翻的方案）持续占据上下文窗口。本文提出"注意力预算"视角——上下文窗口的本质是稀缺的注意力预算而非存储容量，问题的核心不是"装不下"，而是无用信息稀释注意力、污染推理。据此，本文设计了长会话上下文治理引擎 **Resido**（原名 **ContextLedger**，最初作为 DeepSeek Harness 原生插件孵化，现演进为跨宿主三包开源架构 `@resido/core` + `@resido/mcp` + `@resido/dsh`）：在会话进行中实时对上下文做"注意力会计"，将信息蒸馏为精准的常驻工作集（Resident Working Set），其余内容以带溯源指针的形式分层存储；需要时按线索多路召回，并以受控方式刷新常驻上下文。论文给出问题的在线形式化（带压缩的加权可变大小分页），提出七个核心算法：增量分段与语义类型标注、显著性评分（含来源可信度与遗忘—复诵动力学）、预算换页、增量巩固与冲突消解（含"梦验"校验）、四层存储与溯源协议、线索有序召回、效用反馈在线学习；并给出复杂度分析、漂移控制论证与评测方案。本文第二版（v0.3/v0.4）基于真实环境实测补充了运行形态工程与主题切换机制；第三版（v0.5）提出**可折叠区间信噪比（SNR）驱动的三维触发与冷启治理模型**（零 LLM 成本、稳态 `<1 ms`），并完成纯 Node 24 + 原生 `node:sqlite`（WAL + FTS5）单库重构与增量 Delta 蒸馏；第四版（**v0.6 / Resido v0.2–v0.3**）进一步补齐 **Delta v2 显式替代演化链（`supersedes_id`）**、**分语言精准 Token 计量与 KV Cache 感知 ROI 核算**（Schema v9–v11 持久化真实 `usage` 与 `cachedInputTokens`）、**跨 LLM 多模态图片两段式分治治理**（`@resido/core/media` + 轮内原生 `image/offload` + 当轮用户图硬保护）、**全平台零拷贝 Zstd 帧级可逆回滚**（热路径 0 B 拷贝 + 极小 `.tail.zstd` 差分 + SQLite 记忆态原子还原）、**引用反馈贝叶斯平滑召回与自动密钥脱敏**，以及面向任意 MCP 客户端的零依赖通用服务端 **`@resido/mcp`** 与完整遵循 DeepSeek Harness 插件规范（Format-1 市场索引、自动工具注册、5 语言 UI）的 **`@resido/dsh`**。
 
-**关键词**：智能体记忆；上下文工程；注意力预算；信噪比触发；冷启治理；Delta v2 记忆演化；KV Cache ROI；MCP；会话上下文治理
+**关键词**：智能体记忆；上下文工程；注意力预算；信噪比触发；多模态治理；零拷贝回滚；Delta v2 记忆演化；KV Cache ROI；MCP；会话上下文治理
 
 ---
 
@@ -430,15 +430,15 @@ Trigger(shadow) = (¬coldStart ∧ SNR < θ_snr ∧ T_noise ≥ N_min) ∨ (cold
 
 ### 8.4 v2 生产化底座：进程内单库、LLM 增量蒸馏与人机协同
 
-![图 3　Resido v0.6 / v0.2 真实运行链路、Delta v2 双态回滚与三包开源架构](./figures/fig3-v2-runtime-delta-rollback.zh-CN.svg)
+![图 3　Resido v0.6 / v0.3 真实运行链路、零拷贝回滚与三包开源架构](./figures/fig3-v2-runtime-delta-rollback.zh-CN.svg)
 
-*图 3：Resido v0.6 / v0.2 真实生产运行链路（左侧严格对齐 `packages/dsh/index.js` 中 `agent/pre-step` 与 `session/event` 挂载顺序）与跨宿主三包开源架构（右侧 `@resido/core`、`@resido/mcp`、`@resido/dsh` 及严格解耦的 `eval/`）。*
+*图 3：Resido v0.6 / v0.3 真实生产运行链路（左侧严格对齐 `packages/dsh/index.js` 中 `agent/pre-step` 与 `session/event` 挂载顺序，含原生 `image/offload`、Delta v2 `supersedes_id` 演化与跨平台零拷贝 Zstd 帧级回滚）与跨宿主三包开源架构（右侧 `@resido/core` 10 子路径、`@resido/mcp`、`@resido/dsh` 及严格解耦的 `eval/`）。*
 
 1. **进程内单库存储（在线零 Python）**：利用宿主原生 Node 24 `node:sqlite`（WAL 模式 + FTS5 全文索引 + CJK `LIKE` 兜底），将 15,700+ 碎片文件收敛为单文件 `ledger.db`（6 张表：`meta` / `memories`+`memories_fts` / `checkpoints` / `gate_events` / `recall_events` / `curation_log`）。升级迁移实行**最小清洗原则**：仅迁移历史 `pinned`/`user_locked` 人工锚定项，彻底隔绝旧正则启发式产生的数千条噪声原子。未结事项直读 `superagent-mode/{attention,workitems}.json` 并做 `mtime+size` 缓存，彻底消灭在线 `cl.py` 子进程（旧脚本仅保留为离线回放与 `engine_v2_switch=off` 逃生阀）。
 2. **LLM 结构化增量蒸馏、精确溯源与落库解耦**：真实宿主解包审计发现，推理模型运行时会将 `system` 映射为 `developer` 角色，且默认启用隐式思考链易耗尽 `maxTokens` 导致 JSON 截断。`llm_distill.js` 引入五重护栏：① 通过 `ctx.llm.prepareCall` 优先设置 `reasoningEffort: "off"`，若模型强制推理则自动抬升 `maxTokens ≥ 4096` 并移除 `temperature`；② `system` 与 `user` 双通道携带结构化契约指令，支持每条记忆独立返回 `{text, seqs}` 并以白名单校验防幻觉，未返回时由零 LLM 成本词元匹配兜底精准绑定 1–3 条来源 `seq`；③ 显式拒收 `finish.reason="max-tokens"` 截断产物并降级为确定性保底工作集；④ 蒸馏落库与换页写回解耦——即便 10–15s 异步等待期间发生 `surface-changed` 竞态而跳过表面替换，已提炼记忆仍安全落入 SQLite 不再白烧模型调用；⑤ 统一 `shadowPriceTokens` 与 `resolveContextWindow`（读取 `Session.requestContext().contextWindow`，杜绝将输出上限 `maxTokens` 错当上下文窗口）。
 3. **Push 自动召回（Page-In）与闭环引用追踪**：针对"只换出不换入"的半闭环缺口，在 `agent/pre-step`（仅 `step===1`）落地 `recall.js`（零 LLM、实测 1.03ms）。仅检索当前工作集之外的会话历史归档/已解决记忆及跨会话 `project/global` 记忆，经短语免打扰过滤、FTS5+2-gram 双通道精排、在屏内容 70% 去重与 ≤500 tok 硬帽后，以 DSH 原生协议 `source: { kind: "runtime-context", form: "recall" }` 注入出站批次（既满足日志可重放不变量，又随轮次老化由 SNR 自动回收）。后续监听 `assistant/message` 自动检测模型回复对召回条目的引用并回写 `recall_events.cited`，形成端到端活体效用闭环。
 4. **四视图人机协同工作台与测试解耦**：将原 3,745 行臃肿前端收敛为原生主题对齐的 4 视图工作台（`全局驾驶舱` / `上下文工作台` / `运作时间线` / `策略与模型`）：
-   - **人在回路闭环**：支持对每条结构化记忆内联新建、编辑、**锁定（`user_locked`，下次 LLM 蒸馏不可覆盖且入守门强校验）**、查看与一键解除 **`🛡️ 自动保护`（`auto_protected`）**、标记已解决、改作用域与原子撤销（`Undo`）；顶部健康条实时展示可折叠区间 SNR、信号/噪声构成、冷启状态与自动召回引用率；右栏集成**换页 Diff**、基于 `ctx.sessions` 内存的 **O(1) 精确原文溯源**与实时工作集预览；时间线融合换页、自动召回（含引用徽章）、守门与人工修订，支持 APFS `clonefile` COW 写前快照的一键可逆回滚；策略页内置**既有历史冷会话按需导入**面板。
+   - **人在回路闭环**：支持对每条结构化记忆内联新建、编辑、**锁定（`user_locked`，下次 LLM 蒸馏不可覆盖且入守门强校验）**、查看与一键解除 **`🛡️ 自动保护`（`auto_protected`）**、标记已解决、改作用域与原子撤销（`Undo`）；顶部健康条实时展示可折叠区间 SNR、信号/噪声构成、冷启状态与自动召回引用率；右栏集成**换页 Diff**、基于 `ctx.sessions` 内存的 **O(1) 精确原文溯源**与实时工作集预览；时间线融合换页、自动召回（含引用徽章）、守门与人工修订，支持一键原子双态回滚（v0.3 已演进为全平台零拷贝 Zstd 帧级回滚，见 §8.6）；策略页内置**既有历史冷会话按需导入**与多模态/存储维护设置面板。
    - **生产与测试解耦**：双会话对照工作台与离线五臂回放/三臂问答基准统一剥离至独立目录 `contextledger-eval/`，彻底不进入生产核心与侧边栏。
 5. **既有会话 Day-0 首日接管与首尾锚定分层蒸馏（Iter 8）**：针对插件首次接入已有数十轮历史的智能体时“尾部巨量工具日志挤掉开篇硬约束”以及“官方 `compaction-basic` 摘要被误判为已建基”两类首日风险，构建三项机制：① **分层首尾锚定输入构造（`buildDistillInput`）**——强制为前 3 轮真人对话保留头部锚定配额，即便尾部涌入 60×3KB 工具日志，开篇硬约束仍 100% 留存；② **Day-0 Shadow-First 只读建基（`adoptExistingSession`）**——显式区分官方 `compaction-basic` 与 ContextLedger 自产 checkpoint，对存量长会话首次活跃时只读轻扫历史 `compaction/summary` 与早期真人提问落入 SQLite（`origin='adopted'`），零改动 `session.surface`；③ **Sub-turn 超时防失忆护栏**——单轮分段换页放宽 LLM 超时至 35s，超时/失败时安全跳过（`subturn-llm-failed`），严禁以旧 `sqlite-fallback` 覆盖本轮最新步骤。
 6. **零干预自动保护、项目域 `project_key` 隔离与全工具纯 SQLite 化（Iter 9–10，Schema v7）**：真机长期运行揭示“零人工点锁（`user_locked=0`）导致宪法守门与 Tier 0 护栏空转”以及“无工作区键的 `scope='project'` 会在多项目间串味”两大现实瓶颈。据此落地：① **零干预自动保护（`auto_protected` + `survival_count`）**——硬约束首轮即时自动保护，`constraint`/`decision` 跨 ≥2 次换页存活自动保护并纳入 `workset.js` Tier 0b 预算帽豁免与 `gate.js` 判据①强校验（未换页新会话免误报）；② **跨轮自动晋升与 `project_key` 隔离（Schema v7）**——`auto_protected` 约束跨 ≥3 轮存活自动晋升为 `scope='project'` 并严格绑定规整化工作区路径 `project_key`，贯通 `distill`/`gate`/`recall`/`subagent`/`cold_sessions` 全链路，实现同项目自动继承、异项目零串味；③ **D 类历史冷会话按需导入与全工具去 Python 化**——`cold_sessions.js` 零解压扫描磁盘未接管 `.jsonl.zstd`（耗时 ~3ms），仅在用户显式勾选或调 `ledger_ingest` 时只读精选导入约束/决策；全部 7 个 `ledger_*` 工具在 v2 模式下 100% 纯 Node + SQLite 执行。
@@ -450,9 +450,9 @@ Trigger(shadow) = (¬coldStart ∧ SNR < θ_snr ∧ T_noise ≥ N_min) ∨ (cold
 
 1. **Delta v2 显式替代演化链（Schema v8，`supersedes_id`）**：传统增量蒸馏中，非人工锁定但已自动保护（`auto_protected=1`）的旧决策难以被合理推翻，容易导致新旧方案并存。Delta v2 在协议中引入 `replace` 动作，要求模型显式声明替代目标编号 `M_k`，落库时原子归档旧条并建立 `supersedes_id` 血缘指针（保留继承护盾，仅拦截对 `user_locked` 铁律的越权覆写）；召回池（`searchRecallPool`）自动过滤已被活跃新记忆替代的过时旧规，彻底消除新旧矛盾并存。
 2. **分语言精准 Token 计量与 KV Cache 感知 ROI（Schema v9/v10）**：放弃粗糙的 `chars/4` 估算，引入 O(N) 按字符族加权的确定性估算器（`@resido/core/tokens`：CJK `0.68`、ASCII 字母数字 `0.25`、代码符号 `0.35`、Emoji 代理对），同时流式捕获真实 LLM `usage`（含 `cachedInputTokens`）持久化至 `checkpoints`。驾驶舱与评测账本据此直接计算单次换页的 **KV 前缀重建折损**、**3 步净节省**与**平均回本步数**，用实测数据替代经验臆测。
-3. **双态原子可逆回滚与安全护栏**：换页落库前同步拍摄 SQLite 记忆态快照（`memories_snapshot_json`）与异步 APFS COW 日志快照；一键回滚时原子还原磁盘日志与记忆库状态，并自动保留换页后人工新增的锁定约束；`apply-failed` 自动补偿还原，零表面/台账分裂。同时全链路内置密钥自动脱敏（`[REDACTED]`）、跨站 CSRF/Origin 守卫与冷会话路径围栏。
+3. **双态原子可逆回滚与安全护栏**：v0.2 在换页落库前同步拍摄 SQLite 记忆态快照（`memories_snapshot_json`）与异步 APFS COW 日志快照（v0.3 已于 §8.6 演进为跨平台零拷贝 Zstd 帧级回滚）；一键回滚时原子还原磁盘日志与记忆库状态，并自动保留换页后人工新增的锁定约束；`apply-failed` 自动补偿还原，零表面/台账分裂。同时全链路内置密钥自动脱敏（`[REDACTED]`）、跨站 CSRF/Origin 守卫与冷会话路径围栏。
 4. **三包模块化架构与通用 MCP 协议层（`@resido/core` + `@resido/mcp` + `@resido/dsh`）**：
-   - **`@resido/core`**：宿主无关的纯 Node 24 + `node:sqlite` 核心内核（9 个子路径模块，零第三方运行时依赖）；
+   - **`@resido/core`**：宿主无关的纯 Node 24 + `node:sqlite` 核心内核（10 个子路径模块，含 v0.3 新增 `@resido/core/media`，零第三方运行时依赖）；
    - **`@resido/mcp`**：零依赖 JSON-RPC 2.0 Stdio MCP Server（支持 `2024-11-05` / `2025-03-26`、NDJSON 与 `Content-Length`），暴露 8 个 `resido_*` 工具、3 个 `resido://` 资源与 2 个 Prompt 模板，60 秒接入 Claude Code、Cursor、Codex CLI、Antigravity 等任意 MCP 客户端；
    - **`@resido/dsh`**：完整遵循 DeepSeek Harness 插件规范（Format-1 插件市场索引 `dsh-market.json`、5 语言 UI 与原生 `meta.detail` 多语言详情页、零配置自动注册 7 个 `resido_*` 工具与新旧协议/数据双轨无损兼容）。
 
@@ -477,7 +477,7 @@ Trigger(shadow) = (¬coldStart ∧ SNR < θ_snr ∧ T_noise ≥ N_min) ∨ (cold
 
 **（2）在线读写与召回延迟**：v2 进程内 `node:sqlite`（WAL + FTS5）将在线读取延迟压降至亚毫秒—低毫秒级（4 联核心查询 1.73ms，`gate` 6 判据守门 ~2ms）；离线/扩展图层下 BM25 与向量检索为 O(log n) 级，RWR 在限制子图（top-m 节点、10~20 次迭代）上为 O(|E_sub|) [15]。
 
-**（3）漂移控制**：常驻状态是有损压缩的产物，其误差来源为蒸馏错误与环境变化。v0.5 以**人工锁定不可覆盖 + 换页 Diff 可见 + 内存 O(1) 原文溯源 + APFS 快照一键回滚**补齐在线人机纠偏闭环；后台梦验抽样校验使单条错误的存活概率随巩固轮次指数衰减（(1−p)^n），指针哈希校验将"无声漂移"变为"显式不匹配告警"。三者共同将蒸馏的有损性约束在"可检测、可修正、可回溯、可回滚"的边界内。
+**（3）漂移控制**：常驻状态是有损压缩的产物，其误差来源为蒸馏错误与环境变化。v0.5–v0.6 以**人工锁定不可覆盖 + 换页 Diff 可见 + 内存 O(1) 原文溯源 + 双态零拷贝一键回滚**补齐在线人机纠偏闭环；后台梦验抽样校验使单条错误的存活概率随巩固轮次指数衰减（(1−p)^n），指针哈希校验将"无声漂移"变为"显式不匹配告警"。三者共同将蒸馏的有损性约束在"可检测、可修正、可回溯、可回滚"的边界内。
 
 **（4）换页的最坏情形**：被淘汰原子可经指针在 O(一次检索) 内恢复，故策略 3 的最坏代价为召回延迟而非任务失败；对 CONSTRAINT 与人工锁定区块的结构性豁免与 `gate` 出站强校验使 λ₂ 项（约束违反）被结构性归零——这是本设计区别于一切阈值摘要方案的关键点。
 

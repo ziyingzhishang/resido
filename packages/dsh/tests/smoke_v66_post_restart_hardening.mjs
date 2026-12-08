@@ -187,8 +187,8 @@ try {
     path.resolve(path.dirname(new URL(import.meta.url).pathname), "../README.md"),
     "utf8",
   );
-  ok(readme.includes("v2.8") && readme.includes("Schema v10") && readme.includes("build-client.mjs") && !readme.includes("engine_v2_switch"),
-    "README.md 已同步至 v2.8 / Schema v10 并移除退役开关说明");
+  ok(readme.includes("v2.8") && readme.includes("Schema v11") && readme.includes("build-client.mjs") && !readme.includes("engine_v2_switch"),
+    "README.md 已同步至 v2.8 / Schema v11 并移除退役开关说明");
 
   // ── 5. Resido 命名标准化与双轨向后兼容验证 ─────────────────────────────
   console.log("\n[5] Resido 命名标准化与双轨向后兼容验证");

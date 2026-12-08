@@ -8,7 +8,7 @@
 
 ## 1. 三包 Monorepo 拓扑与真实生产运行链路
 
-![Resido v0.6 / v0.2 真实运行链路、Delta v2 双态回滚与三包开源架构](./paper/figures/fig3-v2-runtime-delta-rollback.zh-CN.svg)
+![Resido v0.6 / v0.3 真实运行链路、零拷贝回滚与三包开源架构](./paper/figures/fig3-v2-runtime-delta-rollback.zh-CN.svg)
 
 - **架构红线 1**：`@resido/core` 严禁包含宿主耦合逻辑与任何第三方运行时依赖。
 - **架构红线 2**：`eval/` 仅只读引用 `@resido/core` 执行评测，严禁被生产运行时反向导入。

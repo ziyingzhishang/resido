@@ -17,7 +17,7 @@
 </div>
 
 > *Context windows are not storage—they are scarce attention budgets.*  
-> Every token sitting in an agent's prompt pays an ongoing tax in attention dilution, inference latency, and reasoning interference. **Resido** *(formerly ContextLedger)* governs live agent sessions as an online weighted working set: it folds low-signal noise before hitting the compaction wall, guards hard constraints as immutable constitutional invariants, evolves memory incrementally with zero compounding drift, and pages archived evidence back in on demand—all in pure **Node.js 24 + built-in `node:sqlite` (Schema v10, WAL + FTS5)** with zero Python and zero external npm runtime dependencies.
+> Every token sitting in an agent's prompt pays an ongoing tax in attention dilution, inference latency, and reasoning interference. **Resido** *(formerly ContextLedger)* governs live agent sessions as an online weighted working set: it folds low-signal text and vision noise before hitting the compaction wall, guards hard constraints as immutable constitutional invariants, evolves memory incrementally with zero compounding drift, offloads stale tool screenshots non-destructively while protecting active user reference images, and rolls back folds with zero hot-path file copies—all in pure **Node.js 24 + built-in `node:sqlite` (Schema v11, WAL + FTS5)** with zero Python and zero external npm runtime dependencies.
 
 ---
 
@@ -36,19 +36,20 @@
 
 ## Current Progress & Milestones
 
-Resido's core runtime has completed **v2.8 (Phase 1–3 production hardening)** inside **DeepSeek Harness (DSH)**, now ships with a **zero-dependency Stdio MCP Server (`@resido/mcp`)** for universal AI agents, and is verified in CI by **25 automated regression suites (`smoke_v44`–`smoke_v66` + `smoke_mcp`)** plus decoupled real-trace and live-LLM benchmarks.
+Resido's core runtime has completed **v2.8 (Phase 1–3 hardening + v0.3 multimodal image governance & cross-platform zero-copy rollback)** inside **DeepSeek Harness (DSH)**, ships with a **zero-dependency Stdio MCP Server (`@resido/mcp`)** for universal AI agents, and is verified in CI by **26 automated regression suites (`smoke_v44`–`smoke_v67` + `smoke_mcp`)** plus decoupled real-trace and live-LLM benchmarks.
 
 | Area | Status | What Is Already Shipped & Verified |
 |---|---|---|
-| **Single-File Native Storage** | ✅ Done | Pure Node 24 + built-in `node:sqlite` (**Schema v10**, `WAL + FTS5`, automatic WAL TRUNCATE). Legacy v1 Python (`cl.py`) fully retired; zero external npm runtime deps. |
-| **Foldable-Span SNR & Cold-Start Trigger** | ✅ Done | Zero-LLM (`0.35 ms`) 3-arm stateless trigger (`snr-degraded` / `snr-coldstart` / `capacity-ceiling`), 3 cold-start regimes, intra-turn tool pruner, sub-turn segmented compactor, idle background pre-distillation. |
+| **Single-File Native Storage** | ✅ Done | Pure Node 24 + built-in `node:sqlite` (**Schema v11**, `WAL + FTS5`, automatic WAL TRUNCATE, logical `pre_fold_seq` & `rollback_kind`). Legacy v1 Python (`cl.py`) fully retired; zero external npm runtime deps. |
+| **Foldable-Span SNR & Cold-Start Trigger** | ✅ Done | Zero-LLM (`0.35 ms`) 3-arm stateless trigger (`snr-degraded` / `snr-coldstart` / `capacity-ceiling`), 3 cold-start regimes, vision-token accounting (`mediaNoiseTokens` + `maxShadowImages=4` cap), intra-turn tool pruner, sub-turn segmented compactor, idle background pre-distillation. |
+| **Cross-LLM Multimodal Image Governance** | ✅ Done | Host-agnostic `@resido/core/media` normalizer (DSH / Anthropic / OpenAI / MCP + 512×512 tile vision-token estimation); batched step-level native `image/offload` for consumed `tool/result` screenshots (`keepRecentToolImages=2`); active-turn hard protection for `user/message` reference images (`protectUserTurnImages=true`); structured `[image: ... · ref=...]` placeholders in distillation & source trace. |
 | **Delta v2 Memory Evolution Chain** | ✅ Done | Incremental `keep / drop / replace / add` + `supersedes_id` protocol (`M1..Mn`); non-user-locked memories evolve cleanly without old/new contradictions; `<70%` pressure LLM timeouts skip safely instead of blind-folding. |
-| **Language-Aware Metering & KV-Cache ROI** | ✅ Done | O(N) script-weighted tokenizer (`lib/tokens.js`: CJK `0.68`, ASCII `0.25`, code `0.35`, emoji surrogate pairs) + real LLM `usage` (`cachedInputTokens`) persisted in Schema v9/v10 to compute KV prefix rebuild cost, 3-step net savings, and break-even steps. |
+| **Language-Aware Metering & KV-Cache ROI** | ✅ Done | O(N) script-weighted tokenizer (`lib/tokens.js`: CJK `0.68`, ASCII `0.25`, code `0.35`, emoji surrogate pairs) + real LLM `usage` (`cachedInputTokens`) persisted in Schema v9–v11 to compute KV prefix rebuild cost, 3-step net savings, and break-even steps. |
 | **Constitutional Invariants & Sub-ms Gate** | ✅ Done | Tier-0a (`user_locked`) + Tier-0b zero-touch `auto_protected` + ≥3-fold auto-promotion to `scope='project'` with strict `project_key` isolation (`0.0%` cross-project leakage); 6-criterion outbound gate (`~1 ms` avg). |
-| **Reversible Dual-State Rollback** | ✅ Done | Pre-fold SQLite memory state snapshots (`memories_snapshot_json`) + async APFS `clonefile` COW transcript snapshots; atomic rollback restores both transcript and SQLite memory (preserving post-fold manual locks) with automatic compensation on `apply-failed`. |
+| **Cross-Platform Zero-Copy Reversible Rollback** | ✅ Done | **0-byte copy on fold hot paths** (`rollbackMode="zero-copy"`, cross macOS/Linux/Windows) recording `memories_snapshot_json` + `pre_fold_seq`; on rollback, pure Node 24 `zstd_rollback.js` performs fail-closed Zstd frame truncation (including 200 ms coalesced mixed-frame surgical splitting) with tiny `.tail.zstd` delta backups (**303.2 KB / -99.61% in `23.2 ms`** on a 75.54 MB real log copy), atomically restoring SQLite memory while preserving post-fold locks; auto-prunes orphan `latest-*.json` / legacy v1 files and rotates `audit.jsonl` (`>2 MB` → `512 KB`). |
 | **Feedback-Weighted 3-Channel Push Recall** | ✅ Done | Zero-LLM (`1–2 ms`) FTS5 + CJK 2-gram + semantic `tags` retrieval (`direct` / `focus-augmented` / `tool-discovery`), DSH claimed-batch compatible, auto-hides superseded items, Bayesian-smoothed `recall_hits`/`recall_cites` weighting, automatic secret redaction (`[REDACTED]`). |
-| **Universal MCP Server (`@resido/mcp`)** | ✅ Done | Zero-dependency JSON-RPC 2.0 stdio MCP server (`2024-11-05` & `2025-03-26`, NDJSON + `Content-Length`) depending only on `@resido/core`, exposing **8 `resido_*` tools, 3 `resido://` resources, and 2 prompts** for Claude Code, Cursor, Codex CLI, and Antigravity (`28/28` E2E assertions passing). |
-| **DSH 4-View 5-Language Workbench (`@resido/dsh`)** | ✅ Done | Modular frontend (`src/client/01..08.js` → `client.js` with SHA-256 `src-manifest`) with full **5-language i18n (`zh-CN`, `en`, `zh-HK`, `zh-TW`, `ja`)**, 10 CSRF/Origin-guarded `/api/resido/v2/*` routes (with `/api/contextledger/v2/*` compat aliases), 7 pure-SQLite agent tools (`resido_*`), subagent push-first inheritance, host instruction read-only mirror. |
+| **Universal MCP Server (`@resido/mcp`)** | ✅ Done | Zero-dependency JSON-RPC 2.0 stdio MCP server (`2024-11-05` & `2025-03-26`, NDJSON + `Content-Length`) depending only on `@resido/core`, exposing **8 `resido_*` tools** (incl. multimodal `resido_snr_check` with `mediaOffload` advice and `pre_fold_seq` rollback metadata), **3 `resido://` resources, and 2 prompts** for Claude Code, Cursor, Codex CLI, and Antigravity (`30/30` E2E assertions passing). |
+| **DSH 4-View 5-Language Workbench (`@resido/dsh`)** | ✅ Done | Modular frontend (`src/client/01..08.js` → `client.js` with SHA-256 `src-manifest`) with full **5-language i18n (`zh-CN`, `en`, `zh-HK`, `zh-TW`, `ja`, 1,008 keys/locale)**, 10 CSRF/Origin-guarded `/api/resido/v2/*` routes (with `/api/contextledger/v2/*` compat aliases), full multimodal & zero-copy storage controls in Settings UI, 7 pure-SQLite agent tools (`resido_*`), subagent push-first inheritance, host instruction read-only mirror. |
 | **Published npm Packages (`@resido/*`)** | ✅ Live (`0.2.0`) | Published `@resido/core`, `@resido/mcp`, and `@resido/dsh` to public npm (zero external runtime deps), gated in CI by isolated `/tmp` tarball install checks (`npm run pack:verify`). |
 
 ---
@@ -62,7 +63,7 @@ Bigger context windows increase *capacity*, not *attention*. In real coding and 
 | **Trigger Signal** | Never | Byte / % wall (reactive) | Fixed N turns | Manual / per-turn | **Foldable-Span SNR + 3-regime cold-start** |
 | **Hard Constraints** | Buried in noise | Frequently summarized away | Erodes across folds | Competes with Top-K | **Constitutional invariants (Tier 0, fail-closed gate)** |
 | **Multi-Stage Drift** | None | High (summary of summary) | Medium–High | Unbounded staleness | **0.0% DR via Delta v2 (`M1..Mn` + `supersedes_id`)** |
-| **Provenance & Safety** | Full raw text | Lost | Weak / none | Chunk-level only | **O(1) `seq` pointers + dual-state COW rollback** |
+| **Provenance & Safety** | Full raw text | Lost | Weak / none | Chunk-level only | **O(1) `seq` pointers + zero-copy Zstd frame rollback** |
 | **Hot-Path Cost** | Grows linearly | Spikes at wall | Periodic stalls | Embedding + vector DB | **`<3 ms` pure Node + SQLite WAL/FTS5** |
 
 ---
@@ -108,7 +109,7 @@ Resido evaluates a **stateless, zero-LLM 3-arm trigger strictly over the foldabl
 
 ## 60-Second Quick Start with Any AI Agent (MCP)
 
-Use **`@resido/mcp`** to connect **Claude Code**, **Cursor**, **Codex CLI**, **Windsurf**, or **Antigravity** directly to Resido's Schema v10 SQLite engine—requiring only **Node.js ≥ 24** and zero cloning:
+Use **`@resido/mcp`** to connect **Claude Code**, **Cursor**, **Codex CLI**, **Windsurf**, or **Antigravity** directly to Resido's Schema v11 SQLite engine—requiring only **Node.js ≥ 24** and zero cloning:
 
 #### Claude Code CLI
 
@@ -234,7 +235,8 @@ See [`live_llm_eval_2026-12-04T15-06-59.md`](./eval/reports/live_llm_eval_2026-1
 | `recall` (3-channel Push auto-recall) | **1.03–2.01 ms** *(zero LLM)* |
 | Production `sub-turn` Delta distillation | **7.8 s avg** *(down from 17.8 s / **-56%**, zero failures)* |
 | Single-file SQLite cold start | **4 KB · 27.5 ms** *(replaced 15,764 fragmented files / 209.5 MB)* |
-| Local automated verification | **76/76 syntax checks · 25/25 regression suites · 3/3 isolated tarball installs passing** |
+| Zero-copy Zstd frame rollback *(75.54 MB live log copy)* | **0 B copy on fold · `23.2 ms` rollback · `303.2 KB` tail (`-99.61%`, byte-identical restore)** |
+| Local automated verification | **80/80 syntax checks · 26/26 regression suites · 3/3 isolated tarball installs passing** |
 
 ---
 
@@ -259,9 +261,9 @@ resido/
 │   ├── dev/                  # Historical engineering log archive
 │   └── paper/                # Full technical paper v0.6 (EN + ZH)
 ├── packages/
-│   ├── core/                 # @resido/core — host-agnostic Node 24 + SQLite (Schema v10) kernel
+│   ├── core/                 # @resido/core — host-agnostic Node 24 + SQLite (Schema v11) kernel (10 subpaths)
 │   ├── mcp/                  # @resido/mcp  — zero-dep Stdio MCP Server (8 tools, 3 resources, 2 prompts)
-│   └── dsh/                  # @resido/dsh  — DSH plugin (4-view 5-language UI, 7 tools, 24 v2 suites)
+│   └── dsh/                  # @resido/dsh  — DSH plugin (4-view 5-language UI, 7 tools, 25 v2 suites)
 ├── eval/                     # Decoupled replay, live QA, and multi-stage drift benchmarks + reports
 └── scripts/                  # check-all.mjs, run-tests.mjs, verify-tarballs.mjs
 ```
@@ -273,10 +275,10 @@ git clone https://github.com/ziyingzhishang/resido.git
 cd resido
 pnpm install --offline
 
-# 1. Syntax check all 76 JS/MJS files + verify 5-language client.js bundle sync
+# 1. Syntax check all 80 JS/MJS files + verify 5-language client.js bundle sync + Markdown links
 npm run check
 
-# 2. Run all 25 regression test suites (24 engine/DSH suites + MCP E2E stdio suite)
+# 2. Run all 26 regression test suites (25 engine/DSH suites + MCP E2E stdio suite)
 npm test
 
 # 3. Pack all 3 @resido/* tarballs & verify isolated /tmp consumer install + runtime

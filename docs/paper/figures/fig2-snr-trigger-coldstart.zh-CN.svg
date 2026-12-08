@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1120 676" width="1120" height="676" role="img" aria-labelledby="title desc">
   <title id="title">可折叠区间 SNR 解剖、零 LLM 三臂无状态触发与三类冷启治理状态机</title>
-  <desc id="desc">精确映射 packages/core/src/snr.js 中的可折叠区间切分、信号/噪声构成、无状态滞回防抖、三臂析取触发条件与三类冷启边界。</desc>
+  <desc id="desc">精确映射 packages/core/src/snr.js 与 media.js 中的可折叠区间切分、信号/文本与视觉噪声构成、无状态滞回防抖、三臂析取触发条件与三类冷启边界。</desc>
   <defs>
     <style>
       .font { font-family: 'Inter', -apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Segoe UI', sans-serif; }
@@ -27,7 +27,7 @@
 
   <!-- Header -->
   <text x="32" y="38" class="font title">图 2　可折叠区间信噪比（SNR）与零 LLM 三臂无状态触发 / 三类冷启状态机</text>
-  <text x="32" y="58" class="font subtitle">严格对齐 <tspan class="mono">packages/core/src/snr.js</tspan> 真实默认参数 · O(N) 确定性分类（实测 0.35 ms，零 LLM 调用，重启零漂移）</text>
+  <text x="32" y="58" class="font subtitle">严格对齐 <tspan class="mono">snr.js + media.js</tspan> 真实默认参数 · O(N) 文本/视觉确定性分类（实测 0.35 ms，零 LLM，重启零漂移）</text>
 
   <!-- ==================== SECTION A: LIVE SURFACE ANATOMY ==================== -->
   <rect x="28" y="76" width="1064" height="202" rx="12" fill="#F8FAFC" stroke="#CBD5E1" stroke-width="1.2"/>
@@ -53,8 +53,8 @@
 
   <!-- Noise Sub-box -->
   <rect x="528" y="148" width="288" height="42" rx="6" fill="#FEE2E2" stroke="#DC2626" stroke-width="1.2"/>
-  <text x="538" y="165" class="font badge" fill="#B91C1C">噪声 T_noise = T_host + T_tool + T_dup</text>
-  <text x="538" y="182" class="font small" fill="#991B1B">宿主历史重注入 + 超限工具体 + O(1) 重复指纹</text>
+  <text x="538" y="165" class="font badge" fill="#B91C1C">噪声 T_noise = host + tool + dup + media</text>
+  <text x="538" y="182" class="font small" fill="#991B1B">宿主重注入 + 超限工具 + 视觉图 + 重复指纹</text>
 
   <!-- Segment 3: Protected Recent Turns -->
   <rect x="840" y="114" width="236" height="84" rx="8" fill="#DBEAFE" stroke="#2563EB" stroke-width="1.6"/>
@@ -75,7 +75,7 @@
   <rect x="28" y="302" width="1064" height="68" rx="10" fill="#EFF6FF" stroke="#3B82F6" stroke-width="1.5"/>
   <rect x="42" y="320" width="144" height="32" rx="6" fill="#1D4ED8"/>
   <text x="58" y="340" class="font pill">前置冷却与防抖闸</text>
-  <text x="204" y="324" class="font box-sub" font-weight="600">① 冷却间隔：<tspan class="mono">Δt ≥ 60 s</tspan>（冷启 B 豁免）　　② 增量防抖：<tspan class="mono">T_noise ≥ 3,000</tspan> ∨ <tspan class="mono">T_new_fold ≥ 6,000</tspan> ∨ <tspan class="mono">capRatio ≥ 42%</tspan></text>
+  <text x="204" y="324" class="font box-sub" font-weight="600">① 冷却：<tspan class="mono">Δt ≥ 60s</tspan>（冷启 B 豁免）　② 增量防抖：<tspan class="mono">T_noise≥3k</tspan> ∨ <tspan class="mono">T_new_fold≥6k</tspan> ∨ <tspan class="mono">cap≥42%</tspan> ∨ <tspan class="mono">imgs≥4</tspan></text>
   <text x="204" y="344" class="font small">未通过防抖闸 → 直接跳过（记 <tspan class="mono">min-interval</tspan> / <tspan class="mono">below-delta-floor</tspan>），严防高频换页破坏厂商 KV Cache 前缀命中率</text>
   <text x="204" y="361" class="font small" fill="#1D4ED8">通过防抖闸后，命中下方任意一条触发臂（三臂析取）即发起异步 Delta v2 蒸馏换页</text>
 
@@ -88,9 +88,9 @@
   <rect x="42" y="408" width="128" height="20" rx="5" fill="#FEF3C7"/>
   <text x="50" y="422" class="font badge" fill="#B45309">臂 1 · snr-degraded</text>
   <text x="178" y="422" class="font box-title">主力信噪比劣化</text>
-  <text x="42" y="446" class="mono box-sub" font-weight="600">¬coldStart ∧ SNR &lt; 0.35</text>
-  <text x="42" y="464" class="mono box-sub" font-weight="600">∧ T_noise ≥ 5,000 tok</text>
-  <text x="42" y="490" class="font small">噪声占比 &gt; 65% 且可回收量达标，单轮风暴立刻响应</text>
+  <text x="42" y="446" class="mono box-sub" font-weight="600">¬coldStart ∧ ((SNR &lt; 0.35 ∧ T_noise ≥ 5k)</text>
+  <text x="42" y="464" class="mono box-sub" font-weight="600">∨ activeImages ≥ 4)</text>
+  <text x="42" y="490" class="font small">噪声 &gt;65% 且达标，或可折叠区活图 ≥4 张立刻响应</text>
 
   <circle cx="379" cy="451" r="11" fill="#F1F5F9" stroke="#94A3B8"/>
   <text x="373" y="455" class="font badge" fill="#334155">∨</text>
@@ -100,9 +100,9 @@
   <rect x="404" y="408" width="132" height="20" rx="5" fill="#CCFBF1"/>
   <text x="412" y="422" class="font badge" fill="#0F766E">臂 2 · snr-coldstart</text>
   <text x="544" y="422" class="font box-title">冷启建基引导</text>
-  <text x="404" y="446" class="mono box-sub" font-weight="600">coldStart ∧ (T_noise ≥ 3,500</text>
-  <text x="404" y="464" class="mono box-sub" font-weight="600">∨ T_fold ≥ 8,000 tok)</text>
-  <text x="404" y="490" class="font small">无 SQLite 换页基线时按实测噪声/体量安全建基</text>
+  <text x="404" y="446" class="mono box-sub" font-weight="600">coldStart ∧ (T_noise ≥ 3.5k ∨ T_fold ≥ 8k</text>
+  <text x="404" y="464" class="mono box-sub" font-weight="600">∨ activeImages ≥ 4 ∨ capRatio ≥ 42%)</text>
+  <text x="404" y="490" class="font small">无 SQLite 换页基线时按噪声/体量/多图安全建基</text>
 
   <circle cx="741" cy="451" r="11" fill="#F1F5F9" stroke="#94A3B8"/>
   <text x="735" y="455" class="font badge" fill="#334155">∨</text>

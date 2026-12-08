@@ -154,6 +154,6 @@
   <!-- ==================== BOTTOM FOOTNOTE ==================== -->
   <rect x="28" y="492" width="1064" height="48" rx="10" fill="#FFFBEB" stroke="#FDE68A" stroke-width="1.2"/>
   <text x="44" y="512" class="font small" fill="#92400E" font-weight="700">Hot-Path Latency &amp; Verification:</text>
-  <text x="220" y="512" class="font small" fill="#78350F">SNR probe <tspan font-weight="700">0.35 ms</tspan> · 6-rule gate <tspan font-weight="700">0.68–0.94 ms</tspan> · Push recall <tspan font-weight="700">1.03–2.01 ms</tspan> · CI 25/25 suites + 3/3 npm tarball installs passing.</text>
+  <text x="220" y="512" class="font small" fill="#78350F">SNR <tspan font-weight="700">0.35 ms</tspan> · Gate <tspan font-weight="700">0.68–0.94 ms</tspan> · Recall <tspan font-weight="700">1.03–2.01 ms</tspan> · 75.5 MB Zstd rollback <tspan font-weight="700">23.2 ms (-99.6%)</tspan> · CI <tspan font-weight="700">26/26</tspan> + 3/3 tarballs.</text>
   <text x="44" y="530" class="font small" fill="#92400E">Honest scope note: live LLM trials currently run on <tspan class="mono">deepseek-v4-flash</tspan> (3-stage / 14-Q); 10–30 stage cross-family evals (Claude/GPT/open models) are next.</text>
 </svg>

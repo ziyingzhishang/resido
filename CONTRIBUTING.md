@@ -18,7 +18,7 @@ pnpm install --offline
 
 # Run the full local verification gate
 npm run check         # Syntax check all JS/MJS + client.js sync + Markdown link check
-npm test              # All 25 regression suites (24 engine/DSH + 1 MCP E2E stdio suite)
+npm test              # All 26 regression suites (25 engine/DSH + 1 MCP E2E stdio suite)
 npm run pack:verify   # Pack all 3 @resido/* tarballs & verify isolated /tmp consumer install
 npm run eval:offline  # Zero-API offline QA & guardrail rubric oracle
 ```

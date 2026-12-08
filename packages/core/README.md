@@ -1,7 +1,7 @@
 # `@resido/core`
 
 > **Host-agnostic attention-budget context governance kernel for long-running AI agents.**  
-> Pure **Node.js ≥ 24** + built-in **`node:sqlite`** (`Schema v10`, `WAL + FTS5`) · **Zero external runtime dependencies**.  
+> Pure **Node.js ≥ 24** + built-in **`node:sqlite`** (`Schema v11`, `WAL + FTS5`) · **Zero external runtime dependencies**.  
 > [Main Docs](https://github.com/ziyingzhishang/resido#readme) · [简体中文 README](./README.zh-CN.md) · [Architecture](https://github.com/ziyingzhishang/resido/blob/main/docs/architecture.md) · [MCP Server (`@resido/mcp`)](https://www.npmjs.com/package/@resido/mcp) · [DSH Plugin (`@resido/dsh`)](https://www.npmjs.com/package/@resido/dsh)
 
 ---
@@ -24,12 +24,13 @@ Every subsystem is exported both from `@resido/core` and as a focused subpath im
 
 | Subpath | Responsibility |
 |---|---|
-| `@resido/core/store` | Single-file SQLite WAL + FTS5 engine (`Schema v10`): typed slots (`goal`, `constraint`, `decision`, `progress`, `open_issue`, `next_step`, `note`), `project_key` workspace isolation, Tier-0a (`user_locked`) & Tier-0b (`auto_protected`), Delta v2 `supersedes_id` lineage, reversible pre-fold snapshots (`memories_snapshot_json`), secret redaction (`[REDACTED]`). |
-| `@resido/core/snr` | Zero-LLM (`<1 ms`) Foldable-Span SNR probe and 3-arm cold-start trigger (`snr-degraded`, `snr-coldstart`, `capacity-ceiling`) with 3 cold-start regimes. |
+| `@resido/core/store` | Single-file SQLite WAL + FTS5 engine (`Schema v11`): typed slots (`goal`, `constraint`, `decision`, `progress`, `open_issue`, `next_step`, `note`), `project_key` workspace isolation, Tier-0a (`user_locked`) & Tier-0b (`auto_protected`), Delta v2 `supersedes_id` lineage, logical rollback anchors (`pre_fold_seq`, `rollback_kind`), reversible pre-fold snapshots (`memories_snapshot_json`), secret redaction (`[REDACTED]`). |
+| `@resido/core/media` | Cross-LLM multimodal image normalizer supporting DSH (`attachment`), Anthropic (`source`), OpenAI (`image_url` / `input_image`), and MCP (`mimeType`/`data`) blocks with `offloaded` idempotency, 512×512 tile vision-token estimation, provenance placeholders, and batched tool-screenshot offload selection. |
+| `@resido/core/snr` | Zero-LLM (`<1 ms`) Foldable-Span SNR probe (including `mediaNoiseTokens` & `maxShadowImages=4` cap) and 3-arm cold-start trigger (`snr-degraded`, `snr-coldstart`, `capacity-ceiling`) with 3 cold-start regimes. |
 | `@resido/core/workset` | Deterministic attention-budgeted working-set renderer (`≤ maxTokens`) with Tier-0 budget exemption and slot priority ordering. |
 | `@resido/core/recall` | 3-channel Push auto-recall engine (`direct`, `focus-augmented`, `tool-discovery`): hybrid FTS5 + CJK 2-gram + semantic `tags`, superseded-rule hiding, and Bayesian citation-feedback weighting. |
-| `@resido/core/compact` | Tool-call pairing invariant checker (`eventDelta`), balanced foldable-span selector (`selectShadowSpan` / `selectSubTurnShadowSpan`), and constitutional `preserveSeqs` protection. |
-| `@resido/core/llm_distill` | Delta v2 (`keep / drop / replace / add`) prompt builder and tolerant JSON parser with head-tail anchoring for oversized tool floods. |
+| `@resido/core/compact` | Tool-call pairing invariant checker (`eventDelta`), balanced foldable-span selector (`selectShadowSpan` / `selectSubTurnShadowSpan`), active-turn user image protection (`protectUserTurnImages`), and constitutional `preserveSeqs` protection. |
+| `@resido/core/llm-distill` | Delta v2 (`keep / drop / replace / add`) prompt builder (preserving structured `[image: ... · ref=...]` placeholders on image-only turns) and tolerant JSON parser with head-tail anchoring for oversized tool floods. |
 | `@resido/core/tokens` | O(N) script-aware token estimator (CJK `0.68`, ASCII `0.25`, code `0.35`, emoji surrogate pairs) and KV-cache-aware ROI / break-even calculator. |
 | `@resido/core/mustkeep` | Fail-closed open workitem/attention reader with strict session & workspace scoping. |
 | `@resido/core/paths` | Portable data-root resolver (`$RESIDO_DATA`, default `~/.dsh/resido/data/resido.db`, with automatic zero-loss detection of legacy `~/.dsh/contextledger/data/ledger.db`). |
@@ -56,7 +57,7 @@ import {
   evaluatePushRecall,
 } from "@resido/core";
 
-// 1. Open single-file SQLite store (WAL + FTS5, Schema v10)
+// 1. Open single-file SQLite store (WAL + FTS5, Schema v11)
 const store = openStore(null, {
   dataRoot: "/tmp/resido-demo",
   dbPath: "/tmp/resido-demo/resido.db",

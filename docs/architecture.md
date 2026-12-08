@@ -8,7 +8,7 @@ This document maps the 3-package monorepo, data flows, SQLite Schema v11 layout,
 
 ## 1. Three-Package Monorepo Topology & Production Runtime
 
-![Resido v0.6 / v0.2 Production Runtime, Delta v2 Rollback & Three-Package Topology](./paper/figures/fig3-v2-runtime-delta-rollback.en.svg)
+![Resido v0.6 / v0.3 Production Runtime, Zero-Copy Rollback & Three-Package Topology](./paper/figures/fig3-v2-runtime-delta-rollback.en.svg)
 
 - **Hard boundary 1**: `@resido/core` has zero host-specific code and zero third-party runtime dependencies.
 - **Hard boundary 2**: `eval/` imports `@resido/core` read-only for benchmarking and is never imported by production packages.

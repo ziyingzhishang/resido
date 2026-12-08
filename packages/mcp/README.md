@@ -1,7 +1,7 @@
 # `@resido/mcp`
 
 > **Zero-dependency Model Context Protocol (MCP) server for attention-budget context governance.**  
-> Backed by `@resido/core` (**Node.js ≥ 24 + built-in `node:sqlite`**, `Schema v10`, `WAL + FTS5`).  
+> Backed by `@resido/core` (**Node.js ≥ 24 + built-in `node:sqlite`**, `Schema v11`, `WAL + FTS5`).  
 > [Main Docs](https://github.com/ziyingzhishang/resido#readme) · [简体中文 README](./README.zh-CN.md) · [Core Kernel (`@resido/core`)](https://www.npmjs.com/package/@resido/core) · [DSH Plugin (`@resido/dsh`)](https://www.npmjs.com/package/@resido/dsh)
 
 ---
@@ -90,10 +90,10 @@ claude mcp add resido -- npx -y @resido/mcp --db ~/.resido/resido.db
 | `resido_remember` | Store a typed slot (`goal`, `constraint`, `decision`, `progress`, `open_issue`, `next_step`, `note`) with automatic secret redaction, project isolation, and Turn-1 hard-constraint auto-protection. |
 | `resido_recall` | Hybrid FTS5 + CJK substring + semantic tag recall across active and archived pools, hiding superseded rules and updating Bayesian citation feedback. |
 | `resido_evolve` | Delta v2 memory evolution: atomically supersede an outdated rule (`supersedes_id`) or inspect full ancestor/descendant lineage (`mode="lineage"`). |
-| `resido_govern` | Lock, unlock, unprotect, resolve, archive, delete, restore memories, `undo` last curation, or `rollback_checkpoint` while preserving post-fold manual locks. |
-| `resido_snr_check` | Run Resido's `<1 ms`, zero-LLM Foldable-Span SNR & 3-Arm Cold-Start Trigger probe on a transcript. |
-| `resido_fold` | Atomically commit a structured Delta/Slot fold checkpoint with pre-fold reversible `memories_snapshot_json` snapshot and KV-aware ROI accounting. |
-| `resido_status` | Inspect Schema v10 DB health, invariant counts, latest checkpoint, and recall summary. |
+| `resido_govern` | Lock, unlock, unprotect, resolve, archive, delete, restore memories, `undo` last curation, or `rollback_checkpoint` (restores SQLite memory while preserving post-fold manual locks, returning logical `preFoldSeq` & `rollbackKind`). |
+| `resido_snr_check` | Run Resido's `<1 ms`, zero-LLM Foldable-Span SNR & 3-Arm Cold-Start Trigger probe on text or **multimodal** transcripts (OpenAI / Anthropic / MCP / DSH image blocks), counting vision tokens and returning structured `mediaOffload` advice for stale tool screenshots. |
+| `resido_fold` | Atomically commit a structured Delta/Slot fold checkpoint with pre-fold reversible `memories_snapshot_json`, optional logical `pre_fold_seq` (`rollbackKind="logical"`, zero host-log copying), and KV-aware ROI accounting. |
+| `resido_status` | Inspect Schema v11 DB health, invariant counts, latest checkpoint, and recall summary. |
 
 ### 3 Resources
 
@@ -119,7 +119,7 @@ claude mcp add resido -- npx -y @resido/mcp --db ~/.resido/resido.db
 ## Verification & Development
 
 ```bash
-# Run end-to-end stdio JSON-RPC 2.0 test suite (28 assertions)
+# Run end-to-end stdio JSON-RPC 2.0 test suite (30 assertions)
 node packages/mcp/tests/smoke_mcp.mjs
 ```
 

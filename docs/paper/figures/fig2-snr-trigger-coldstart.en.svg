@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1120 676" width="1120" height="676" role="img" aria-labelledby="title desc">
   <title id="title">Foldable-Span SNR Anatomy, Zero-LLM Three-Arm Stateless Trigger &amp; Three-Regime Cold-Start State Machine</title>
-  <desc id="desc">Exact visual specification of packages/core/src/snr.js: foldable shadow span partitioning, signal vs. noise accounting, stateless hysteresis, three-arm disjunction trigger, and three cold-start regimes.</desc>
+  <desc id="desc">Exact visual specification of packages/core/src/snr.js and media.js: foldable shadow span partitioning, signal vs. text/vision noise accounting, stateless hysteresis, three-arm disjunction trigger, and three cold-start regimes.</desc>
   <defs>
     <style>
       .font { font-family: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; }
@@ -27,7 +27,7 @@
 
   <!-- Header -->
   <text x="32" y="38" class="font title">Figure 2. Foldable-Span SNR Anatomy, 3-Arm Stateless Trigger &amp; Cold-Start Governance</text>
-  <text x="32" y="58" class="font subtitle">Matches production defaults in <tspan class="mono">packages/core/src/snr.js</tspan> · O(N) deterministic classification (0.35 ms measured, zero LLM calls, restart-safe).</text>
+  <text x="32" y="58" class="font subtitle">Matches production defaults in <tspan class="mono">snr.js + media.js</tspan> · O(N) text &amp; vision accounting (0.35 ms measured, zero LLM, restart-safe).</text>
 
   <!-- ==================== SECTION A ==================== -->
   <rect x="28" y="76" width="1064" height="202" rx="12" fill="#F8FAFC" stroke="#CBD5E1" stroke-width="1.2"/>
@@ -49,8 +49,8 @@
   <text x="242" y="182" class="font small" fill="#166534">User msgs + conclusions + checkpoints + tool hdr</text>
 
   <rect x="528" y="148" width="288" height="42" rx="6" fill="#FEE2E2" stroke="#DC2626" stroke-width="1.2"/>
-  <text x="538" y="165" class="font badge" fill="#B91C1C">Noise T_noise = T_host + T_tool + T_dup</text>
-  <text x="538" y="182" class="font small" fill="#991B1B">Stale host injects + old tool/CoT + O(1) dup hash</text>
+  <text x="538" y="165" class="font badge" fill="#B91C1C">Noise T_noise = host + tool + dup + media</text>
+  <text x="538" y="182" class="font small" fill="#991B1B">Host injects + tool/CoT + vision imgs + dup hash</text>
 
   <rect x="840" y="114" width="236" height="84" rx="8" fill="#DBEAFE" stroke="#2563EB" stroke-width="1.6"/>
   <text x="854" y="138" class="font box-title" fill="#1E3A8A">Protected Recent Window</text>
@@ -68,7 +68,7 @@
   <rect x="28" y="302" width="1064" height="68" rx="10" fill="#EFF6FF" stroke="#3B82F6" stroke-width="1.5"/>
   <rect x="42" y="320" width="166" height="32" rx="6" fill="#1D4ED8"/>
   <text x="53" y="340" class="font pill">Cooldown &amp; Debounce Gate</text>
-  <text x="224" y="324" class="font box-sub" font-weight="600">① Cooldown: <tspan class="mono">Δt ≥ 60 s</tspan> (waived on cold start)   ② Delta gate: <tspan class="mono">T_noise ≥ 3,000</tspan> ∨ <tspan class="mono">T_new_fold ≥ 6,000</tspan> ∨ <tspan class="mono">capRatio ≥ 42%</tspan></text>
+  <text x="224" y="324" class="font box-sub" font-weight="600">① Cooldown: <tspan class="mono">Δt ≥ 60s</tspan> (waived cold start)  ② Delta: <tspan class="mono">T_noise≥3k</tspan> ∨ <tspan class="mono">T_new_fold≥6k</tspan> ∨ <tspan class="mono">cap≥42%</tspan> ∨ <tspan class="mono">imgs≥4</tspan></text>
   <text x="224" y="344" class="font small">Blocked spans skip cleanly (<tspan class="mono">min-interval</tspan> / <tspan class="mono">below-delta-floor</tspan>), preventing frequent folds that thrash provider KV cache.</text>
   <text x="224" y="361" class="font small" fill="#1D4ED8">Once cleared, matching any single arm below (3-arm disjunction) dispatches async Delta v2 distillation.</text>
 
@@ -81,9 +81,9 @@
   <rect x="42" y="408" width="128" height="20" rx="5" fill="#FEF3C7"/>
   <text x="50" y="422" class="font badge" fill="#B45309">Arm 1 · snr-degraded</text>
   <text x="178" y="422" class="font box-title">SNR Degradation</text>
-  <text x="42" y="446" class="mono box-sub" font-weight="600">¬coldStart ∧ SNR &lt; 0.35</text>
-  <text x="42" y="464" class="mono box-sub" font-weight="600">∧ T_noise ≥ 5,000 tok</text>
-  <text x="42" y="490" class="font small">Fires when noise exceeds 65% with ≥5k reclaimable tokens.</text>
+  <text x="42" y="446" class="mono box-sub" font-weight="600">¬coldStart ∧ ((SNR &lt; 0.35 ∧ T_noise ≥ 5k)</text>
+  <text x="42" y="464" class="mono box-sub" font-weight="600">∨ activeImages ≥ 4)</text>
+  <text x="42" y="490" class="font small">Noise &gt;65% (≥5k tok) or ≥4 active shadow images.</text>
 
   <circle cx="379" cy="451" r="11" fill="#F1F5F9" stroke="#94A3B8"/>
   <text x="373" y="455" class="font badge" fill="#334155">∨</text>
@@ -93,9 +93,9 @@
   <rect x="404" y="408" width="132" height="20" rx="5" fill="#CCFBF1"/>
   <text x="412" y="422" class="font badge" fill="#0F766E">Arm 2 · snr-coldstart</text>
   <text x="544" y="422" class="font box-title">Cold-Start Bootstrap</text>
-  <text x="404" y="446" class="mono box-sub" font-weight="600">coldStart ∧ (T_noise ≥ 3,500</text>
-  <text x="404" y="464" class="mono box-sub" font-weight="600">∨ T_fold ≥ 8,000 tok)</text>
-  <text x="404" y="490" class="font small">Bootstraps baseline when no prior checkpoint exists in SQLite.</text>
+  <text x="404" y="446" class="mono box-sub" font-weight="600">coldStart ∧ (T_noise ≥ 3.5k ∨ T_fold ≥ 8k</text>
+  <text x="404" y="464" class="mono box-sub" font-weight="600">∨ activeImages ≥ 4 ∨ capRatio ≥ 42%)</text>
+  <text x="404" y="490" class="font small">Bootstraps baseline on noise, volume, or image cap.</text>
 
   <circle cx="741" cy="451" r="11" fill="#F1F5F9" stroke="#94A3B8"/>
   <text x="735" y="455" class="font badge" fill="#334155">∨</text>

@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1120 710" width="1120" height="710" role="img" aria-labelledby="title desc">
-  <title id="title">Resido v0.6 / v0.2 Production Runtime Pipeline, Delta v2 Rollback &amp; Three-Package Architecture</title>
-  <desc id="desc">Exact mapping of packages/dsh/index.js middleware execution order, Delta v2 supersession with dual-state rollback, and the three-package @resido/core, @resido/mcp, @resido/dsh ecosystem.</desc>
+  <title id="title">Resido v0.6 / v0.3 Production Runtime Pipeline, Zero-Copy Rollback &amp; Three-Package Architecture</title>
+  <desc id="desc">Exact mapping of packages/dsh/index.js middleware execution order, multimodal image offload governance, Delta v2 supersession with cross-OS zero-copy Zstd frame rollback, and the three-package @resido/core, @resido/mcp, @resido/dsh ecosystem.</desc>
   <defs>
     <style>
       .font { font-family: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; }
@@ -28,7 +28,7 @@
   <rect x="0" y="0" width="1120" height="710" rx="14" fill="#FFFFFF" stroke="#E2E8F0" stroke-width="1.5"/>
 
   <!-- Header -->
-  <text x="32" y="38" class="font title">Figure 3. Resido v0.6 / v0.2 Production Runtime, Delta v2 Rollback &amp; Three-Package Topology</text>
+  <text x="32" y="38" class="font title">Figure 3. Resido v0.6 / v0.3 Production Runtime, Zero-Copy Rollback &amp; Three-Package Topology</text>
   <text x="32" y="58" class="font subtitle">100% grounded in shipped code (pure Node.js ≥ 24 + built-in <tspan class="mono">node:sqlite</tspan> WAL/FTS5, zero Python subprocesses, zero external runtime npm deps).</text>
 
   <!-- ==================== LEFT HALF: RUNTIME DATAFLOW ==================== -->
@@ -45,8 +45,8 @@
   <rect x="58" y="158" width="556" height="44" rx="8" fill="#FFFFFF" stroke="#3B82F6" stroke-width="1.4"/>
   <rect x="68" y="169" width="22" height="22" rx="11" fill="#2563EB"/>
   <text x="75" y="184" class="font badge" fill="#FFFFFF">1</text>
-  <text x="100" y="176" class="font box-title">Sub-Turn Segmented Compactor &amp; Intra-Turn Tool Pruner (<tspan class="mono">pruner.js</tspan>)</text>
-  <text x="100" y="193" class="font small">step≥12 / 40k noise / 90s cooldown; shares <tspan class="mono">isSessionDistilling</tspan> mutex with async distiller</text>
+  <text x="100" y="176" class="font box-title">Sub-Turn Compactor &amp; Tool/Image Offload Pruner (<tspan class="mono">pruner.js</tspan>)</text>
+  <text x="100" y="193" class="font small">step≥12 / 40k noise / 90s; native <tspan class="mono">image/offload</tspan> for old tool imgs, guards active user imgs</text>
 
   <line x1="336" y1="202" x2="336" y2="212" stroke="#2563EB" stroke-width="1.8" marker-end="url(#arr-b)"/>
 
@@ -55,7 +55,7 @@
   <rect x="68" y="225" width="22" height="22" rx="11" fill="#2563EB"/>
   <text x="75" y="240" class="font badge" fill="#FFFFFF">2</text>
   <text x="100" y="232" class="font box-title">6-Criterion Constitutional Gate (<tspan class="mono">gate.js</tspan> · 0.68–0.94 ms avg, 1 ms p95)</text>
-  <text x="100" y="249" class="font small">Audits Tier-0a (user_locked) + Tier-0b (auto_protected) + <tspan class="mono">mustKeep</tspan> + budget + redundancy + recency</text>
+  <text x="100" y="249" class="font small">Tier-0a (user_locked) + Tier-0b (auto_protected) + <tspan class="mono">mustKeep</tspan> + budget + redundancy + recency</text>
 
   <line x1="336" y1="258" x2="336" y2="268" stroke="#2563EB" stroke-width="1.8" marker-end="url(#arr-b)"/>
 
@@ -73,26 +73,26 @@
   <rect x="68" y="337" width="22" height="22" rx="11" fill="#2563EB"/>
   <text x="75" y="352" class="font badge" fill="#FFFFFF">4</text>
   <text x="100" y="344" class="font box-title">Live Memory Sync (<tspan class="mono">live_sync.js</tspan>) &amp; Subagent Push-First (<tspan class="mono">subagent.js</tspan>)</text>
-  <text x="100" y="361" class="font small">Pushes manual locks via <tspan class="mono">&lt;resido-live-memory&gt;</tspan>; injects ≤900 tok parent workset on subagent step 1</text>
+  <text x="100" y="361" class="font small">Pushes locks via <tspan class="mono">&lt;resido-live-memory&gt;</tspan>; injects ≤900 tok parent workset on subagent step 1</text>
 
   <!-- Async Path Container -->
   <rect x="44" y="396" width="584" height="274" rx="10" fill="#FFFBEB" stroke="#FCD34D" stroke-width="1.5"/>
-  <text x="58" y="417" class="font sec-title" fill="#92400E">② <tspan class="mono">session/event</tspan> Async Fold, Delta v2 Evolution &amp; Dual-State Rollback</text>
+  <text x="58" y="417" class="font sec-title" fill="#92400E">② <tspan class="mono">session/event</tspan> Async Fold, Delta v2 Evolution &amp; Zero-Copy Rollback</text>
 
   <!-- Async Row 1 -->
   <rect x="58" y="430" width="144" height="84" rx="8" fill="#FFFFFF" stroke="#D97706" stroke-width="1.5"/>
-  <text x="70" y="450" class="font box-title">SNR Trigger</text>
-  <text x="70" y="468" class="font small"><tspan class="mono">snr.js</tspan> (0.35 ms)</text>
-  <text x="70" y="485" class="font small">3-arm stateless +</text>
+  <text x="70" y="450" class="font box-title">SNR + Vision</text>
+  <text x="70" y="468" class="font small"><tspan class="mono">snr.js+media.js</tspan></text>
+  <text x="70" y="485" class="font small">3-arm + ≥4 img cap</text>
   <text x="70" y="501" class="font small">idle pre-distill</text>
 
   <line x1="202" y1="472" x2="218" y2="472" stroke="#D97706" stroke-width="1.8" marker-end="url(#arr-a)"/>
 
   <rect x="220" y="430" width="168" height="84" rx="8" fill="#FFFFFF" stroke="#D97706" stroke-width="1.5"/>
-  <text x="232" y="450" class="font box-title">Pre-Fold Snapshots</text>
+  <text x="232" y="450" class="font box-title">Zero-Copy Anchor</text>
   <text x="232" y="468" class="font small">① SQLite memory JSON</text>
   <text x="232" y="484" class="font small"><tspan class="mono">memories_snapshot</tspan></text>
-  <text x="232" y="501" class="font small">② APFS COW transcript</text>
+  <text x="232" y="501" class="font small">② <tspan class="mono">pre_fold_seq</tspan> (0 B)</text>
 
   <line x1="388" y1="472" x2="404" y2="472" stroke="#D97706" stroke-width="1.8" marker-end="url(#arr-a)"/>
 
@@ -112,12 +112,12 @@
   <text x="70" y="644" class="font small">• 15s throttled <tspan class="mono">session_snapshots</tspan> cache</text>
 
   <rect x="344" y="532" width="270" height="122" rx="8" fill="#FEF2F2" stroke="#DC2626" stroke-width="1.5"/>
-  <text x="356" y="553" class="font box-title" fill="#B91C1C">Atomic Dual-State Rollback</text>
-  <text x="356" y="572" class="font small">• One-click rollback restores atomically:</text>
-  <text x="366" y="590" class="font small">① APFS COW transcript + ② SQLite memories</text>
+  <text x="356" y="553" class="font box-title" fill="#B91C1C">Zero-Copy Dual-State Rollback</text>
+  <text x="356" y="572" class="font small">• One-click cross-OS atomic restore:</text>
+  <text x="366" y="590" class="font small">① Zstd frame truncate + ② SQLite mem</text>
   <text x="356" y="608" class="font small">• <tspan font-weight="700" fill="#B91C1C">Preserves post-fold user_locked rules</tspan></text>
-  <text x="356" y="626" class="font small">• Auto-compensates on <tspan class="mono">apply-failed</tspan></text>
-  <text x="356" y="644" class="font small">• Full <tspan class="mono">curation_log</tspan> atomic undo stack</text>
+  <text x="356" y="626" class="font small">• Mixed-frame split + <tspan class="mono">apply-failed</tspan> undo</text>
+  <text x="356" y="644" class="font small">• <tspan class="mono">curation_log</tspan> undo + 2 MB audit rotation</text>
 
   <line x1="510" y1="514" x2="510" y2="530" stroke="#D97706" stroke-width="1.6" marker-end="url(#arr-a)"/>
   <path d="M 480 514 L 480 522 L 194 522 L 194 530" fill="none" stroke="#16A34A" stroke-width="1.6" marker-end="url(#arr-g)"/>
@@ -131,12 +131,12 @@
   <rect x="680" y="126" width="394" height="150" rx="10" fill="#ECFDF5" stroke="#16A34A" stroke-width="2"/>
   <rect x="694" y="136" width="118" height="20" rx="5" fill="#15803D"/>
   <text x="705" y="150" class="mono badge" fill="#FFFFFF">@resido/core</text>
-  <text x="820" y="150" class="font box-title">Host-Agnostic Kernel (9 Subpaths)</text>
-  <text x="694" y="174" class="mono small" fill="#166534">store · snr · workset · recall · compact</text>
-  <text x="694" y="191" class="mono small" fill="#166534">llm_distill · tokens · mustkeep · paths</text>
+  <text x="820" y="150" class="font box-title">Host-Agnostic Kernel (10 Subpaths)</text>
+  <text x="694" y="174" class="mono small" fill="#166534">store · media · snr · workset · recall</text>
+  <text x="694" y="191" class="mono small" fill="#166534">compact · llm-distill · tokens · mustkeep · paths</text>
 
   <rect x="694" y="202" width="366" height="62" rx="7" fill="#FFFFFF" stroke="#86EFAC" stroke-width="1.2"/>
-  <text x="704" y="219" class="font badge" fill="#15803D">resido.db · node:sqlite Schema v10 (WAL + FTS5)</text>
+  <text x="704" y="219" class="font badge" fill="#15803D">resido.db · node:sqlite Schema v11 (WAL + FTS5)</text>
   <text x="704" y="237" class="mono small">memories (+FTS5) · checkpoints · gate_events</text>
   <text x="704" y="253" class="mono small">recall_events · curation_log · snapshots · meta</text>
 
@@ -159,7 +159,7 @@
   <text x="692" y="492" class="font small" fill="#4C1D95">60-sec agent setup:</text>
   <text x="692" y="509" class="font small">Claude Code · Cursor</text>
   <text x="692" y="525" class="font small">Codex · Antigravity</text>
-  <text x="692" y="542" class="font small" fill="#6D28D9" font-weight="600">28/28 E2E assertions</text>
+  <text x="692" y="542" class="font small" fill="#6D28D9" font-weight="600">30/30 E2E assertions</text>
 
   <!-- DSH Package -->
   <rect x="884" y="304" width="190" height="248" rx="10" fill="#EFF6FF" stroke="#2563EB" stroke-width="1.8"/>
@@ -177,7 +177,7 @@
   <text x="896" y="492" class="font small" fill="#1E3A8A">Zero-loss dual-track:</text>
   <text x="896" y="509" class="font small">Auto-reuses ledger.db</text>
   <text x="896" y="525" class="font small">Routes / tags / env</text>
-  <text x="896" y="542" class="font small" fill="#1D4ED8" font-weight="600">24/24 test suites pass</text>
+  <text x="896" y="542" class="font small" fill="#1D4ED8" font-weight="600">25/25 test suites pass</text>
 
   <!-- Decoupled eval/ Box -->
   <rect x="680" y="574" width="394" height="96" rx="10" fill="#FFFFFF" stroke="#64748B" stroke-width="1.5" stroke-dasharray="6,4"/>

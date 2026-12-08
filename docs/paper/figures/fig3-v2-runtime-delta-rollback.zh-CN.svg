@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1120 710" width="1120" height="710" role="img" aria-labelledby="title desc">
-  <title id="title">Resido v0.6 / v0.2 真实生产运行链路、Delta v2 演化链、双态可逆回滚与三包架构</title>
-  <desc id="desc">严格对齐 packages/dsh/index.js 真实 middleware 注册顺序、Delta v2 替代演化链与双态快照回滚，以及 @resido/core、@resido/mcp、@resido/dsh 三包生态与 eval 解耦边界。</desc>
+  <title id="title">Resido v0.6 / v0.3 真实生产运行链路、零拷贝双态回滚与三包架构</title>
+  <desc id="desc">严格对齐 packages/dsh/index.js 真实 middleware 注册顺序、多模态图片外置治理、Delta v2 替代演化链与跨平台零拷贝 Zstd 帧级回滚，以及 @resido/core、@resido/mcp、@resido/dsh 三包生态与 eval 解耦边界。</desc>
   <defs>
     <style>
       .font { font-family: 'Inter', -apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Segoe UI', sans-serif; }
@@ -34,7 +34,7 @@
   <rect x="0" y="0" width="1120" height="710" rx="14" fill="#FFFFFF" stroke="#E2E8F0" stroke-width="1.5"/>
 
   <!-- Header -->
-  <text x="32" y="38" class="font title">图 3　Resido v0.6 / v0.2 真实运行链路、Delta v2 双态回滚与三包开源架构</text>
+  <text x="32" y="38" class="font title">图 3　Resido v0.6 / v0.3 真实运行链路、零拷贝回滚与三包开源架构</text>
   <text x="32" y="58" class="font subtitle">100% 映射生产代码（纯 Node.js ≥ 24 + 原生 <tspan class="mono">node:sqlite</tspan> WAL/FTS5，零 Python 子进程，零外部 npm 运行时依赖）</text>
 
   <!-- ==================== LEFT HALF: RUNTIME DATAFLOW (x: 28..640) ==================== -->
@@ -51,8 +51,8 @@
   <rect x="58" y="158" width="556" height="44" rx="8" fill="#FFFFFF" stroke="#3B82F6" stroke-width="1.4"/>
   <rect x="68" y="169" width="22" height="22" rx="11" fill="#2563EB"/>
   <text x="75" y="184" class="font badge" fill="#FFFFFF">1</text>
-  <text x="100" y="176" class="font box-title">超长单轮分段换页 + 轮内大工具瘦身（<tspan class="mono">pruner.js</tspan>）</text>
-  <text x="100" y="193" class="font small">step≥12 / 噪声≥40k / 90s 冷却；共享 <tspan class="mono">isSessionDistilling</tspan> 互斥锁避让蒸馏，消除假警</text>
+  <text x="100" y="176" class="font box-title">超长单轮分段换页 + 工具/图片外置瘦身（<tspan class="mono">pruner.js</tspan>）</text>
+  <text x="100" y="193" class="font small">step≥12 / 40k 噪声 / 90s；工具截图原生 <tspan class="mono">image/offload</tspan> 外置，硬保活跃轮用户图</text>
 
   <line x1="336" y1="202" x2="336" y2="212" stroke="#2563EB" stroke-width="1.8" marker-end="url(#arr-b)"/>
 
@@ -83,22 +83,22 @@
 
   <!-- Async Path Container: session/event -->
   <rect x="44" y="396" width="584" height="274" rx="10" fill="#FFFBEB" stroke="#FCD34D" stroke-width="1.5"/>
-  <text x="58" y="417" class="font sec-title" fill="#92400E">② <tspan class="mono">session/event</tspan> 异步换页、Delta v2 演化与双态可逆回滚</text>
+  <text x="58" y="417" class="font sec-title" fill="#92400E">② <tspan class="mono">session/event</tspan> 异步换页、Delta v2 演化与跨平台零拷贝回滚</text>
 
   <!-- Async Row 1: SNR -> Snapshot -> Delta v2 -->
   <rect x="58" y="430" width="144" height="84" rx="8" fill="#FFFFFF" stroke="#D97706" stroke-width="1.5"/>
-  <text x="70" y="450" class="font box-title">SNR 探针触发</text>
-  <text x="70" y="468" class="font small"><tspan class="mono">snr.js</tspan> (0.35 ms)</text>
-  <text x="70" y="485" class="font small">三臂状态机 +</text>
+  <text x="70" y="450" class="font box-title">SNR + 视觉探针</text>
+  <text x="70" y="468" class="font small"><tspan class="mono">snr.js+media.js</tspan></text>
+  <text x="70" y="485" class="font small">三臂 + 活图≥4 帽</text>
   <text x="70" y="501" class="font small">空窗后台预蒸馏</text>
 
   <line x1="202" y1="472" x2="218" y2="472" stroke="#D97706" stroke-width="1.8" marker-end="url(#arr-a)"/>
 
   <rect x="220" y="430" width="168" height="84" rx="8" fill="#FFFFFF" stroke="#D97706" stroke-width="1.5"/>
-  <text x="232" y="450" class="font box-title">写前双态快照</text>
+  <text x="232" y="450" class="font box-title">写前锚点（0B 拷贝）</text>
   <text x="232" y="468" class="font small">① SQLite 记忆快照</text>
   <text x="232" y="484" class="font small"><tspan class="mono">memories_snapshot</tspan></text>
-  <text x="232" y="501" class="font small">② APFS COW 日志快照</text>
+  <text x="232" y="501" class="font small">② 逻辑 <tspan class="mono">pre_fold_seq</tspan></text>
 
   <line x1="388" y1="472" x2="404" y2="472" stroke="#D97706" stroke-width="1.8" marker-end="url(#arr-a)"/>
 
@@ -118,12 +118,12 @@
   <text x="70" y="644" class="font small">• 15s 节流采样 <tspan class="mono">session_snapshots</tspan></text>
 
   <rect x="344" y="532" width="270" height="122" rx="8" fill="#FEF2F2" stroke="#DC2626" stroke-width="1.5"/>
-  <text x="356" y="553" class="font box-title" fill="#B91C1C">双态原子回滚 &amp; 失败自动补偿</text>
-  <text x="356" y="572" class="font small">• 一键回滚同步还原：</text>
-  <text x="366" y="590" class="font small">① APFS COW 会话日志 + ② SQLite 记忆态</text>
+  <text x="356" y="553" class="font box-title" fill="#B91C1C">零拷贝双态回滚 &amp; 失败自动补偿</text>
+  <text x="356" y="572" class="font small">• 一键回滚同步还原（全平台零全量拷贝）：</text>
+  <text x="366" y="590" class="font small">① Zstd 帧截断(.tail.zstd) + ② SQLite 记忆</text>
   <text x="356" y="608" class="font small">• <tspan font-weight="700" fill="#B91C1C">自动保留换页后人工新增的 user_locked</tspan></text>
-  <text x="356" y="626" class="font small">• <tspan class="mono">apply-failed</tspan> 自动补偿回退，零状态分裂</text>
-  <text x="356" y="644" class="font small">• 全部变更入 <tspan class="mono">curation_log</tspan> 支持原子 Undo</text>
+  <text x="356" y="626" class="font small">• 混帧外科拆分 + <tspan class="mono">apply-failed</tspan> 自动补偿</text>
+  <text x="356" y="644" class="font small">• <tspan class="mono">curation_log</tspan> Undo + 2MB 审计轮转清理</text>
 
   <line x1="510" y1="514" x2="510" y2="530" stroke="#D97706" stroke-width="1.6" marker-end="url(#arr-a)"/>
   <path d="M 480 514 L 480 522 L 194 522 L 194 530" fill="none" stroke="#16A34A" stroke-width="1.6" marker-end="url(#arr-g)"/>
@@ -137,13 +137,13 @@
   <rect x="680" y="126" width="394" height="150" rx="10" fill="#ECFDF5" stroke="#16A34A" stroke-width="2"/>
   <rect x="694" y="136" width="122" height="20" rx="5" fill="#15803D"/>
   <text x="706" y="150" class="mono badge" fill="#FFFFFF">@resido/core</text>
-  <text x="824" y="150" class="font box-title">宿主无关核心内核（9 子路径）</text>
-  <text x="694" y="174" class="mono small" fill="#166534">store · snr · workset · recall · compact</text>
-  <text x="694" y="191" class="mono small" fill="#166534">llm_distill · tokens · mustkeep · paths</text>
+  <text x="824" y="150" class="font box-title">宿主无关核心内核（10 子路径）</text>
+  <text x="694" y="174" class="mono small" fill="#166534">store · media · snr · workset · recall</text>
+  <text x="694" y="191" class="mono small" fill="#166534">compact · llm-distill · tokens · mustkeep · paths</text>
 
-  <!-- Schema v10 inner card -->
+  <!-- Schema v11 inner card -->
   <rect x="694" y="202" width="366" height="62" rx="7" fill="#FFFFFF" stroke="#86EFAC" stroke-width="1.2"/>
-  <text x="704" y="219" class="font badge" fill="#15803D">resido.db · node:sqlite Schema v10（WAL + FTS5）</text>
+  <text x="704" y="219" class="font badge" fill="#15803D">resido.db · node:sqlite Schema v11（WAL + FTS5）</text>
   <text x="704" y="237" class="mono small">memories (+FTS5) · checkpoints · gate_events</text>
   <text x="704" y="253" class="mono small">recall_events · curation_log · snapshots · meta</text>
 
@@ -167,7 +167,7 @@
   <text x="692" y="492" class="font small" fill="#4C1D95">60 秒接入任意客户端：</text>
   <text x="692" y="509" class="font small">Claude Code · Cursor</text>
   <text x="692" y="525" class="font small">Codex · Antigravity</text>
-  <text x="692" y="542" class="font small" fill="#6D28D9" font-weight="600">28/28 E2E 断言全绿</text>
+  <text x="692" y="542" class="font small" fill="#6D28D9" font-weight="600">30/30 E2E 断言全绿</text>
 
   <!-- DSH Package -->
   <rect x="884" y="304" width="190" height="248" rx="10" fill="#EFF6FF" stroke="#2563EB" stroke-width="1.8"/>
@@ -185,7 +185,7 @@
   <text x="896" y="492" class="font small" fill="#1E3A8A">双轨无损兼容：</text>
   <text x="896" y="509" class="font small">自动沿用存量 ledger.db</text>
   <text x="896" y="525" class="font small">路由 / 标签 / 环境变量</text>
-  <text x="896" y="542" class="font small" fill="#1D4ED8" font-weight="600">24/24 回归套件全绿</text>
+  <text x="896" y="542" class="font small" fill="#1D4ED8" font-weight="600">25/25 回归套件全绿</text>
 
   <!-- Decoupled eval/ Box -->
   <rect x="680" y="574" width="394" height="96" rx="10" fill="#FFFFFF" stroke="#64748B" stroke-width="1.5" stroke-dasharray="6,4"/>
