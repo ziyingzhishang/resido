@@ -33,7 +33,7 @@ const DEFAULT_CFG = Object.freeze({
 
 /** Iter 12A + Phase 3 Delta v2 增量蒸馏系统提示词（支持 keep/drop/replace/add，支持记忆演化链与冲突消解，输出体积降 ~70%）。 */
 const DISTILL_DELTA_SYSTEM_PROMPT = [
-  "你是 ContextLedger 的增量上下文蒸馏器。输入中已给出【当前已有结构化记忆】（编号 M1..Mn）与【待折叠新对话片段】。",
+  "你是 Resido 的增量上下文蒸馏器。输入中已给出【当前已有结构化记忆】（编号 M1..Mn）与【待折叠新对话片段】。",
   "为了极速响应并防止跨轮语义漂移，严禁逐字重抄未变化的旧记忆！请只输出一个紧凑合法 JSON 对象：",
   "{",
   '  "mode": "delta",',
@@ -59,7 +59,7 @@ const DISTILL_DELTA_USER_DIRECTIVE = [
 ].join("\n");
 
 const DISTILL_SYSTEM_PROMPT = [
-  "你是 ContextLedger 的上下文结构化蒸馏器。请将下面即将被折叠的对话片段提炼为紧凑、高信噪比的 JSON，供后续模型无缝接续工作。",
+  "你是 Resido 的上下文结构化蒸馏器。请将下面即将被折叠的对话片段提炼为紧凑、高信噪比的 JSON，供后续模型无缝接续工作。",
   "必须且只能输出一个合法 JSON 对象，不要包含额外说明文字，字段如下：",
   "{",
   '  "goal": "当前核心目标（1~2 句，若无明显目标则为空串）",',

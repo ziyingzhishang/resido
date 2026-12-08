@@ -15,9 +15,22 @@ import { fileURLToPath } from "node:url";
 
 const _HERE = path.dirname(fileURLToPath(import.meta.url));
 
-/** 默认用户数据根：~/.dsh/contextledger/data（独立仓库与 npm 安装的默认持久化目录）。 */
+/** 默认用户数据根：
+ *   - 优先使用已有 ~/.dsh/resido/data（若其中已存在 resido.db）
+ *   - 若新目录尚未建库但旧路径 ~/.dsh/contextledger/data（含 ledger.db 或任意旧状态）已存在，自动沿用旧数据根确保零迁移、零丢数
+ *   - 全新安装默认落入 ~/.dsh/resido/data
+ */
 export function defaultDataRoot() {
-  return path.join(os.homedir(), ".dsh", "contextledger", "data");
+  const home = os.homedir();
+  const residoRoot = path.join(home, ".dsh", "resido", "data");
+  const legacyRoot = path.join(home, ".dsh", "contextledger", "data");
+  try {
+    if (fs.existsSync(path.join(residoRoot, "resido.db"))) return residoRoot;
+    if (fs.existsSync(path.join(legacyRoot, "ledger.db")) || fs.existsSync(legacyRoot)) {
+      return legacyRoot;
+    }
+  } catch { /* ignore */ }
+  return residoRoot;
 }
 
 /** 默认 bridgeDir 推导：优先 $RESIDO_BRIDGE_DIR / $CL_BRIDGE_DIR，否则按当前包目录相对定位 contextledger-bridge（零硬编码个人路径）。 */

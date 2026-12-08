@@ -44,7 +44,9 @@ export function resolveSuperagentDir(overrideDir) {
 
 function defaultProjCacheDir(overrideDir) {
   if (overrideDir) return String(overrideDir);
-  if (process.env.CL_TITLE_DIR) return String(process.env.CL_TITLE_DIR);
+  if (process.env.RESIDO_TITLE_DIR || process.env.CL_TITLE_DIR) {
+    return String(process.env.RESIDO_TITLE_DIR || process.env.CL_TITLE_DIR);
+  }
   try { return path.join(os.homedir(), ".dsh", "storages", "session_projcache", "sessions"); }
   catch { return ""; }
 }

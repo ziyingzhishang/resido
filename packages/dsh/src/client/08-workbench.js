@@ -104,7 +104,9 @@
     // ==================== 顶层全局工作台容器（收敛为 3 个纯粹全局 Tab：全局驾驶舱 / 全局时间线 / 策略与模型） ====================
     function readSavedTab() {
       try {
-        const v = typeof localStorage !== "undefined" ? localStorage.getItem("cl-v2-tab") : "";
+        const v = typeof localStorage !== "undefined"
+          ? (localStorage.getItem("resido-tab") || localStorage.getItem("cl-v2-tab"))
+          : "";
         if (v === "cockpit" || v === "timeline" || v === "settings") return v;
       } catch { /* ignore */ }
       return "cockpit";
@@ -126,7 +128,7 @@
         const safe = (next === "cockpit" || next === "timeline" || next === "settings") ? next : "cockpit";
         setTabState(safe);
         if (safe === "cockpit") setDrilledFromCockpit(false);
-        try { if (typeof localStorage !== "undefined") localStorage.setItem("cl-v2-tab", safe); } catch { /* ignore */ }
+        try { if (typeof localStorage !== "undefined") localStorage.setItem("resido-tab", safe); } catch { /* ignore */ }
       }, []);
 
       const onNotify = useCallback((kind, text) => {
@@ -199,7 +201,7 @@
 
       const loadSessions = useCallback(async () => {
         try {
-          const j = await apiJson("/api/contextledger/v2/sessions");
+          const j = await apiJson("/api/resido/v2/sessions");
           const list = j.sessions || [];
           setSessions(list);
           setSelectedSid((prev) => prev || (list[0] && list[0].sessionId) || "");
@@ -324,7 +326,7 @@
           try {
             const layout = getSvc("layout");
             if (layout && typeof layout.selectPanel === "function") {
-              try { if (typeof localStorage !== "undefined") localStorage.setItem("cl-v2-tab", "cockpit"); } catch {}
+              try { if (typeof localStorage !== "undefined") localStorage.setItem("resido-tab", "cockpit"); } catch {}
               layout.selectPanel("contextledger-console");
               return true;
             }

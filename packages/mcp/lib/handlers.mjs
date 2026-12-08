@@ -2,7 +2,7 @@
  * Resido MCP Tool, Resource, and Prompt Handlers.
  *
  * Directly backed by Resido's pure Node 24 + built-in node:sqlite (Schema v10)
- * attention-budget governance engine (`packages/contextledger/lib/*`).
+ * attention-budget governance engine (`@resido/core`).
  */
 import crypto from "node:crypto";
 import os from "node:os";
@@ -325,7 +325,7 @@ function mapTranscriptToEvents(messages) {
       });
     } else {
       const source = m.is_checkpoint
-        ? { kind: "compact-checkpoint", compactionId: "cl-mcp", provider: "contextledger" }
+        ? { kind: "compact-checkpoint", compactionId: "resido-mcp", provider: "resido" }
         : m.is_host_injection
           ? { kind: "runtime-context", form: "host-injection" }
           : { kind: "user" };

@@ -367,10 +367,21 @@ function makeId(prefix = "mem") {
   return prefix + "_" + crypto.randomUUID().replace(/-/g, "").slice(0, 12);
 }
 
+/** 解析数据根下的默认 SQLite 路径：优先已有 resido.db；若仅存在历史 ledger.db 则自动沿用（零数据丢失）；全新安装创建 resido.db。 */
+export function resolveDefaultDbPath(root) {
+  const primary = path.join(root, "resido.db");
+  const legacy = path.join(root, "ledger.db");
+  try {
+    if (fs.existsSync(primary)) return primary;
+    if (fs.existsSync(legacy)) return legacy;
+  } catch { /* ignore */ }
+  return primary;
+}
+
 /** 打开或复用单库 SQLite 实例（每个数据根单一连接，WAL 模式）。 */
 export function openStore(bridgeDir, opts = {}) {
   const root = opts.dataRoot || resolveDataRoot(bridgeDir);
-  const dbPath = opts.dbPath || path.join(root, "ledger.db");
+  const dbPath = opts.dbPath || resolveDefaultDbPath(root);
   const key = dbPath === ":memory:" ? (":memory:" + crypto.randomUUID()) : path.resolve(dbPath);
   if (dbPath !== ":memory:" && _stores.has(key)) return _stores.get(key);
 

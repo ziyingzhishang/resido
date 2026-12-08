@@ -288,17 +288,17 @@ store.updateMemory(m1.id, { content: "严禁绕过沙箱与生产写保护" });
   const textDump = JSON.stringify(tree);
   ok(textDump.includes("全局驾驶舱") && textDump.includes("全局时间线") && textDump.includes("策略与模型") && !textDump.includes("上下文工作台"),
      "client.js 全局面板收敛为纯粹 3 Tab（全局驾驶舱 / 全局时间线 / 策略与模型）");
-  ok(convViewSlot && convViewSlot.spec.id === "contextledger-session" && convViewSlot.spec.label() === "记忆账本",
-     "client.js 在 conversation.view 注册专属命名「记忆账本」（绝不与“上下文”泛词冲突）");
+  ok(convViewSlot && convViewSlot.spec.id === "contextledger-session" && convViewSlot.spec.label() === "留度",
+     "client.js 在 conversation.view 注册专属品牌名「留度」（绝不与“上下文”泛词冲突）");
   const convProps = typeof convViewSlot.spec.inject === "function" ? convViewSlot.spec.inject(sid1) : {};
   const convTree = convViewSlot.comp(convProps);
   const convTreeDump = JSON.stringify(convTree);
-  ok(convTreeDump.includes("记忆账本") && convTreeDump.includes("工作记忆") && convTreeDump.includes("运作记录")
+  ok(convTreeDump.includes("留度") && convTreeDump.includes("工作记忆") && convTreeDump.includes("运作记录")
      && convTreeDump.includes("clv2-in-conv") && convTree.props["data-cl-hide-composer"] === "true",
-     "会话顶栏「记忆账本」正确渲染工作记忆/运作记录分段并自动隐藏底部会话输入框");
-  ok(registeredRightTypes.some((d) => d.id === "@resido/dsh/sidebar" && d.kind === "contextledger" && d.title() === "记忆账本")
+     "会话顶栏「留度」正确渲染工作记忆/运作记录分段并自动隐藏底部会话输入框");
+  ok(registeredRightTypes.some((d) => d.id === "@resido/dsh/sidebar" && d.kind === "contextledger" && d.title() === "留度")
      && rightPaneSlot && rightPaneSlot.spec.key === "@resido/dsh/sidebar",
-     "右侧分栏 sidebarRightTabs + sidebar.right.pane.tab 同源注册「记忆账本」");
+     "右侧分栏 sidebarRightTabs + sidebar.right.pane.tab 同源注册「留度」");
   const sbProps = typeof rightPaneSlot.spec.inject === "function" ? rightPaneSlot.spec.inject(sid1) : {};
   const sbTree = rightPaneSlot.comp(sbProps);
   const sbTreeDump = JSON.stringify(sbTree);
@@ -306,7 +306,7 @@ store.updateMemory(m1.id, { content: "严禁绕过沙箱与生产写保护" });
      "右侧分栏视图保持紧凑分栏态、不隐藏主对话输入框，并提供「全宽展开」回切顶栏能力");
   ok(clientCode.includes("@container cockpit") && clientCode.includes("@container card") && clientCode.includes("ResizeObserver") && clientCode.includes("导出快照"),
      "client.js 包含三层 Container Queries、ResizeObserver 双主图铺满与观测快照导出");
-  ok(clientCode.includes("cl-v2-cockpit-range") && clientCode.includes("安全区聚合簇") && clientCode.includes("聚焦轴")
+  ok(clientCode.includes("resido-cockpit-range") && clientCode.includes("cl-v2-cockpit-range") && clientCode.includes("安全区聚合簇") && clientCode.includes("聚焦轴")
      && clientCode.includes("智能标签") && clientCode.includes("打开原对话") && clientCode.includes("clv2-drill-bar")
      && clientCode.includes("ck-scope-chip") && clientCode.includes("ck-ins-grid"),
      "client.js 包含时间窗持久化、四重防叠压象限、会话速览抽屉与解耦下钻返回条");
@@ -322,9 +322,9 @@ store.updateMemory(m1.id, { content: "严禁绕过沙箱与生产写保护" });
      && clientCode.includes("prune-noise") && clientCode.includes("⟪ 最新") && clientCode.includes("tl-day-hd"),
      "client.js 运作时间线具备时间维度、默认降噪、异常聚焦、日分组时间轴、栈式游标翻页与安全维护入口");
   ok(clientCode.includes("function PaginationBar(")
-     && clientCode.includes("cl-v2-ps-cockpit-sess")
-     && clientCode.includes("cl-v2-ps-ws-mem")
-     && clientCode.includes("cl-v2-ps-timeline")
+     && clientCode.includes("resido-ps-cockpit-sess")
+     && clientCode.includes("resido-ps-ws-mem")
+     && clientCode.includes("resido-ps-timeline")
      && clientCode.includes("clv2-pane-sticky")
      && clientCode.includes("clv2-slot-bar")
      && !clientCode.includes("coldSessions.slice(0, 8)"),

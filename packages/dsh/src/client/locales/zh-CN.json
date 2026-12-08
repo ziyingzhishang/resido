@@ -1,12 +1,11 @@
 {
   "lang.auto": "跟随宿主",
   "lang.autoWith": "跟随宿主 ({lang})",
-  "lang.tooltip": "切换 ContextLedger 界面语言（默认自动跟随 DeepSeek Harness 宿主）",
+  "lang.tooltip": "切换 Resido 留度界面语言（默认自动跟随 DeepSeek Harness 宿主）",
   "lang.switched": "界面语言已切换为：{lang}",
-
-  "nav.workbench": "ContextLedger 工作台",
-  "nav.memoryLedger": "记忆账本",
-  "nav.memoryLedgerFull": "记忆账本（ContextLedger）",
+  "nav.workbench": "Resido 留度工作台",
+  "nav.memoryLedger": "留度",
+  "nav.memoryLedgerFull": "Resido 留度",
   "nav.sidebarGuideDesc": "边聊边查看/锁定工作记忆、换页 Diff 与治理记录",
   "nav.tabCockpit": "全局驾驶舱",
   "nav.tabTimeline": "全局时间线",
@@ -16,21 +15,20 @@
   "nav.backMain": "‹ 返回主会话",
   "nav.backCockpit": "‹ 返回全局驾驶舱",
   "nav.focusSession": "聚焦会话：{title}",
-  "nav.openLedger": "进入记忆账本",
+  "nav.openLedger": "进入留度",
   "nav.openChat": "打开原对话",
   "nav.pinSidebar": "◫ 分栏常驻",
-  "nav.pinSidebarTip": "在右侧分栏常驻记忆账本并回到对话，实现边聊边盯",
+  "nav.pinSidebarTip": "在右侧分栏常驻留度并回到对话，实现边聊边盯",
   "nav.expandFull": "⤢ 全宽展开",
-  "nav.expandFullTip": "切到会话顶部「记忆账本」宽屏双栏工作台",
+  "nav.expandFullTip": "切到会话顶部「留度」宽屏双栏工作台",
   "nav.openCockpit": "↗ 全局驾驶舱",
-  "nav.openCockpitTip": "打开 ContextLedger 全局驾驶舱",
+  "nav.openCockpitTip": "打开 Resido 留度全局驾驶舱",
   "nav.noSessionBound": "尚未绑定会话上下文。",
   "nav.errHostNavNotReady": "宿主导航服务未就绪，请重启 DeepSeek Harness 后重试",
   "nav.errOpenSession": "无法打开会话 {sid}（可能已被归档、删除或宿主 uiWorkspace 未就绪）",
-  "nav.errOpenLedger": "无法打开会话 {sid} 的记忆账本（请确认会话未被归档）",
-  "nav.errOpenSidebar": "无法为会话 {sid} 打开右侧分栏记忆账本",
+  "nav.errOpenLedger": "无法打开会话 {sid} 的留度视图（请确认会话未被归档）",
+  "nav.errOpenSidebar": "无法为会话 {sid} 打开右侧分栏留度视图",
   "nav.errNoSession": "当前暂无可打开的会话",
-
   "common.all": "全部",
   "common.refresh": "↻ 刷新",
   "common.refreshPlain": "刷新",
@@ -73,7 +71,6 @@
   "common.default": "默认",
   "common.unfilled": "(未填)",
   "common.notSampled": "未采样",
-
   "pager.cursorInfo": "第 {page} 页 · 本页 {count} {unit}{span}",
   "pager.latest": "⟪ 最新",
   "pager.latestTip": "回到最新第 1 页",
@@ -83,7 +80,6 @@
   "pager.perPage": "每页",
   "pager.all": "全部",
   "pager.offsetInfo": "显示 {start}–{end} / 共 {total} {unit}",
-
   "api.nonJson": "接口返回非 JSON（HTTP {status}）",
   "api.httpFail": "请求失败 HTTP {status}",
   "api.csrfBlocked": "拒绝跨站写请求（CSRF 保护）",
@@ -110,7 +106,6 @@
   "api.gran.1d": "1天",
   "api.gran.1w": "1周",
   "api.bucketUnit": "{label} 桶",
-
   "slot.constraint": "生效约束",
   "slot.decision": "关键决策",
   "slot.goal": "当前目标",
@@ -118,7 +113,6 @@
   "slot.open_issue": "未决问题",
   "slot.next_step": "下一步",
   "slot.note": "补充备忘",
-
   "scope.session": "当前会话",
   "scope.project": "项目共享",
   "scope.global": "全局共享",
@@ -128,7 +122,6 @@
   "scope.opt.session": "作用域：当前会话",
   "scope.opt.project": "作用域：项目共享",
   "scope.opt.global": "作用域：全局共享",
-
   "origin.user": "人工",
   "origin.userFull": "人工录入",
   "origin.llm": "LLM 蒸馏",
@@ -137,7 +130,6 @@
   "origin.official": "官方摘要",
   "origin.migrated": "迁移",
   "origin.auto": "自动提取",
-
   "trigger.snr-degraded": "信噪比劣化",
   "trigger.snr-coldstart": "冷启引导",
   "trigger.capacity-ceiling": "容量兜底(42%)",
@@ -147,7 +139,6 @@
   "trigger.panel": "手动换页",
   "trigger.manual": "手动压缩",
   "trigger.auto": "官方换页",
-
   "mode.llm": "LLM 蒸馏",
   "mode.llm-delta": "⚡ Delta 蒸馏",
   "mode.llm-predistill": "⚡ 后台预蒸馏",
@@ -155,7 +146,6 @@
   "mode.rules": "规则回退",
   "mode.sqlite-fallback": "规则兜底",
   "mode.manual-apply": "手动应用",
-
   "skip.below-delta-floor": "新增噪声未达防抖线",
   "skip.min-interval": "冷却期内跳过",
   "skip.no-foldable-span": "无安全可折叠区间",
@@ -167,14 +157,12 @@
   "skip.llm-timeout-fallback": "LLM 蒸馏超时降级",
   "skip.llm-failed-skip": "LLM 异常保护跳过",
   "skip.preserve-crosses-shadow": "宪法段横跨折叠区",
-
   "recallSkip.trivial-cue": "短确认语免打扰",
   "recallSkip.all-on-surface": "已在当前屏去重",
   "recallSkip.below-threshold": "相关性低于门槛",
   "recallSkip.empty-pool": "候选池为空",
   "recallSkip.budget-exhausted": "预算帽耗尽",
   "recallSkip.recall-disabled": "召回已关闭",
-
   "curation.create": "新增记忆",
   "curation.edit": "编辑记忆",
   "curation.update": "更新记忆",
@@ -187,7 +175,6 @@
   "curation.rollback_restore": "换页回滚还原",
   "curation.undo": "原子撤销",
   "curation.fallback": "人工修订 · {op}",
-
   "snr.cold-start-first-turn": "首轮保护中",
   "snr.cold-start-too-short": "冷启保护（<3轮）",
   "snr.post-checkpoint-in-turn": "本轮换页后保护中",
@@ -203,14 +190,12 @@
   "snr.pressure-ratio-ceiling": "窗口占比触顶就绪",
   "snr.healthy-snr": "信噪比健康",
   "snr.trigger-disabled": "自动换页已关",
-
   "criteria.constitution": "① 锁定约束",
   "criteria.mustKeep": "⑥ 未结必保留",
   "criteria.budget": "② 工作集预算",
   "criteria.focus": "③ 焦点一致",
   "criteria.redundancy": "④ 无冗余",
   "criteria.recent": "⑤ 近期原文",
-
   "gate.unknownTitle": "未知守门提示",
   "gate.mustkeepSectionTitle": "工作集缺少「未结事项·必保留」区块",
   "gate.mustkeepSectionDesc": "本会话存在未结工单/关注项，但当前换页摘要正文中未包含必保留区块头。",
@@ -248,7 +233,6 @@
   "gate.evTimeoutAdvice": "无需处理；可点右上角「清理维护」安全清理 3 天前的历史超时记录。",
   "gate.evHintFallback": "守门提示（{verdict}）",
   "gate.sep": "；",
-
   "cockpit.loading": "正在加载全局驾驶舱…",
   "cockpit.loadFailed": "驾驶舱加载失败：{err}",
   "cockpit.exportOk": "已导出观测快照 {filename}（{kb} KB）",
@@ -296,7 +280,7 @@
   "cockpit.obsDistill": "蒸馏 P50/P95",
   "cockpit.obsDistillTip": "LLM 蒸馏 P50/P95 · 瘦身 {prune}ms · 召回 {recall}ms · 守门 {gate}ms",
   "cockpit.obsSqlite": "SQLite · 水位",
-  "cockpit.obsSqliteTip": "SQLite ledger.db 体积 · 滚动表水位: gate {gr}/{gc} · recall {rr}/{rc} · cur {cr}/{cc}",
+  "cockpit.obsSqliteTip": "SQLite 数据库体积 · 滚动表水位: gate {gr}/{gc} · recall {rr}/{rc} · cur {cr}/{cc}",
   "cockpit.obsBaseline": "真网基线",
   "cockpit.obsBaselineDriftTip": "真网连续蒸馏端到端实测 ({model})：通过 {pass} · 漂移率 DR {dr}% · 扣蒸馏总净省 {net}%",
   "cockpit.obsBaselineQaTip": "真网三臂问答实测 ({mode})：CL {cl} vs 通用摘要 {off} · Prompt 省 {save}%",
@@ -305,7 +289,6 @@
   "cockpit.obsPruneBtn": "清理日志",
   "cockpit.obsPruning": "清理中…",
   "cockpit.obsPruneTip": "清理 7 天前守门与召回过期日志",
-
   "cockpit.radarTitle": "主会话风险象限（窗口占比 × SNR）",
   "cockpit.radarPlotted": "已绘 {plotted}（实时 {live} · 快照 {snap}）{cold}",
   "cockpit.radarPlottedCold": " · 未采 {cold}",
@@ -335,7 +318,6 @@
   "cockpit.radarTipHint": "点击气泡：右侧滑出会话速览抽屉（全局不动）",
   "cockpit.radarClusterTitle": "安全区聚合簇",
   "cockpit.radarClusterHint": "点击簇气泡：在右侧抽屉逐条挑选查看",
-
   "cockpit.tlTitle": "治理吞吐与 Token 节省趋势（真实时间桶）",
   "cockpit.tlDesc": "堆叠柱=释放 Token（左轴），折线=执行次数（右轴），红三角=回滚",
   "cockpit.tlLegPage": "换页",
@@ -354,7 +336,6 @@
   "cockpit.tlTipNoAct": "无活动",
   "cockpit.tlTipRb": "回滚事件",
   "cockpit.tlTipHint": "点击柱体：抽屉查看该时段关联会话清单",
-
   "cockpit.diag3aTitle": "3A · 换页触发 & 归因",
   "cockpit.diag3aInfo": "全量触发源双维对比（释放 Token × 触发次数），点击任意行先看关联会话清单再查会话记忆卡片",
   "cockpit.diag3aBtnTok": "Token",
@@ -368,7 +349,6 @@
   "cockpit.diag3aSnrAvg": "均 ",
   "cockpit.diag3aHighSnr": " · 高SNR折 ",
   "cockpit.diag3aAppliedRb": "{applied} 生效 / {rb} 回滚",
-
   "cockpit.diag3bTitle": "3B · 守门 6 判据 & 50ms",
   "cockpit.diag3bInfo": "红线区（①锁定约束 / ⑥未结必保留）零容忍，软判据区按水平条直观对比量级；点击任意判据先看受影响会话",
   "cockpit.diag3bBadgeRed": "红线 {n}",
@@ -383,7 +363,6 @@
   "cockpit.diag3bFailOpen": "Fail-open 超时",
   "cockpit.diag3bGateMode": "守门策略档位",
   "cockpit.diag3bCsr": "CSR 约束存活基线",
-
   "cockpit.diag3cTitle": "3C · Push 召回漏斗",
   "cockpit.diag3cInfo": "上方 4 步留存漏斗自动标出转化瓶颈（!），点击任一阶段打开关联会话清单；下方完整展示未注入 skip_reason",
   "cockpit.diag3cBadge": "注 {pct} · 跳 {skip}",
@@ -402,7 +381,6 @@
   "cockpit.diag3cAvgInj": "单次均注入 / 预算帽",
   "cockpit.diag3cOffline": "离线 Recall@4 / FPR",
   "cockpit.diag3cAvgMs": "平均检索耗时",
-
   "cockpit.diag3dTitle": "3D · 记忆槽位 & 协作",
   "cockpit.diag3dInfo": "上方各槽位水平堆叠条对比 🔒锁定 / LLM 蒸馏，点击任意槽位先看持有会话清单，选定会话后直接高亮该槽位记忆卡片",
   "cockpit.diag3dOther": "他",
@@ -415,7 +393,6 @@
   "cockpit.diag3dCurLock": "锁定",
   "cockpit.diag3dCurResolve": "解决",
   "cockpit.diag3dCurUndo": "撤销",
-
   "cockpit.sessTitle": "全局主会话观测矩阵（共 {total} 个{matched} · 点击行打开右侧速览抽屉）",
   "cockpit.sessMatched": " · 筛选命中 {n}",
   "cockpit.sessDesc": "整合内存实时状态、重启前持久化快照与 SQLite 累计治理效能",
@@ -443,13 +420,12 @@
   "cockpit.stateSnap": "快照 · {ago}",
   "cockpit.stateCold": "冷会话（未采样）",
   "cockpit.memProtTip": "人工锁定 {locked} · 自动保护 {auto}",
-  "cockpit.btnLedger": "账本",
-  "cockpit.btnLedgerTip": "进入该会话顶栏「记忆账本」视图（宽屏双栏编辑工作集与 Diff）",
+  "cockpit.btnLedger": "留度",
+  "cockpit.btnLedgerTip": "进入该会话顶栏「留度」视图（宽屏双栏编辑工作集与 Diff）",
   "cockpit.btnSidebar": "分栏",
-  "cockpit.btnSidebarTip": "打开该会话并在右侧分栏常驻「记忆账本」（边聊边盯）",
+  "cockpit.btnSidebarTip": "打开该会话并在右侧分栏常驻「留度」（边聊边盯）",
   "cockpit.btnChat": "对话",
   "cockpit.btnChatTip": "经宿主导航打开该原对话（快照/冷会话同样支持）",
-
   "cockpit.drawerLiveBadge": "● 实时",
   "cockpit.drawerSnapBadge": "◐ 快照 · {ago}",
   "cockpit.drawerSnapShort": "◐ 快照",
@@ -470,7 +446,7 @@
   "cockpit.drawerSource": "来源：{origin}",
   "cockpit.drawerLastCk": "最近一次换页",
   "cockpit.drawerSidebarBtn": "◫ 分栏对照",
-  "cockpit.drawerSidebarTip": "打开会话并在右侧分栏常驻记忆账本，边聊边盯",
+  "cockpit.drawerSidebarTip": "打开会话并在右侧分栏常驻留度，边聊边盯",
   "cockpit.drawerViewTimeline": "查看该会话时间线",
   "cockpit.drawerClearScope": "✕ 恢复全局视角",
   "cockpit.drawerOnlySession": "仅看此会话图表",
@@ -481,7 +457,6 @@
   "cockpit.drawerMemBrief": "记忆 {n}{locked}",
   "cockpit.drawerViewMemCards": "查看记忆卡片 ›",
   "cockpit.drawerOpenTimeline": "在「全局时间线」按此维度查看完整流水 →",
-
   "cockpit.drillClusterTitle": "安全区聚合簇 · {n} 个健康会话",
   "cockpit.drillClusterShort": "安全区聚合簇",
   "cockpit.drillClusterSub": "高危与预警会话永不折叠，仅聚合低风险同区重叠点；点选会话查看记忆卡片",
@@ -560,7 +535,6 @@
   "cockpit.drillSlotUnit": " 条",
   "cockpit.drillSlotEmpty": "当前槽位下暂无归属于单一会话的条目（可能全部为跨会话共享记忆）。",
   "cockpit.drillSlotHint": "会话共 {active} 条活跃记忆（总锁定 {locked}）",
-
   "ws.loading": "正在加载工作台…",
   "ws.loadFailed": "工作台加载失败：{err}",
   "ws.noSourceSeq": "该条记忆由人工录入或未关联特定对话序号。",
@@ -627,7 +601,7 @@
   "ws.hostInstTitle": "🌐 宿主全局与工作区约束（由智能体设置直注 · 只读 · 不占工作集预算）",
   "ws.hostInstMeta": "{sources} 源 · ~{tok} tok",
   "ws.hostInstDefaultNote": "由 DSH 宿主原生通道直注（单一真源），请在智能体设置或对应 AGENTS.md 中维护。",
-  "ws.hostInstFullNote": "以下约束由 DSH 宿主通过 System Prompt / agent-instructions 原生直注（单一真源），ContextLedger 仅作只读全景对照，绝不重复写入工作集以节省 Token。如需修改请前往智能体设置或对应指令文件。",
+  "ws.hostInstFullNote": "以下约束由 DSH 宿主通过 System Prompt / agent-instructions 原生直注（单一真源），Resido 仅作只读全景对照，绝不重复写入工作集以节省 Token。如需修改请前往智能体设置或对应指令文件。",
   "ws.hostInstRaw": "查看原文只读片段（{chars} 字符）",
   "ws.mustKeepTitle": "📌 未结事项·必保留（本会话 · Tier 0 确定性置顶）",
   "ws.peerKeepTitle": "📎 同项目其他会话未结（仅供参考 · 非本会话指派不进 Tier 0）",
@@ -657,7 +631,6 @@
   "ws.sourcePlaceholder": "点击左侧任意记忆卡片上的「溯源」按钮，即可查看其对应的原始对话片段。",
   "ws.rawDesc": "下方展示当前 SQLite 活跃记忆 + 未结必保留项实时渲染出的工作集文本（含你刚刚编辑的内容）：",
   "ws.rawEmpty": "（当前工作集为空）",
-
   "tl.rollbackOk": "已回滚到该次换页前的会话快照并同步还原记忆态（回滚前已备份，保留人工锁定项）",
   "tl.pruneNoiseOk": "已安全清理 {total} 条冗余日志（心跳/旧超时 {gate} · 跳过 {ck}），有效快照与记忆未受影响",
   "tl.pruneExpiredOk": "已清理 7 天前守门与召回过期日志",
@@ -676,7 +649,7 @@
   "tl.maintBtn": "清理维护{cnt}",
   "tl.maintTip": "安全清理过期或冗余观测日志（绝不删活跃记忆、有效换页快照与撤销链）",
   "tl.scopeSession": "已按会话筛选：",
-  "tl.enterSessionLedger": "进入该会话记忆账本",
+  "tl.enterSessionLedger": "进入该会话留度视图",
   "tl.clearSessionFilter": "清除会话筛选",
   "tl.lockedTimeRange": "已锁定驾驶舱时段：",
   "tl.clearTimeRange": "清除时段锁定",
@@ -717,7 +690,6 @@
   "tl.gateRawCode": "原始调试码：{raw}",
   "tl.curBefore": "修改前：{text}",
   "tl.curAfter": "修改后：{text}",
-
   "st.loading": "正在加载配置…",
   "st.presetBalanced": "⚖️ 均衡推荐",
   "st.presetBalancedTip": "信噪比 <35% 换页、42% 兜底、保近 4 条工具原文（推荐）",
@@ -800,13 +772,11 @@
   "st.rail.dataStage": "即时",
   "st.rail.orderTitle": "一轮执行顺序",
   "st.rail.orderDesc": "轮首召回 → 轮内瘦身 → 轮间换页蒸馏 → 全程 6 判据守门（全链路 fail-soft）。",
-
   "st.topGate": "● 治理总闸：{state}",
   "st.topEngine": "引擎：v2 原生 SQLite",
   "st.topModules": "{n}/5 核心模块启用",
   "st.topPresets": "快捷预设",
   "st.topCustom": "✏️ 自定义",
-
   "st.trig.tag": "轮间 · PAGE-OUT",
   "st.trig.title": "自动主动换页触发",
   "st.trig.pillSnr": "SNR 自适应",
@@ -859,7 +829,6 @@
   "st.trig.cadBadge": "兼容模式",
   "st.trig.cadHint": "每累计指定轮数的真人对话触发一次换页，忽略噪声与窗口占比",
   "st.trig.cadWarn": "提示：固定轮次为旧版兼容模式，无法针对单轮大工具风暴提前介入；日常建议保持「信噪比自适应」。",
-
   "st.llm.tag": "模型 · DISTILL",
   "st.llm.title": "LLM 结构化蒸馏",
   "st.llm.desc": "换页时以 Delta 增量协议提炼 6 槽位结构化记忆（目标/约束/决策/进展/未决/下一步），自动关闭推理思考链防截断。",
@@ -894,7 +863,6 @@
   "st.llm.guard1": "✓ 永不覆盖 🔒 人工锁定项",
   "st.llm.guard2": "✓ 自动关闭思考链防截断",
   "st.llm.guard3": "✓ 异常自动回退确定性规则引擎",
-
   "st.prune.tag": "轮内 · PRUNER",
   "st.prune.title": "轮内大工具输出瘦身",
   "st.prune.pillOn": "保近 {n} 条 · 零 LLM",
@@ -917,7 +885,6 @@
   "st.prune.guard1": "✓ 仅瘦身模型已阅读消化的旧输出",
   "st.prune.guard2": "✓ 保留头 600 + 尾 400 字及 seq 溯源指针",
   "st.prune.guard3": "✓ 零 LLM 成本（<2ms）",
-
   "st.rec.tag": "轮首 · PAGE-IN",
   "st.rec.title": "Push 自动召回",
   "st.rec.desc": "每轮首步（step=1）零 LLM 成本检索已折叠历史与跨会话共享记忆，去重后以原生 runtime-context 注入。",
@@ -939,10 +906,9 @@
   "st.rec.rule2": "高相关历史/共享记忆，预算硬帽 ",
   "st.rec.rule3": "，仅放行相关性 ≥ ",
   "st.rec.rule4": " 的条目（在屏自动去重，短确认语自动免打扰）。",
-
   "st.scope.tag": "全程 · GATE",
   "st.scope.title": "守门与会话作用范围",
-  "st.scope.desc": "控制 ContextLedger 接管哪些会话，以及守门器 6 判据对上下文质量的实时校验与自动修复力度。",
+  "st.scope.desc": "控制 Resido 接管哪些会话，以及守门器 6 判据对上下文质量的实时校验与自动修复力度。",
   "st.scope.gatePerf": "稳态耗时 0~2ms · 20ms 超时自动放行",
   "st.scope.gateActTitle": "判定 + 自动修复 ",
   "st.scope.gateActDesc": "发现锁定约束或必保留段遗漏时，自动静默补发并修正工作集。",
@@ -958,12 +924,11 @@
   "st.scope.crit3": "③ 焦点一致",
   "st.scope.crit4": "④ 无大段重复",
   "st.scope.crit5": "⑤ 近期原文鲜度",
-  "st.scope.obsSub": "单会话仍可在记忆账本中单独开关",
+  "st.scope.obsSub": "单会话仍可在留度视图中单独开关",
   "st.scope.obsGlobalTitle": "全局默认开启 ",
   "st.scope.obsGlobalDesc": "对所有新建与在线主会话自动启用治理（显式排除名单除外）。",
   "st.scope.obsAllowTitle": "仅白名单会话开启（fail-closed）",
   "st.scope.obsAllowDesc": "默认静默旁观，仅对显式加入白名单的会话启用换页、瘦身与召回。",
-
   "st.data.tag": "即时操作 · DATA",
   "st.data.title": "SQLite 存储维护与历史冷会话",
   "st.data.desc": "本区操作立即生效，无需点击底部保存；历史冷会话按需只读抽取，绝不修改原会话日志。",
@@ -987,7 +952,6 @@
   "st.data.adoptBtn": "导入约束与决策",
   "st.data.engTitle": "引擎架构与持久化信息",
   "st.data.engDesc": "当前运行 v2 原生 SQLite 引擎（纯 Node 24 + node:sqlite，零 Python / cl.py 依赖；v1 兼容链路已正式退役）。",
-
   "st.foot.diffTitle": "待保存变更明细（点击条目直接切到对应模块）",
   "st.foot.invalidCustom": "⚠ 请在「LLM 蒸馏模型」中指定专用模型",
   "st.foot.dirty": "● {n} 项未保存更改",

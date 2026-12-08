@@ -13,8 +13,9 @@ import { defaultSessionFile } from "./distill.js";
 import { isCheckpointEvent, isRealUserEvent, isInternalSystemSession } from "./compact.js";
 import { estimateWorksetTokens } from "./workset.js";
 
-export const LIVE_MEMORY_OPEN_TAG = "<contextledger-live-memory";
-export const LIVE_MEMORY_CLOSE_TAG = "</contextledger-live-memory>";
+export const LIVE_MEMORY_OPEN_TAG = "<resido-live-memory";
+export const LIVE_MEMORY_CLOSE_TAG = "</resido-live-memory>";
+export const LEGACY_LIVE_MEMORY_OPEN_TAG = "<contextledger-live-memory";
 const DEFAULT_MAX_TOKENS = 800;
 
 const SLOT_ZH = Object.freeze({
@@ -68,9 +69,9 @@ export function inspectSurfaceCheckpoint(session) {
   return { hasCheckpoint: false, checkpointSeq: null, checkpointText: "" };
 }
 
-/** 从活会话 surface 或出站 messages 尾部读取最近一次下发的 <contextledger-live-memory hash="..."> 指纹。 */
+/** 从活会话 surface 或出站 messages 尾部读取最近一次下发的 <resido-live-memory hash="..."> 指纹（永久兼容旧 <contextledger-live-memory>）。 */
 function findLastLiveMemoryHash(session, messages = null) {
-  const re = /<contextledger-live-memory\s+hash="([^"]+)"/;
+  const re = /<(?:resido|contextledger)-live-memory\s+hash="([^"]+)"/;
   if (Array.isArray(messages)) {
     for (let i = messages.length - 1; i >= 0; i--) {
       const m = messageText(messages[i]).match(re);
@@ -141,8 +142,8 @@ export function evaluateLiveMemoryPatch({
     // 若先前在未换页态下发过补丁，如今用户已全部删除/解决/撤销，且尚未有 Checkpoint 接管 → 发 1 行撤销声明
     if (prevHash && prevHash !== "REVOKED" && !cp.hasCheckpoint) {
       const text = [
-        `<contextledger-live-memory hash="REVOKED">`,
-        "用户已在 ContextLedger 工作台移除或解决了先前下发的人工修订记忆，请勿继续沿用此前 <contextledger-live-memory> 快照中的旧条目。",
+        `<resido-live-memory hash="REVOKED">`,
+        "用户已在 Resido 工作台移除或解决了先前下发的人工修订记忆，请勿继续沿用此前 <resido-live-memory> 快照中的旧条目。",
         LIVE_MEMORY_CLOSE_TAG,
       ].join("\n");
       return {
@@ -179,10 +180,10 @@ export function evaluateLiveMemoryPatch({
   }
 
   const lead = (prevHash && prevHash !== "REVOKED")
-    ? "以下为用户在 ContextLedger 工作台刚刚保存的最新人工锁定记忆（取代先前 <contextledger-live-memory> 快照，须严格遵守）："
-    : "以下为用户在 ContextLedger 工作台保存并锁定的人工记忆/约束（立即生效，须严格遵守）：";
+    ? "以下为用户在 Resido 工作台刚刚保存的最新人工锁定记忆（取代先前 <resido-live-memory> 快照，须严格遵守）："
+    : "以下为用户在 Resido 工作台保存并锁定的人工记忆/约束（立即生效，须严格遵守）：";
   const text = [
-    `<contextledger-live-memory hash="${nextHash}">`,
+    `<resido-live-memory hash="${nextHash}">`,
     lead,
     ...pending.map((m) => m._line),
     LIVE_MEMORY_CLOSE_TAG,
@@ -233,7 +234,8 @@ export function createLiveMemorySync(opts) {
     for (const m of msgs || []) {
       const src = (m && (m.source || (m.data && m.data.source))) || {};
       if (src.form === "memory-live") return true;
-      if (messageText(m).includes(LIVE_MEMORY_OPEN_TAG)) return true;
+      const txt = messageText(m);
+      if (txt.includes(LIVE_MEMORY_OPEN_TAG) || txt.includes(LEGACY_LIVE_MEMORY_OPEN_TAG)) return true;
     }
     return false;
   }

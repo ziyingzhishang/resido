@@ -18,8 +18,9 @@ import { renderWorkingSet } from "./workset.js";
 import { memorySimilarity } from "./store.js";
 import { isRealUserEvent } from "./compact.js";
 
-export const SUBAGENT_WORKSET_OPEN = "<contextledger-parent-workset";
-export const SUBAGENT_WORKSET_CLOSE = "</contextledger-parent-workset>";
+export const SUBAGENT_WORKSET_OPEN = "<resido-parent-workset";
+export const SUBAGENT_WORKSET_CLOSE = "</resido-parent-workset>";
+export const LEGACY_SUBAGENT_WORKSET_OPEN = "<contextledger-parent-workset";
 export const DEFAULT_SUBAGENT_MAX_TOKENS = 900;
 
 function messageText(m) {
@@ -74,7 +75,7 @@ export function buildParentWorksetBlock({ parentSessionId, projectKey = undefine
 
   const block = [
     `${SUBAGENT_WORKSET_OPEN} parent="${parentSessionId}">`,
-    "以下为 ContextLedger 自动从父会话注入的精简工作集（硬约束与关键决策须严格遵守，无需重复确认）：",
+    "以下为 Resido 自动从父会话注入的精简工作集（硬约束与关键决策须严格遵守，无需重复确认）：",
     rendered.text,
     SUBAGENT_WORKSET_CLOSE,
   ].join("\n");
@@ -131,14 +132,15 @@ export function createSubagentGovernor(opts) {
   const stats = { injectedCount: 0, ingestedCount: 0 };
 
   function hasParentWorkset(msgs, session) {
+    const hasTag = (t) => t.includes(SUBAGENT_WORKSET_OPEN) || t.includes(LEGACY_SUBAGENT_WORKSET_OPEN);
     for (const m of msgs || []) {
-      if (messageText(m).includes(SUBAGENT_WORKSET_OPEN)) return true;
+      if (hasTag(messageText(m))) return true;
     }
     try {
       const nodes = Array.from((session && session.surface && session.surface.nodes) || []);
       for (const sq of nodes.slice(0, 20)) {
         const ev = session.eventAt(sq);
-        if (ev && messageText(ev).includes(SUBAGENT_WORKSET_OPEN)) return true;
+        if (ev && hasTag(messageText(ev))) return true;
       }
     } catch { /* ignore */ }
     return false;

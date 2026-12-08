@@ -105,7 +105,10 @@ registerV2Routes(fakeCtx, {
   readSessionTitle: () => "测试活会话", mustKeepFn: mkFn,
 });
 
-ok(routes.size === 10, "成功注册全部 10 条 /api/contextledger/v2/* 路由（无路径冲突）");
+const primaryRoutes = [...routes.keys()].filter((p) => p.startsWith("/api/resido/v2/"));
+const legacyRoutes = [...routes.keys()].filter((p) => p.startsWith("/api/contextledger/v2/"));
+ok(primaryRoutes.length === 10 && legacyRoutes.length === 10 && routes.size === 20,
+   "成功注册 10 条主路由 /api/resido/v2/* + 10 条兼容别名 /api/contextledger/v2/*（无路径冲突）");
 
 async function call(p, method = "GET", body = null) {
   const [pathname] = p.split("?");
@@ -120,10 +123,11 @@ async function call(p, method = "GET", body = null) {
   return JSON.parse(await resp.text());
 }
 
-// 1. GET /v2/sessions
-const rSess = await call("/api/contextledger/v2/sessions");
-ok(rSess.ok && rSess.sessions.length === 1 && rSess.sessions[0].live === true && rSess.sessions[0].title === "测试活会话",
-   "GET /v2/sessions 正确合并活会话与标题");
+// 1. GET /v2/sessions（主路由 + 旧兼容路由双验证）
+const rSess = await call("/api/resido/v2/sessions");
+const rSessLegacy = await call("/api/contextledger/v2/sessions");
+ok(rSess.ok && rSessLegacy.ok && rSess.sessions.length === 1 && rSess.sessions[0].live === true && rSess.sessions[0].title === "测试活会话",
+   "GET /api/resido/v2/sessions 与兼容路由 /api/contextledger/v2/sessions 均正确合并活会话与标题");
 
 // 2. POST /v2/memories + /v2/memories/act + /v2/memories/undo
 const rNew = await call("/api/contextledger/v2/memories", "POST", {

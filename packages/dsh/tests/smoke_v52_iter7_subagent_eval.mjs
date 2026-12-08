@@ -179,7 +179,7 @@ console.log("\n[4] index.js 集成挂载校验");
 // =========================================================================
 console.log("\n[5] 独立端到端问答评测器 live_llm_eval.mjs 校验");
 {
-  const evalScript = path.resolve(process.cwd(), "contextledger-eval/live_llm_eval.mjs");
+  const evalScript = path.resolve(process.cwd(), "eval/live_llm_eval.mjs");
   const out = execFileSync(process.execPath, [evalScript, "--offline-oracle", "--no-report"], {
     encoding: "utf8",
     timeout: 30000,

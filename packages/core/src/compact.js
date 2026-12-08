@@ -32,11 +32,12 @@ export const CHECKPOINT_PREAMBLE =
 export const SUMMARY_OPEN_TAG = "<compacted-summary>";
 export const SUMMARY_CLOSE_TAG = "</compacted-summary>";
 
-/** 摘要器标识：ContextLedger 规则蒸馏（非 LLM），走 compaction/summary "unmarked / other summarizer" 分支。 */
-export const DISTILL_PROVIDER = "contextledger";
+/** 摘要器标识：Resido 规则/结构化蒸馏，走 compaction/summary "unmarked / other summarizer" 分支。 */
+export const DISTILL_PROVIDER = "resido";
+export const LEGACY_DISTILL_PROVIDER = "contextledger";
 
 export function makeCompactionId() {
-  return "cl-" + crypto.randomUUID();
+  return "resido-" + crypto.randomUUID();
 }
 
 /** v12 turn 归属修复（2026-11-19）：从会话事件流推导"当前打开的 turn"。
@@ -104,18 +105,24 @@ export function isCheckpointEvent(ev) {
     && ev.data.source.kind === "compact-checkpoint");
 }
 
-/** 区分 ContextLedger 自产 checkpoint 与宿主官方 compaction-basic checkpoint（Iter 8 Day-0 冷启修复）。 */
-export function isContextLedgerCheckpointEvent(ev) {
+/** 区分 Resido 自产 checkpoint 与宿主官方 compaction-basic checkpoint（永久兼容历史 cl-/contextledger 标记）。 */
+export function isResidoCheckpointEvent(ev) {
   if (!isCheckpointEvent(ev)) return false;
   const d = ev.data || {};
   const src = d.source || {};
   const cid = String(src.compactionId || "");
-  if (cid.startsWith("cl-") || src.provider === DISTILL_PROVIDER) return true;
+  if (cid.startsWith("resido-") || cid.startsWith("cl-")
+      || src.provider === DISTILL_PROVIDER || src.provider === LEGACY_DISTILL_PROVIDER) {
+    return true;
+  }
   const c = d.content ?? (d.message && d.message.content) ?? d.text ?? "";
   const txt = Array.isArray(c) ? c.map((b) => (b && b.text) || "").join("\n") : String(c || "");
-  return txt.includes("ContextLedger") || txt.includes("〔人工锁定·永不丢失〕")
+  return txt.includes("Resido") || txt.includes("ContextLedger") || txt.includes("〔人工锁定·永不丢失〕")
     || (txt.includes("〔当前目标〕") && txt.includes("〔生效约束〕"));
 }
+
+/** 向后兼容导出别名。 */
+export const isContextLedgerCheckpointEvent = isResidoCheckpointEvent;
 
 /** 宿主以 user 角色注入的系统文本标记（与 gate.js / distill.js 同口径）。 */
 const INJECTED_USER_MARKS = ["<system-reminder>", "<available_skills>", "[MNEMON]",
@@ -454,7 +461,7 @@ export function buildCheckpointMessage(compactionId, workingSet, msgId, focusId 
 export function applyContextRefresh(session, opts) {
   const {
     compactionId, workingSet, shadow, shadowedTokenCount,
-    provider = DISTILL_PROVIDER, model = "cl-distill-v11", turn, msgId,
+    provider = DISTILL_PROVIDER, model = "resido-distill-v2", turn, msgId,
     focusId = null,
   } = opts || {};
   if (!session || typeof session.append !== "function") {

@@ -425,9 +425,12 @@ console.log("\n[9] index.js 纯 v2 启动与零耦合验证");
     sessions: { list: () => [], get: () => null },
   };
   const dispose = applyPlugin(fakeCtx, { bridgeDir: bridge, distillCheckpoint: true });
-  ok(registeredPaths.length >= 9 && registeredPaths.length <= 12, `仅注册纯净 v2 HTTP 路由（实际=${registeredPaths.length}）`);
-  ok(registeredPaths.every((p) => p.startsWith("/api/contextledger/v2/")),
-    "全部路由均属于 /api/contextledger/v2/*（零 /twin /compare /panel 残留）");
+  const primaryPaths = registeredPaths.filter((p) => p.startsWith("/api/resido/v2/"));
+  const legacyPaths = registeredPaths.filter((p) => p.startsWith("/api/contextledger/v2/"));
+  ok(primaryPaths.length === 10 && legacyPaths.length === 10 && registeredPaths.length === 20,
+    `仅注册纯净 v2 HTTP 路由（主路由=${primaryPaths.length}, 兼容别名=${legacyPaths.length}）`);
+  ok(registeredPaths.every((p) => p.startsWith("/api/resido/v2/") || p.startsWith("/api/contextledger/v2/")),
+    "全部路由均属于 /api/resido/v2/* 或兼容别名 /api/contextledger/v2/*（零 /twin /compare /panel 残留）");
   ok(hookEvents.includes("session/event") && hookEvents.includes("agent/pre-step"),
     "核心钩子 session/event 与 agent/pre-step 全部挂载完成");
   dispose();

@@ -1,12 +1,11 @@
 {
   "lang.auto": "Follow Host",
   "lang.autoWith": "Auto ({lang})",
-  "lang.tooltip": "Switch ContextLedger UI language (defaults to DeepSeek Harness host language)",
+  "lang.tooltip": "Switch Resido UI language (defaults to DeepSeek Harness host language)",
   "lang.switched": "UI language switched to: {lang}",
-
-  "nav.workbench": "ContextLedger Workbench",
-  "nav.memoryLedger": "Memory Ledger",
-  "nav.memoryLedgerFull": "Memory Ledger (ContextLedger)",
+  "nav.workbench": "Resido Workbench",
+  "nav.memoryLedger": "Resido",
+  "nav.memoryLedgerFull": "Resido",
   "nav.sidebarGuideDesc": "View/lock working memory, paging diffs, and governance logs alongside chat",
   "nav.tabCockpit": "Global Cockpit",
   "nav.tabTimeline": "Global Timeline",
@@ -16,21 +15,20 @@
   "nav.backMain": "‹ Back to Chat",
   "nav.backCockpit": "‹ Back to Cockpit",
   "nav.focusSession": "Focused session: {title}",
-  "nav.openLedger": "Open Ledger",
+  "nav.openLedger": "Open Resido",
   "nav.openChat": "Open Chat",
   "nav.pinSidebar": "◫ Pin Sidebar",
-  "nav.pinSidebarTip": "Keep Memory Ledger open in the right sidebar and return to chat",
+  "nav.pinSidebarTip": "Keep Resido open in the right sidebar and return to chat",
   "nav.expandFull": "⤢ Expand Full",
-  "nav.expandFullTip": "Switch to the full-width Memory Ledger view in the session top bar",
+  "nav.expandFullTip": "Switch to the full-width Resido view in the session top bar",
   "nav.openCockpit": "↗ Global Cockpit",
-  "nav.openCockpitTip": "Open ContextLedger Global Cockpit",
+  "nav.openCockpitTip": "Open Resido Global Cockpit",
   "nav.noSessionBound": "No session context bound yet.",
   "nav.errHostNavNotReady": "Host navigation service is not ready. Please restart DeepSeek Harness and retry.",
   "nav.errOpenSession": "Unable to open session {sid} (may be archived, deleted, or host uiWorkspace not ready)",
-  "nav.errOpenLedger": "Unable to open Memory Ledger for session {sid} (check that it is not archived)",
-  "nav.errOpenSidebar": "Unable to open right sidebar Memory Ledger for session {sid}",
+  "nav.errOpenLedger": "Unable to open Resido view for session {sid} (check that it is not archived)",
+  "nav.errOpenSidebar": "Unable to open right sidebar Resido view for session {sid}",
   "nav.errNoSession": "No session available to open",
-
   "common.all": "All",
   "common.refresh": "↻ Refresh",
   "common.refreshPlain": "Refresh",
@@ -73,7 +71,6 @@
   "common.default": "Default",
   "common.unfilled": "(empty)",
   "common.notSampled": "Unsampled",
-
   "pager.cursorInfo": "Page {page} · {count} {unit}{span}",
   "pager.latest": "⟪ Latest",
   "pager.latestTip": "Jump to latest page 1",
@@ -83,7 +80,6 @@
   "pager.perPage": "Per page",
   "pager.all": "All",
   "pager.offsetInfo": "Showing {start}–{end} of {total} {unit}",
-
   "api.nonJson": "Non-JSON response (HTTP {status})",
   "api.httpFail": "Request failed (HTTP {status})",
   "api.csrfBlocked": "Cross-site write request blocked (CSRF protection)",
@@ -110,7 +106,6 @@
   "api.gran.1d": "1d",
   "api.gran.1w": "1w",
   "api.bucketUnit": "{label} bucket",
-
   "slot.constraint": "Constraints",
   "slot.decision": "Decisions",
   "slot.goal": "Goals",
@@ -118,7 +113,6 @@
   "slot.open_issue": "Open Issues",
   "slot.next_step": "Next Steps",
   "slot.note": "Notes",
-
   "scope.session": "Session",
   "scope.project": "Project",
   "scope.global": "Global",
@@ -128,7 +122,6 @@
   "scope.opt.session": "Scope: Current Session",
   "scope.opt.project": "Scope: Project Shared",
   "scope.opt.global": "Scope: Global Shared",
-
   "origin.user": "User",
   "origin.userFull": "User input",
   "origin.llm": "LLM Distill",
@@ -137,7 +130,6 @@
   "origin.official": "Official Summary",
   "origin.migrated": "Migrated",
   "origin.auto": "Auto-extracted",
-
   "trigger.snr-degraded": "SNR Degraded",
   "trigger.snr-coldstart": "Cold-start",
   "trigger.capacity-ceiling": "Cap Ceiling (42%)",
@@ -147,7 +139,6 @@
   "trigger.panel": "Manual Page",
   "trigger.manual": "Manual Compact",
   "trigger.auto": "Host Compaction",
-
   "mode.llm": "LLM Distill",
   "mode.llm-delta": "⚡ Delta",
   "mode.llm-predistill": "⚡ Pre-distill",
@@ -155,7 +146,6 @@
   "mode.rules": "Rule Fallback",
   "mode.sqlite-fallback": "Rule Fallback",
   "mode.manual-apply": "Manual Apply",
-
   "skip.below-delta-floor": "Noise below debounce floor",
   "skip.min-interval": "In cooldown window",
   "skip.no-foldable-span": "No safe foldable span",
@@ -167,14 +157,12 @@
   "skip.llm-timeout-fallback": "LLM timeout fallback",
   "skip.llm-failed-skip": "Skipped on LLM error",
   "skip.preserve-crosses-shadow": "Protected span overlaps fold",
-
   "recallSkip.trivial-cue": "Trivial cue (DND)",
   "recallSkip.all-on-surface": "Already on surface",
   "recallSkip.below-threshold": "Below relevance threshold",
   "recallSkip.empty-pool": "Empty candidate pool",
   "recallSkip.budget-exhausted": "Token budget exhausted",
   "recallSkip.recall-disabled": "Recall disabled",
-
   "curation.create": "Created",
   "curation.edit": "Edited",
   "curation.update": "Updated",
@@ -187,7 +175,6 @@
   "curation.rollback_restore": "Rollback Restore",
   "curation.undo": "Atomic Undo",
   "curation.fallback": "Edit · {op}",
-
   "snr.cold-start-first-turn": "First-turn guard",
   "snr.cold-start-too-short": "Cold-start guard (<3t)",
   "snr.post-checkpoint-in-turn": "Post-page guard",
@@ -203,14 +190,12 @@
   "snr.pressure-ratio-ceiling": "Window cap ceiling",
   "snr.healthy-snr": "Healthy SNR",
   "snr.trigger-disabled": "Auto-paging off",
-
   "criteria.constitution": "① Locked Rules",
   "criteria.mustKeep": "⑥ Must-Keep",
   "criteria.budget": "② WS Budget",
   "criteria.focus": "③ Focus Match",
   "criteria.redundancy": "④ No Dupes",
   "criteria.recent": "⑤ Freshness",
-
   "gate.unknownTitle": "Unknown gate notice",
   "gate.mustkeepSectionTitle": "Working set missing 'Must-Keep Open Items' section",
   "gate.mustkeepSectionDesc": "Open tickets/items exist for this session, but the current paged summary omits the Must-Keep header.",
@@ -248,7 +233,6 @@
   "gate.evTimeoutAdvice": "No action needed; use 'Cleanup' in the top-right to safely purge timeouts older than 3 days.",
   "gate.evHintFallback": "Gate notice ({verdict})",
   "gate.sep": "; ",
-
   "cockpit.loading": "Loading Global Cockpit…",
   "cockpit.loadFailed": "Failed to load cockpit: {err}",
   "cockpit.exportOk": "Exported snapshot {filename} ({kb} KB)",
@@ -296,7 +280,7 @@
   "cockpit.obsDistill": "Distill P50/95",
   "cockpit.obsDistillTip": "LLM distill P50/P95 · Prune {prune}ms · Recall {recall}ms · Gate {gate}ms",
   "cockpit.obsSqlite": "SQLite · Fill",
-  "cockpit.obsSqliteTip": "SQLite ledger.db size · Rolling caps: gate {gr}/{gc} · recall {rr}/{rc} · cur {cr}/{cc}",
+  "cockpit.obsSqliteTip": "SQLite DB size · Rolling caps: gate {gr}/{gc} · recall {rr}/{rc} · cur {cr}/{cc}",
   "cockpit.obsBaseline": "Live Eval",
   "cockpit.obsBaselineDriftTip": "Live continuous distill eval ({model}): pass {pass} · DR {dr}% · net save incl. distill {net}%",
   "cockpit.obsBaselineQaTip": "Live 3-arm QA eval ({mode}): CL {cl} vs Summary {off} · Prompt save {save}%",
@@ -305,7 +289,6 @@
   "cockpit.obsPruneBtn": "Prune Logs",
   "cockpit.obsPruning": "Pruning…",
   "cockpit.obsPruneTip": "Clean up gate & recall logs older than 7 days",
-
   "cockpit.radarTitle": "Session Risk Quadrant (Pressure × SNR)",
   "cockpit.radarPlotted": "Plotted {plotted} (Live {live} · Snap {snap}){cold}",
   "cockpit.radarPlottedCold": " · Cold {cold}",
@@ -335,7 +318,6 @@
   "cockpit.radarTipHint": "Click bubble: open session inspector drawer",
   "cockpit.radarClusterTitle": "Safe-Zone Cluster",
   "cockpit.radarClusterHint": "Click cluster: pick a session in the drawer",
-
   "cockpit.tlTitle": "Throughput & Token Savings (Real Time Buckets)",
   "cockpit.tlDesc": "Stacked bars = tokens freed (left), line = ops (right), red ▲ = rollback",
   "cockpit.tlLegPage": "Page",
@@ -354,7 +336,6 @@
   "cockpit.tlTipNoAct": "No activity",
   "cockpit.tlTipRb": "Rollbacks",
   "cockpit.tlTipHint": "Click bar: open associated sessions drawer",
-
   "cockpit.diag3aTitle": "3A · Paging Triggers",
   "cockpit.diag3aInfo": "Compare trigger sources by tokens freed vs count; click any row to inspect associated sessions",
   "cockpit.diag3aBtnTok": "Tok",
@@ -368,7 +349,6 @@
   "cockpit.diag3aSnrAvg": "Avg ",
   "cockpit.diag3aHighSnr": " · High-SNR ",
   "cockpit.diag3aAppliedRb": "{applied} ok / {rb} rb",
-
   "cockpit.diag3bTitle": "3B · 6 Gate Criteria",
   "cockpit.diag3bInfo": "Zero-tolerance redlines (① Locked / ⑥ Must-Keep) & soft criteria; click any row to inspect affected sessions",
   "cockpit.diag3bBadgeRed": "Red {n}",
@@ -383,7 +363,6 @@
   "cockpit.diag3bFailOpen": "Fail-open Timeouts",
   "cockpit.diag3bGateMode": "Gate Mode",
   "cockpit.diag3bCsr": "CSR Survival Baseline",
-
   "cockpit.diag3cTitle": "3C · Recall Funnel",
   "cockpit.diag3cInfo": "4-stage retention funnel with auto bottleneck highlight (!); click any stage for associated sessions",
   "cockpit.diag3cBadge": "Inj {pct} · Sk {skip}",
@@ -402,7 +381,6 @@
   "cockpit.diag3cAvgInj": "Avg Inject / Cap",
   "cockpit.diag3cOffline": "Offline Recall@4 / FPR",
   "cockpit.diag3cAvgMs": "Avg Lookup Latency",
-
   "cockpit.diag3dTitle": "3D · Memory & Collab",
   "cockpit.diag3dInfo": "Stacked bars compare 🔒 locked vs LLM distilled slots; click any slot to inspect holding sessions",
   "cockpit.diag3dOther": "Oth",
@@ -415,7 +393,6 @@
   "cockpit.diag3dCurLock": "Lock",
   "cockpit.diag3dCurResolve": "Done",
   "cockpit.diag3dCurUndo": "Undo",
-
   "cockpit.sessTitle": "Main Sessions Matrix ({total} total{matched} · click row to inspect)",
   "cockpit.sessMatched": " · {n} matched",
   "cockpit.sessDesc": "Combines live memory state, pre-restart snapshots, and cumulative SQLite metrics",
@@ -443,13 +420,12 @@
   "cockpit.stateSnap": "Snap · {ago}",
   "cockpit.stateCold": "Cold (unsampled)",
   "cockpit.memProtTip": "User locked {locked} · Auto-protected {auto}",
-  "cockpit.btnLedger": "Ledger",
-  "cockpit.btnLedgerTip": "Open full-width Memory Ledger tab for this session",
+  "cockpit.btnLedger": "Resido",
+  "cockpit.btnLedgerTip": "Open full-width Resido tab for this session",
   "cockpit.btnSidebar": "Split",
-  "cockpit.btnSidebarTip": "Open session with Memory Ledger pinned in the right sidebar",
+  "cockpit.btnSidebarTip": "Open session with Resido pinned in the right sidebar",
   "cockpit.btnChat": "Chat",
   "cockpit.btnChatTip": "Open original chat via host navigation (works for snapshots & cold sessions)",
-
   "cockpit.drawerLiveBadge": "● Live",
   "cockpit.drawerSnapBadge": "◐ Snap · {ago}",
   "cockpit.drawerSnapShort": "◐ Snap",
@@ -470,7 +446,7 @@
   "cockpit.drawerSource": "Origin: {origin}",
   "cockpit.drawerLastCk": "Latest Page-Out",
   "cockpit.drawerSidebarBtn": "◫ Split View",
-  "cockpit.drawerSidebarTip": "Open chat with Memory Ledger pinned on the right",
+  "cockpit.drawerSidebarTip": "Open chat with Resido pinned on the right",
   "cockpit.drawerViewTimeline": "Session Timeline",
   "cockpit.drawerClearScope": "✕ Clear Focus",
   "cockpit.drawerOnlySession": "Focus Charts Here",
@@ -481,7 +457,6 @@
   "cockpit.drawerMemBrief": "Mem {n}{locked}",
   "cockpit.drawerViewMemCards": "Memory Cards ›",
   "cockpit.drawerOpenTimeline": "View full events in Global Timeline →",
-
   "cockpit.drillClusterTitle": "Safe-Zone Cluster · {n} Healthy Sessions",
   "cockpit.drillClusterShort": "Safe-Zone Cluster",
   "cockpit.drillClusterSub": "Warning/risky sessions are never folded; only overlapping safe dots are clustered",
@@ -560,7 +535,6 @@
   "cockpit.drillSlotUnit": "",
   "cockpit.drillSlotEmpty": "No single-session entries in this slot (all may be cross-session shared).",
   "cockpit.drillSlotHint": "{active} active memories in session ({locked} locked)",
-
   "ws.loading": "Loading workspace…",
   "ws.loadFailed": "Failed to load workspace: {err}",
   "ws.noSourceSeq": "This memory was added manually or is not linked to specific transcript turns.",
@@ -657,7 +631,6 @@
   "ws.sourcePlaceholder": "Click 'Source' on any memory card on the left to trace its original conversation turns.",
   "ws.rawDesc": "Live-rendered working set combining active SQLite memories + must-keep items (including recent edits):",
   "ws.rawEmpty": "(Working set is currently empty)",
-
   "tl.rollbackOk": "Rolled back session snapshot & restored memory state (backup created; user-locked items kept)",
   "tl.pruneNoiseOk": "Safely cleaned {total} noisy logs (heartbeats/old timeouts {gate} · skips {ck}); active snapshots & memories intact",
   "tl.pruneExpiredOk": "Pruned gate & recall logs older than 7 days",
@@ -676,7 +649,7 @@
   "tl.maintBtn": "Cleanup{cnt}",
   "tl.maintTip": "Safely purge expired or noisy logs (never touches active memories, valid snapshots, or undo chain)",
   "tl.scopeSession": "Filtered by session: ",
-  "tl.enterSessionLedger": "Open Session Ledger",
+  "tl.enterSessionLedger": "Open Session Resido",
   "tl.clearSessionFilter": "Clear Session Filter",
   "tl.lockedTimeRange": "Locked cockpit bucket: ",
   "tl.clearTimeRange": "Clear Time Lock",
@@ -717,7 +690,6 @@
   "tl.gateRawCode": "Raw code: {raw}",
   "tl.curBefore": "Before: {text}",
   "tl.curAfter": "After: {text}",
-
   "st.loading": "Loading settings…",
   "st.presetBalanced": "⚖️ Balanced",
   "st.presetBalancedTip": "Page at SNR <35%, 42% cap ceiling, keep 4 recent tool outputs (recommended)",
@@ -800,13 +772,11 @@
   "st.rail.dataStage": "Instant",
   "st.rail.orderTitle": "Per-Turn Pipeline",
   "st.rail.orderDesc": "Turn-start Recall → Intra-turn Prune → Inter-turn Distill → Continuous 6-Criteria Gate (fail-soft).",
-
   "st.topGate": "● Master Gate: {state}",
   "st.topEngine": "Engine: v2 Native SQLite",
   "st.topModules": "{n}/5 Core Modules On",
   "st.topPresets": "Presets",
   "st.topCustom": "✏️ Custom",
-
   "st.trig.tag": "INTER-TURN · PAGE-OUT",
   "st.trig.title": "Automatic Proactive Paging",
   "st.trig.pillSnr": "SNR Adaptive",
@@ -859,7 +829,6 @@
   "st.trig.cadBadge": "Legacy",
   "st.trig.cadHint": "Pages every N user turns regardless of noise or window pressure",
   "st.trig.cadWarn": "Note: Fixed cadence is a legacy compatibility mode and cannot react early to single-turn tool storms. SNR Adaptive is recommended.",
-
   "st.llm.tag": "MODEL · DISTILL",
   "st.llm.title": "LLM Structured Distillation",
   "st.llm.desc": "Extracts 6-slot structured memories via Delta protocol on page-out, automatically disabling chain-of-thought to avoid truncation.",
@@ -894,7 +863,6 @@
   "st.llm.guard1": "✓ Never overwrites 🔒 user-locked items",
   "st.llm.guard2": "✓ Auto-disables CoT to prevent truncation",
   "st.llm.guard3": "✓ Auto-fallback to deterministic rules on error",
-
   "st.prune.tag": "INTRA-TURN · PRUNER",
   "st.prune.title": "Intra-Turn Tool Output Pruning",
   "st.prune.pillOn": "Keep {n} · 0 LLM",
@@ -917,7 +885,6 @@
   "st.prune.guard1": "✓ Only prunes outputs already consumed by the model",
   "st.prune.guard2": "✓ Preserves first 600 + last 400 chars & seq pointer",
   "st.prune.guard3": "✓ Zero LLM cost (<2ms)",
-
   "st.rec.tag": "TURN-START · PAGE-IN",
   "st.rec.title": "Push Auto-Recall",
   "st.rec.desc": "Zero-LLM retrieval at step 1 of each turn for folded history and cross-session shared memories, deduplicated and injected via runtime-context.",
@@ -939,10 +906,9 @@
   "st.rec.rule2": " relevant historical/shared memories per turn, capped at ",
   "st.rec.rule3": ", requiring relevance ≥ ",
   "st.rec.rule4": " (on-surface deduplicated, trivial acknowledgments skipped).",
-
   "st.scope.tag": "CONTINUOUS · GATE",
   "st.scope.title": "Gate & Session Scope",
-  "st.scope.desc": "Control which sessions ContextLedger governs and how aggressively the 6-criteria gate validates and self-heals context quality.",
+  "st.scope.desc": "Control which sessions Resido governs and how aggressively the 6-criteria gate validates and self-heals context quality.",
   "st.scope.gatePerf": "0–2ms steady-state · 20ms fail-open timeout",
   "st.scope.gateActTitle": "Check + Auto-Repair ",
   "st.scope.gateActDesc": "Silently re-injects and repairs the working set if locked constraints or must-keep items go missing.",
@@ -958,12 +924,11 @@
   "st.scope.crit3": "③ Focus Consistency",
   "st.scope.crit4": "④ No Large Duplicates",
   "st.scope.crit5": "⑤ Recent Freshness",
-  "st.scope.obsSub": "Individual sessions can still toggle in Memory Ledger",
+  "st.scope.obsSub": "Individual sessions can still toggle in Resido",
   "st.scope.obsGlobalTitle": "Global Default On ",
   "st.scope.obsGlobalDesc": "Automatically governs all new and live main sessions (except explicit exclusions).",
   "st.scope.obsAllowTitle": "Allowlist Only (fail-closed)",
   "st.scope.obsAllowDesc": "Stays passive by default; enables paging, pruning, and recall only for allowlisted sessions.",
-
   "st.data.tag": "INSTANT · DATA",
   "st.data.title": "SQLite Storage & Cold Sessions",
   "st.data.desc": "Actions here take effect immediately without saving below. Cold session imports are read-only and never alter original logs.",
@@ -987,7 +952,6 @@
   "st.data.adoptBtn": "Import Rules & Decisions",
   "st.data.engTitle": "Engine Architecture & Persistence",
   "st.data.engDesc": "Running v2 native SQLite engine (pure Node 24 + node:sqlite, zero Python / cl.py dependency; legacy v1 retired).",
-
   "st.foot.diffTitle": "Pending Changes (click an item to jump to its section)",
   "st.foot.invalidCustom": "⚠ Specify a dedicated model in 'LLM Distill Model'",
   "st.foot.dirty": "● {n} unsaved change(s)",

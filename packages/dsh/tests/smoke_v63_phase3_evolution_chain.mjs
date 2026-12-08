@@ -208,7 +208,10 @@ try {
     connection: { fetch: { register: (spec) => { routes.set(spec.path, spec); return () => routes.delete(spec.path); } } },
   };
   registerV2Routes(fakeCtx, { bridgeDir: dataDir, store });
-  ok(routes.size === 10, `v2_api 保持 10 条既有路由不变（实际 ${routes.size}）`);
+  const primaryRoutes = [...routes.keys()].filter((p) => p.startsWith("/api/resido/v2/"));
+  const legacyRoutes = [...routes.keys()].filter((p) => p.startsWith("/api/contextledger/v2/"));
+  ok(primaryRoutes.length === 10 && legacyRoutes.length === 10 && routes.size === 20,
+    `v2_api 注册 10 条 /api/resido/v2/* 主路由 + 10 条兼容别名（实际 ${routes.size}）`);
 
   async function call(method, p, body = null) {
     const [pathname] = p.split("?");

@@ -1,6 +1,6 @@
 {
   "meta": {
-    "title": "ContextLedger Core Tools",
-    "description": "Registers ledger_* structured memory retrieval and query tools for agents, working alongside the ContextLedger engine."
+    "title": "Resido Core Tools",
+    "description": "Registers resido_* structured memory retrieval and query tools for agents, working alongside the Resido engine."
   }
 }

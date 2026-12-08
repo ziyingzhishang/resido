@@ -1,6 +1,6 @@
-# @local/contextledger — ContextLedger v2.8 上下文治理引擎
+# @resido/dsh — Resido（留度）v2.8 上下文治理引擎（DSH 插件）
 
-> **当前生产形态（2026-12，Phase 1–3 完整落地版）**：全链路纯 Node 24 + 原生 `node:sqlite`（**Schema v10**，`WAL + FTS5`）单库运行，v1 `cl.py` 兼容链路已正式退役，在线与全部 7 个 `ledger_*` 工具**零 Python 子进程、零外部 npm 依赖**；前端工作台拆分为 `src/client/01..08.js` 由 `scripts/build-client.mjs` 自动组装为 `client.js`；离线评测脚手架独立于 `contextledger-eval/`。
+> **当前生产形态（2026-12，Phase 1–3 完整落地版）**：全链路纯 Node 24 + 原生 `node:sqlite`（**Schema v10**，`WAL + FTS5`）单库运行，v1 `cl.py` 兼容链路已正式退役，在线与全部 7 个 `resido_*` 工具**零 Python 子进程、零外部 npm 依赖**；前端工作台拆分为 `src/client/01..08.js` 由 `scripts/build-client.mjs` 自动组装为 `client.js`；离线评测脚手架独立于 `eval/`。
 
 ## 一、核心架构与 8 大自动治理机制
 
@@ -15,7 +15,7 @@
 | **引用反馈加权 Push 自动召回** (`lib/recall.js`) | `agent/pre-step` + `session/event` | 兼容真实 DSH claimed-batch 契约的三通道召回（`direct` / `focus-augmented` / `tool-discovery`）；自动屏蔽已被活跃新记忆替代的过时旧规则；条目级 `recall_hits` / `recall_cites` 贝叶斯平滑反馈加权；落库与匹配前自动脱敏常见密钥/令牌（`[REDACTED]`） |
 | **轮内工具瘦身 + 子代理 Push-First + 宿主指令镜像** (`lib/pruner.js` / `lib/subagent.js` / `lib/host_instructions.js` / `lib/live_sync.js`) | `agent/pre-step` + `session/event` | 轮内大工具输出批量瘦身保 KV Cache；子代理首步继承父精简工作集且不阻断独立召回；宿主指令只读镜像 + 人工修订双通道即时生效 |
 
-## 二、配置文件与开关总览（根目录 `~/.dsh/contextledger/data/`）
+## 二、配置文件与开关总览（默认 `~/.dsh/resido/data/`，自动兼容历史 `~/.dsh/contextledger/data/ledger.db`）
 
 | 文件 | 语义 | 默认值 |
 |---|---|---|
@@ -28,34 +28,34 @@
 | `llm_distill.json` | 蒸馏模型策略（`inherit` 跟随会话 / `custom` 专用模型） | `inherit` |
 | `observe.json` + `sessions.json` | 全局观测（`global`）或白名单模式（`allowlist`） | `global` |
 
-## 三、HTTP 路由（10 条精确路径，直读 SQLite + `ctx.sessions` 内存）
+## 三、HTTP 路由（10 条主路由 `/api/resido/v2/*`，同步提供 `/api/contextledger/v2/*` 兼容别名）
 
 所有 `POST` 写路由均内置轻量跨站 CSRF/Origin 守卫（放行内部 IPC、本地环回与 Electron 协议，拒绝外网跨站网页请求）：
 
-- `GET /api/contextledger/v2/sessions`（含活跃会话、历史会话与未接管 `coldSessions`）
-- `GET /api/contextledger/v2/workspace`（单会话健康条、6 判据、工作集预览、记忆 CRUD、演化预览 `supersededPreview`、换页 Diff）
-- `POST /api/contextledger/v2/memories` / `POST /api/contextledger/v2/memories/act`（含 `unprotect` / `supersede` / `lineage`）/ `POST /api/contextledger/v2/memories/undo`
-- `GET /api/contextledger/v2/source`（内存 O(1) 原文溯源）
-- `GET /api/contextledger/v2/timeline`（同毫秒复合游标 `beforeTs` + `beforeKeys` 分页）
-- `POST /api/contextledger/v2/actions`（`distill-now` / `apply-memories` / `rollback` 含活会话 HTTP 409 与双态记忆回滚 / `prune` / `prune-noise` / `adopt-cold` 含路径围栏 HTTP 403）
-- `GET|POST /api/contextledger/v2/settings`（统一配置读写，即时生效）
-- `GET /api/contextledger/v2/cockpit`（全局驾驶舱聚合 KPI、真实 usage 与 KV ROI、多粒度时间桶 `granularity`）
+- `GET /api/resido/v2/sessions`（含活跃会话、历史会话与未接管 `coldSessions`）
+- `GET /api/resido/v2/workspace`（单会话健康条、6 判据、工作集预览、记忆 CRUD、演化预览 `supersededPreview`、换页 Diff）
+- `POST /api/resido/v2/memories` / `POST /api/resido/v2/memories/act`（含 `unprotect` / `supersede` / `lineage`）/ `POST /api/resido/v2/memories/undo`
+- `GET /api/resido/v2/source`（内存 O(1) 原文溯源）
+- `GET /api/resido/v2/timeline`（同毫秒复合游标 `beforeTs` + `beforeKeys` 分页）
+- `POST /api/resido/v2/actions`（`distill-now` / `apply-memories` / `rollback` 含活会话 HTTP 409 与双态记忆回滚 / `prune` / `prune-noise` / `adopt-cold` 含路径围栏 HTTP 403）
+- `GET|POST /api/resido/v2/settings`（统一配置读写，即时生效）
+- `GET /api/resido/v2/cockpit`（全局驾驶舱聚合 KPI、真实 usage 与 KV ROI、多粒度时间桶 `granularity`）
 
 ## 四、7 个 Agent 工具（纯 Node + SQLite，零 Python）
 
-- `ledger_status`：总闸、Schema v10 单库体积、活跃/锁定/自动保护计数、守门与必保留概况
-- `ledger_report`：单会话工作集常驻 token、槽位分布、守门/召回真实汇总与冷会话概况（只读）
-- `ledger_recall`：按线索 FTS5 + 中文子串双通道召回（严格会话/项目隔离，只读）
-- `ledger_live`：读取当前会话确定性渲染工作集
-- `ledger_ingest`：只读预览（默认 `dry-run`）或精选导入（`apply: true`）历史冷会话高价值约束/决策
-- `ledger_workset`：为子代理组装 `[🔒]`/`[🛡️]` 受保护约束 + 任务相关上下文（按项目隔离）
-- `ledger_result`：将子代理结论回流至父会话 SQLite 工作记忆（按项目隔离）
+- `resido_status`：总闸、Schema v10 单库体积、活跃/锁定/自动保护计数、守门与必保留概况
+- `resido_report`：单会话工作集常驻 token、槽位分布、守门/召回真实汇总与冷会话概况（只读）
+- `resido_recall`：按线索 FTS5 + 中文子串双通道召回（严格会话/项目隔离，只读）
+- `resido_live`：读取当前会话确定性渲染工作集
+- `resido_ingest`：只读预览（默认 `dry-run`）或精选导入（`apply: true`）历史冷会话高价值约束/决策
+- `resido_workset`：为子代理组装 `[🔒]`/`[🛡️]` 受保护约束 + 任务相关上下文（按项目隔离）
+- `resido_result`：将子代理结论回流至父会话 SQLite 工作记忆（按项目隔离）
 
 ## 五、前端构建与发布门禁
 
 - 前端源码位于 `src/client/01-constants.js` ~ `08-workbench.js`，**禁止直接手改 `client.js`**；
 - 修改前端后运行 `node scripts/build-client.mjs` 重新组装 `client.js`（写入 SHA-256 `src-manifest`）；
-- 发布前必跑 `bash packages/contextledger/check.sh`（自动发现全量 `.js`/`.mjs` 语法 + `build-client.mjs --check` 同步校验），以及工作区根目录全量 v2 冒烟套件（`tests/smoke_v44` ~ `tests/smoke_v66`）。
+- 发布前必跑 `npm run check`、`npm test`、`npm run pack:verify`。
 
 ---
 

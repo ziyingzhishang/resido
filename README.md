@@ -2,7 +2,8 @@
 
 # Resido
 
-**Attention-budget context governance for long-running AI agents.**
+**Attention-budget context governance for long-running AI agents.**  
+*Pronounced `/ˈrɛzɪdoʊ/` (**REH-zi-doh**, from resident working set + Latin resīdō) · Chinese name: **留度** (Liúdù — "retain the essential, keep within budget").*
 
 [![CI](https://github.com/ziyingzhishang/resido/actions/workflows/ci.yml/badge.svg)](https://github.com/ziyingzhishang/resido/actions/workflows/ci.yml)
 [![npm @resido/mcp](https://img.shields.io/npm/v/@resido/mcp.svg?label=%40resido%2Fmcp)](https://www.npmjs.com/package/@resido/mcp)
@@ -47,7 +48,7 @@ Resido's core runtime has completed **v2.8 (Phase 1–3 production hardening)** 
 | **Reversible Dual-State Rollback** | ✅ Done | Pre-fold SQLite memory state snapshots (`memories_snapshot_json`) + async APFS `clonefile` COW transcript snapshots; atomic rollback restores both transcript and SQLite memory (preserving post-fold manual locks) with automatic compensation on `apply-failed`. |
 | **Feedback-Weighted 3-Channel Push Recall** | ✅ Done | Zero-LLM (`1–2 ms`) FTS5 + CJK 2-gram + semantic `tags` retrieval (`direct` / `focus-augmented` / `tool-discovery`), DSH claimed-batch compatible, auto-hides superseded items, Bayesian-smoothed `recall_hits`/`recall_cites` weighting, automatic secret redaction (`[REDACTED]`). |
 | **Universal MCP Server (`@resido/mcp`)** | ✅ Done | Zero-dependency JSON-RPC 2.0 stdio MCP server (`2024-11-05` & `2025-03-26`, NDJSON + `Content-Length`) depending only on `@resido/core`, exposing **8 `resido_*` tools, 3 `resido://` resources, and 2 prompts** for Claude Code, Cursor, Codex CLI, and Antigravity (`28/28` E2E assertions passing). |
-| **DSH 4-View 5-Language Workbench (`@resido/dsh`)** | ✅ Done | Modular frontend (`src/client/01..08.js` → `client.js` with SHA-256 `src-manifest`) with full **5-language i18n (`zh-CN`, `en`, `zh-HK`, `zh-TW`, `ja`)**, 10 CSRF/Origin-guarded `/v2/*` routes, 7 pure-SQLite agent tools (`ledger_*`), subagent push-first inheritance, host instruction read-only mirror. |
+| **DSH 4-View 5-Language Workbench (`@resido/dsh`)** | ✅ Done | Modular frontend (`src/client/01..08.js` → `client.js` with SHA-256 `src-manifest`) with full **5-language i18n (`zh-CN`, `en`, `zh-HK`, `zh-TW`, `ja`)**, 10 CSRF/Origin-guarded `/api/resido/v2/*` routes (with `/api/contextledger/v2/*` compat aliases), 7 pure-SQLite agent tools (`resido_*`), subagent push-first inheritance, host instruction read-only mirror. |
 | **Published npm Packages (`@resido/*`)** | ✅ Live (`0.1.0`) | Published `@resido/core`, `@resido/mcp`, and `@resido/dsh` to public npm (zero external runtime deps), gated in CI by isolated `/tmp` tarball install checks (`npm run pack:verify`). |
 
 ---
@@ -143,7 +144,7 @@ Exposes **8 tools** (`resido_workset`, `resido_remember`, `resido_recall`, `resi
 
 ## Using Resido in DeepSeek Harness (DSH)
 
-Resido currently runs natively as a **DeepSeek Harness (Cordis) plugin**—giving you automatic session governance, the 4-view Cockpit/Workbench/Timeline/Settings sidebar, and 7 agent tools (`ledger_*`), with one-click on/off switching for A/B comparison.
+Resido currently runs natively as a **DeepSeek Harness (Cordis) plugin**—giving you automatic session governance, the 4-view Cockpit/Workbench/Timeline/Settings sidebar, and 7 agent tools (`resido_*`), with one-click on/off switching for A/B comparison.
 
 > **Full Guide (Installation, Configuration, Switches, Tools, & npm Publishing Workflow):**  
 > 👉 [DeepSeek Harness (DSH) Usage & npm Guide](./docs/dsh-guide.md) | [DSH 使用与 npm 发布中文指南](./docs/dsh-guide.zh-CN.md)
@@ -186,25 +187,25 @@ Run `pnpm install` inside `~/.dsh/profiles/desktop`, *(optional)* mount `@resido
    }
    ```
 3. Sync inside `~/.dsh/profiles/desktop` (`pnpm install --prefer-offline`) and restart DeepSeek Harness.
-4. *(Optional)* Mount the 7 agent tools (`ledger_status`, `ledger_report`, `ledger_recall`, `ledger_live`, `ledger_ingest`, `ledger_workset`, `ledger_result`) inside your Agent Preset's `cordis.patch.yml`:
+4. *(Optional)* Mount the 7 agent tools (`resido_status`, `resido_report`, `resido_recall`, `resido_live`, `resido_ingest`, `resido_workset`, `resido_result`) inside your Agent Preset's `cordis.patch.yml`:
    ```yaml
-   - id: contextledger-core
+   - id: resido-core
      name: '@resido/dsh/core'
      config: {}
    ```
-5. Open the **Plugins** page in DeepSeek Harness and toggle **Resido / ContextLedger** on (writes `plugin_gate=on`; toggling off immediately sets `plugin_gate=off` with zero side effects).
+5. Open the **Plugins** page in DeepSeek Harness and toggle **Resido** on (writes `plugin_gate=on`; toggling off immediately sets `plugin_gate=off` with zero side effects).
 
-See [docs/dsh-guide.md](./docs/dsh-guide.md) for the complete configuration reference (`~/.dsh/contextledger/data/*`), `$CL_DATA` override, 10 `/v2/*` HTTP routes, deployment rules, and one-click rollback.
+See [docs/dsh-guide.md](./docs/dsh-guide.md) for the complete configuration reference (`~/.dsh/resido/data/*`, auto-detecting legacy `~/.dsh/contextledger/data/ledger.db`), `$RESIDO_DATA` override, 10 `/api/resido/v2/*` HTTP routes, deployment rules, and one-click rollback.
 
 ---
 
 ## Empirical Benchmarks
 
-> **Accounting Policy:** All net token savings below **deduct Resido's own distillation input and output tokens**. Offline replay and live evaluation harnesses live in [`contextledger-eval/`](./contextledger-eval/) and are strictly decoupled from the runtime core.
+> **Accounting Policy:** All net token savings below **deduct Resido's own distillation input and output tokens**. Offline replay and live evaluation harnesses live in [`eval/`](./eval/) and are strictly decoupled from the runtime core.
 
 ### 1. Five-Arm Real-Trace Replay (4 Production Long Sessions · 118 Turns · 4,995 Steps)
 
-Read-only replay of four real engineering sessions (`128,000 tok` window baseline; see [`replay_report_2026-12-04T07-12-50.md`](./contextledger-eval/reports/replay_report_2026-12-04T07-12-50.md)):
+Read-only replay of four real engineering sessions (`128,000 tok` window baseline; see [`replay_report_2026-12-04T07-12-50.md`](./eval/reports/replay_report_2026-12-04T07-12-50.md)):
 
 | Arm | Cumulative Net Tokens *(incl. distill)* | Net Savings vs. Raw | 50% Wall Hits | Premature Folds | Constraint Survival (CSR) |
 |---|---:|---:|---:|---:|---:|
@@ -219,7 +220,7 @@ Read-only replay of four real engineering sessions (`128,000 tok` window baselin
 
 ### 2. Live E2E Multi-Stage Distillation & Drift (`deepseek-v4-flash`, Zero Pre-Seeded Memory)
 
-3 consecutive live compression/distillation stages → 6 early-stage canary drift checks (`DR`) → 10 E2E QA & constraint compliance tests (see [`e2e_drift_eval_2026-12-05T01-28-30.md`](./contextledger-eval/reports/e2e_drift_eval_2026-12-05T01-28-30.md)):
+3 consecutive live compression/distillation stages → 6 early-stage canary drift checks (`DR`) → 10 E2E QA & constraint compliance tests (see [`e2e_drift_eval_2026-12-05T01-28-30.md`](./eval/reports/e2e_drift_eval_2026-12-05T01-28-30.md)):
 
 | Arm | E2E Pass | Rubric | Cumulative Drift (DR) | QA Prompt Tokens | Distill Tokens | **Net Total Savings** | Cumulative Distill Time |
 |---|---:|---:|---:|---:|---:|---:|---:|
@@ -230,7 +231,7 @@ Read-only replay of four real engineering sessions (`128,000 tok` window baselin
 
 ### 3. Live 14-Question QA & Stress Guardrail Ablations (`deepseek-v4-flash`, 42 Live Calls)
 
-See [`live_llm_eval_2026-12-04T15-06-59.md`](./contextledger-eval/reports/live_llm_eval_2026-12-04T15-06-59.md):
+See [`live_llm_eval_2026-12-04T15-06-59.md`](./eval/reports/live_llm_eval_2026-12-04T15-06-59.md):
 
 | Arm | Auto Pass Rate | Mean Rubric | Mean Prompt Tokens | Token Savings | p50 Latency |
 |---|---:|---:|---:|---:|---:|
@@ -276,7 +277,7 @@ resido/
 │   ├── core/                 # @resido/core — host-agnostic Node 24 + SQLite (Schema v10) kernel
 │   ├── mcp/                  # @resido/mcp  — zero-dep Stdio MCP Server (8 tools, 3 resources, 2 prompts)
 │   └── dsh/                  # @resido/dsh  — DSH plugin (4-view 5-language UI, 7 tools, 24 v2 suites)
-├── contextledger-eval/       # Decoupled replay, live QA, and multi-stage drift benchmarks + reports
+├── eval/                     # Decoupled replay, live QA, and multi-stage drift benchmarks + reports
 └── scripts/                  # check-all.mjs, run-tests.mjs, verify-tarballs.mjs
 ```
 
@@ -303,20 +304,19 @@ npm run eval:offline
 Live multi-stage drift benchmark against any OpenAI-compatible endpoint:
 
 ```bash
-CL_EVAL_API_URL="https://<your-endpoint>/v1/chat/completions" \
-CL_EVAL_API_KEY="<your-api-key>" \
-CL_EVAL_MODEL="deepseek-chat" \
-  node contextledger-eval/e2e_drift_eval.mjs --live
+RESIDO_EVAL_API_URL="https://<your-endpoint>/v1/chat/completions" \
+RESIDO_EVAL_API_KEY="<your-api-key>" \
+RESIDO_EVAL_MODEL="deepseek-chat" \
+  node eval/e2e_drift_eval.mjs --live
 ```
 
 ---
 
 ## Honest Limitations & Roadmap
 
-1. **Modular npm distribution (v0.2)**: This v0.1 release preserves `packages/contextledger/` paths so existing DSH installs and all 24 suites run out of the box. Next milestone: publish `@resido/core` (host-agnostic kernel), `@resido/mcp` (standard MCP server for Claude Code / Codex / Cursor), and `@resido/dsh` (DSH adapter) to npm.
-2. **Cross-family & ultra-long blind evals**: Live E2E benchmarks are currently validated on `deepseek-v4-flash` (3-stage continuous distillation + 14-question QA). Expanding to 10–30 stage blind coding benchmarks across Claude, GPT, and open-weight long-context models is next.
-3. **Keep the core simple until scale demands complexity**: At hundreds of memory items per workspace, Delta v2 + Tier-0 auto-protection already achieves `0.0% DR`. Heavier graph diffusion (RWR/Leiden) and background LLM "dreaming" verification stay gated behind scale thresholds rather than bloating small local databases.
-4. **Sub-turn cooldown vs. KV-cache calibration**: Joint tuning of intra-turn compaction cooldown (default 90s) against provider prompt-cache hit rates remains an active measurement track (now instrumented via Schema v9/v10 real `usage` & KV ROI tracking).
+1. **Cross-family & ultra-long blind evals**: Live E2E benchmarks are currently validated on `deepseek-v4-flash` (3-stage continuous distillation + 14-question QA). Expanding to 10–30 stage blind coding benchmarks across Claude, GPT, and open-weight long-context models is next.
+2. **Keep the core simple until scale demands complexity**: At hundreds of memory items per workspace, Delta v2 + Tier-0 auto-protection already achieves `0.0% DR`. Heavier graph diffusion (RWR/Leiden) and background LLM "dreaming" verification stay gated behind scale thresholds rather than bloating small local databases.
+3. **Sub-turn cooldown vs. KV-cache calibration**: Joint tuning of intra-turn compaction cooldown (default 90s) against provider prompt-cache hit rates remains an active measurement track (now instrumented via Schema v9/v10 real `usage` & KV ROI tracking).
 
 ---
 

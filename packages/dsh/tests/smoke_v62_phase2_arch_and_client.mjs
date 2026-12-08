@@ -112,12 +112,12 @@ try {
 
   const mockNow = Date.now();
   const mockApiResponses = {
-    "/api/contextledger/v2/sessions": {
+    "/api/resido/v2/sessions": {
       ok: true,
       sessions: [{ sessionId: "ses_render_test", title: "渲染校验会话", live: true, activeMemories: 3, lastActivityAt: mockNow }],
       coldSessions: [{ sessionId: "ses_cold_1", title: "历史冷会话", sizeKb: 42, mtimeMs: mockNow - 3600000, filePath: "/tmp/c.jsonl.zst" }],
     },
-    "/api/contextledger/v2/cockpit": {
+    "/api/resido/v2/cockpit": {
       ok: true,
       range: "24h",
       unit: "1h 桶",
@@ -145,7 +145,7 @@ try {
       sessions: [{ sessionId: "ses_render_test", title: "渲染校验会话", live: true, savedPageTokens: 36000, savedPruneTokens: 12000, appliedPages: 2, prunePasses: 1, activeMemories: 8, lockedMemories: 2, lastActivityAt: mockNow }],
       dbStats: { dbBytes: 65536, activeMemories: 8, lockedMemories: 2, checkpoints: 3, gateEvents: 10, recallEvents: 5 },
     },
-    "/api/contextledger/v2/workspace": {
+    "/api/resido/v2/workspace": {
       ok: true,
       sessionId: "ses_render_test",
       title: "渲染校验会话",
@@ -182,7 +182,7 @@ try {
       gate: { mode: "act", summary: { checks: 5, optimal: 5, suboptimal: 0 }, lastCheck: { verdict: "optimal", reasons: [], criteria: { constitution: true, mustKeep: true, budget: true, focus: true, redundancy: true, recent: true }, checkMs: 1.1 } },
       dbStats: { dbBytes: 65536 },
     },
-    "/api/contextledger/v2/timeline": {
+    "/api/resido/v2/timeline": {
       ok: true,
       hasMore: true,
       nextBeforeTs: mockNow - 5000,
@@ -196,7 +196,7 @@ try {
         { kind: "curation", ts: mockNow - 4000, sessionId: "ses_render_test", sessionTitle: "渲染校验会话", data: { id: 3, op: "rollback_restore", after: { content: "恢复快照" } } },
       ],
     },
-    "/api/contextledger/v2/settings": {
+    "/api/resido/v2/settings": {
       ok: true,
       pluginGate: "on",
       engineV2: true,

@@ -1,12 +1,11 @@
 {
   "lang.auto": "跟隨主程式",
   "lang.autoWith": "跟隨主程式 ({lang})",
-  "lang.tooltip": "切換 ContextLedger 介面語言（預設自動跟隨 DeepSeek Harness 主程式）",
+  "lang.tooltip": "切換 Resido 留度介面語言（預設自動跟隨 DeepSeek Harness 主程式）",
   "lang.switched": "介面語言已切換為：{lang}",
-
-  "nav.workbench": "ContextLedger 工作台",
-  "nav.memoryLedger": "記憶帳本",
-  "nav.memoryLedgerFull": "記憶帳本（ContextLedger）",
+  "nav.workbench": "Resido 留度工作台",
+  "nav.memoryLedger": "留度",
+  "nav.memoryLedgerFull": "Resido 留度",
   "nav.sidebarGuideDesc": "邊聊邊檢視／鎖定工作記憶、換頁 Diff 與治理紀錄",
   "nav.tabCockpit": "全域駕駛艙",
   "nav.tabTimeline": "全域時間線",
@@ -16,21 +15,20 @@
   "nav.backMain": "‹ 返回主對話",
   "nav.backCockpit": "‹ 返回全域駕駛艙",
   "nav.focusSession": "聚焦工作階段：{title}",
-  "nav.openLedger": "進入記憶帳本",
+  "nav.openLedger": "進入留度",
   "nav.openChat": "開啟原對話",
   "nav.pinSidebar": "◫ 固定側欄",
-  "nav.pinSidebarTip": "在右側欄常駐記憶帳本並回到對話，方便邊聊邊檢視",
+  "nav.pinSidebarTip": "在右側欄常駐留度並回到對話，方便邊聊邊檢視",
   "nav.expandFull": "⤢ 全寬展開",
-  "nav.expandFullTip": "切換至工作階段頂部「記憶帳本」寬螢幕雙欄工作台",
+  "nav.expandFullTip": "切換至工作階段頂部「留度」寬螢幕雙欄工作台",
   "nav.openCockpit": "↗ 全域駕駛艙",
-  "nav.openCockpitTip": "開啟 ContextLedger 全域駕駛艙",
+  "nav.openCockpitTip": "開啟 Resido 留度全域駕駛艙",
   "nav.noSessionBound": "尚未繫結工作階段上下文。",
   "nav.errHostNavNotReady": "主程式導覽服務未就緒，請重新啟動 DeepSeek Harness 後再試",
   "nav.errOpenSession": "無法開啟工作階段 {sid}（可能已封存、刪除或主程式 uiWorkspace 未就緒）",
-  "nav.errOpenLedger": "無法開啟工作階段 {sid} 的記憶帳本（請確認工作階段未被封存）",
-  "nav.errOpenSidebar": "無法為工作階段 {sid} 開啟右側欄記憶帳本",
+  "nav.errOpenLedger": "無法開啟工作階段 {sid} 的留度檢視（請確認工作階段未被封存）",
+  "nav.errOpenSidebar": "無法為工作階段 {sid} 開啟右側欄留度檢視",
   "nav.errNoSession": "目前沒有可開啟的工作階段",
-
   "common.all": "全部",
   "common.refresh": "↻ 重新整理",
   "common.refreshPlain": "重新整理",
@@ -73,7 +71,6 @@
   "common.default": "預設",
   "common.unfilled": "(未填)",
   "common.notSampled": "未採樣",
-
   "pager.cursorInfo": "第 {page} 頁 · 本頁 {count} {unit}{span}",
   "pager.latest": "⟪ 最新",
   "pager.latestTip": "回到最新第 1 頁",
@@ -83,7 +80,6 @@
   "pager.perPage": "每頁",
   "pager.all": "全部",
   "pager.offsetInfo": "顯示 {start}–{end} / 共 {total} {unit}",
-
   "api.nonJson": "介面回傳非 JSON（HTTP {status}）",
   "api.httpFail": "請求失敗 HTTP {status}",
   "api.csrfBlocked": "拒絕跨站寫入請求（CSRF 保護）",
@@ -110,7 +106,6 @@
   "api.gran.1d": "1天",
   "api.gran.1w": "1週",
   "api.bucketUnit": "{label}桶",
-
   "slot.constraint": "生效約束",
   "slot.decision": "關鍵決策",
   "slot.goal": "目前目標",
@@ -118,7 +113,6 @@
   "slot.open_issue": "未決問題",
   "slot.next_step": "下一步",
   "slot.note": "補充備忘",
-
   "scope.session": "目前工作階段",
   "scope.project": "專案共享",
   "scope.global": "全域共享",
@@ -128,7 +122,6 @@
   "scope.opt.session": "作用域：目前工作階段",
   "scope.opt.project": "作用域：專案共享",
   "scope.opt.global": "作用域：全域共享",
-
   "origin.user": "人工",
   "origin.userFull": "人工輸入",
   "origin.llm": "LLM 蒸餾",
@@ -137,7 +130,6 @@
   "origin.official": "官方摘要",
   "origin.migrated": "移轉",
   "origin.auto": "自動擷取",
-
   "trigger.snr-degraded": "訊噪比劣化",
   "trigger.snr-coldstart": "冷啟動引導",
   "trigger.capacity-ceiling": "容量上限(42%)",
@@ -147,7 +139,6 @@
   "trigger.panel": "手動換頁",
   "trigger.manual": "手動壓縮",
   "trigger.auto": "官方換頁",
-
   "mode.llm": "LLM 蒸餾",
   "mode.llm-delta": "⚡ Delta 蒸餾",
   "mode.llm-predistill": "⚡ 背景預蒸餾",
@@ -155,7 +146,6 @@
   "mode.rules": "規則備援",
   "mode.sqlite-fallback": "規則備援",
   "mode.manual-apply": "手動套用",
-
   "skip.below-delta-floor": "新增雜訊未達防抖門檻",
   "skip.min-interval": "冷卻期內略過",
   "skip.no-foldable-span": "無安全可摺疊區間",
@@ -167,14 +157,12 @@
   "skip.llm-timeout-fallback": "LLM 蒸餾逾時降級",
   "skip.llm-failed-skip": "LLM 異常保護略過",
   "skip.preserve-crosses-shadow": "保護區段橫跨摺疊區",
-
   "recallSkip.trivial-cue": "短確認語免打擾",
   "recallSkip.all-on-surface": "已在目前畫面去重",
   "recallSkip.below-threshold": "相關度低於門檻",
   "recallSkip.empty-pool": "候選池為空",
   "recallSkip.budget-exhausted": "預算上限耗盡",
   "recallSkip.recall-disabled": "召回已關閉",
-
   "curation.create": "新增記憶",
   "curation.edit": "編輯記憶",
   "curation.update": "更新記憶",
@@ -187,7 +175,6 @@
   "curation.rollback_restore": "換頁復原還原",
   "curation.undo": "原子復原",
   "curation.fallback": "人工修訂 · {op}",
-
   "snr.cold-start-first-turn": "首輪保護中",
   "snr.cold-start-too-short": "冷啟動保護（<3輪）",
   "snr.post-checkpoint-in-turn": "本輪換頁後保護中",
@@ -203,14 +190,12 @@
   "snr.pressure-ratio-ceiling": "視窗佔比觸頂就緒",
   "snr.healthy-snr": "訊噪比健康",
   "snr.trigger-disabled": "自動換頁已關",
-
   "criteria.constitution": "① 鎖定約束",
   "criteria.mustKeep": "⑥ 未結必保留",
   "criteria.budget": "② 工作集預算",
   "criteria.focus": "③ 焦點一致",
   "criteria.redundancy": "④ 無冗餘",
   "criteria.recent": "⑤ 近期原文",
-
   "gate.unknownTitle": "未知守門提示",
   "gate.mustkeepSectionTitle": "工作集缺少「未結事項·必保留」區塊",
   "gate.mustkeepSectionDesc": "本工作階段存在未結工單／關注項，但目前換頁摘要正文中未包含必保留區塊標題。",
@@ -248,7 +233,6 @@
   "gate.evTimeoutAdvice": "無須處理；可點擊右上角「清理維護」安全清理 3 天前的歷史逾時紀錄。",
   "gate.evHintFallback": "守門提示（{verdict}）",
   "gate.sep": "；",
-
   "cockpit.loading": "正在載入全域駕駛艙…",
   "cockpit.loadFailed": "駕駛艙載入失敗：{err}",
   "cockpit.exportOk": "已匯出觀測快照 {filename}（{kb} KB）",
@@ -296,7 +280,7 @@
   "cockpit.obsDistill": "蒸餾 P50/P95",
   "cockpit.obsDistillTip": "LLM 蒸餾 P50/P95 · 瘦身 {prune}ms · 召回 {recall}ms · 守門 {gate}ms",
   "cockpit.obsSqlite": "SQLite · 水位",
-  "cockpit.obsSqliteTip": "SQLite ledger.db 體積 · 滾動表水位: gate {gr}/{gc} · recall {rr}/{rc} · cur {cr}/{cc}",
+  "cockpit.obsSqliteTip": "SQLite 資料庫體積 · 滾動表水位: gate {gr}/{gc} · recall {rr}/{rc} · cur {cr}/{cc}",
   "cockpit.obsBaseline": "實網基準",
   "cockpit.obsBaselineDriftTip": "實網連續蒸餾端到端實測 ({model})：通過 {pass} · 漂移率 DR {dr}% · 扣蒸餾總淨省 {net}%",
   "cockpit.obsBaselineQaTip": "實網三臂問答實測 ({mode})：CL {cl} vs 通用摘要 {off} · Prompt 省 {save}%",
@@ -305,7 +289,6 @@
   "cockpit.obsPruneBtn": "清理紀錄",
   "cockpit.obsPruning": "清理中…",
   "cockpit.obsPruneTip": "清理 7 天前守門與召回過期紀錄",
-
   "cockpit.radarTitle": "主工作階段風險象限（視窗佔比 × SNR）",
   "cockpit.radarPlotted": "已繪 {plotted}（即時 {live} · 快照 {snap}）{cold}",
   "cockpit.radarPlottedCold": " · 未採 {cold}",
@@ -335,7 +318,6 @@
   "cockpit.radarTipHint": "點擊氣泡：右側滑出工作階段速覽抽屜（全域不動）",
   "cockpit.radarClusterTitle": "安全區彙整群組",
   "cockpit.radarClusterHint": "點擊群組氣泡：於右側抽屜逐筆挑選檢視",
-
   "cockpit.tlTitle": "治理吞吐與 Token 節省趨勢（真實時間桶）",
   "cockpit.tlDesc": "堆疊長條=釋放 Token（左軸），折線=執行次數（右軸），紅三角=復原",
   "cockpit.tlLegPage": "換頁",
@@ -354,7 +336,6 @@
   "cockpit.tlTipNoAct": "無活動",
   "cockpit.tlTipRb": "復原事件",
   "cockpit.tlTipHint": "點擊長條：抽屜檢視該時段關聯工作階段清單",
-
   "cockpit.diag3aTitle": "3A · 換頁觸發 & 歸因",
   "cockpit.diag3aInfo": "全量觸發來源雙維對比（釋放 Token × 觸發次數），點擊任一列先看關聯清單再查記憶卡片",
   "cockpit.diag3aBtnTok": "Token",
@@ -368,7 +349,6 @@
   "cockpit.diag3aSnrAvg": "均 ",
   "cockpit.diag3aHighSnr": " · 高SNR折 ",
   "cockpit.diag3aAppliedRb": "{applied} 生效 / {rb} 復原",
-
   "cockpit.diag3bTitle": "3B · 守門 6 判據 & 50ms",
   "cockpit.diag3bInfo": "紅線區（①鎖定約束／⑥未結必保留）零容忍，軟判據區以長條直覺對比量級；點擊任一判據檢視受影響清單",
   "cockpit.diag3bBadgeRed": "紅線 {n}",
@@ -383,7 +363,6 @@
   "cockpit.diag3bFailOpen": "Fail-open 逾時",
   "cockpit.diag3bGateMode": "守門策略模式",
   "cockpit.diag3bCsr": "CSR 約束存活基準",
-
   "cockpit.diag3cTitle": "3C · Push 召回漏斗",
   "cockpit.diag3cInfo": "上方 4 步留存漏斗自動標出轉換瓶頸（!），點擊任一階段開啟關聯清單；下方完整展示未注入 skip_reason",
   "cockpit.diag3cBadge": "注 {pct} · 略 {skip}",
@@ -402,7 +381,6 @@
   "cockpit.diag3cAvgInj": "單次均注入 / 預算帽",
   "cockpit.diag3cOffline": "離線 Recall@4 / FPR",
   "cockpit.diag3cAvgMs": "平均檢索耗時",
-
   "cockpit.diag3dTitle": "3D · 記憶槽位 & 協作",
   "cockpit.diag3dInfo": "上方各槽位堆疊長條對比 🔒鎖定／LLM 蒸餾，點擊任一槽位先看持有清單，選定後直接標亮該槽位記憶卡片",
   "cockpit.diag3dOther": "他",
@@ -415,7 +393,6 @@
   "cockpit.diag3dCurLock": "鎖定",
   "cockpit.diag3dCurResolve": "解決",
   "cockpit.diag3dCurUndo": "復原",
-
   "cockpit.sessTitle": "全域主工作階段觀測矩陣（共 {total} 個{matched} · 點擊列開啟右側速覽抽屜）",
   "cockpit.sessMatched": " · 篩選命中 {n}",
   "cockpit.sessDesc": "整合記憶體即時狀態、重啟前持久化快照與 SQLite 累計治理效能",
@@ -443,13 +420,12 @@
   "cockpit.stateSnap": "快照 · {ago}",
   "cockpit.stateCold": "冷對話（未採樣）",
   "cockpit.memProtTip": "人工鎖定 {locked} · 自動保護 {auto}",
-  "cockpit.btnLedger": "帳本",
-  "cockpit.btnLedgerTip": "進入該工作階段頂部「記憶帳本」檢視（寬螢幕雙欄編輯工作集與 Diff）",
+  "cockpit.btnLedger": "留度",
+  "cockpit.btnLedgerTip": "進入該工作階段頂部「留度」檢視（寬螢幕雙欄編輯工作集與 Diff）",
   "cockpit.btnSidebar": "側欄",
-  "cockpit.btnSidebarTip": "開啟該工作階段並在右側欄常駐「記憶帳本」（邊聊邊看）",
+  "cockpit.btnSidebarTip": "開啟該工作階段並在右側欄常駐「留度」（邊聊邊看）",
   "cockpit.btnChat": "對話",
   "cockpit.btnChatTip": "透過主程式導覽開啟原對話（快照／冷對話皆支援）",
-
   "cockpit.drawerLiveBadge": "● 即時",
   "cockpit.drawerSnapBadge": "◐ 快照 · {ago}",
   "cockpit.drawerSnapShort": "◐ 快照",
@@ -470,7 +446,7 @@
   "cockpit.drawerSource": "來源：{origin}",
   "cockpit.drawerLastCk": "最近一次換頁",
   "cockpit.drawerSidebarBtn": "◫ 側欄對照",
-  "cockpit.drawerSidebarTip": "開啟對話並在右側欄常駐記憶帳本，邊聊邊看",
+  "cockpit.drawerSidebarTip": "開啟對話並在右側欄常駐留度，邊聊邊看",
   "cockpit.drawerViewTimeline": "檢視此對話時間線",
   "cockpit.drawerClearScope": "✕ 恢復全域視角",
   "cockpit.drawerOnlySession": "僅看此對話圖表",
@@ -481,7 +457,6 @@
   "cockpit.drawerMemBrief": "記憶 {n}{locked}",
   "cockpit.drawerViewMemCards": "檢視記憶卡片 ›",
   "cockpit.drawerOpenTimeline": "在「全域時間線」依此維度檢視完整紀錄 →",
-
   "cockpit.drillClusterTitle": "安全區彙整群組 · {n} 個健康對話",
   "cockpit.drillClusterShort": "安全區群組",
   "cockpit.drillClusterSub": "高危與預警項目永不摺疊，僅彙整低風險重疊點；點選檢視記憶卡片",
@@ -560,7 +535,6 @@
   "cockpit.drillSlotUnit": " 筆",
   "cockpit.drillSlotEmpty": "目前槽位下尚無歸屬於單一工作階段的項目（可能全數為共享記憶）。",
   "cockpit.drillSlotHint": "共 {active} 筆活躍記憶（總鎖定 {locked}）",
-
   "ws.loading": "正在載入工作台…",
   "ws.loadFailed": "工作台載入失敗：{err}",
   "ws.noSourceSeq": "這筆記憶由人工輸入，或未關聯特定對話序號。",
@@ -627,7 +601,7 @@
   "ws.hostInstTitle": "🌐 主程式全域與工作區約束（由智慧體設定直注 · 唯讀 · 不佔工作集預算）",
   "ws.hostInstMeta": "{sources} 來源 · ~{tok} tok",
   "ws.hostInstDefaultNote": "由 DSH 主程式原生通道直注（單一真實來源），請至智慧體設定或對應 AGENTS.md 維護。",
-  "ws.hostInstFullNote": "以下約束由 DSH 主程式透過 System Prompt / agent-instructions 原生直注（單一真實來源），ContextLedger 僅作唯讀全景對照，不重複寫入工作集以節省 Token。",
+  "ws.hostInstFullNote": "以下約束由 DSH 主程式透過 System Prompt / agent-instructions 原生直注（單一真實來源），Resido 僅作唯讀全景對照，不重複寫入工作集以節省 Token。",
   "ws.hostInstRaw": "檢視原文唯讀片段（{chars} 字元）",
   "ws.mustKeepTitle": "📌 未結事項·必保留（本工作階段 · Tier 0 固定置頂）",
   "ws.peerKeepTitle": "📎 同專案其他工作階段未結（僅供參考 · 非本對話指派不進 Tier 0）",
@@ -657,7 +631,6 @@
   "ws.sourcePlaceholder": "點擊左側任一記憶卡片上的「溯源」按鈕，即可檢視對應的原始對話片段。",
   "ws.rawDesc": "下方顯示目前 SQLite 活躍記憶＋未結必保留項即時算繪出的工作集文字（包含剛編輯的內容）：",
   "ws.rawEmpty": "（目前工作集為空）",
-
   "tl.rollbackOk": "已復原至該次換頁前的快照並同步還原記憶狀態（復原前已備份，保留人工鎖定項）",
   "tl.pruneNoiseOk": "已安全清理 {total} 筆冗餘紀錄（心跳/舊逾時 {gate} · 略過 {ck}），有效快照與記憶不受影響",
   "tl.pruneExpiredOk": "已清理 7 天前守門與召回過期紀錄",
@@ -676,7 +649,7 @@
   "tl.maintBtn": "清理維護{cnt}",
   "tl.maintTip": "安全清理過期或冗餘觀測紀錄（絕不刪除活躍記憶、有效換頁快照與復原鏈）",
   "tl.scopeSession": "已依工作階段篩選：",
-  "tl.enterSessionLedger": "進入該工作階段記憶帳本",
+  "tl.enterSessionLedger": "進入該工作階段留度檢視",
   "tl.clearSessionFilter": "清除篩選",
   "tl.lockedTimeRange": "已鎖定駕駛艙時段：",
   "tl.clearTimeRange": "清除時段鎖定",
@@ -717,7 +690,6 @@
   "tl.gateRawCode": "原始除錯碼：{raw}",
   "tl.curBefore": "修改前：{text}",
   "tl.curAfter": "修改後：{text}",
-
   "st.loading": "正在載入設定…",
   "st.presetBalanced": "⚖️ 均衡建議",
   "st.presetBalancedTip": "訊噪比 <35% 換頁、42% 上限、保留近 4 筆工具原文（建議）",
@@ -800,13 +772,11 @@
   "st.rail.dataStage": "即時",
   "st.rail.orderTitle": "單輪執行順序",
   "st.rail.orderDesc": "輪首召回 → 輪內瘦身 → 輪間換頁蒸餾 → 全程 6 項判據守門（全鏈路 fail-soft）。",
-
   "st.topGate": "● 治理總閘：{state}",
   "st.topEngine": "引擎：v2 原生 SQLite",
   "st.topModules": "{n}/5 核心模組啟用",
   "st.topPresets": "快速預設",
   "st.topCustom": "✏️ 自訂",
-
   "st.trig.tag": "輪間 · PAGE-OUT",
   "st.trig.title": "自動主動換頁觸發",
   "st.trig.pillSnr": "SNR 自適應",
@@ -859,7 +829,6 @@
   "st.trig.cadBadge": "相容模式",
   "st.trig.cadHint": "每累計指定輪數的真人對話觸發一次換頁，忽略雜訊與視窗佔比",
   "st.trig.cadWarn": "提示：固定輪次為舊版相容模式，無法針對單輪大工具風暴提前介入；日常建議維持「訊噪比自適應」。",
-
   "st.llm.tag": "模型 · DISTILL",
   "st.llm.title": "LLM 結構化蒸餾",
   "st.llm.desc": "換頁時以 Delta 增量協定提煉 6 槽位結構化記憶（目標／約束／決策／進展／未決／下一步），自動關閉推理思考鏈防截斷。",
@@ -894,7 +863,6 @@
   "st.llm.guard1": "✓ 永不覆蓋 🔒 人工鎖定項",
   "st.llm.guard2": "✓ 自動關閉思考鏈防截斷",
   "st.llm.guard3": "✓ 異常自動退回確定性規則引擎",
-
   "st.prune.tag": "輪內 · PRUNER",
   "st.prune.title": "輪內大型工具輸出瘦身",
   "st.prune.pillOn": "留近 {n} 筆 · 零 LLM",
@@ -917,7 +885,6 @@
   "st.prune.guard1": "✓ 僅瘦身模型已閱讀消化的舊輸出",
   "st.prune.guard2": "✓ 保留頭 600 + 尾 400 字與 seq 溯源指標",
   "st.prune.guard3": "✓ 零 LLM 成本（<2ms）",
-
   "st.rec.tag": "輪首 · PAGE-IN",
   "st.rec.title": "Push 自動召回",
   "st.rec.desc": "每輪首步（step=1）零 LLM 成本檢索已摺疊歷史與跨工作階段共享記憶，去重後以原生 runtime-context 注入。",
@@ -939,10 +906,9 @@
   "st.rec.rule2": "高相關歷史／共享記憶，預算硬上限 ",
   "st.rec.rule3": "，僅放行相關度 ≥ ",
   "st.rec.rule4": " 的項目（畫面自動去重，短確認語自動免打擾）。",
-
   "st.scope.tag": "全程 · GATE",
   "st.scope.title": "守門與工作階段作用範圍",
-  "st.scope.desc": "控制 ContextLedger 接管哪些工作階段，以及守門器 6 項判據對上下文品質的即時檢核與自動修復力度。",
+  "st.scope.desc": "控制 Resido 接管哪些工作階段，以及守門器 6 項判據對上下文品質的即時檢核與自動修復力度。",
   "st.scope.gatePerf": "穩態耗時 0~2ms · 20ms 逾時自動放行",
   "st.scope.gateActTitle": "判定 + 自動修復 ",
   "st.scope.gateActDesc": "發現鎖定約束或必保留段遺漏時，自動靜默補發並修正工作集。",
@@ -958,12 +924,11 @@
   "st.scope.crit3": "③ 焦點一致",
   "st.scope.crit4": "④ 無大段重複",
   "st.scope.crit5": "⑤ 近期原文鮮度",
-  "st.scope.obsSub": "單一工作階段仍可於記憶帳本中單獨開關",
+  "st.scope.obsSub": "單一工作階段仍可於留度檢視中單獨開關",
   "st.scope.obsGlobalTitle": "全域預設開啟 ",
   "st.scope.obsGlobalDesc": "對所有新建與線上主工作階段自動啟用治理（明確排除名單除外）。",
   "st.scope.obsAllowTitle": "僅白名單工作階段開啟（fail-closed）",
   "st.scope.obsAllowDesc": "預設靜默旁觀，僅對明確加入白名單的工作階段啟用換頁、瘦身與召回。",
-
   "st.data.tag": "即時操作 · DATA",
   "st.data.title": "SQLite 儲存維護與歷史冷對話",
   "st.data.desc": "本區操作立即生效，無須點擊底部儲存；歷史冷對話按需唯讀擷取，絕不修改原對話紀錄。",
@@ -987,7 +952,6 @@
   "st.data.adoptBtn": "匯入約束與決策",
   "st.data.engTitle": "引擎架構與持久化資訊",
   "st.data.engDesc": "目前運行 v2 原生 SQLite 引擎（純 Node 24 + node:sqlite，零 Python / cl.py 依賴；v1 相容鏈路已正式退役）。",
-
   "st.foot.diffTitle": "待儲存變更明細（點擊項目直接切換至對應模組）",
   "st.foot.invalidCustom": "⚠ 請在「LLM 蒸餾模型」中指定專用模型",
   "st.foot.dirty": "● {n} 項未儲存變更",

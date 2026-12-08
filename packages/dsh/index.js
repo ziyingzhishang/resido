@@ -1,4 +1,4 @@
-/** ContextLedger v2 宿主入口（纯 Node 24 + SQLite WAL/FTS5，零 Python 子进程，零测试台耦合）。
+/** Resido (留度) DSH 宿主入口（纯 Node 24 + SQLite WAL/FTS5，零 Python 子进程，零测试台耦合）。
  *
  * 挂载闭环（全部 fail-soft，任何 seam 缺失/异常仅降级，绝不影响 DSH web boot）：
  *   1. plugin_gate 治理总开关；
@@ -6,7 +6,7 @@
  *   3. agent/pre-step(global) → gate（6 判据亚毫秒守门 + 自愈）；
  *   4. agent/pre-step(global) + session/event(global) → pushRecall（自动召回 + 引用闭环）；
  *   5. agent/pre-step(global) → intraPruner（轮内已消费大工具结果批量瘦身，与 distiller 共享在途锁避让）；
- *   6. /api/contextledger/v2/*（9 条纯 SQLite + ctx.sessions 内存 HTTP 路由）。
+ *   6. /api/resido/v2/*（兼容 /api/contextledger/v2/* 别名，10 条纯 SQLite + ctx.sessions 内存 HTTP 路由）。
  */
 import fs from "node:fs";
 import os from "node:os";
@@ -28,7 +28,9 @@ export const inject = ["connection", "sessions", "agents", "sessionProjections",
 const _titleCache = new Map();
 const TITLE_MAX_BYTES = 1.5 * 1024 * 1024;
 function titleDir() {
-  if (process.env.CL_TITLE_DIR) return process.env.CL_TITLE_DIR;
+  if (process.env.RESIDO_TITLE_DIR || process.env.CL_TITLE_DIR) {
+    return process.env.RESIDO_TITLE_DIR || process.env.CL_TITLE_DIR;
+  }
   try { return path.join(os.homedir(), ".dsh", "storages", "session_projcache", "sessions"); }
   catch { return ""; }
 }
@@ -67,11 +69,11 @@ export function apply(ctx, config) {
       fs.appendFileSync(auditFile,
         JSON.stringify({ ts: new Date().toISOString(), action: "plugin_gate", state }) + "\n");
     } catch (e) {
-      ctx.logger?.warn?.("contextledger: gate write failed: %s", e);
+      ctx.logger?.warn?.("resido: gate write failed: %s", e);
     }
   };
   setPluginGate("on");
-  ctx.logger?.info?.("contextledger: 插件开关=开启（v2 纯净引擎，治理总闸 on）");
+  ctx.logger?.info?.("resido: 插件开关=开启（v2 纯净引擎，治理总闸 on）");
 
   const effects = [];
   let distillerRef = null;
@@ -83,7 +85,7 @@ export function apply(ctx, config) {
   try {
     sharedStore = openStore(bridgeDir);
   } catch (e) {
-    ctx.logger?.warn?.("contextledger: v2 SQLite store open failed: %s", e);
+    ctx.logger?.warn?.("resido: v2 SQLite store open failed: %s", e);
   }
 
   /** 链式反查会话真实工作区 cwd（ctx.sessions 内存 → SQLite project_key → 1KB projCache 头部读取）。 */
@@ -131,7 +133,7 @@ export function apply(ctx, config) {
       llm: llmSvc,
       store: v2Enabled ? sharedStore : null,
       resolveSessionCwd,
-      log: (m) => ctx.logger?.info?.("contextledger: " + m),
+      log: (m) => ctx.logger?.info?.("resido: " + m),
     });
     distillerRef = distiller;
 
@@ -158,12 +160,12 @@ export function apply(ctx, config) {
       compactionReachable,
       tokenMeterReachable,
     });
-    ctx.logger?.info?.("contextledger: 换页接缝已注册（engine=%s，订阅=%s，switch=%s）",
+    ctx.logger?.info?.("resido: 换页接缝已注册（engine=%s，订阅=%s，switch=%s）",
       (v2Enabled && sharedStore) ? "v2-sqlite" : "fallback",
       subscribed ? "session/event(global)" : "失败",
       effectiveSwitch(bridgeDir, config || {}) ? "on" : "off");
   } catch (e) {
-    ctx.logger?.warn?.("contextledger: distill seam failed（回退官方 compaction）: %s", e);
+    ctx.logger?.warn?.("resido: distill seam failed（回退官方 compaction）: %s", e);
     writeStatus(bridgeDir, {
       registeredAt: new Date().toISOString(),
       subscribed: null,
@@ -190,15 +192,15 @@ export function apply(ctx, config) {
         bridgeDir,
         store: sharedStore,
         isDistillActiveFn: (sid) => !!(distillerRef && distillerRef.isSessionDistilling(sid)),
-        log: (m) => ctx.logger?.info?.("contextledger: " + m),
+        log: (m) => ctx.logger?.info?.("resido: " + m),
       });
       const dPruner = ctx.on("agent/pre-step",
         (payload, next) => intraPruner.middleware(payload, next),
         { global: true });
       effects.push(() => { try { dPruner?.(); } catch {} });
-      ctx.logger?.info?.("contextledger: 单轮分段换页与轮内大工具瘦身器已挂载（agent/pre-step + distill 互斥避让）");
+      ctx.logger?.info?.("resido: 单轮分段换页与轮内大工具瘦身器已挂载（agent/pre-step + distill 互斥避让）");
     } catch (e) {
-      ctx.logger?.warn?.("contextledger: 轮内治理挂载失败（回退直通）: %s", e);
+      ctx.logger?.warn?.("resido: 轮内治理挂载失败（回退直通）: %s", e);
     }
   }
 
@@ -212,7 +214,7 @@ export function apply(ctx, config) {
       repairFn: distillerRef
         ? (payload, o) => distillerRef.triggerRefresh(payload && payload.agent && payload.agent.session, o)
         : null,
-      log: (m) => ctx.logger?.info?.("contextledger: " + m),
+      log: (m) => ctx.logger?.info?.("resido: " + m),
     });
     gateRef = gate;
     const dGate = (typeof ctx.on === "function")
@@ -222,7 +224,7 @@ export function apply(ctx, config) {
       : null;
     effects.push(() => { try { dGate?.(); } catch {} });
   } catch (e) {
-    ctx.logger?.warn?.("contextledger: 守门检查器挂载失败（回退直通）: %s", e);
+    ctx.logger?.warn?.("resido: 守门检查器挂载失败（回退直通）: %s", e);
   }
 
   // ---- 4. Push 自动召回（Page-In，step===1 + step 2..6 工具发现 + assistant/message 引用闭环）与人工修订即时下发 ----
@@ -231,7 +233,7 @@ export function apply(ctx, config) {
       const pushRecall = createPushRecall({
         bridgeDir,
         store: sharedStore,
-        log: (m) => ctx.logger?.info?.("contextledger: " + m),
+        log: (m) => ctx.logger?.info?.("resido: " + m),
       });
       const dRecallPre = ctx.on("agent/pre-step",
         (payload, next) => pushRecall.middleware(payload, next),
@@ -240,20 +242,20 @@ export function apply(ctx, config) {
         (session, event) => pushRecall.onSessionEvent(session, event),
         { global: true });
       effects.push(() => { try { dRecallPre?.(); } catch {} try { dRecallEvt?.(); } catch {} });
-      ctx.logger?.info?.("contextledger: Push 自动召回已挂载（agent/pre-step + citation-tracker）");
+      ctx.logger?.info?.("resido: Push 自动召回已挂载（agent/pre-step + citation-tracker）");
 
       const liveMemSync = createLiveMemorySync({
         bridgeDir,
         store: sharedStore,
-        log: (m) => ctx.logger?.info?.("contextledger: " + m),
+        log: (m) => ctx.logger?.info?.("resido: " + m),
       });
       const dLiveSync = ctx.on("agent/pre-step",
         (payload, next) => liveMemSync.middleware(payload, next),
         { global: true });
       effects.push(() => { try { dLiveSync?.(); } catch {} });
-      ctx.logger?.info?.("contextledger: 人工修订记忆即时下发通道已挂载（agent/pre-step memory-live）");
+      ctx.logger?.info?.("resido: 人工修订记忆即时下发通道已挂载（agent/pre-step memory-live）");
     } catch (e) {
-      ctx.logger?.warn?.("contextledger: Push 自动召回挂载失败（回退直通）: %s", e);
+      ctx.logger?.warn?.("resido: Push 自动召回挂载失败（回退直通）: %s", e);
     }
   }
 
@@ -264,7 +266,7 @@ export function apply(ctx, config) {
         bridgeDir,
         store: sharedStore,
         resolveSessionCwd,
-        log: (m) => ctx.logger?.info?.("contextledger: " + m),
+        log: (m) => ctx.logger?.info?.("resido: " + m),
       });
       const dSubPre = ctx.on("agent/pre-step",
         (payload, next) => subGov.middleware(payload, next),
@@ -273,9 +275,9 @@ export function apply(ctx, config) {
         (session, event) => subGov.onSessionEvent(session, event),
         { global: true });
       effects.push(() => { try { dSubPre?.(); } catch {} try { dSubEvt?.(); } catch {} });
-      ctx.logger?.info?.("contextledger: 子代理 Push-First 自动治理已挂载（parent-workset + subagent-settled）");
+      ctx.logger?.info?.("resido: 子代理 Push-First 自动治理已挂载（parent-workset + subagent-settled）");
     } catch (e) {
-      ctx.logger?.warn?.("contextledger: 子代理治理挂载失败（回退直通）: %s", e);
+      ctx.logger?.warn?.("resido: 子代理治理挂载失败（回退直通）: %s", e);
     }
   }
 
@@ -323,7 +325,7 @@ export function apply(ctx, config) {
         effects.push(() => { try { dSnap?.(); } catch {} });
       }
     } catch (e) {
-      ctx.logger?.warn?.("contextledger: v2 API routes failed: %s", e);
+      ctx.logger?.warn?.("resido: v2 API routes failed: %s", e);
     }
   }
 
@@ -333,6 +335,6 @@ export function apply(ctx, config) {
     for (const d of effects) { try { d(); } catch {} }
     try { sharedStore?.walCheckpoint?.("PASSIVE"); } catch {}
     try { sharedStore?.close?.(); } catch {}
-    ctx.logger?.info?.("contextledger: 插件开关=关闭（治理总闸 off）");
+    ctx.logger?.info?.("resido: 插件开关=关闭（治理总闸 off）");
   };
 }

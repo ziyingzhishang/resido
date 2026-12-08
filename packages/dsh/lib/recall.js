@@ -6,6 +6,7 @@ import { redactSecrets } from "@resido/core/store";
 import {
   RECALL_OPEN_TAG,
   RECALL_CLOSE_TAG,
+  LEGACY_RECALL_OPEN_TAG,
   DEFAULT_RECALL_CONFIG,
   readRecallConfig,
   writeRecallConfig,
@@ -26,6 +27,7 @@ import {
 export {
   RECALL_OPEN_TAG,
   RECALL_CLOSE_TAG,
+  LEGACY_RECALL_OPEN_TAG,
   DEFAULT_RECALL_CONFIG,
   readRecallConfig,
   writeRecallConfig,
@@ -77,10 +79,12 @@ export function createPushRecall(opts) {
   function hasExistingRecall(msgs) {
     for (const m of msgs || []) {
       const txt = messageText(m);
-      if (txt.includes(RECALL_OPEN_TAG)) return true;
+      if (txt.includes(RECALL_OPEN_TAG) || txt.includes(LEGACY_RECALL_OPEN_TAG)) return true;
       const src = (m && (m.source || (m.data && m.data.source))) || {};
       // 显式排除 subagent 父工作集（其亦复用 DSH form:'recall'），避免阻断子代理首步独立召回
-      if (src.form === "recall" && !txt.includes("<contextledger-parent-workset")) return true;
+      if (src.form === "recall"
+          && !txt.includes("<resido-parent-workset")
+          && !txt.includes("<contextledger-parent-workset")) return true;
     }
     return false;
   }

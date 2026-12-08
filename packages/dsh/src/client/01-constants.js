@@ -1,5 +1,6 @@
     // ==================== i18n 运行时（简体中文 / English / 繁體中文香港 / 繁體中文台灣 / 日本語） ====================
-    const CL_LOCALE_STORAGE_KEY = "cl-v2-locale";
+    const CL_LOCALE_STORAGE_KEY = "resido-locale";
+    const LEGACY_LOCALE_STORAGE_KEY = "cl-v2-locale";
     const CL_SUPPORTED_LOCALES = Object.freeze([
       { id: "zh-CN", nativeName: "简体中文" },
       { id: "en",    nativeName: "English" },
@@ -31,7 +32,7 @@
     function readSavedLocalePref() {
       try {
         if (typeof localStorage === "undefined") return "auto";
-        const v = localStorage.getItem(CL_LOCALE_STORAGE_KEY);
+        const v = localStorage.getItem(CL_LOCALE_STORAGE_KEY) || localStorage.getItem(LEGACY_LOCALE_STORAGE_KEY);
         if (!v || v === "auto") return "auto";
         if (CL_LOCALE_SET.has(v)) return v;
         return normalizeLocale(v, "auto");
@@ -104,7 +105,7 @@
       _clStorageBound = true;
       try {
         window.addEventListener("storage", (ev) => {
-          if (ev && ev.key === CL_LOCALE_STORAGE_KEY) {
+          if (ev && (ev.key === CL_LOCALE_STORAGE_KEY || ev.key === LEGACY_LOCALE_STORAGE_KEY)) {
             const next = readSavedLocalePref();
             if (next !== _clLocalePref) {
               _clLocalePref = next;
@@ -159,7 +160,7 @@
         if (!locSvc) return;
         try {
           if (dicts && typeof locSvc.register === "function") {
-            const dReg = locSvc.register("contextledger", {
+            const dReg = locSvc.register("resido", {
               zh: dicts["zh-CN"] || {},
               en: dicts.en || {},
               "zh-HK": dicts["zh-HK"] || {},

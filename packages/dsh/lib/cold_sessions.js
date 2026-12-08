@@ -24,7 +24,9 @@ function findZstdBin() {
 }
 
 export function defaultSessionsRoot() {
-  if (process.env.CL_SESSIONS_ROOT) return process.env.CL_SESSIONS_ROOT;
+  if (process.env.RESIDO_SESSIONS_ROOT || process.env.CL_SESSIONS_ROOT) {
+    return process.env.RESIDO_SESSIONS_ROOT || process.env.CL_SESSIONS_ROOT;
+  }
   return path.join(os.homedir(), ".dsh", "sessions");
 }
 

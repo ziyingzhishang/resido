@@ -42,16 +42,17 @@ export const DISTILL_VER = "v133";
 
 /** WI-198 ①：写后自动剪枝节流窗（ms）。每轮蒸馏都落一份整会话副本，
  * 不自动剪枝则 4 天可长到 988 份 / 12G（实测）。 */
-const AUTO_PRUNE_MIN_MS = Number(process.env.CL_AUTO_PRUNE_MS || 300000);
+const AUTO_PRUNE_MIN_MS = Number(process.env.RESIDO_AUTO_PRUNE_MS || process.env.CL_AUTO_PRUNE_MS || 300000);
 
 /** WI-207 E：同会话快照最小间隔（秒）。实测 13:23 出现 20 秒内 4 份 × 37MB（148MB 瞬时），
  * 换页入口没有闸，官方连续 compaction / 守门与节奏两条触发臂都会各落一份全量副本。
  * 0 = 关闭（逃生阀）。 */
-const SNAP_MIN_INTERVAL_ENV = "CL_SNAP_MIN_INTERVAL_SEC";
+const SNAP_MIN_INTERVAL_ENV = "RESIDO_SNAP_MIN_INTERVAL_SEC";
+const LEGACY_SNAP_MIN_INTERVAL_ENV = "CL_SNAP_MIN_INTERVAL_SEC";
 const SNAP_MIN_INTERVAL_DEF = 60;
 
 export function snapMinIntervalSec(env = process.env) {
-  const raw = env && env[SNAP_MIN_INTERVAL_ENV];
+  const raw = env && (env[SNAP_MIN_INTERVAL_ENV] ?? env[LEGACY_SNAP_MIN_INTERVAL_ENV]);
   if (raw == null || raw === "") return SNAP_MIN_INTERVAL_DEF;
   const n = Number(raw);
   return Number.isFinite(n) && n >= 0 ? n : SNAP_MIN_INTERVAL_DEF;
@@ -62,9 +63,10 @@ export function snapMinIntervalSec(env = process.env) {
  *  checkpoint（旧行为）= 候选轮一进来就落副本。
  *  等价性：两处之间没有任何会话写入，副本内容都是同一「写前状态」→ 回滚口径不变；
  *  差别只是「没被采纳的轮不再复制整份事实日志」（实测每轮 ≈49MB 无效副本）。 */
-const SNAP_BEFORE_ENV = "CL_SNAP_BEFORE";
+const SNAP_BEFORE_ENV = "RESIDO_SNAP_BEFORE";
+const LEGACY_SNAP_BEFORE_ENV = "CL_SNAP_BEFORE";
 export function snapBeforeMode(env = process.env) {
-  const raw = env && env[SNAP_BEFORE_ENV];
+  const raw = env && (env[SNAP_BEFORE_ENV] ?? env[LEGACY_SNAP_BEFORE_ENV]);
   const v = String(raw == null ? "" : raw).trim().toLowerCase();
   return v === "checkpoint" || v === "legacy" ? "checkpoint" : "write";
 }
@@ -1717,8 +1719,8 @@ export function createDistiller(opts) {
           } else {
             hasPriorCheckpoint = lastCkAt > 0;
           }
-          // 兼容 CL_SNAP_MIN_INTERVAL_SEC 环境变量（如测试中置 0）
-          const envMinRaw = process.env && process.env[SNAP_MIN_INTERVAL_ENV];
+          // 兼容 RESIDO_SNAP_MIN_INTERVAL_SEC / CL_SNAP_MIN_INTERVAL_SEC 环境变量（如测试中置 0）
+          const envMinRaw = process.env && (process.env[SNAP_MIN_INTERVAL_ENV] ?? process.env[LEGACY_SNAP_MIN_INTERVAL_ENV]);
           const effectiveMinInterval = (envMinRaw !== undefined && envMinRaw !== "")
             ? snapMinIntervalSec() : trigCfg.minIntervalSec;
           const ev = evaluateSnrTrigger({

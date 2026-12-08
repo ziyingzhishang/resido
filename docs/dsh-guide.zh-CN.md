@@ -79,7 +79,7 @@
      name: '@resido/dsh/core'
      config: {}
    ```
-5. **重启 DeepSeek Harness**，在插件页开启开关（自动写入 `plugin_gate=on`）。
+5. **重启 DeepSeek Harness**，在插件页开启 **Resido 留度** 开关（自动写入 `plugin_gate=on`）。
 
 ---
 
@@ -87,9 +87,10 @@
 
 运行时数据根目录按严格优先级解析（见 `core/paths.js`）：
 
-1. 环境变量 `$CL_DATA`（自定义部署推荐）
+1. 环境变量 `$RESIDO_DATA`（兼容旧 `$CL_DATA`，自定义部署推荐）
 2. `<bridgeDir>/.data-root` 指针文件
-3. `<bridgeDir>/data`（DSH 默认落点：`~/.dsh/contextledger/data/`）
+3. `<bridgeDir>/data`（若 `<bridgeDir>` 存在）
+4. 默认用户数据根：`~/.dsh/resido/data/`（`resido.db`）；若检测到存量 `~/.dsh/contextledger/data/ledger.db` 则自动无损沿用（零迁移、零丢数）
 
 所有配置文件均位于数据根目录下，支持通过侧边栏**策略与模型**页实时修改并即时生效：
 
@@ -118,18 +119,18 @@
 
 ### 7 个纯 SQLite Agent 工具
 
-经 `./core` 暴露（受 `plugin_gate` 与 `project_key` 严格隔离）：
-- `ledger_status`：查看总闸、Schema v10 单库体积、活跃/锁定/自动保护计数、守门与必保留概况。
-- `ledger_report`：单会话工作集常驻 Token、槽位分布、守门/召回真实统计与冷会话概况（只读）。
-- `ledger_recall`：按线索执行 FTS5 + 中文子串双通道召回（严格会话/项目隔离，只读）。
-- `ledger_live`：读取当前会话确定性渲染工作集。
-- `ledger_ingest`：只读预览（默认 `dry-run`）或精选导入（`apply: true`）历史冷会话高价值约束与决策。
-- `ledger_workset`：为子代理组装 `[🔒]`/`[🛡️]` 受保护约束与任务相关上下文（按项目隔离）。
-- `ledger_result`：将子代理已收敛结论回流至父会话 SQLite 工作记忆（按项目隔离）。
+经 `@resido/dsh/core` 暴露（受 `plugin_gate` 与 `project_key` 严格隔离）：
+- `resido_status`：查看总闸、Schema v10 单库体积、活跃/锁定/自动保护计数、守门与必保留概况。
+- `resido_report`：单会话工作集常驻 Token、槽位分布、守门/召回真实统计与冷会话概况（只读）。
+- `resido_recall`：按线索执行 FTS5 + 中文子串双通道召回（严格会话/项目隔离，只读）。
+- `resido_live`：读取当前会话确定性渲染工作集。
+- `resido_ingest`：只读预览（默认 `dry-run`）或精选导入（`apply: true`）历史冷会话高价值约束与决策。
+- `resido_workset`：为子代理组装 `[🔒]`/`[🛡️]` 受保护约束与任务相关上下文（按项目隔离）。
+- `resido_result`：将子代理已收敛结论回流至父会话 SQLite 工作记忆（按项目隔离）。
 
-### 10 条本地 HTTP 路由（`/api/contextledger/v2/*`）
+### 10 条本地 HTTP 路由（`/api/resido/v2/*`）
 
-所有 `POST` 写路由均内置跨站 CSRF/Origin 守卫（放行内部 IPC、本地环回与 Electron 协议，拒绝外网跨站请求）：
+所有路由同步提供向后兼容的 `/api/contextledger/v2/*` 别名。所有 `POST` 写路由均内置跨站 CSRF/Origin 守卫（放行内部 IPC、本地环回与 Electron 协议，拒绝外网跨站请求）：
 - `GET /v2/sessions` · `GET /v2/workspace` · `GET /v2/source` · `GET /v2/timeline` · `GET /v2/cockpit`
 - `POST /v2/memories` · `POST /v2/memories/act` · `POST /v2/memories/undo`
 - `POST /v2/actions`（`distill-now` / `apply-memories` / `rollback` / `prune` / `prune-noise` / `adopt-cold`）
@@ -139,7 +140,7 @@
 
 ## 5. 开发、部署与卸载规范
 
-- **前端修改**：只编辑 `packages/contextledger/src/client/01-constants.js` 至 `08-workbench.js`（**禁止直接手改 `client.js`**），修改后运行 `npm run build:client` 重新组装 `client.js` 并更新 SHA-256 `src-manifest`。Web 端刷新页面即生效。
+- **前端修改**：只编辑 `packages/dsh/src/client/01-constants.js` 至 `08-workbench.js`（**禁止直接手改 `client.js`**），修改后运行 `npm run build:client` 重新组装 `client.js` 并更新 SHA-256 `src-manifest`。Web 端刷新页面即生效。
 - **宿主侧修改（`index.js` / `core/` / `lib/`）**：修改后**必须重启 DeepSeek Harness**，避免“新 UI 调用旧路由”引发 404/JSON 解析错误。
 - **零风险 A/B 停用**：在 DSH 插件页关闭插件开关即可即时将 `plugin_gate` 切为 `off`，所有钩子与工具进入零写入停用态。
-- **彻底卸载**：从 `~/.dsh/profiles/desktop/package.json`（及可选 preset `cordis.patch.yml`）移除插件条目，运行 `pnpm install --prefer-offline` 并重启 DSH；`~/.dsh/contextledger/data/` 下的 SQLite 数据默认保留，按需手动清理即可。
+- **彻底卸载**：从 `~/.dsh/profiles/desktop/package.json`（及可选 preset `cordis.patch.yml`）移除插件条目，运行 `pnpm install --prefer-offline` 并重启 DSH；`~/.dsh/resido/data/`（或历史 `~/.dsh/contextledger/data/`）下的 SQLite 数据默认保留，按需手动清理即可。

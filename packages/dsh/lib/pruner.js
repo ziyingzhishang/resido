@@ -24,7 +24,9 @@ import { defaultSessionFile } from "./distill.js";
 import { isInternalSystemSession } from "./compact.js";
 import { estimateTokens } from "./tokens.js";
 
-export const CL_PRUNE_MARKER_PREFIX = "[ContextLedger 轮内瘦身";
+export const CL_PRUNE_MARKER_PREFIX = "[Resido 轮内瘦身";
+export const RESIDO_PRUNE_MARKER_PREFIX = CL_PRUNE_MARKER_PREFIX;
+export const LEGACY_PRUNE_MARKER_PREFIX = "[ContextLedger 轮内瘦身";
 const DSH_PRUNE_MARKER = "[... tool result middle pruned ...]";
 
 export const DEFAULT_PRUNER_CONFIG = Object.freeze({
@@ -106,13 +108,16 @@ function measureBlocksTokens(blocks) {
 }
 
 function blocksContainMarker(blocks) {
+  const hasAny = (s) => s.includes(CL_PRUNE_MARKER_PREFIX)
+    || s.includes(LEGACY_PRUNE_MARKER_PREFIX)
+    || s.includes(DSH_PRUNE_MARKER);
   if (typeof blocks === "string") {
-    return blocks.includes(CL_PRUNE_MARKER_PREFIX) || blocks.includes(DSH_PRUNE_MARKER);
+    return hasAny(blocks);
   }
   if (!Array.isArray(blocks)) return false;
   for (const b of blocks) {
     if (b && b.type === "text" && typeof b.text === "string") {
-      if (b.text.includes(CL_PRUNE_MARKER_PREFIX) || b.text.includes(DSH_PRUNE_MARKER)) return true;
+      if (hasAny(b.text)) return true;
     }
   }
   return false;

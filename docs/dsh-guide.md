@@ -79,7 +79,7 @@ This guide explains how **Resido** (`@resido/dsh` / `packages/dsh/`, v2.8 / Sche
      name: '@resido/dsh/core'
      config: {}
    ```
-5. **Restart DeepSeek Harness** and toggle **Resido / ContextLedger** ON in the Plugins page (`plugin_gate=on`).
+5. **Restart DeepSeek Harness** and toggle **Resido** ON in the Plugins page (`plugin_gate=on`).
 
 ---
 
@@ -87,9 +87,10 @@ This guide explains how **Resido** (`@resido/dsh` / `packages/dsh/`, v2.8 / Sche
 
 Resido resolves its runtime data directory in strict priority order (`core/paths.js`):
 
-1. `$CL_DATA` environment variable (recommended for custom deployments)
+1. `$RESIDO_DATA` (or legacy `$CL_DATA`) environment variable (recommended for custom deployments)
 2. `<bridgeDir>/.data-root` pointer file
-3. `<bridgeDir>/data` (default in DSH: `~/.dsh/contextledger/data/`)
+3. `<bridgeDir>/data` (when `<bridgeDir>` exists)
+4. Default user data root: `~/.dsh/resido/data/` (`resido.db`), automatically reusing legacy `~/.dsh/contextledger/data/ledger.db` if present (zero data loss)
 
 All live configuration files live inside the data root and take effect immediately (editable directly via the **Settings** tab in the DSH sidebar):
 
@@ -118,18 +119,18 @@ Once enabled, Resido adds a native theme-aligned sidebar tab with 4 views:
 
 ### 7 Pure-SQLite Agent Tools
 
-Exposed via `./core` (gated by `plugin_gate` and strict `project_key` isolation):
-- `ledger_status` — Master gate, Schema v10 DB footprint, active/locked/auto-protected counts, gate & must-keep summary.
-- `ledger_report` — Read-only working-set token breakdown, slot distribution, gate/recall stats, and cold session overview.
-- `ledger_recall` — Read-only hybrid FTS5 + CJK substring recall (strictly session/project-isolated).
-- `ledger_live` — Inspect the deterministic rendered working set for the active session.
-- `ledger_ingest` — Preview (`dry-run` default) or selectively import (`apply: true`) high-value constraints/decisions from cold sessions.
-- `ledger_workset` — Assemble protected `[🔒]`/`[🛡️]` constraints + task-relevant context for subagents.
-- `ledger_result` — Merge settled subagent findings back into the parent session's SQLite working memory.
+Exposed via `@resido/dsh/core` (gated by `plugin_gate` and strict `project_key` isolation):
+- `resido_status` — Master gate, Schema v10 DB footprint, active/locked/auto-protected counts, gate & must-keep summary.
+- `resido_report` — Read-only working-set token breakdown, slot distribution, gate/recall stats, and cold session overview.
+- `resido_recall` — Read-only hybrid FTS5 + CJK substring recall (strictly session/project-isolated).
+- `resido_live` — Inspect the deterministic rendered working set for the active session.
+- `resido_ingest` — Preview (`dry-run` default) or selectively import (`apply: true`) high-value constraints/decisions from cold sessions.
+- `resido_workset` — Assemble protected `[🔒]`/`[🛡️]` constraints + task-relevant context for subagents.
+- `resido_result` — Merge settled subagent findings back into the parent session's SQLite working memory.
 
-### 10 Local HTTP Endpoints (`/api/contextledger/v2/*`)
+### 10 Local HTTP Endpoints (`/api/resido/v2/*`)
 
-All `POST` routes enforce a lightweight CSRF/Origin guard (allowing internal IPC, loopback, and Electron origins while rejecting cross-site external web origins):
+All routes also expose backward-compatible `/api/contextledger/v2/*` aliases. All `POST` routes enforce a lightweight CSRF/Origin guard (allowing internal IPC, loopback, and Electron origins while rejecting cross-site external web origins):
 - `GET /v2/sessions` · `GET /v2/workspace` · `GET /v2/source` · `GET /v2/timeline` · `GET /v2/cockpit`
 - `POST /v2/memories` · `POST /v2/memories/act` · `POST /v2/memories/undo`
 - `POST /v2/actions` (`distill-now` / `apply-memories` / `rollback` / `prune` / `prune-noise` / `adopt-cold`)
@@ -139,7 +140,7 @@ All `POST` routes enforce a lightweight CSRF/Origin guard (allowing internal IPC
 
 ## 5. Development, Deployment & Rollback Rules
 
-- **Frontend edits**: Edit modules under `packages/contextledger/src/client/01-constants.js` through `08-workbench.js` (never hand-edit `client.js`), then run `npm run build:client` to regenerate `client.js` with an updated SHA-256 `src-manifest`. Reload the DSH web UI to pick up frontend changes.
+- **Frontend edits**: Edit modules under `packages/dsh/src/client/01-constants.js` through `08-workbench.js` (never hand-edit `client.js`), then run `npm run build:client` to regenerate `client.js` with an updated SHA-256 `src-manifest`. Reload the DSH web UI to pick up frontend changes.
 - **Host-side edits (`index.js`, `core/`, `lib/`)**: Always **restart DeepSeek Harness** after modifying host-side code so new routes and schema migrations load cleanly.
 - **Instant A/B disable**: Toggle the plugin off on DSH's Plugins page—`plugin_gate` flips to `off` immediately with zero active hooks or tool mutations.
-- **Clean uninstall**: Remove the package entry from `~/.dsh/profiles/desktop/package.json` (and optional preset `cordis.patch.yml`), run `pnpm install --prefer-offline`, and restart DSH. Your SQLite database under `~/.dsh/contextledger/data/` remains intact unless manually deleted.
+- **Clean uninstall**: Remove the package entry from `~/.dsh/profiles/desktop/package.json` (and optional preset `cordis.patch.yml`), run `pnpm install --prefer-offline`, and restart DSH. Your SQLite database under `~/.dsh/resido/data/` (or legacy `~/.dsh/contextledger/data/`) remains intact unless manually deleted.

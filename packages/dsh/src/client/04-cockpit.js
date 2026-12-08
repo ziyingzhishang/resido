@@ -561,7 +561,7 @@
         }
         let cancelled = false;
         setInspectWs({ sid: activeInspectSid, loading: true, data: null });
-        apiJson("/api/contextledger/v2/workspace?sessionId=" + encodeURIComponent(activeInspectSid))
+        apiJson("/api/resido/v2/workspace?sessionId=" + encodeURIComponent(activeInspectSid))
           .then((j) => { if (!cancelled) setInspectWs({ sid: activeInspectSid, loading: false, data: j }); })
           .catch(() => { if (!cancelled) setInspectWs({ sid: activeInspectSid, loading: false, data: null }); });
         return () => { cancelled = true; };
@@ -777,7 +777,9 @@
 
     function readSavedRange() {
       try {
-        const v = typeof localStorage !== "undefined" ? localStorage.getItem("cl-v2-cockpit-range") : "";
+        const v = typeof localStorage !== "undefined"
+          ? (localStorage.getItem("resido-cockpit-range") || localStorage.getItem("cl-v2-cockpit-range"))
+          : "";
         if (v === "24h" || v === "7d" || v === "30d" || v === "all") return v;
       } catch { /* ignore */ }
       return "24h";
@@ -789,7 +791,7 @@
       const [range, setRangeState] = useState(readSavedRange);
       const setRange = useCallback((next) => {
         setRangeState(next);
-        try { if (typeof localStorage !== "undefined") localStorage.setItem("cl-v2-cockpit-range", next); } catch { /* ignore */ }
+        try { if (typeof localStorage !== "undefined") localStorage.setItem("resido-cockpit-range", next); } catch { /* ignore */ }
       }, []);
       const [data, setData] = useState(null);
       const [loading, setLoading] = useState(true);
@@ -802,11 +804,11 @@
       const [sessFilter, setSessFilter] = useState("all"); // all | live | warn | snapshot | unsampled
       const [sessQuery, setSessQuery] = useState("");
       const [sessPage, setSessPage] = useState(1);
-      const [sessPageSize, setSessPageSizeState] = useState(() => readSavedPageSize("cl-v2-ps-cockpit-sess", 10, [10, 20, 50]));
+      const [sessPageSize, setSessPageSizeState] = useState(() => readSavedPageSize("resido-ps-cockpit-sess", 10, [10, 20, 50]));
       const setSessPageSize = useCallback((sz) => {
         setSessPageSizeState(sz);
         setSessPage(1);
-        savePageSize("cl-v2-ps-cockpit-sess", sz);
+        savePageSize("resido-ps-cockpit-sess", sz);
       }, []);
       const [granByRange, setGranByRange] = useState(TL_DEFAULT_GRAN);
       const activeGran = granByRange[range] || TL_DEFAULT_GRAN[range] || "30m";
@@ -838,7 +840,7 @@
           const qs = ["range=" + encodeURIComponent(range), "granularity=" + encodeURIComponent(activeGran)];
           if (scopeSid) qs.push("sessionId=" + encodeURIComponent(scopeSid));
           if (fresh) qs.push("fresh=1");
-          const j = await apiJson("/api/contextledger/v2/cockpit?" + qs.join("&"), ac ? { signal: ac.signal } : undefined);
+          const j = await apiJson("/api/resido/v2/cockpit?" + qs.join("&"), ac ? { signal: ac.signal } : undefined);
           if (seq !== cockpitReqSeqRef.current) return;
           setData(j);
           setErr(null);
@@ -911,7 +913,7 @@
           const d = new Date();
           const pad = (x) => String(x).padStart(2, "0");
           const stamp = `${d.getFullYear()}${pad(d.getMonth() + 1)}${pad(d.getDate())}-${pad(d.getHours())}${pad(d.getMinutes())}${pad(d.getSeconds())}`;
-          const filename = `contextledger-cockpit-${range}-${stamp}.json`;
+          const filename = `resido-cockpit-${range}-${stamp}.json`;
           const jsonText = JSON.stringify({ exportedAt: d.toISOString(), ...data }, null, 2);
           const blob = new Blob([jsonText], { type: "application/json;charset=utf-8" });
           const url = URL.createObjectURL(blob);
@@ -931,7 +933,7 @@
       const pruneDb = async () => {
         setPruning(true);
         try {
-          await apiJson("/api/contextledger/v2/actions", {
+          await apiJson("/api/resido/v2/actions", {
             method: "POST", headers: { "content-type": "application/json" },
             body: JSON.stringify({ action: "prune" }),
           });

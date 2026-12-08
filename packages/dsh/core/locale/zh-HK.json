@@ -1,6 +1,6 @@
 {
   "meta": {
-    "title": "ContextLedger 核心工具集",
-    "description": "為智能體註冊 ledger_* 結構化記憶檢索與查詢工具，與 ContextLedger 主引擎協同運作。"
+    "title": "Resido 留度核心工具集",
+    "description": "為智能體註冊 resido_* 結構化記憶檢索與查詢工具，與 Resido 留度主引擎協同運作。"
   }
 }

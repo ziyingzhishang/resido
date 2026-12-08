@@ -33,7 +33,7 @@
       const [hasMore, setHasMore] = useState(false);
       const [nextCursor, setNextCursor] = useState(null); // { ts, keys }
       const [cursorStack, setCursorStack] = useState([null]); // [null] = 第1页；压栈翻下一页，弹栈回上一页
-      const [pageSize, setPageSizeState] = useState(() => readSavedPageSize("cl-v2-ps-timeline", 25, [25, 50, 100]));
+      const [pageSize, setPageSizeState] = useState(() => readSavedPageSize("resido-ps-timeline", 25, [25, 50, 100]));
       const [maint, setMaint] = useState(null);
 
       const [range, setRange] = useState(lockSession ? "all" : "24h"); // 1h | 24h | 7d | all
@@ -79,7 +79,7 @@
         const seq = ++reqSeqRef.current;
         setLoading(true);
         try {
-          const j = await apiJson("/api/contextledger/v2/timeline?" + buildQs(cursor, limOverride));
+          const j = await apiJson("/api/resido/v2/timeline?" + buildQs(cursor, limOverride));
           if (seq !== reqSeqRef.current) return;
           setEvents(j.events || []);
           setHasMore(!!j.hasMore);
@@ -100,7 +100,7 @@
 
       const setPageSize = useCallback((sz) => {
         setPageSizeState(sz);
-        savePageSize("cl-v2-ps-timeline", sz);
+        savePageSize("resido-ps-timeline", sz);
         setCursorStack([null]);
         loadPage(null, sz);
         scrollAnchor(tlTopRef);
@@ -141,7 +141,7 @@
       const doRollback = async (cpId) => {
         setBusy(true);
         try {
-          await apiJson("/api/contextledger/v2/actions", {
+          await apiJson("/api/resido/v2/actions", {
             method: "POST",
             headers: { "content-type": "application/json" },
             body: JSON.stringify({ action: "rollback", checkpointId: cpId }),
@@ -159,7 +159,7 @@
       const doMaint = async (action) => {
         setBusy(true);
         try {
-          const r = await apiJson("/api/contextledger/v2/actions", {
+          const r = await apiJson("/api/resido/v2/actions", {
             method: "POST",
             headers: { "content-type": "application/json" },
             body: JSON.stringify({ action }),

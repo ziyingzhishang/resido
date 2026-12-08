@@ -36,11 +36,11 @@ function parseArgs(argv) {
   const out = {
     live: false,
     offlineMock: false,
-    baseUrl: process.env.CL_EVAL_API_URL || "",
-    apiKey: process.env.CL_EVAL_API_KEY || "",
-    model: process.env.CL_EVAL_MODEL || "deepseek-v4-flash",
-    maxTokens: Number(process.env.CL_EVAL_MAX_TOKENS) || 1024,
-    timeoutMs: Number(process.env.CL_EVAL_TIMEOUT_MS) || 60000,
+    baseUrl: process.env.RESIDO_EVAL_API_URL || process.env.CL_EVAL_API_URL || "",
+    apiKey: process.env.RESIDO_EVAL_API_KEY || process.env.CL_EVAL_API_KEY || "",
+    model: process.env.RESIDO_EVAL_MODEL || process.env.CL_EVAL_MODEL || "deepseek-v4-flash",
+    maxTokens: Number(process.env.RESIDO_EVAL_MAX_TOKENS || process.env.CL_EVAL_MAX_TOKENS) || 1024,
+    timeoutMs: Number(process.env.RESIDO_EVAL_TIMEOUT_MS || process.env.CL_EVAL_TIMEOUT_MS) || 60000,
     noReport: false,
   };
   for (let i = 2; i < argv.length; i++) {

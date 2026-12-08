@@ -155,7 +155,9 @@ function readGateModeFile(bridgeDir) {
 
 let _evalBaseCache = { at: 0, dir: "", val: null };
 function readEvalBaseline(bridgeDir) {
-  const dir = path.resolve(bridgeDir || ".", "..", "contextledger-eval", "reports");
+  const evalPrimary = path.resolve(bridgeDir || ".", "..", "eval", "reports");
+  const evalLegacy = path.resolve(bridgeDir || ".", "..", "contextledger-eval", "reports");
+  const dir = fs.existsSync(evalPrimary) ? evalPrimary : evalLegacy;
   const now = Date.now();
   if (_evalBaseCache.dir === dir && now - _evalBaseCache.at < 60000) return _evalBaseCache.val;
   let val = null;
@@ -457,7 +459,7 @@ export function registerV2Routes(ctx, opts) {
   }
 
   const disposers = [];
-  const reg = (spec) => {
+  const registerOne = (spec) => {
     const origFetch = spec && spec.fetch;
     const wrapped = (typeof origFetch === "function" && Array.isArray(spec.methods) && spec.methods.includes("POST"))
       ? {
@@ -473,10 +475,20 @@ export function registerV2Routes(ctx, opts) {
     const d = ctx.connection.fetch.register(wrapped);
     if (typeof d === "function") disposers.push(d);
   };
+  const reg = (spec) => {
+    registerOne(spec);
+    // 兼容历史 /api/contextledger/v2/* 路由别名（零破坏过渡）
+    if (spec && typeof spec.path === "string" && spec.path.startsWith("/api/resido/v2/")) {
+      registerOne({
+        ...spec,
+        path: spec.path.replace(/^\/api\/resido\/v2\//, "/api/contextledger/v2/"),
+      });
+    }
+  };
 
   // 1. GET /api/contextledger/v2/sessions
   reg({
-    path: "/api/contextledger/v2/sessions",
+    path: "/api/resido/v2/sessions",
     methods: ["GET", "HEAD"],
     requestBody: "buffered",
     fetch: async () => {
@@ -591,7 +603,7 @@ export function registerV2Routes(ctx, opts) {
 
   // 2. GET /api/contextledger/v2/workspace?sessionId=...
   reg({
-    path: "/api/contextledger/v2/workspace",
+    path: "/api/resido/v2/workspace",
     methods: ["GET", "HEAD"],
     requestBody: "buffered",
     fetch: (request) => {
@@ -752,7 +764,7 @@ export function registerV2Routes(ctx, opts) {
 
   // 3. POST /api/contextledger/v2/memories — 新增人工记忆/硬约束（Iter 14：自动补写 projectKey + 双通道保存即生效）
   reg({
-    path: "/api/contextledger/v2/memories",
+    path: "/api/resido/v2/memories",
     methods: ["POST"],
     requestBody: "buffered",
     fetch: async (request) => {
@@ -784,7 +796,7 @@ export function registerV2Routes(ctx, opts) {
 
   // 4. POST /api/contextledger/v2/memories/act — 编辑/锁定/已解决/删除/恢复/改域（Iter 14：自动补写 projectKey + 双通道保存即生效）
   reg({
-    path: "/api/contextledger/v2/memories/act",
+    path: "/api/resido/v2/memories/act",
     methods: ["POST"],
     requestBody: "buffered",
     fetch: async (request) => {
@@ -861,7 +873,7 @@ export function registerV2Routes(ctx, opts) {
 
   // 5. POST /api/contextledger/v2/memories/undo — 原子撤销（Iter 14：撤销后同样自动同步活会话）
   reg({
-    path: "/api/contextledger/v2/memories/undo",
+    path: "/api/resido/v2/memories/undo",
     methods: ["POST"],
     requestBody: "buffered",
     fetch: async (request) => {
@@ -890,7 +902,7 @@ export function registerV2Routes(ctx, opts) {
 
   // 6. GET /api/contextledger/v2/source?sessionId=...&seqs=1,2,3 — 原文溯源（O(1) 内存读取）
   reg({
-    path: "/api/contextledger/v2/source",
+    path: "/api/resido/v2/source",
     methods: ["GET", "HEAD"],
     requestBody: "buffered",
     fetch: (request) => {
@@ -931,7 +943,7 @@ export function registerV2Routes(ctx, opts) {
 
   // 7. GET /api/contextledger/v2/timeline?sessionId=...&type=all|checkpoint|gate|curation|recall&limit=60&sinceMs=&untilMs=&beforeTs=&hideNoise=1&onlyAnomaly=1&q=
   reg({
-    path: "/api/contextledger/v2/timeline",
+    path: "/api/resido/v2/timeline",
     methods: ["GET", "HEAD"],
     requestBody: "buffered",
     fetch: (request) => {
@@ -1044,7 +1056,7 @@ export function registerV2Routes(ctx, opts) {
 
   // 8. POST /api/contextledger/v2/actions — distill-now / apply-memories / rollback / prune / prune-noise
   reg({
-    path: "/api/contextledger/v2/actions",
+    path: "/api/resido/v2/actions",
     methods: ["POST"],
     requestBody: "buffered",
     fetch: async (request) => {
@@ -1141,7 +1153,7 @@ export function registerV2Routes(ctx, opts) {
 
   // 9. GET/POST /api/contextledger/v2/settings — 统一策略与模型配置
   reg({
-    path: "/api/contextledger/v2/settings",
+    path: "/api/resido/v2/settings",
     methods: ["GET", "HEAD", "POST"],
     requestBody: "buffered",
     fetch: async (request) => {
@@ -1234,7 +1246,7 @@ export function registerV2Routes(ctx, opts) {
   // 10. GET /api/contextledger/v2/cockpit?range=24h|7d|30d|all&sessionId=&fresh=1
   const cockpitCache = new Map(); // key -> { ts, text }
   reg({
-    path: "/api/contextledger/v2/cockpit",
+    path: "/api/resido/v2/cockpit",
     methods: ["GET", "HEAD"],
     requestBody: "buffered",
     fetch: async (request) => {

@@ -435,13 +435,13 @@ try {
     store.recordRecallEvent({ sessionId: sidT, turn: 1, cue: "foo", candidateCount: 2, hitCount: 2, injectedTokens: 120 });
     const regTools = new Map();
     registerTools({ tools: { register: (t) => { regTools.set(t.name, t); return () => {}; } } }, { bridgeDir: bridge });
-    const rep = await regTools.get("ledger_report").execute({ session: sidT });
+    const rep = await regTools.get("resido_report").execute({ session: sidT });
     ok(rep.text.includes("守门判定：3 次") && rep.text.includes("注入 1 次，命中条目 2 条"),
-      `ledger_report 准确输出非零守门与召回统计`);
+      `resido_report 准确输出非零守门与召回统计`);
 
-    // ledger_result 显式指定 session 不再污染最近活跃会话
-    const rRes = await regTools.get("ledger_result").execute({ session: sidT, cwd: "/work/tools", agent: "worker-1", result: "子任务完成" });
-    ok(rRes.text.includes(`session=${sidT}`), "ledger_result 精准写入指定 session");
+    // resido_result 显式指定 session 不再污染最近活跃会话
+    const rRes = await regTools.get("resido_result").execute({ session: sidT, cwd: "/work/tools", agent: "worker-1", result: "子任务完成" });
+    ok(rRes.text.includes(`session=${sidT}`), "resido_result 精准写入指定 session");
 
     // v2_api.js adopt-cold 路径越界拦截 + rollback 活会话拦截
     const routes = new Map();

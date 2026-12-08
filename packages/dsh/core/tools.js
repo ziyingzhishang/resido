@@ -1,4 +1,4 @@
-/** core/tools.js — ContextLedger v2 纯 Node + SQLite Agent 工具集（零 Python 子进程）。
+/** core/tools.js — Resido (留度) 纯 Node + SQLite Agent 工具集（零 Python 子进程）。
  * 闸门语义：plugin_gate=off 时工具返回"已关闭"；plugin_gate=on 时按 ROOT/data/sessions.json
  * 与 observe.json 预检会话权限，所有读写均严格走 SQLite + project_key 隔离。
  */
@@ -88,7 +88,7 @@ export function sessionGateCheck(bridgeDir, sessionPath) {
 /** 治理工具统一前置：总闸（plugin_gate）→ 会话白名单预检（有会话参数时）。 */
 function toolGate(bridgeDir, sessionPath) {
   if (gateState(bridgeDir) !== "on") {
-    return { text: "ContextLedger 插件开关=关闭（A/B 对比的对照侧）" };
+    return { text: "Resido 插件开关=关闭（A/B 对比的对照侧）" };
   }
   if (sessionPath) {
     const g = sessionGateCheck(bridgeDir, sessionPath);
@@ -102,9 +102,9 @@ export function registerTools(ctx, config) {
   const getStore = () => openStore(bridgeDir);
 
   const tools = {
-    ledger_status: {
-      name: "ledger_status",
-      description: "ContextLedger 状态：插件开关、v2 SQLite 单库概况、未结必保留与守门统计。",
+    resido_status: {
+      name: "resido_status",
+      description: "Resido (留度) 状态：插件开关、SQLite 单库概况、未结必保留与守门统计。",
       parameters: { type: "object", additionalProperties: false, properties: {} },
       output: {
         schema: { type: "object", properties: { text: { type: "string" } } },
@@ -125,9 +125,9 @@ export function registerTools(ctx, config) {
         return { text: lines.join("\n") };
       },
     },
-    ledger_report: {
-      name: "ledger_report",
-      description: "真实会话治理报告：治理前后 token、节省率、常驻工作集构成、换页与守门统计（v2 纯 SQLite 只读计算，不落盘）。",
+    resido_report: {
+      name: "resido_report",
+      description: "真实会话治理报告：治理前后 token、节省率、常驻工作集构成、换页与守门统计（纯 SQLite 只读计算，不落盘）。",
       parameters: {
         type: "object", additionalProperties: false, required: ["session"],
         properties: { session: { type: "string", description: "会话文件路径（session.v4.jsonl.zstd）或会话 ID" } },
@@ -163,7 +163,7 @@ export function registerTools(ctx, config) {
         const rs = store.getRecallSummary(sid);
         const slotStr = Object.entries(bySlot).map(([k, v]) => `${k}=${v}`).join(", ") || "无";
         const lines = [
-          `〔ContextLedger v2 治理报告 · session=${sid || rawSession} · engine=v2-sqlite〕`,
+          `〔Resido 治理报告 · session=${sid || rawSession} · engine=v2-sqlite〕`,
           `工作集常驻：~${ws.tokens} tok（可用记忆 ${mems.length} 条，本会话 ${ownMems.length} 条；🔒锁定 ${lockedCnt}，🛡️自动保护 ${autoProtCnt}）`,
           `槽位分布：${slotStr}`,
           `换页统计：共 ${cks.length} 条记录（实际换页 ${appliedCks.length} 次，累计净省 ${savedTok} tok / ${savePct}%）`,
@@ -177,15 +177,15 @@ export function registerTools(ctx, config) {
         if (!cks.length && isPath && fs.existsSync(rawSession)) {
           const dg = await readColdSessionDigestAsync(rawSession, { maxEvents: 12000 });
           if (dg.ok) {
-            lines.push(`磁盘冷会话概况：${dg.totalEvents} 条事件 / ${dg.realTurns} 轮真人对话 / ${dg.toolResults} 条工具返回（尚未入库，可用 ledger_ingest 导入）`);
+            lines.push(`磁盘冷会话概况：${dg.totalEvents} 条事件 / ${dg.realTurns} 轮真人对话 / ${dg.toolResults} 条工具返回（尚未入库，可用 resido_ingest 导入）`);
           }
         }
         return { text: lines.join("\n") };
       },
     },
-    ledger_recall: {
-      name: "ledger_recall",
-      description: "按线索从治理后的结构化记忆中亚毫秒召回（v2 SQLite FTS5 + 中文子串双通道，只读）。",
+    resido_recall: {
+      name: "resido_recall",
+      description: "按线索从治理后的结构化记忆中亚毫秒召回（SQLite FTS5 + 中文子串双通道，只读）。",
       parameters: {
         type: "object", additionalProperties: false, required: ["session", "cue"],
         properties: {
@@ -214,12 +214,12 @@ export function registerTools(ctx, config) {
           `${i + 1}. [${m.slot}${m.userLocked ? "|🔒锁定" : ""}|${m.scope}] ${m.content}`
           + (m.sourceSeqs && m.sourceSeqs.length ? ` (seq:${m.sourceSeqs.slice(-4).join(",")})` : "")
         );
-        return { text: `〔ContextLedger v2 召回 · 命中 ${hits.length} 条〕\n` + lines.join("\n") };
+        return { text: `〔Resido 召回 · 命中 ${hits.length} 条〕\n` + lines.join("\n") };
       },
     },
-    ledger_live: {
-      name: "ledger_live",
-      description: "读取当前会话的结构化最小工作集（必保留区 + 人工锁定 + 6 语义槽位，v2 直读 SQLite）。",
+    resido_live: {
+      name: "resido_live",
+      description: "读取当前会话的结构化最小工作集（必保留区 + 人工锁定 + 6 语义槽位，直读 SQLite）。",
       parameters: {
         type: "object", additionalProperties: false,
         properties: {
@@ -246,14 +246,14 @@ export function registerTools(ctx, config) {
         const mk = readMustKeep(sid ? { sessionId: sid, cwd: sessCwd, store } : {});
         const ws = renderWorkingSet({ mustKeep: mk, memories: mems });
         return {
-          text: `〔ContextLedger v2 活工作集 · session=${sid || "global"} · ~${ws.tokens} tok · ${ws.counts.total} 条记忆（锁定 ${ws.counts.locked}）〕\n\n`
+          text: `〔Resido 活工作集 · session=${sid || "global"} · ~${ws.tokens} tok · ${ws.counts.total} 条记忆（锁定 ${ws.counts.locked}）〕\n\n`
             + (ws.text || "（当前会话尚无结构化记忆）"),
         };
       },
     },
-    ledger_ingest: {
-      name: "ledger_ingest",
-      description: "只读分析或导入历史冷会话的高价值约束与决策至 v2 SQLite（默认 dry-run 预览，apply=true 时落库；全程只读会话源文件）。",
+    resido_ingest: {
+      name: "resido_ingest",
+      description: "只读分析或导入历史冷会话的高价值约束与决策至 SQLite（默认 dry-run 预览，apply=true 时落库；全程只读会话源文件）。",
       parameters: {
         type: "object", additionalProperties: false, required: ["session"],
         properties: {
@@ -279,10 +279,10 @@ export function registerTools(ctx, config) {
           promoteProject: !!a.promoteProject,
           dryRun: !a.apply,
         });
-        if (!res.ok) return { text: `〔ledger_ingest 失败〕${res.error || "未知错误"}` };
+        if (!res.ok) return { text: `〔resido_ingest 失败〕${res.error || "未知错误"}` };
         if (res.dryRun) {
           const lines = [
-            `〔ContextLedger v2 冷会话预览 · dry-run · session=${res.sessionId} · mode=${res.mode}〕`,
+            `〔Resido 冷会话预览 · dry-run · session=${res.sessionId} · mode=${res.mode}〕`,
             `扫描：${res.totalEvents} 条事件 / ${res.realTurns} 轮真人对话 / ${res.toolResults} 条工具返回 / ${res.priorSummaries} 份历史摘要（${res.durationMs}ms）`,
             `拟提取高价值记忆 ${res.candidates.length} 条：`,
             ...res.candidates.slice(0, 12).map((c, i) => `  ${i + 1}. [${c.slot}] ${c.content}`),
@@ -290,15 +290,15 @@ export function registerTools(ctx, config) {
           return { text: lines.join("\n") };
         }
         const lines = [
-          `〔ContextLedger v2 冷会话导入完成 · session=${res.sessionId} · mode=${res.mode} · scope=${res.scope}〕`,
+          `〔Resido 冷会话导入完成 · session=${res.sessionId} · mode=${res.mode} · scope=${res.scope}〕`,
           `新导入 ${res.importedCount} 条，去重跳过 ${res.skippedDup} 条，耗时 ${res.durationMs}ms（原会话文件只读未改）`,
           ...(res.imported || []).slice(0, 12).map((m, i) => `  ${i + 1}. [${m.slot}${m.autoProtected ? "|🛡️自动保护" : ""}] ${m.content}`),
         ];
         return { text: lines.join("\n") };
       },
     },
-    ledger_workset: {
-      name: "ledger_workset",
+    resido_workset: {
+      name: "resido_workset",
       description: "子代理任务工作集：人工锁定约束必含 + 按线索 FTS5 召回（≤budget tok），spawn 时注入委托边界。",
       parameters: {
         type: "object", additionalProperties: false, required: ["task"],
@@ -351,9 +351,9 @@ export function registerTools(ctx, config) {
         return { text: lines.join("\n") || "（暂无相关工作集记忆）" };
       },
     },
-    ledger_result: {
-      name: "ledger_result",
-      description: "子代理结论回流：将结论性结果写入 v2 SQLite 工作记忆，供主代理与后续换页直接继承。",
+    resido_result: {
+      name: "resido_result",
+      description: "子代理结论回流：将结论性结果写入 SQLite 工作记忆，供主代理与后续换页直接继承。",
       parameters: {
         type: "object", additionalProperties: false, required: ["result"],
         properties: {

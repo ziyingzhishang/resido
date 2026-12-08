@@ -1,12 +1,11 @@
 {
   "lang.auto": "ホストに合わせる",
   "lang.autoWith": "自動 ({lang})",
-  "lang.tooltip": "ContextLedger の表示言語を切り替え（既定は DeepSeek Harness ホスト設定に追従）",
+  "lang.tooltip": "Resido の表示言語を切り替え（既定は DeepSeek Harness ホスト設定に追従）",
   "lang.switched": "表示言語を切り替えました：{lang}",
-
-  "nav.workbench": "ContextLedger ワークベンチ",
-  "nav.memoryLedger": "記憶台帳",
-  "nav.memoryLedgerFull": "記憶台帳（ContextLedger）",
+  "nav.workbench": "Resido ワークベンチ",
+  "nav.memoryLedger": "Resido",
+  "nav.memoryLedgerFull": "Resido",
   "nav.sidebarGuideDesc": "チャットと並行して作業記憶の閲覧・ロック、ページング差分、ガバナンス履歴を確認",
   "nav.tabCockpit": "全体コックピット",
   "nav.tabTimeline": "全体タイムライン",
@@ -16,21 +15,20 @@
   "nav.backMain": "‹ チャットに戻る",
   "nav.backCockpit": "‹ コックピットに戻る",
   "nav.focusSession": "フォーカス中：{title}",
-  "nav.openLedger": "記憶台帳を開く",
+  "nav.openLedger": "Resido を開く",
   "nav.openChat": "元の会話を開く",
   "nav.pinSidebar": "◫ サイドバー固定",
-  "nav.pinSidebarTip": "右サイドバーに記憶台帳を常駐させてチャット画面へ戻ります",
+  "nav.pinSidebarTip": "右サイドバーに Resido を常駐させてチャット画面へ戻ります",
   "nav.expandFull": "⤢ 全幅表示",
-  "nav.expandFullTip": "セッション上部のワイド画面「記憶台帳」ビューへ切り替え",
+  "nav.expandFullTip": "セッション上部のワイド画面「Resido」ビューへ切り替え",
   "nav.openCockpit": "↗ 全体コックピット",
-  "nav.openCockpitTip": "ContextLedger 全体コックピットを開く",
+  "nav.openCockpitTip": "Resido 全体コックピットを開く",
   "nav.noSessionBound": "セッションコンテキストがまだ紐づいていません。",
   "nav.errHostNavNotReady": "ホストのナビゲーション機能が未準備です。DeepSeek Harness を再起動してお試しください。",
   "nav.errOpenSession": "セッション {sid} を開けません（アーカイブ済み・削除済み、またはホスト未準備の可能性）",
-  "nav.errOpenLedger": "セッション {sid} の記憶台帳を開けません（アーカイブされていないか確認してください）",
-  "nav.errOpenSidebar": "セッション {sid} の右サイドバー記憶台帳を開けません",
+  "nav.errOpenLedger": "セッション {sid} の Resido ビューを開けません（アーカイブされていないか確認してください）",
+  "nav.errOpenSidebar": "セッション {sid} の右サイドバー Resido ビューを開けません",
   "nav.errNoSession": "現在開けるセッションがありません",
-
   "common.all": "すべて",
   "common.refresh": "↻ 更新",
   "common.refreshPlain": "更新",
@@ -73,7 +71,6 @@
   "common.default": "既定",
   "common.unfilled": "(未入力)",
   "common.notSampled": "未計測",
-
   "pager.cursorInfo": "{page} ページ · 表示 {count} {unit}{span}",
   "pager.latest": "⟪ 最新",
   "pager.latestTip": "最新の 1 ページ目へ戻る",
@@ -83,7 +80,6 @@
   "pager.perPage": "表示件数",
   "pager.all": "すべて",
   "pager.offsetInfo": "{start}–{end} / 全 {total} {unit}",
-
   "api.nonJson": "JSON 以外の応答（HTTP {status}）",
   "api.httpFail": "リクエスト失敗 HTTP {status}",
   "api.csrfBlocked": "クロスサイト書き込みリクエストを拒否しました（CSRF 保護）",
@@ -110,7 +106,6 @@
   "api.gran.1d": "1日",
   "api.gran.1w": "1週",
   "api.bucketUnit": "{label}枠",
-
   "slot.constraint": "有効制約",
   "slot.decision": "重要決定",
   "slot.goal": "現在の目標",
@@ -118,7 +113,6 @@
   "slot.open_issue": "未解決課題",
   "slot.next_step": "次のステップ",
   "slot.note": "補足メモ",
-
   "scope.session": "現セッション",
   "scope.project": "プロジェクト共有",
   "scope.global": "グローバル共有",
@@ -128,7 +122,6 @@
   "scope.opt.session": "スコープ：現在のセッション",
   "scope.opt.project": "スコープ：プロジェクト共有",
   "scope.opt.global": "スコープ：グローバル共有",
-
   "origin.user": "手動",
   "origin.userFull": "手動入力",
   "origin.llm": "LLM 蒸留",
@@ -137,7 +130,6 @@
   "origin.official": "公式要約",
   "origin.migrated": "移行済み",
   "origin.auto": "自動抽出",
-
   "trigger.snr-degraded": "SNR 低下",
   "trigger.snr-coldstart": "コールド開始",
   "trigger.capacity-ceiling": "容量上限(42%)",
@@ -147,7 +139,6 @@
   "trigger.panel": "手動ページング",
   "trigger.manual": "手動圧縮",
   "trigger.auto": "公式圧縮",
-
   "mode.llm": "LLM 蒸留",
   "mode.llm-delta": "⚡ Delta 蒸留",
   "mode.llm-predistill": "⚡ 事前蒸留",
@@ -155,7 +146,6 @@
   "mode.rules": "ルール代替",
   "mode.sqlite-fallback": "ルール代替",
   "mode.manual-apply": "手動適用",
-
   "skip.below-delta-floor": "新規ノイズが閾値未満",
   "skip.min-interval": "クールダウン中",
   "skip.no-foldable-span": "安全な圧縮区間なし",
@@ -167,14 +157,12 @@
   "skip.llm-timeout-fallback": "LLM タイムアウト代替",
   "skip.llm-failed-skip": "LLM 異常により保護スキップ",
   "skip.preserve-crosses-shadow": "保護区間と圧縮範囲が重複",
-
   "recallSkip.trivial-cue": "短い相槌（非干渉）",
   "recallSkip.all-on-surface": "画面上に既出のため重複除外",
   "recallSkip.below-threshold": "関連度が閾値未満",
   "recallSkip.empty-pool": "候補プールが空",
   "recallSkip.budget-exhausted": "予算上限に到達",
   "recallSkip.recall-disabled": "リコール無効",
-
   "curation.create": "記憶追加",
   "curation.edit": "記憶編集",
   "curation.update": "記憶更新",
@@ -187,7 +175,6 @@
   "curation.rollback_restore": "ロールバック復元",
   "curation.undo": "アトミック取消",
   "curation.fallback": "手動改訂 · {op}",
-
   "snr.cold-start-first-turn": "初回ターン保護",
   "snr.cold-start-too-short": "開始保護（<3T）",
   "snr.post-checkpoint-in-turn": "圧縮後保護中",
@@ -203,14 +190,12 @@
   "snr.pressure-ratio-ceiling": "ウィンドウ上限到達",
   "snr.healthy-snr": "SNR 良好",
   "snr.trigger-disabled": "自動ページング無効",
-
   "criteria.constitution": "① ロック制約",
   "criteria.mustKeep": "⑥ 未解決必須",
   "criteria.budget": "② 作業集予算",
   "criteria.focus": "③ 焦点一致",
   "criteria.redundancy": "④ 重複なし",
   "criteria.recent": "⑤ 直近鮮度",
-
   "gate.unknownTitle": "不明なゲート通知",
   "gate.mustkeepSectionTitle": "作業セットに「未解決・必須保持」セクションがありません",
   "gate.mustkeepSectionDesc": "未解決のタスク・注目項目がありますが、現在のページング要約に必須保持見出しが含まれていません。",
@@ -248,7 +233,6 @@
   "gate.evTimeoutAdvice": "対処不要です。右上の「クリーンアップ」から 3 日以前の記録を安全に整理できます。",
   "gate.evHintFallback": "ゲート通知（{verdict}）",
   "gate.sep": "；",
-
   "cockpit.loading": "全体コックピットを読み込み中…",
   "cockpit.loadFailed": "コックピットの読み込み失敗：{err}",
   "cockpit.exportOk": "スナップショット {filename}（{kb} KB）を書き出しました",
@@ -296,7 +280,7 @@
   "cockpit.obsDistill": "蒸留 P50/95",
   "cockpit.obsDistillTip": "LLM 蒸留 P50/P95 · 圧縮 {prune}ms · リコール {recall}ms · ゲート {gate}ms",
   "cockpit.obsSqlite": "SQLite · 使用率",
-  "cockpit.obsSqliteTip": "SQLite ledger.db 容量 · 上限: gate {gr}/{gc} · recall {rr}/{rc} · cur {cr}/{cc}",
+  "cockpit.obsSqliteTip": "SQLite DB サイズ · ローリング上限: gate {gr}/{gc} · recall {rr}/{rc} · cur {cr}/{cc}",
   "cockpit.obsBaseline": "実測基準",
   "cockpit.obsBaselineDriftTip": "実網連続蒸留評価 ({model})：合格 {pass} · ドリフト DR {dr}% · 蒸留込純削減 {net}%",
   "cockpit.obsBaselineQaTip": "実網 3 群 QA 評価 ({mode})：CL {cl} vs 要約 {off} · Prompt 削減 {save}%",
@@ -305,7 +289,6 @@
   "cockpit.obsPruneBtn": "ログ整理",
   "cockpit.obsPruning": "整理中…",
   "cockpit.obsPruneTip": "7 日以上前のゲート・リコールログを整理",
-
   "cockpit.radarTitle": "セッションリスク象限（圧迫率 × SNR）",
   "cockpit.radarPlotted": "表示 {plotted}（稼働 {live} · 保存 {snap}）{cold}",
   "cockpit.radarPlottedCold": " · 未計測 {cold}",
@@ -335,7 +318,6 @@
   "cockpit.radarTipHint": "クリックで右ドロワーに詳細を表示",
   "cockpit.radarClusterTitle": "安全圏クラスタ",
   "cockpit.radarClusterHint": "クリックして右ドロワーから個別選択",
-
   "cockpit.tlTitle": "処理量とトークン削減推移（実時間バケット）",
   "cockpit.tlDesc": "積上げ棒=削減トークン（左軸）、折線=実行回数（右軸）、赤▲=ロールバック",
   "cockpit.tlLegPage": "ページング",
@@ -354,7 +336,6 @@
   "cockpit.tlTipNoAct": "稼働なし",
   "cockpit.tlTipRb": "ロールバック",
   "cockpit.tlTipHint": "クリックでこの時間帯の関連セッションを表示",
-
   "cockpit.diag3aTitle": "3A · ページング要因",
   "cockpit.diag3aInfo": "トリガー別の削減量×回数を比較。行クリックで関連セッション一覧→記憶カードへ",
   "cockpit.diag3aBtnTok": "量",
@@ -368,7 +349,6 @@
   "cockpit.diag3aSnrAvg": "平均 ",
   "cockpit.diag3aHighSnr": " · 高SNR圧縮 ",
   "cockpit.diag3aAppliedRb": "適用 {applied} / 戻し {rb}",
-
   "cockpit.diag3bTitle": "3B · ゲート6基準",
   "cockpit.diag3bInfo": "厳守項目（①ロック制約 / ⑥未解決必須）とソフト基準を表示。行クリックで対象セッションへ",
   "cockpit.diag3bBadgeRed": "厳守 {n}",
@@ -383,7 +363,6 @@
   "cockpit.diag3bFailOpen": "Fail-open 超過",
   "cockpit.diag3bGateMode": "ゲートモード",
   "cockpit.diag3bCsr": "CSR 制約生存基準",
-
   "cockpit.diag3cTitle": "3C · リコール漏斗",
   "cockpit.diag3cInfo": "4 段階ファネルでボトルネック（!）を自動強調。各段階クリックで関連セッションへ",
   "cockpit.diag3cBadge": "注 {pct} · 省 {skip}",
@@ -402,7 +381,6 @@
   "cockpit.diag3cAvgInj": "平均注入 / 上限",
   "cockpit.diag3cOffline": "評価 Recall@4 / FPR",
   "cockpit.diag3cAvgMs": "平均検索時間",
-
   "cockpit.diag3dTitle": "3D · 記憶枠と協働",
   "cockpit.diag3dInfo": "各スロットの 🔒ロック／LLM 蒸留比率を表示。クリックで保持セッションと記憶カードへ",
   "cockpit.diag3dOther": "他",
@@ -415,7 +393,6 @@
   "cockpit.diag3dCurLock": "ロック",
   "cockpit.diag3dCurResolve": "解決",
   "cockpit.diag3dCurUndo": "取消",
-
   "cockpit.sessTitle": "メインセッション観測一覧（全 {total} 件{matched} · 行クリックで詳細）",
   "cockpit.sessMatched": " · 該当 {n}",
   "cockpit.sessDesc": "メモリ稼働状態・再起動前スナップショット・SQLite 累計指標を統合",
@@ -443,13 +420,12 @@
   "cockpit.stateSnap": "保存 · {ago}",
   "cockpit.stateCold": "コールド（未計測）",
   "cockpit.memProtTip": "手動ロック {locked} · 自動保護 {auto}",
-  "cockpit.btnLedger": "台帳",
-  "cockpit.btnLedgerTip": "このセッション上部の「記憶台帳」ビューを開く",
+  "cockpit.btnLedger": "Resido",
+  "cockpit.btnLedgerTip": "このセッション上部の「Resido」ビューを開く",
   "cockpit.btnSidebar": "分割",
-  "cockpit.btnSidebarTip": "会話を開き右サイドバーに「記憶台帳」を常駐表示",
+  "cockpit.btnSidebarTip": "会話を開き右サイドバーに「Resido」を常駐表示",
   "cockpit.btnChat": "会話",
   "cockpit.btnChatTip": "ホスト経由で元の会話を開く（スナップ・履歴も対応）",
-
   "cockpit.drawerLiveBadge": "● 稼働",
   "cockpit.drawerSnapBadge": "◐ 保存 · {ago}",
   "cockpit.drawerSnapShort": "◐ 保存",
@@ -470,7 +446,7 @@
   "cockpit.drawerSource": "由来：{origin}",
   "cockpit.drawerLastCk": "直近のページング",
   "cockpit.drawerSidebarBtn": "◫ 分割表示",
-  "cockpit.drawerSidebarTip": "会話を開き右サイドバーに記憶台帳を常駐表示",
+  "cockpit.drawerSidebarTip": "会話を開き右サイドバーに Resido を常駐表示",
   "cockpit.drawerViewTimeline": "このセッションの履歴",
   "cockpit.drawerClearScope": "✕ 全体表示へ戻す",
   "cockpit.drawerOnlySession": "この会話のみ絞込",
@@ -481,7 +457,6 @@
   "cockpit.drawerMemBrief": "記憶 {n}{locked}",
   "cockpit.drawerViewMemCards": "記憶カードを見る ›",
   "cockpit.drawerOpenTimeline": "「全体タイムライン」でこの条件の詳細履歴を見る →",
-
   "cockpit.drillClusterTitle": "安全圏クラスタ · 健全セッション {n} 件",
   "cockpit.drillClusterShort": "安全圏クラスタ",
   "cockpit.drillClusterSub": "警告・高リスクは常に単独表示し、安全圏の重複点のみ集約しています",
@@ -560,7 +535,6 @@
   "cockpit.drillSlotUnit": " 件",
   "cockpit.drillSlotEmpty": "単一セッション帰属の項目はありません（すべて共有記憶の可能性があります）。",
   "cockpit.drillSlotHint": "セッション有効記憶 {active} 件（ロック {locked}）",
-
   "ws.loading": "ワークスペースを読み込み中…",
   "ws.loadFailed": "ワークスペース読み込み失敗：{err}",
   "ws.noSourceSeq": "この記憶は手動入力または特定の会話ターンに紐づいていません。",
@@ -657,7 +631,6 @@
   "ws.sourcePlaceholder": "左側の記憶カードにある「原文」ボタンを押すと、対応する会話断片を表示します。",
   "ws.rawDesc": "現在の SQLite 有効記憶＋必須保持項目からリアルタイム生成した作業セット（直前の編集を含む）：",
   "ws.rawEmpty": "（現在の作業セットは空です）",
-
   "tl.rollbackOk": "ページング前のセッション状態と記憶をロールバックしました（事前バックアップ済・ロック項目維持）",
   "tl.pruneNoiseOk": "冗長ログ {total} 件を安全に削除しました（正常心拍/旧超過 {gate} · スキップ {ck}）。有効記憶は影響ありません",
   "tl.pruneExpiredOk": "7 日以上前のゲート・リコールログを整理しました",
@@ -676,7 +649,7 @@
   "tl.maintBtn": "クリーンアップ{cnt}",
   "tl.maintTip": "期限切れ・冗長ログを安全整理（有効記憶・有効スナップショット・取消履歴は保護）",
   "tl.scopeSession": "セッション絞込中：",
-  "tl.enterSessionLedger": "このセッションの記憶台帳へ",
+  "tl.enterSessionLedger": "このセッションの Resido へ",
   "tl.clearSessionFilter": "セッション絞込を解除",
   "tl.lockedTimeRange": "コックピット枠で固定中：",
   "tl.clearTimeRange": "期間固定を解除",
@@ -717,7 +690,6 @@
   "tl.gateRawCode": "デバッグコード：{raw}",
   "tl.curBefore": "変更前：{text}",
   "tl.curAfter": "変更後：{text}",
-
   "st.loading": "設定を読み込み中…",
   "st.presetBalanced": "⚖️ バランス推奨",
   "st.presetBalancedTip": "SNR <35% でページング、42% 上限、直近 4 件のツール原文保持（推奨）",
@@ -800,13 +772,11 @@
   "st.rail.dataStage": "即時",
   "st.rail.orderTitle": "1 ターンの処理順序",
   "st.rail.orderDesc": "ターン首リコール → ターン内圧縮 → ターン間蒸留 → 常時 6 基準ゲート（全工程 fail-soft）。",
-
   "st.topGate": "● ガバナンス総ゲート：{state}",
   "st.topEngine": "エンジン：v2 ネイティブ SQLite",
   "st.topModules": "{n}/5 コア機能有効",
   "st.topPresets": "プリセット",
   "st.topCustom": "✏️ カスタム",
-
   "st.trig.tag": "ターン間 · PAGE-OUT",
   "st.trig.title": "自動プロアクティブ・ページング",
   "st.trig.pillSnr": "SNR 自動適応",
@@ -859,7 +829,6 @@
   "st.trig.cadBadge": "互換モード",
   "st.trig.cadHint": "ノイズや使用率に関わらず指定ターン毎にページングを実行",
   "st.trig.cadWarn": "注意：固定ターンは旧互換モードのため単一ターンのツール急増に対応できません。「SNR 自動適応」を推奨します。",
-
   "st.llm.tag": "モデル · DISTILL",
   "st.llm.title": "LLM 構造化蒸留",
   "st.llm.desc": "ページング時に Delta 増分プロトコルで 6 スロット構造化記憶を抽出し、推論思考鎖を自動無効化して途中切れを防ぎます。",
@@ -894,7 +863,6 @@
   "st.llm.guard1": "✓ 🔒 手動ロック項目は絶対に上書きしません",
   "st.llm.guard2": "✓ 思考鎖を自動無効化して途中切れを防止",
   "st.llm.guard3": "✓ 異常時は決定論ルールエンジンへ自動切替",
-
   "st.prune.tag": "ターン内 · PRUNER",
   "st.prune.title": "ターン内大型ツール出力圧縮",
   "st.prune.pillOn": "直近 {n} 件保持 · LLM不要",
@@ -917,7 +885,6 @@
   "st.prune.guard1": "✓ モデルが既に読み終えた古い出力のみ圧縮",
   "st.prune.guard2": "✓ 先頭 600 + 末尾 400 文字と seq 参照ポインタを保持",
   "st.prune.guard3": "✓ LLM コストゼロ（<2ms）",
-
   "st.rec.tag": "ターン首 · PAGE-IN",
   "st.rec.title": "Push 自動リコール",
   "st.rec.desc": "各ターン初回ステップ（step=1）で LLM コストゼロ検索を実行し、圧縮済み履歴や共有記憶を重複除外のうえネイティブ注入します。",
@@ -939,10 +906,9 @@
   "st.rec.rule2": " の高関連履歴／共有記憶を注入、予算上限 ",
   "st.rec.rule3": "、関連度 ≥ ",
   "st.rec.rule4": " のみ許可（画面上重複除外・短い相槌はスキップ）。",
-
   "st.scope.tag": "常時 · GATE",
   "st.scope.title": "ゲートとセッション適用範囲",
-  "st.scope.desc": "ContextLedger が対象とするセッション範囲と、6 基準ゲートによるリアルタイム品質検査・自動修復レベルを制御します。",
+  "st.scope.desc": "Resido が対象とするセッション範囲と、6 基準ゲートによるリアルタイム品質検査・自動修復レベルを制御します。",
   "st.scope.gatePerf": "通常 0〜2ms · 20ms 超過時は自動パス",
   "st.scope.gateActTitle": "検査 + 自動修復 ",
   "st.scope.gateActDesc": "ロック制約や必須保持項目の欠落を検知すると、サイレント補完し作業セットを修正します。",
@@ -958,12 +924,11 @@
   "st.scope.crit3": "③ 焦点の一致",
   "st.scope.crit4": "④ 大規模重複なし",
   "st.scope.crit5": "⑤ 直近原文の鮮度",
-  "st.scope.obsSub": "個別セッションは記憶台帳から個別に切替可能",
+  "st.scope.obsSub": "個別セッションは Resido から個別に切替可能",
   "st.scope.obsGlobalTitle": "全体で既定オン ",
   "st.scope.obsGlobalDesc": "すべての新規・稼働メインセッションへ自動適用（除外リストを除く）。",
   "st.scope.obsAllowTitle": "許可リストのみ有効（fail-closed）",
   "st.scope.obsAllowDesc": "既定では静観し、明示的に許可されたセッションのみガバナンスを有効化します。",
-
   "st.data.tag": "即時操作 · DATA",
   "st.data.title": "SQLite メンテナンスと履歴取込",
   "st.data.desc": "この領域の操作は保存不要で即時反映されます。履歴セッション取込は読取専用で元ログを改変しません。",
@@ -987,7 +952,6 @@
   "st.data.adoptBtn": "制約・決定を取込",
   "st.data.engTitle": "エンジン構成と永続化情報",
   "st.data.engDesc": "v2 ネイティブ SQLite エンジンで稼働中（純 Node 24 + node:sqlite、Python / cl.py 依存ゼロ）。",
-
   "st.foot.diffTitle": "未保存の変更明細（クリックで該当セクションへ移動）",
   "st.foot.invalidCustom": "⚠ 「LLM 蒸留モデル」で専用モデルを指定してください",
   "st.foot.dirty": "● 未保存の変更 {n} 件",

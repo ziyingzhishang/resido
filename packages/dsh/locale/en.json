@@ -1,6 +1,6 @@
 {
   "meta": {
-    "title": "ContextLedger",
-    "description": "Long-session context governance engine and observability workbench: SNR-driven paging, LLM structured delta distillation, intra-turn tool pruning, 6-criteria real-time gate, and Push auto-recall."
+    "title": "Resido",
+    "description": "Long-session attention-budget context governance engine and observability workbench: SNR-driven paging, LLM structured delta distillation, intra-turn tool pruning, 6-criteria real-time gate, and Push auto-recall."
   }
 }

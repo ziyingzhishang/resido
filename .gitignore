@@ -23,4 +23,4 @@ tmp/
 .backup-*
 
 # Local Eval Outputs (keep curated reports/*.md)
-contextledger-eval/reports/*.json
+eval/reports/*.json

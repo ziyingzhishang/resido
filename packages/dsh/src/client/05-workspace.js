@@ -23,11 +23,11 @@
       const [searchQ, setSearchQ] = useState("");
       const [slotFilter, setSlotFilter] = useState("all"); // all | locked | constraint | decision | ...
       const [memPage, setMemPage] = useState(1);
-      const [memPageSize, setMemPageSizeState] = useState(() => readSavedPageSize("cl-v2-ps-ws-mem", 12, [12, 24, 0]));
+      const [memPageSize, setMemPageSizeState] = useState(() => readSavedPageSize("resido-ps-ws-mem", 12, [12, 24, 0]));
       const setMemPageSize = useCallback((sz) => {
         setMemPageSizeState(sz);
         setMemPage(1);
-        savePageSize("cl-v2-ps-ws-mem", sz);
+        savePageSize("resido-ps-ws-mem", sz);
       }, []);
       const [showResolved, setShowResolved] = useState(false);
       const [showHostInst, setShowHostInst] = useState(false);
@@ -52,7 +52,7 @@
         wsAbortRef.current = ac;
         try {
           const q = sessionId ? ("?sessionId=" + encodeURIComponent(sessionId)) : "";
-          const j = await apiJson("/api/contextledger/v2/workspace" + q, ac ? { signal: ac.signal } : undefined);
+          const j = await apiJson("/api/resido/v2/workspace" + q, ac ? { signal: ac.signal } : undefined);
           if (seq !== wsReqSeqRef.current) return;
           setWs(j);
           setErr(null);
@@ -101,7 +101,7 @@
         }
         setSrcState({ loading: true, live: true, items: [], note: "" });
         try {
-          const j = await apiJson("/api/contextledger/v2/source?sessionId="
+          const j = await apiJson("/api/resido/v2/source?sessionId="
             + encodeURIComponent(mem.sessionId || sessionId || "")
             + "&seqs=" + encodeURIComponent(seqs.join(",")));
           if (seq !== srcReqSeqRef.current) return;
@@ -129,7 +129,7 @@
         if (!newText.trim()) return;
         setBusy(true);
         try {
-          const r = await apiJson("/api/contextledger/v2/memories", {
+          const r = await apiJson("/api/resido/v2/memories", {
             method: "POST",
             headers: { "content-type": "application/json" },
             body: JSON.stringify({
@@ -154,7 +154,7 @@
       const actMem = async (id, action, extra = {}) => {
         setBusy(true);
         try {
-          const r = await apiJson("/api/contextledger/v2/memories/act", {
+          const r = await apiJson("/api/resido/v2/memories/act", {
             method: "POST",
             headers: { "content-type": "application/json" },
             body: JSON.stringify({ id, action, sessionId: sessionId || (ws && ws.sessionId) || "", ...extra }),
@@ -182,7 +182,7 @@
       const doUndo = async () => {
         setBusy(true);
         try {
-          const r = await apiJson("/api/contextledger/v2/memories/undo", {
+          const r = await apiJson("/api/resido/v2/memories/undo", {
             method: "POST",
             headers: { "content-type": "application/json" },
             body: JSON.stringify({ sessionId: sessionId || (ws && ws.sessionId) || null }),
@@ -201,7 +201,7 @@
         if (!sid) return;
         setBusy(true);
         try {
-          const r = await apiJson("/api/contextledger/v2/actions", {
+          const r = await apiJson("/api/resido/v2/actions", {
             method: "POST",
             headers: { "content-type": "application/json" },
             body: JSON.stringify({ action, sessionId: sid }),

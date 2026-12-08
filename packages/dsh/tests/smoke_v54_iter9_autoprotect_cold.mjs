@@ -356,17 +356,17 @@ console.log("\n[6] core/tools.js 纯 SQLite 零 Python 执行");
   };
   registerTools(fakeToolCtx, { bridgeDir: bridge });
 
-  const rep = await registered.get("ledger_report").execute({ session: "session-iter9-auto" });
+  const rep = await registered.get("resido_report").execute({ session: "session-iter9-auto" });
   ok(rep && typeof rep.text === "string" && rep.text.includes("engine=v2-sqlite") && rep.text.includes("自动保护"),
-    "ledger_report 在无 cl.py 下纯 SQLite 输出完整报告");
+    "resido_report 在无 cl.py 下纯 SQLite 输出完整报告");
 
-  const ingDry = await registered.get("ledger_ingest").execute({ session: coldFile, apply: false });
+  const ingDry = await registered.get("resido_ingest").execute({ session: coldFile, apply: false });
   ok(ingDry && typeof ingDry.text === "string" && ingDry.text.includes("冷会话预览") && ingDry.text.includes("dry-run"),
-    "ledger_ingest (dry-run) 在无 cl.py 下纯 Node 预览冷会话");
+    "resido_ingest (dry-run) 在无 cl.py 下纯 Node 预览冷会话");
 
-  const wsTool = await registered.get("ledger_workset").execute({ task: "原始会话日志文件", budget: 300 });
+  const wsTool = await registered.get("resido_workset").execute({ task: "原始会话日志文件", budget: 300 });
   ok(wsTool && typeof wsTool.text === "string" && wsTool.text.includes("严禁直接修改用户原始会话日志文件") && wsTool.text.includes("[🛡️]"),
-    "ledger_workset 在无 cl.py 下自动携带 [🛡️] autoProtected 约束");
+    "resido_workset 在无 cl.py 下自动携带 [🛡️] autoProtected 约束");
 }
 
 // =========================================================================

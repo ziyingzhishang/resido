@@ -35,12 +35,12 @@ function parseArgs(argv) {
   const out = {
     live: false,
     offlineOracle: false,
-    baseUrl: process.env.CL_EVAL_API_URL || "",
-    apiKey: process.env.CL_EVAL_API_KEY || "",
-    model: process.env.CL_EVAL_MODEL || "deepseek-chat",
+    baseUrl: process.env.RESIDO_EVAL_API_URL || process.env.CL_EVAL_API_URL || "",
+    apiKey: process.env.RESIDO_EVAL_API_KEY || process.env.CL_EVAL_API_KEY || "",
+    model: process.env.RESIDO_EVAL_MODEL || process.env.CL_EVAL_MODEL || "deepseek-chat",
     suite: "",
-    maxTokens: Number(process.env.CL_EVAL_MAX_TOKENS) || 1024,
-    timeoutMs: Number(process.env.CL_EVAL_TIMEOUT_MS) || 60000,
+    maxTokens: Number(process.env.RESIDO_EVAL_MAX_TOKENS || process.env.CL_EVAL_MAX_TOKENS) || 1024,
+    timeoutMs: Number(process.env.RESIDO_EVAL_TIMEOUT_MS || process.env.CL_EVAL_TIMEOUT_MS) || 60000,
     retries: 2,
     noReport: false,
   };
@@ -539,7 +539,7 @@ function runGuardrailAblations() {
 async function main() {
   const args = parseArgs(process.argv);
   if (args.live && !args.baseUrl) {
-    console.error("错误：--live 模式必须指定 --base-url 或环境变量 CL_EVAL_API_URL");
+    console.error("错误：--live 模式必须指定 --base-url 或环境变量 RESIDO_EVAL_API_URL（兼容 CL_EVAL_API_URL）");
     process.exit(1);
   }
 

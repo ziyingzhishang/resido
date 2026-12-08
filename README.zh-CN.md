@@ -1,8 +1,9 @@
 <div align="center">
 
-# Resido
+# Resido 留度
 
-**面向长会话 AI Agent 的注意力预算上下文治理引擎**
+**面向长会话 AI Agent 的注意力预算上下文治理引擎**  
+*读音 `/ˈrɛzɪdoʊ/`（**REH-zi-doh**，源自 resident 常驻工作集与拉丁语 resīdō“沉淀、留驻”）· 中文名：**留度**（留其精要，守其有度）*
 
 [![CI](https://github.com/ziyingzhishang/resido/actions/workflows/ci.yml/badge.svg)](https://github.com/ziyingzhishang/resido/actions/workflows/ci.yml)
 [![npm @resido/mcp](https://img.shields.io/npm/v/@resido/mcp.svg?label=%40resido%2Fmcp)](https://www.npmjs.com/package/@resido/mcp)
@@ -47,7 +48,7 @@ Resido 核心引擎已在 **DeepSeek Harness（DSH）** 真实生产环境中完
 | **双态可逆回滚** | ✅ 已完成 | 换页前同步拍摄 SQLite 记忆态快照（`memories_snapshot_json`）与异步 APFS `clonefile` COW 会话快照；一键回滚原子还原磁盘日志与记忆态（保留换页后人工锁定项），`apply-failed` 自动补偿。 |
 | **引用反馈加权三通道 Push 召回** | ✅ 已完成 | 零 LLM（`1–2 ms`）FTS5 + CJK 2-gram + 语义 `tags` 检索（`direct` / `focus-augmented` / `tool-discovery`），兼容 DSH claimed-batch 契约，自动屏蔽已被替代旧规，引入 `recall_hits`/`recall_cites` 贝叶斯平滑反馈加权与落库前密钥自动脱敏（`[REDACTED]`）。 |
 | **通用 MCP Server（`@resido/mcp`）** | ✅ 已完成 | 零外部依赖 JSON-RPC 2.0 Stdio MCP Server（依赖 `@resido/core`，兼容 `2024-11-05` & `2025-03-26`，同时支持 NDJSON 与 `Content-Length`），暴露 **8 个 `resido_*` 工具、3 个 `resido://` 资源与 2 个 Prompt 模板**，60 秒接入 Claude Code / Cursor / Codex CLI / Antigravity（`28/28` E2E 断言全绿）。 |
-| **DSH 四视图 5 语言工作台（`@resido/dsh`）** | ✅ 已完成 | 前端拆分为 `src/client/01..08.js` 自动构建 `client.js`（带 SHA-256 `src-manifest`），内置完整 **5 语言国际化（`zh-CN` / `en` / `zh-HK` / `zh-TW` / `ja`）**，10 条带 CSRF/Origin 守卫的 `/v2/*` 路由，7 个纯 SQLite Agent 工具（`ledger_*`），子代理 Push-First 继承与宿主指令只读镜像。 |
+| **DSH 四视图 5 语言工作台（`@resido/dsh`）** | ✅ 已完成 | 前端拆分为 `src/client/01..08.js` 自动构建 `client.js`（带 SHA-256 `src-manifest`），内置完整 **5 语言国际化（`zh-CN` / `en` / `zh-HK` / `zh-TW` / `ja`）**，10 条带 CSRF/Origin 守卫的 `/api/resido/v2/*` 路由（自动兼容 `/api/contextledger/v2/*`），7 个纯 SQLite Agent 工具（`resido_*`），子代理 Push-First 继承与宿主指令只读镜像。 |
 | **公网 npm 三包发布（`@resido/*`）** | ✅ 已上线（`0.1.0`） | `@resido/core`、`@resido/mcp`、`@resido/dsh` 均已公开发布至 npm（零第三方运行时依赖），CI 内置 `/tmp` 隔离 tarball 安装验证门禁（`npm run pack:verify`）。 |
 
 ---
@@ -186,25 +187,25 @@ Resido 当前作为 **DeepSeek Harness（Cordis）原生插件**开箱即用，�
    }
    ```
 3. 在 `~/.dsh/profiles/desktop` 执行 `pnpm install --prefer-offline` 并**重启 DeepSeek Harness**。
-4. *（可选）* 在你的 Agent Preset 的 `cordis.patch.yml` 中挂载 7 个工具（`ledger_status` / `ledger_report` / `ledger_recall` / `ledger_live` / `ledger_ingest` / `ledger_workset` / `ledger_result`）：
+4. *（可选）* 在你的 Agent Preset 的 `cordis.patch.yml` 中挂载 7 个工具（`resido_status` / `resido_report` / `resido_recall` / `resido_live` / `resido_ingest` / `resido_workset` / `resido_result`）：
    ```yaml
-   - id: contextledger-core
+   - id: resido-core
      name: '@resido/dsh/core'
      config: {}
    ```
-5. 打开 DSH **插件页**开启开关即可生效（开启写 `plugin_gate=on`，关闭即置 `plugin_gate=off` 零副作用）。
+5. 打开 DSH **插件页**开启 **Resido 留度** 开关即可生效（开启写 `plugin_gate=on`，关闭即置 `plugin_gate=off` 零副作用）。
 
-详细配置项（`~/.dsh/contextledger/data/` 与 `$CL_DATA`）、升级重启规则及一键回滚见 [docs/dsh-guide.zh-CN.md](./docs/dsh-guide.zh-CN.md)。
+详细配置项（`~/.dsh/resido/data/`，自动兼容历史 `~/.dsh/contextledger/data/ledger.db`，支持 `$RESIDO_DATA`）、升级重启规则及一键回滚见 [docs/dsh-guide.zh-CN.md](./docs/dsh-guide.zh-CN.md)。
 
 ---
 
 ## 实测数据汇总
 
-> **诚实口径声明**：以下全部净节省率均**已扣除 Resido 自身蒸馏消耗的输入与输出 Token**。全部评测脚手架独立位于 [`contextledger-eval/`](./contextledger-eval/)，与运行时核心零耦合。
+> **诚实口径声明**：以下全部净节省率均**已扣除 Resido 自身蒸馏消耗的输入与输出 Token**。全部评测脚手架独立位于 [`eval/`](./eval/)，与运行时核心零耦合。
 
 ### 1. 五臂真实轨迹回放（4 条生产长会话 · 118 轮 · 4,995 模型步，128k 窗口基线）
 
-原始报告：[`replay_report_2026-12-04T07-12-50.md`](./contextledger-eval/reports/replay_report_2026-12-04T07-12-50.md)
+原始报告：[`replay_report_2026-12-04T07-12-50.md`](./eval/reports/replay_report_2026-12-04T07-12-50.md)
 
 | 策略臂 | 累计净消耗 Token（含蒸馏开销） | 较全量净省 | 50% 撞墙步数 | 过早折叠 | 约束存活率（CSR） |
 |---|---:|---:|---:|---:|---:|
@@ -219,7 +220,7 @@ Resido 当前作为 **DeepSeek Harness（Cordis）原生插件**开箱即用，�
 
 ### 2. 真网四臂 3 阶段连续蒸馏与抗漂移实测（`deepseek-v4-flash`，零预填记忆）
 
-原始报告：[`e2e_drift_eval_2026-12-05T01-28-30.md`](./contextledger-eval/reports/e2e_drift_eval_2026-12-05T01-28-30.md)
+原始报告：[`e2e_drift_eval_2026-12-05T01-28-30.md`](./eval/reports/e2e_drift_eval_2026-12-05T01-28-30.md)
 
 | 策略臂 | 端到端通过率 | Rubric | 累积漂移率 DR | 问答总 Prompt | 蒸馏自身 Token | **扣蒸馏后总净省** | 蒸馏累计耗时 |
 |---|---:|---:|---:|---:|---:|---:|---:|
@@ -230,7 +231,7 @@ Resido 当前作为 **DeepSeek Harness（Cordis）原生插件**开箱即用，�
 
 ### 3. 真网 14 题三臂问答与高压护栏消融（`deepseek-v4-flash`，42 次真实调用）
 
-原始报告：[`live_llm_eval_2026-12-04T15-06-59.md`](./contextledger-eval/reports/live_llm_eval_2026-12-04T15-06-59.md)
+原始报告：[`live_llm_eval_2026-12-04T15-06-59.md`](./eval/reports/live_llm_eval_2026-12-04T15-06-59.md)
 
 | 策略臂 | 自动通过率 | Rubric 均分 | 单题均 Prompt Token | Token 节省 | p50 延迟 |
 |---|---:|---:|---:|---:|---:|
@@ -270,10 +271,9 @@ npm run eval:offline
 
 ## 已知边界与路线图
 
-1. **v0.2 模块化 npm 发布**：v0.1 保留 `packages/contextledger/` 目录结构以确保现有 DSH 挂载与 24 套回归开箱全绿；下一阶段将抽离 `@resido/core`（通用引擎内核）、`@resido/mcp`（适配 Claude Code / Codex / Cursor 等任意 MCP 客户端）与 `@resido/dsh`（DSH 适配器）并发布至 npm。
-2. **跨模型家族超长周期盲评**：已完成 `deepseek-v4-flash` 的 3 阶段连续蒸馏与 14 题真网实测，后续将扩展至 Claude / GPT / 开源长上下文模型的 10–30 阶段长任务盲评。
-3. **按规模克制演进**：在数百条记忆规模下，Delta v2 + Tier 0 自动保护已实现 `0.0% DR`，重图谱（RWR/Leiden）与后台 LLM 梦验按规模阈值按需开启，避免中小库过度工程化。
-4. **单轮冷却与 KV Cache 命中率联合标定**：依托 Schema v9/v10 真实 `usage` 采集持续标定单轮分段换页冷却（默认 90s）与厂商 Prompt Cache 命中率的最佳折中。
+1. **跨模型家族超长周期盲评**：已完成 `deepseek-v4-flash` 的 3 阶段连续蒸馏与 14 题真网实测，后续将扩展至 Claude / GPT / 开源长上下文模型的 10–30 阶段长任务盲评。
+2. **按规模克制演进**：在数百条记忆规模下，Delta v2 + Tier 0 自动保护已实现 `0.0% DR`，重图谱（RWR/Leiden）与后台 LLM 梦验按规模阈值按需开启，避免中小库过度工程化。
+3. **单轮冷却与 KV Cache 命中率联合标定**：依托 Schema v9/v10 真实 `usage` 采集持续标定单轮分段换页冷却（默认 90s）与厂商 Prompt Cache 命中率的最佳折中。
 
 ---
 

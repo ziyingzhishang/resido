@@ -1,6 +1,6 @@
 {
   "meta": {
-    "title": "ContextLedger コアツール",
-    "description": "エージェント向けに ledger_* 構造化記憶検索・照会ツールを登録し、ContextLedger エンジンと連携します。"
+    "title": "Resido コアツール",
+    "description": "エージェント向けに resido_* 構造化記憶検索・照会ツールを登録し、Resido エンジンと連携します。"
   }
 }

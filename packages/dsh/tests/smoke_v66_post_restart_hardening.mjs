@@ -13,10 +13,12 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 
-import { openStore, closeAllStores, redactSecrets } from "../lib/store.js";
-import { createDistiller } from "../lib/distill.js";
+import { openStore, closeAllStores, redactSecrets, resolveDefaultDbPath } from "../lib/store.js";
+import { createDistiller, snapMinIntervalSec, snapBeforeMode } from "../lib/distill.js";
 import { evaluatePushRecall, createPushRecall } from "../lib/recall.js";
 import { registerV2Routes } from "../lib/v2_api.js";
+import { isResidoCheckpointEvent, isContextLedgerCheckpointEvent, makeCompactionId } from "../lib/compact.js";
+import { evaluateLiveMemoryPatch } from "../lib/live_sync.js";
 
 let passed = 0;
 function ok(cond, msg) {
@@ -185,6 +187,40 @@ try {
   );
   ok(readme.includes("v2.8") && readme.includes("Schema v10") && readme.includes("build-client.mjs") && !readme.includes("engine_v2_switch"),
     "README.md 已同步至 v2.8 / Schema v10 并移除退役开关说明");
+
+  // ── 5. Resido 命名标准化与双轨向后兼容验证 ─────────────────────────────
+  console.log("\n[5] Resido 命名标准化与双轨向后兼容验证");
+  const freshDir = path.join(tmpDir, "fresh-data");
+  fs.mkdirSync(freshDir, { recursive: true });
+  ok(path.basename(resolveDefaultDbPath(freshDir)) === "resido.db",
+    "全新数据目录默认落库文件名 resido.db");
+  const legacyDir = path.join(tmpDir, "legacy-data");
+  fs.mkdirSync(legacyDir, { recursive: true });
+  fs.writeFileSync(path.join(legacyDir, "ledger.db"), "");
+  ok(path.basename(resolveDefaultDbPath(legacyDir)) === "ledger.db",
+    "存量目录仅含历史 ledger.db 时自动无损沿用（零数据丢失）");
+
+  ok(makeCompactionId().startsWith("resido-"), "新生成的 compactionId 使用 resido- 前缀");
+  ok(isResidoCheckpointEvent({ type: "user/message", data: { source: { kind: "compact-checkpoint", compactionId: "resido-1" } } })
+     && isResidoCheckpointEvent({ type: "user/message", data: { source: { kind: "compact-checkpoint", compactionId: "cl-legacy-1" } } })
+     && isContextLedgerCheckpointEvent({ type: "user/message", data: { source: { kind: "compact-checkpoint", provider: "contextledger" } } }),
+    "isResidoCheckpointEvent 同时识别新 resido- 与历史 cl-/contextledger checkpoint");
+
+  ok(snapMinIntervalSec({ RESIDO_SNAP_MIN_INTERVAL_SEC: "15", CL_SNAP_MIN_INTERVAL_SEC: "99" }) === 15
+     && snapMinIntervalSec({ CL_SNAP_MIN_INTERVAL_SEC: "42" }) === 42
+     && snapBeforeMode({ RESIDO_SNAP_BEFORE: "checkpoint" }) === "checkpoint"
+     && snapBeforeMode({ CL_SNAP_BEFORE: "legacy" }) === "checkpoint",
+    "环境变量优先读取 RESIDO_* 并向后兼容 CL_*");
+
+  const sidCompat = "sess-live-compat";
+  store.createMemory({ sessionId: sidCompat, slot: "constraint", content: "必须向后兼容旧协议标签", userLocked: true });
+  const firstPatch = evaluateLiveMemoryPatch({ store, session: { id: sidCompat }, sessionId: sidCompat });
+  ok(firstPatch.shouldInject && firstPatch.text.includes("<resido-live-memory "),
+    "evaluateLiveMemoryPatch 默认输出 <resido-live-memory> 标签");
+  const legacyMsg = { role: "user", content: `<contextledger-live-memory hash="${firstPatch.hash}">\nold\n</contextledger-live-memory>` };
+  const dedupPatch = evaluateLiveMemoryPatch({ store, session: { id: sidCompat }, sessionId: sidCompat, messages: [legacyMsg] });
+  ok(!dedupPatch.shouldInject && dedupPatch.skipReason === "already-injected",
+    "evaluateLiveMemoryPatch 自动识别历史 <contextledger-live-memory hash> 并幂等去重");
 
   closeAllStores();
   console.log(`\n✅ smoke_v66_post_restart_hardening 全部通过 (${passed} 项断言)`);

@@ -12,7 +12,7 @@ const SCAN_ROOTS = [
   "packages/core",
   "packages/mcp",
   "packages/dsh",
-  "contextledger-eval",
+  "eval",
   "scripts",
 ];
 

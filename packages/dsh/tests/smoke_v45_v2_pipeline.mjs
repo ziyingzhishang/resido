@@ -168,19 +168,19 @@ ok(rb.ok === true && fs.readFileSync(sessPath, "utf8") === "original-session-v4-
    && store.getCheckpoint(latestCk.id).status === "rolled_back",
    "rollbackCheckpoint 安全恢复写前快照并标记 rolled_back");
 
-// 5. v2 core/tools.js（零 Python：ledger_result / ledger_recall / ledger_live / ledger_status / ledger_workset）
+// 5. v2 core/tools.js（零 Python：resido_result / resido_recall / resido_live / resido_status / resido_workset）
 const regd = {};
 registerTools({ tools: { register: (t) => { regd[t.name] = t; return () => {}; } } }, { bridgeDir: bridge });
-const rRes = await regd.ledger_result.execute({ agent: "worker-1", result: "已完成 FTS5 中文子串索引压测" });
-ok(rRes.text.includes("worker-1") && rRes.text.includes("v2 记忆库"), "ledger_result 直写 SQLite memories");
-const rRec = await regd.ledger_recall.execute({ session: sessPath, cue: "FTS5 中文" });
-ok(rRec.text.includes("FTS5 中文子串索引压测"), "ledger_recall 亚毫秒直查 SQLite 命中子代理结论");
-const rLive = await regd.ledger_live.execute({ session: sessPath });
-ok(rLive.text.includes("v2 活工作集") && rLive.text.includes(newLocked.content), "ledger_live 直出 SQLite 结构化工作集");
-const rStat = await regd.ledger_status.execute({});
-ok(rStat.text.includes("engine=v2-sqlite"), "ledger_status 零 Python 返回 v2 SQLite 统计");
-const rWs = await regd.ledger_workset.execute({ task: "SQLite 压测", agent: "worker-2" });
-ok(rWs.text.includes("严禁在主事件循环执行同步子进程") && rWs.text.includes("FTS5"), "ledger_workset 直出锁定约束 + 相关召回");
+const rRes = await regd.resido_result.execute({ agent: "worker-1", result: "已完成 FTS5 中文子串索引压测" });
+ok(rRes.text.includes("worker-1") && rRes.text.includes("v2 记忆库"), "resido_result 直写 SQLite memories");
+const rRec = await regd.resido_recall.execute({ session: sessPath, cue: "FTS5 中文" });
+ok(rRec.text.includes("FTS5 中文子串索引压测"), "resido_recall 亚毫秒直查 SQLite 命中子代理结论");
+const rLive = await regd.resido_live.execute({ session: sessPath });
+ok(rLive.text.includes("活工作集") && rLive.text.includes(newLocked.content), "resido_live 直出 SQLite 结构化工作集");
+const rStat = await regd.resido_status.execute({});
+ok(rStat.text.includes("engine=v2-sqlite"), "resido_status 零 Python 返回 v2 SQLite 统计");
+const rWs = await regd.resido_workset.execute({ task: "SQLite 压测", agent: "worker-2" });
+ok(rWs.text.includes("严禁在主事件循环执行同步子进程") && rWs.text.includes("FTS5"), "resido_workset 直出锁定约束 + 相关召回");
 
 closeAllStores();
 console.log("smoke_v45_v2_pipeline: " + n + " 断言全部通过");

@@ -19,8 +19,9 @@ import { isRealUserEvent, isCheckpointEvent, isInternalSystemSession } from "./c
 import { memorySimilarity, redactSecrets } from "./store.js";
 import { estimateTokens } from "./tokens.js";
 
-export const RECALL_OPEN_TAG = "<contextledger-recall>";
-export const RECALL_CLOSE_TAG = "</contextledger-recall>";
+export const RECALL_OPEN_TAG = "<resido-recall>";
+export const RECALL_CLOSE_TAG = "</resido-recall>";
+export const LEGACY_RECALL_OPEN_TAG = "<contextledger-recall>";
 
 export const DEFAULT_RECALL_CONFIG = Object.freeze({
   enabled: true,
@@ -444,7 +445,7 @@ export function formatRecallBlock(items) {
   if (!Array.isArray(items) || !items.length) return "";
   const lines = [
     RECALL_OPEN_TAG,
-    "以下为 ContextLedger 按当前提问从已折叠历史/跨会话记忆中自动召回的参考线索（若与当前代码或最新指示冲突，以最新原文为准）：",
+    "以下为 Resido 按当前提问从已折叠历史/跨会话记忆中自动召回的参考线索（若与当前代码或最新指示冲突，以最新原文为准）：",
   ];
   for (const it of items) {
     const slotTag = SLOT_ZH[it.slot] || it.slot || "记忆";
@@ -665,6 +666,7 @@ export function countCitedItems(assistantText, recalledItems) {
 export default {
   RECALL_OPEN_TAG,
   RECALL_CLOSE_TAG,
+  LEGACY_RECALL_OPEN_TAG,
   DEFAULT_RECALL_CONFIG,
   readRecallConfig,
   writeRecallConfig,

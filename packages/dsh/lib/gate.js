@@ -89,7 +89,7 @@ function findLatestWorksetIndex(texts, evs) {
   }
   for (let i = texts.length - 1; i >= 0; i--) {
     const t = String(texts[i] || "");
-    if (t.includes("〔ContextLedger 换页") || t.includes("<compacted-summary>") || t.includes("〔约束块〕")) {
+    if (t.includes("〔Resido 换页") || t.includes("〔ContextLedger 换页") || t.includes("<compacted-summary>") || t.includes("〔约束块〕")) {
       return i;
     }
   }
@@ -117,6 +117,7 @@ function contextBasis(payload, session, ck) {
         const ckEv = evs[ckIdx];
         wsIsCheckpoint = sourceKindOf(ckEv) === "compact-checkpoint"
           || String(wsText).includes("<compacted-summary>")
+          || String(wsText).includes("〔Resido 换页")
           || String(wsText).includes("〔ContextLedger 换页");
         const rawTime = ckEv && (ckEv.time ?? (ckEv.data && ckEv.data.time));
         if (Number.isFinite(Number(rawTime)) && Number(rawTime) > 0) {
@@ -141,6 +142,7 @@ function contextBasis(payload, session, ck) {
       wsText = texts[ckIdx];
       wsIsCheckpoint = sourceKindOf({ data: msgs[ckIdx] }) === "compact-checkpoint"
         || String(wsText).includes("<compacted-summary>")
+        || String(wsText).includes("〔Resido 换页")
         || String(wsText).includes("〔ContextLedger 换页");
     }
     for (let i = msgs.length - 1; i >= 0; i--) {

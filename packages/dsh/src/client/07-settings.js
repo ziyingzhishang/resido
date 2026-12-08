@@ -390,13 +390,13 @@
 
       const load = useCallback(async () => {
         try {
-          const j = await apiJson("/api/contextledger/v2/settings");
+          const j = await apiJson("/api/resido/v2/settings");
           setCfg(j);
           const next = parseSettingsForm(j);
           setForm(next);
           setSavedForm(next);
           try {
-            const sj = await apiJson("/api/contextledger/v2/sessions");
+            const sj = await apiJson("/api/resido/v2/sessions");
             setColdSessions(Array.isArray(sj.coldSessions) ? sj.coldSessions : []);
           } catch { /* ignore */ }
         } catch (e) {
@@ -452,7 +452,7 @@
         }
         setSaving(true);
         try {
-          await apiJson("/api/contextledger/v2/settings", {
+          await apiJson("/api/resido/v2/settings", {
             method: "POST",
             headers: { "content-type": "application/json" },
             body: JSON.stringify({
@@ -515,7 +515,7 @@
         if (pruneTimerRef.current) clearTimeout(pruneTimerRef.current);
         setSaving(true);
         try {
-          await apiJson("/api/contextledger/v2/actions", {
+          await apiJson("/api/resido/v2/actions", {
             method: "POST",
             headers: { "content-type": "application/json" },
             body: JSON.stringify({ action: "prune" }),
@@ -533,7 +533,7 @@
         if (!cs || !cs.sessionId) return;
         setAdoptingSid(cs.sessionId);
         try {
-          const r = await apiJson("/api/contextledger/v2/actions", {
+          const r = await apiJson("/api/resido/v2/actions", {
             method: "POST",
             headers: { "content-type": "application/json" },
             body: JSON.stringify({

@@ -151,7 +151,8 @@
     function readSavedPageSize(key, fallback, allowed) {
       try {
         if (typeof localStorage === "undefined") return fallback;
-        const raw = localStorage.getItem(key);
+        const legacyKey = key.startsWith("resido-") ? key.replace(/^resido-/, "cl-v2-") : null;
+        const raw = localStorage.getItem(key) ?? (legacyKey ? localStorage.getItem(legacyKey) : null);
         if (raw == null || raw === "") return fallback;
         const n = Number(raw);
         if (Number.isFinite(n) && (!allowed || allowed.includes(n))) return n;
