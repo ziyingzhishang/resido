@@ -15,6 +15,7 @@ import path from "node:path";
 import { resolveDataRoot, auditLogPath } from "./paths.js";
 import { isCheckpointEvent, isRealUserEvent, SUMMARY_OPEN_TAG, SUMMARY_CLOSE_TAG } from "./compact.js";
 import { estimateTokens, extractStreamUsage } from "./tokens.js";
+import { formatEventTextWithMedia } from "./media.js";
 
 export const LLM_DISTILL_TAG = "✨llm";
 export const OFFICIAL_PRESERVED_TAG = "✨official+mk";
@@ -48,7 +49,7 @@ const DISTILL_DELTA_SYSTEM_PROMPT = [
   "1. 未变化且仍有效的旧记忆直接把其编号放入 keep，绝不要放到 add 里重复写；已解决/过时的旧记忆编号放入 drop；",
   "2. 若新对话明确推翻、修订或更改了某条已有记忆 M#（包括带 🛡️ 的自动保护项），必须写入 replace（指定 old:\"M#\" 与修订后 text），严禁同时保留旧项又在 add 里写矛盾新项；",
   "3. 仅把新对话中新产生的关键进展、新决策、新约束、新未决项写入 add（最多 8 条，每条 ≤100 字）；",
-  "4. 简洁中文，路径/符号/报错保留英文；seqs 仅填新片段真实出现的 1~3 个 [seq=N]；tags 选填 2~3 个简短同义检索词；",
+  "4. 简洁中文，路径/符号/报错保留英文；若对话含 [图片: ... ref=...]，请提炼关键视觉结论并保留 ref 指针；seqs 仅填新片段真实出现的 1~3 个 [seq=N]；tags 选填 2~3 个简短同义检索词；",
   "5. 只输出单个 JSON 对象，不要附加解释，不要调用任何工具。",
 ].join("\n");
 
@@ -77,7 +78,7 @@ const DISTILL_SYSTEM_PROMPT = [
   "1. 用简洁中文输出，专业术语/路径/符号/报错原文保留英文；",
   "2. 若输入中已有前序 <compacted-summary> 或已有记忆，保留仍有效的结论并尽量沿用原措辞（无必要勿微调字眼），剔除已过期条目；",
   "3. 忽略系统提示、技能目录、成员中断通知等平台噪声；",
-  "4. 每条列表项尽量精炼（≤120 字），每类最多 8 条；seqs 仅填输入片段中真实出现过的 1~3 个 [seq=N] 整数；tags 选填 2~4 个未在正文中逐字出现的简短同义检索词/上位概念（用于历史召回）；",
+  "4. 每条列表项尽量精炼（≤120 字），每类最多 8 条；若片段含 [图片: ... ref=...]，保留关键视觉结论与 ref 指针；seqs 仅填输入片段中真实出现过的 1~3 个 [seq=N] 整数；tags 选填 2~4 个未在正文中逐字出现的简短同义检索词/上位概念（用于历史召回）；",
   "5. 只输出 JSON，不要调用任何工具。",
 ].join("\n");
 
@@ -211,18 +212,7 @@ export function extractMustKeepSection(workingSet) {
 
 function eventText(ev) {
   if (!ev || !ev.data) return "";
-  const d = ev.data;
-  const c = d.content ?? (d.message && d.message.content) ?? d.text ?? "";
-  if (typeof c === "string") return c;
-  if (Array.isArray(c)) {
-    const parts = [];
-    for (const b of c) {
-      if (!b) continue;
-      if (typeof b.text === "string" && b.text) parts.push(b.text);
-    }
-    return parts.join("\n");
-  }
-  return "";
+  return formatEventTextWithMedia(ev);
 }
 
 /** 决断 #1（B 路官方 compaction）：不重复调第 2 次 LLM，提取官方 <compacted-summary> 主体

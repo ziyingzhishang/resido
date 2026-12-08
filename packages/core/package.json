@@ -23,6 +23,7 @@
     ".": "./src/index.js",
     "./paths": "./src/paths.js",
     "./tokens": "./src/tokens.js",
+    "./media": "./src/media.js",
     "./compact": "./src/compact.js",
     "./store": "./src/store.js",
     "./mustkeep": "./src/mustkeep.js",

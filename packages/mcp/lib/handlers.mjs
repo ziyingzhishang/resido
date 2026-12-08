@@ -30,6 +30,11 @@ import {
   estimateTokens,
   computeKvAwareRoi,
 } from "@resido/core/tokens";
+import {
+  inspectEventMedia,
+  selectOffloadableToolImagesFromEvents,
+  formatEventTextWithMedia,
+} from "@resido/core/media";
 
 export const DEFAULT_DB_PATH = path.join(os.homedir(), ".resido", "resido.db");
 
@@ -165,7 +170,10 @@ export const TOOLS = Object.freeze([
             required: ["role", "content"],
             properties: {
               role: { type: "string", enum: ["system", "user", "assistant", "tool"] },
-              content: { type: "string" },
+              content: {
+                description: "Message text or multimodal content blocks array (OpenAI image_url / Anthropic source / DSH attachment / MCP image).",
+                oneOf: [{ type: "string" }, { type: "array" }],
+              },
               is_checkpoint: { type: "boolean", description: "Mark message as an existing structured Resido checkpoint." },
               is_host_injection: { type: "boolean", description: "Mark user/system message as redundant host runtime injection." },
             },
@@ -177,6 +185,8 @@ export const TOOLS = Object.freeze([
         has_prior_checkpoint: { type: "boolean", description: "Whether session already has a prior Resido checkpoint (default: inferred from SQLite if session_id given)." },
         snr_threshold: { type: "number", minimum: 0.05, maximum: 0.95, description: "Fold when foldable-span SNR drops below this value (default: 0.35)." },
         min_noise_tokens: { type: "integer", minimum: 100, description: "Minimum reclaimable noise floor in tokens (default: 5000)." },
+        max_shadow_images: { type: "integer", minimum: 1, maximum: 32, description: "Active image soft cap inside foldable span (default: 4)." },
+        keep_recent_tool_images: { type: "integer", minimum: 0, maximum: 16, description: "Recent tool screenshots to keep intact when suggesting step-level pixel offload (default: 2)." },
         session_id: { type: "string" },
       },
       additionalProperties: false,
@@ -216,6 +226,7 @@ export const TOOLS = Object.freeze([
         },
         archive_missing: { type: "boolean", description: "Archive unmentioned non-locked session memories (default: false for additive MCP folds; true for full checkpoints)." },
         before_tokens: { type: "integer", description: "Estimated tokens in folded span before compaction." },
+        pre_fold_seq: { type: "integer", description: "Optional logical host transcript sequence/index prior to this fold for zero-copy rollback." },
         trigger_source: { type: "string", description: "Trigger arm label (default: mcp-fold)." },
         llm_input_tokens: { type: "integer", description: "Optional distillation prompt tokens for honest net ROI." },
         llm_output_tokens: { type: "integer", description: "Optional distillation output tokens for honest net ROI." },
@@ -296,9 +307,9 @@ function mapTranscriptToEvents(messages) {
   for (const m of messages || []) {
     if (!m || typeof m !== "object") continue;
     const role = String(m.role || "user");
-    const content = String(m.content || "");
+    const rawContent = Array.isArray(m.content) ? m.content : String(m.content || "");
     if (role === "system") {
-      pushEv({ type: "system/message", data: { content } });
+      pushEv({ type: "system/message", data: { content: rawContent } });
     } else if (role === "tool") {
       // Ensure tool/result events are paired with a preceding assistant tool-call so
       // selectShadowSpan's tool-call pairing balance (cum === 0) holds for plain chat transcripts.
@@ -309,19 +320,20 @@ function mapTranscriptToEvents(messages) {
         });
         openToolCalls += 1;
       }
-      pushEv({ type: "tool/result", data: { content } });
+      pushEv({ type: "tool/result", data: { content: rawContent } });
       openToolCalls -= 1;
     } else if (role === "assistant") {
       const toolCalls = Array.isArray(m.tool_calls) ? m.tool_calls : [];
-      const blocks = [];
-      if (content) blocks.push({ type: "text", text: content });
+      const blocks = Array.isArray(rawContent)
+        ? [...rawContent]
+        : (rawContent ? [{ type: "text", text: rawContent }] : []);
       for (const tc of toolCalls) {
         blocks.push({ type: "tool-call", name: String((tc && tc.name) || "tool"), input: tc && tc.input });
         openToolCalls += 1;
       }
       pushEv({
         type: "assistant/message",
-        data: blocks.length ? { content, message: { content: blocks } } : { content },
+        data: blocks.length ? { content: rawContent, message: { content: blocks } } : { content: rawContent },
       });
     } else {
       const source = m.is_checkpoint
@@ -329,7 +341,7 @@ function mapTranscriptToEvents(messages) {
         : m.is_host_injection
           ? { kind: "runtime-context", form: "host-injection" }
           : { kind: "user" };
-      pushEv({ type: "user/message", data: { source, content } });
+      pushEv({ type: "user/message", data: { source, content: rawContent } });
     }
   }
   return { nodes, eventAt: (s) => events.get(s) };
@@ -553,16 +565,23 @@ export function createResidoMcpHandlers(opts = {}) {
 
     if (action === "rollback_checkpoint") {
       let ckId = args.checkpoint_id ? String(args.checkpoint_id).trim() : "";
+      let ck = null;
       if (!ckId) {
-        const latest = store.getLatestCheckpoint(sessionId, "applied");
-        if (!latest) return { restored: false, reason: "no-applied-checkpoint", sessionId };
-        ckId = latest.id;
+        ck = store.getLatestCheckpoint(sessionId, "applied");
+        if (!ck) return { restored: false, reason: "no-applied-checkpoint", sessionId };
+        ckId = ck.id;
+      } else {
+        ck = store.getCheckpoint(ckId);
       }
       const res = store.restoreSessionMemoriesSnapshot(ckId);
       if (res && res.restored) {
         store.markCheckpointStatus(ckId, "rolled_back");
       }
-      return res;
+      return {
+        ...res,
+        preFoldSeq: ck && ck.preFoldSeq != null ? ck.preFoldSeq : null,
+        rollbackKind: (ck && ck.rollbackKind) || "logical",
+      };
     }
 
     const memoryId = String((args && args.memory_id) || "").trim();
@@ -598,12 +617,19 @@ export function createResidoMcpHandlers(opts = {}) {
       }
     }
 
-    const totalTokens = messages.reduce((acc, m) => acc + estimateTokens(String((m && m.content) || "")), 0);
+    const totalTokens = nodes.reduce((acc, s) => {
+      const ev = eventAt(s);
+      if (!ev) return acc;
+      const media = inspectEventMedia(ev);
+      const txt = formatEventTextWithMedia(ev);
+      return acc + estimateTokens(txt) + media.activeVisionTokens;
+    }, 0);
     const cfg = {
       ...DEFAULT_SNR_CONFIG,
       ...(args.keep_recent_turns != null ? { keepRecentTurns: Number(args.keep_recent_turns) } : {}),
       ...(args.snr_threshold != null ? { snrThreshold: Number(args.snr_threshold) } : {}),
       ...(args.min_noise_tokens != null ? { minNoiseTokens: Number(args.min_noise_tokens) } : {}),
+      ...(args.max_shadow_images != null ? { maxShadowImages: Number(args.max_shadow_images) } : {}),
     };
 
     const res = evaluateSnrTrigger({
@@ -614,6 +640,9 @@ export function createResidoMcpHandlers(opts = {}) {
       pressureTokens: totalTokens,
       contextWindow: args.context_window != null ? Number(args.context_window) : null,
       config: cfg,
+    });
+    const mediaOffload = selectOffloadableToolImagesFromEvents(nodes, eventAt, {
+      keepRecentToolImages: args.keep_recent_tool_images != null ? Number(args.keep_recent_tool_images) : 2,
     });
 
     return {
@@ -629,6 +658,7 @@ export function createResidoMcpHandlers(opts = {}) {
       pressureRatio: res.pressureRatio,
       metrics: res.metrics,
       thresholds: res.thresholds,
+      mediaOffload,
     };
   }
 
@@ -675,6 +705,9 @@ export function createResidoMcpHandlers(opts = {}) {
     const afterTokens = (rendered && Number.isFinite(rendered.tokens)) ? rendered.tokens : estimateTokens(renderedText);
     const beforeTokens = Math.max(afterTokens, Number(args.before_tokens) || afterTokens);
 
+    const preFoldSeq = (args.pre_fold_seq != null && Number.isFinite(Number(args.pre_fold_seq)))
+      ? Math.round(Number(args.pre_fold_seq)) : null;
+
     store.recordCheckpoint({
       id: checkpointId,
       sessionId,
@@ -691,6 +724,8 @@ export function createResidoMcpHandlers(opts = {}) {
       llmCachedTokens: Number(args.llm_cached_tokens) || 0,
       usageSource: (args.llm_input_tokens || args.llm_output_tokens) ? "reported" : null,
       memoriesSnapshotJson,
+      preFoldSeq,
+      rollbackKind: "logical",
     });
 
     const roi = computeKvAwareRoi({
@@ -706,6 +741,8 @@ export function createResidoMcpHandlers(opts = {}) {
       ok: true,
       checkpointId,
       reversible: Boolean(memoriesSnapshotJson),
+      preFoldSeq,
+      rollbackKind: "logical",
       sessionId,
       projectKey,
       beforeTokens,

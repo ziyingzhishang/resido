@@ -16,6 +16,7 @@ import path from "node:path";
 import { resolveDataRoot } from "./paths.js";
 import { selectShadowSpan, selectSubTurnShadowSpan, isCheckpointEvent, isContextLedgerCheckpointEvent, isRealUserEvent } from "./compact.js";
 import { estimateTokens } from "./tokens.js";
+import { inspectEventMedia } from "./media.js";
 
 export const TOOL_SIGNAL_CAP_CHARS = 240;
 export const TOOL_CALL_ARGS_CAP_CHARS = 200;
@@ -42,6 +43,8 @@ export const DEFAULT_SNR_CONFIG = Object.freeze({
   subTurnHardFoldTokens: 55000,       // 单轮分段换页硬折叠体积门槛（即使高 SNR 也防撞墙）
   subTurnRetainSteps: 6,              // 单轮分段换页尾部原样保留步数
   subTurnCooldownSec: 90,             // 同会话两次单轮分段换页最小间隔（秒，保 KV Cache）
+  maxShadowImages: 4,                 // v0.3：可折叠区间内活跃未卸载图片数软帽（达到即触发治理防撞厂商图数上限）
+  protectUserTurnImages: true,        // v0.3：超长单轮 sub-turn 换页硬保护当轮含参考图的用户消息
 });
 
 function clampNum(val, fallback, min, max) {
@@ -125,6 +128,8 @@ export function readTriggerConfig(bridgeDir, opts = {}) {
     subTurnHardFoldTokens: Math.round(clampNum(j.subTurnHardFoldTokens, DEFAULT_SNR_CONFIG.subTurnHardFoldTokens, 12000, 250000)),
     subTurnRetainSteps: Math.round(clampNum(j.subTurnRetainSteps, DEFAULT_SNR_CONFIG.subTurnRetainSteps, 2, 16)),
     subTurnCooldownSec: Math.round(clampNum(j.subTurnCooldownSec, DEFAULT_SNR_CONFIG.subTurnCooldownSec, 0, 600)),
+    maxShadowImages: Math.round(clampNum(j.maxShadowImages, DEFAULT_SNR_CONFIG.maxShadowImages, 1, 32)),
+    protectUserTurnImages: j.protectUserTurnImages !== false,
   };
 }
 
@@ -154,6 +159,8 @@ export function writeTriggerConfig(bridgeDir, patch) {
     subTurnHardFoldTokens: Math.round(clampNum(p.subTurnHardFoldTokens !== undefined ? p.subTurnHardFoldTokens : cur.subTurnHardFoldTokens, cur.subTurnHardFoldTokens, 12000, 250000)),
     subTurnRetainSteps: Math.round(clampNum(p.subTurnRetainSteps !== undefined ? p.subTurnRetainSteps : cur.subTurnRetainSteps, cur.subTurnRetainSteps, 2, 16)),
     subTurnCooldownSec: Math.round(clampNum(p.subTurnCooldownSec !== undefined ? p.subTurnCooldownSec : cur.subTurnCooldownSec, cur.subTurnCooldownSec, 0, 600)),
+    maxShadowImages: Math.round(clampNum(p.maxShadowImages !== undefined ? p.maxShadowImages : cur.maxShadowImages, cur.maxShadowImages, 1, 32)),
+    protectUserTurnImages: p.protectUserTurnImages !== undefined ? !!p.protectUserTurnImages : cur.protectUserTurnImages,
   };
   const root = resolveDataRoot(bridgeDir);
   fs.mkdirSync(root, { recursive: true });
@@ -176,6 +183,11 @@ export function measureSpanSnr(shadowedSeqs, eventAt) {
   let hostNoiseTokens = 0;
   let toolNoiseTokens = 0;
   let duplicateNoiseTokens = 0;
+  let mediaNoiseTokens = 0;
+  let activeImageCount = 0;
+  let offloadedImageCount = 0;
+  let userImageCount = 0;
+  let toolImageCount = 0;
   let nodeCount = 0;
   let toolNodes = 0;
   let hostNodes = 0;
@@ -187,6 +199,16 @@ export function measureSpanSnr(shadowedSeqs, eventAt) {
     if (!ev) continue;
     nodeCount += 1;
     const d = ev.data || {};
+    // v0.3 多模态计量：进入可折叠区间的活跃未卸载图片计为可回收视觉噪声；已卸载图片仅计 24 tok 占位元数据
+    const media = inspectEventMedia(ev);
+    if (media.totalImages > 0) {
+      activeImageCount += media.activeImages;
+      offloadedImageCount += media.offloadedImages;
+      mediaNoiseTokens += media.activeVisionTokens;
+      signalTokens += media.offloadedTokens;
+      if (ev.type === "user/message") userImageCount += media.activeImages;
+      else if (ev.type === "tool/result") toolImageCount += media.activeImages;
+    }
 
     if (ev.type === "user/message") {
       const c = d.content ?? (d.message && d.message.content) ?? d.text ?? "";
@@ -283,7 +305,7 @@ export function measureSpanSnr(shadowedSeqs, eventAt) {
     if (fallbackTxt) hostNoiseTokens += estimateTokens(fallbackTxt);
   }
 
-  const noiseTokens = hostNoiseTokens + toolNoiseTokens + duplicateNoiseTokens;
+  const noiseTokens = hostNoiseTokens + toolNoiseTokens + duplicateNoiseTokens + mediaNoiseTokens;
   const totalFoldTokens = signalTokens + noiseTokens;
   const newFoldTokens = Math.max(0, totalFoldTokens - checkpointTokens);
   const snr = totalFoldTokens > 0 ? Number((signalTokens / totalFoldTokens).toFixed(4)) : 1;
@@ -302,6 +324,11 @@ export function measureSpanSnr(shadowedSeqs, eventAt) {
     hostNoiseTokens,
     toolNoiseTokens,
     duplicateNoiseTokens,
+    mediaNoiseTokens,
+    activeImageCount,
+    offloadedImageCount,
+    userImageCount,
+    toolImageCount,
     totalFoldTokens,
     newFoldTokens,
     snr,
@@ -396,6 +423,8 @@ export function evaluateSnrTrigger(opts) {
       minIntervalSec: cfg.minIntervalSec,
       earlyTurnStormNoiseTokens: cfg.earlyTurnStormNoiseTokens,
       keepRecentTurns: cfg.keepRecentTurns,
+      maxShadowImages: cfg.maxShadowImages,
+      protectUserTurnImages: cfg.protectUserTurnImages,
     },
   };
 
@@ -417,8 +446,10 @@ export function evaluateSnrTrigger(opts) {
 
   const metrics = { ...measureSpanSnr(shadow.shadowedSeqs, eventAt), scope: "shadow" };
   const basisTag = `snr=${metrics.snr.toFixed(2)},noise=${metrics.noiseTokens},fold=${metrics.totalFoldTokens}`
+    + (metrics.activeImageCount > 0 ? `,imgs=${metrics.activeImageCount}` : "")
     + (contractedEarlyTurn ? ",keep=1" : "")
     + (pressureRatio !== null ? `,cap=${Math.round(pressureRatio * 100)}%` : "");
+  const hitImageCap = cfg.maxShadowImages > 0 && metrics.activeImageCount >= cfg.maxShadowImages;
 
   if (!cfg.enabled) {
     return { ...base, metrics, shouldTrigger: false, triggerSource: null, triggerBasis: basisTag, reason: "trigger-disabled" };
@@ -432,35 +463,36 @@ export function evaluateSnrTrigger(opts) {
     }
   }
 
-  // 臂 2（冷启 B 引导）：无 SQLite 换页基线且无表面 checkpoint，基于 live surface 实际噪声/体量立即建基
+  // 臂 2（冷启 B 引导）：无 SQLite 换页基线且无表面 checkpoint，基于 live surface 实际噪声/体量/多图软帽立即建基
   if (coldStart) {
     if (metrics.noiseTokens >= cfg.coldStartNoiseTokens || metrics.totalFoldTokens >= cfg.coldStartFoldTokens
+        || hitImageCap
         || (pressureRatio !== null && pressureRatio >= cfg.pressureRatioCeiling)) {
       return {
         ...base, metrics,
         shouldTrigger: true,
         triggerSource: "snr-coldstart",
         triggerBasis: "coldstart:" + basisTag,
-        reason: contractedEarlyTurn ? "cold-start-early-turn-storm" : "cold-start-bootstrap",
+        reason: hitImageCap ? "cold-start-image-cap" : (contractedEarlyTurn ? "cold-start-early-turn-storm" : "cold-start-bootstrap"),
       };
     }
     return { ...base, metrics, shouldTrigger: false, triggerSource: null, triggerBasis: basisTag, reason: "below-coldstart-floor" };
   }
 
-  // 已有换页基线：防抖增量闸（避免刚换完页又因微弱新增重复震荡；但窗口占用逼近天花板时允许穿透）
+  // 已有换页基线：防抖增量闸（避免刚换完页又因微弱新增重复震荡；但窗口占用逼近天花板或活跃图片越上限时允许穿透）
   const hitCeilingCap = pressureRatio !== null && pressureRatio >= cfg.pressureRatioCeiling;
-  if (!hitCeilingCap && metrics.noiseTokens < cfg.minDeltaNoiseTokens && metrics.newFoldTokens < cfg.minDeltaFoldTokens) {
+  if (!hitCeilingCap && !hitImageCap && metrics.noiseTokens < cfg.minDeltaNoiseTokens && metrics.newFoldTokens < cfg.minDeltaFoldTokens) {
     return { ...base, metrics, shouldTrigger: false, triggerSource: null, triggerBasis: basisTag, reason: "below-delta-floor" };
   }
 
-  // 臂 1（主力）：可折叠区间信噪比劣化 + 达到最小可回收噪声底线
-  if (metrics.snr < cfg.snrThreshold && metrics.noiseTokens >= cfg.minNoiseTokens) {
+  // 臂 1（主力）：可折叠区间信噪比劣化 + 达到最小可回收噪声底线，或活跃图片张数达软帽
+  if ((metrics.snr < cfg.snrThreshold && metrics.noiseTokens >= cfg.minNoiseTokens) || hitImageCap) {
     return {
       ...base, metrics,
       shouldTrigger: true,
       triggerSource: "snr-degraded",
-      triggerBasis: "snr:" + basisTag,
-      reason: contractedEarlyTurn ? "snr-degraded-early-storm" : "snr-degraded",
+      triggerBasis: (hitImageCap ? "media:" : "snr:") + basisTag,
+      reason: hitImageCap ? "snr-media-image-cap" : (contractedEarlyTurn ? "snr-degraded-early-storm" : "snr-degraded"),
     };
   }
 
@@ -509,6 +541,7 @@ export function evaluateSubTurnTrigger(opts) {
   const shadow = selectSubTurnShadowSpan(arr, eventAt, {
     retainTailSteps: cfg.subTurnRetainSteps,
     minFoldSteps: Math.max(4, Math.min(6, cfg.subTurnRetainSteps)),
+    protectUserTurnImages: cfg.protectUserTurnImages !== false,
   });
   if (!shadow) {
     return { shouldTrigger: false, reason: "no-subturn-span", shadow: null, metrics: null };

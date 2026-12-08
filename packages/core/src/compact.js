@@ -25,6 +25,7 @@
  * 失败时补记 compaction/end{error} 释放折叠锁，绝不留悬空锁。 */
 import crypto from "node:crypto";
 import { estimateTokens } from "./tokens.js";
+import { inspectEventMedia, eventHasActiveImage, formatEventTextWithMedia } from "./media.js";
 
 /** 帧常量：与 @deepseek-ai/dsh-compaction-basic/summarizer.ts 逐字一致（保证 checkpoint 与原生折叠同形）。 */
 export const CHECKPOINT_PREAMBLE =
@@ -138,6 +139,7 @@ export function isRealUserEvent(ev) {
   if (kind) return kind === "user";
   const c = d.content ?? (d.message && d.message.content) ?? d.text ?? "";
   const txt = Array.isArray(c) ? c.map((b) => (b && b.text) || "").join("") : String(c || "");
+  if (!txt && inspectEventMedia(ev).totalImages > 0) return true;
   return !INJECTED_USER_MARKS.some((m) => txt.includes(m));
 }
 
@@ -271,9 +273,10 @@ function quickEventTokens(ev) {
   if (!ev || !ev.data) return 0;
   const d = ev.data;
   const c = d.content ?? (d.message && d.message.content) ?? d.text ?? "";
-  if (typeof c === "string") return estimateTokens(c);
-  if (Array.isArray(c)) {
-    let n = 0;
+  let n = 0;
+  if (typeof c === "string") {
+    n = estimateTokens(c);
+  } else if (Array.isArray(c)) {
     for (const b of c) {
       if (!b) continue;
       if (typeof b.text === "string") n += estimateTokens(b.text);
@@ -283,20 +286,17 @@ function quickEventTokens(ev) {
         try { n += estimateTokens(JSON.stringify(b.input)); } catch { /* ignore */ }
       }
     }
-    return n;
+    const media = inspectEventMedia(ev);
+    if (media.totalImages > 0) {
+      n += media.activeVisionTokens + media.offloadedTokens;
+    }
   }
-  return 0;
+  return n;
 }
 
 function quickEventText(ev) {
   if (!ev || !ev.data) return "";
-  const d = ev.data;
-  const c = d.content ?? (d.message && d.message.content) ?? d.text ?? "";
-  if (typeof c === "string") return c.trim();
-  if (Array.isArray(c)) {
-    return c.filter((b) => b && typeof b.text === "string").map((b) => b.text).join("\n").trim();
-  }
-  return "";
+  return formatEventTextWithMedia(ev).trim();
 }
 
 /**
@@ -314,6 +314,7 @@ export function selectSubTurnShadowSpan(nodes, eventAt, opts = {}) {
   const retainTailSteps = Math.max(2, Number(opts.retainTailSteps) || 6);
   const retainTailTokens = Math.max(2000, Number(opts.retainTailTokens) || 16000);
   const minFoldSteps = Math.max(2, Number(opts.minFoldSteps) || 6);
+  const protectUserTurnImages = opts.protectUserTurnImages !== false;
   const preserve = new Set(
     (Array.isArray(opts.preserveSeqs) ? opts.preserveSeqs : [])
       .map((s) => Number(s)).filter((s) => Number.isFinite(s)));
@@ -358,6 +359,24 @@ export function selectSubTurnShadowSpan(nodes, eventAt, opts = {}) {
   while (endIdx >= startIdx && cum[endIdx] !== 0) endIdx -= 1;
   if (endIdx < startIdx) return null;
   if (cutBefore(startIdx) !== 0 || cum[endIdx] !== 0) return null;
+
+  // v0.3 多模态当轮硬保护：若当前活跃轮开篇真实用户消息携带未卸载参考图且落入 sub-turn 折叠区间，
+  // 将其硬保护排除出折叠区间（推后 startIdx 保留该图原样可见），避免当轮改图/排障中途失去视觉参考。
+  let protectedUserImageSeq = null;
+  if (protectUserTurnImages) {
+    let lastRealUserIdx = -1;
+    for (let i = nodes.length - 1; i >= firstEligible; i--) {
+      if (isRealUserEvent(events[i])) { lastRealUserIdx = i; break; }
+    }
+    if (lastRealUserIdx >= startIdx && lastRealUserIdx <= endIdx && eventHasActiveImage(events[lastRealUserIdx])) {
+      protectedUserImageSeq = nodes[lastRealUserIdx];
+      // 若该带图用户消息位于折叠区间起点，直接将其后移保留；若位于中段，优先仅折叠其后的工具风暴段
+      startIdx = lastRealUserIdx + 1;
+      while (startIdx <= endIdx && cutBefore(startIdx) !== 0) startIdx += 1;
+      while (endIdx >= startIdx && cum[endIdx] !== 0) endIdx -= 1;
+      if (endIdx < startIdx || cutBefore(startIdx) !== 0 || cum[endIdx] !== 0) return null;
+    }
+  }
 
   // Phase 2：宪法段保护对齐 selectShadowSpan（若保护 seq 落入分段区间则修剪为单连续段，否则安全跳过）
   let preservedCount = 0;
@@ -416,6 +435,7 @@ export function selectSubTurnShadowSpan(nodes, eventAt, opts = {}) {
     endIdx,
     preservedCount,
     preservedSeqs,
+    protectedUserImageSeq,
     subTurn: true,
     foldedSteps,
     retainedSteps: actualRetainedSteps,

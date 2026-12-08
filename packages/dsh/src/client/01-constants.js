@@ -303,6 +303,7 @@
     const TRIGGER_COLOR = {
       "snr-degraded": "var(--cl-acc)",
       "intra-turn-prune": "var(--cl-cyan)",
+      "image-offload": "var(--cl-cyan)",
       "snr-coldstart": "var(--cl-purple)",
       "capacity-ceiling": "var(--cl-warn)",
       panel: "var(--cl-ok)",
@@ -315,6 +316,7 @@
       "llm-delta": "var(--cl-ok)",
       "llm-predistill": "var(--cl-purple)",
       "tool-prune": "var(--cl-cyan)",
+      "image-offload": "var(--cl-cyan)",
       rules: "var(--cl-warn)",
       "sqlite-fallback": "var(--cl-warn)",
       "manual-apply": "var(--cl-ok)",

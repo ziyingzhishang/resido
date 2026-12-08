@@ -8,6 +8,23 @@
 
 ---
 
+## [Unreleased]
+
+### 新增（Added）
+- **跨 LLM 多模态图片治理（`@resido/core/media`、`@resido/dsh`、`@resido/mcp`）**：
+  - 新增宿主无关的 [`@resido/core/media`](./packages/core/src/media.js) 归一化器，统一兼容 DSH（`attachment`）、Anthropic（`source`）、OpenAI（`image_url` / `input_image`）与 MCP（`mimeType`/`data`）四类图片块，支持 `offloaded` 幂等识别与 512×512 瓦片视觉 Token 估算。
+  - 实现图片生命周期分治：轮内步级批量卸载已消费 `tool/result` 历史截图（`pruner.js` 经 DSH 原生 `image/offload` 非破坏卸载，默认保近 `2` 张、`≥3,000` vision tok 或 `≥3` 张批量触发）；超长单轮 `sub-turn` 硬保护当轮首条含图 `user/message` 用户参考图（`protectUserTurnImages=true`）。
+  - 升级 `snr.js` 计入 `mediaNoiseTokens`、`activeImageCount` 与活跃图片上限（`maxShadowImages=4`）；升级 `llm_distill.js` / `gate.js` / `/source` 保留纯图消息 `[图片: name · W×H · ref=...]` 结构化占位符；扩展 `@resido/mcp` 的 `resido_snr_check` 支持多模态数组输入并输出 `mediaOffload` 建议。
+- **全平台零拷贝 Zstd 帧级回滚与存储维护（`@resido/core` Schema v11、`@resido/dsh`）**：
+  - 幂等升级 **SQLite Schema v11**，在 `checkpoints` 表新增通用逻辑锚点 `pre_fold_seq` 与 `rollback_kind`（内核与 MCP 永不拷贝宿主原始对话日志）。
+  - 新增纯 Node.js 24（`node:zlib`）[`zstd_rollback.js`](./packages/dsh/lib/zstd_rollback.js)：默认 `rollbackMode="zero-copy"` 彻底消除换页热路径的整文件拷贝（跨 macOS / Linux / Windows 实现 0 字节拷贝、0 子进程）；仅在显式回滚时 Fail-Closed 倒扫多帧 Zstd 流、仅保存极小 `.tail.zstd` 尾部差分备份、对 200 ms 写缓冲混帧执行单帧外科裁剪并同步还原 SQLite 记忆态（在 75.54 MB 真机生产日志副本上实测耗时 `23.2 ms`、差分仅 `303.2 KB` / `-99.61%`、还原逐字节一致）。
+  - 增强 `pruneSnapshotsNative` 自动清理孤儿 `latest-*.json`、退役 v1 `resident-merge-*.json`、按上限回收 `.tail.zstd` 并自动轮转超 2 MB 的 `audit.jsonl`（保留末尾 512 KB 且按换行对齐）。
+- **5 语言设置面板与 HTTP API 配置入口**：
+  - 在 `/api/resido/v2/settings`、`/api/resido/v2/actions`（新增 `prune-snapshots`）及 `07-settings.js` / `06-timeline.js` 全量开放多模态图片治理与零拷贝回滚/存储维护开关，同步补齐 5 语言词典（`zh-CN`、`en`、`zh-HK`、`zh-TW`、`ja`，每语种 1,008 键）。
+- **回归测试覆盖扩展**：新增 `smoke_v67_multimodal_and_zerocopy.mjs`（43 项断言）并扩展 `smoke_mcp.mjs`（30 项断言），全仓回归升级至 **26/26 套件全绿**。
+
+---
+
 ## [0.2.0] - 2026-12-08
 
 ### 新增（Added）

@@ -1,0 +1,581 @@
+/**
+ * smoke_v67_multimodal_and_zerocopy.mjs — v0.3 Cross-LLM Multimodal Image Governance,
+ * Zero-Copy Zstd Frame-Level Rollback, Schema v11, Storage Maintenance & 5-Language Settings UI.
+ */
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import zlib from "node:zlib";
+import { fileURLToPath } from "node:url";
+
+import {
+  inspectMediaBlock,
+  inspectEventMedia,
+  formatImagePlaceholder,
+  formatEventTextWithMedia,
+  selectOffloadableToolImagesFromEvents,
+} from "../lib/media.js";
+import { isRealUserEvent, selectSubTurnShadowSpan } from "../lib/compact.js";
+import { measureSpanSnr, evaluateSnrTrigger, readTriggerConfig, writeTriggerConfig } from "../lib/snr.js";
+import { buildDistillInput } from "../lib/llm_distill.js";
+import { createIntraTurnPruner, readPrunerConfig, writePrunerConfig } from "../lib/pruner.js";
+import {
+  scanZstdFrames,
+  locateCompactionFrame,
+  rollbackZstdSessionToCompaction,
+  restoreFromTailBackup,
+  ZSTD_MAGIC,
+} from "../lib/zstd_rollback.js";
+import {
+  createDistiller,
+  readStorageConfig,
+  writeStorageConfig,
+  inspectSnapshotsUsage,
+  pruneSnapshotsNative,
+  maybeRotateAuditLog,
+} from "../lib/distill.js";
+import { openStore, closeAllStores } from "../lib/store.js";
+import { registerV2Routes } from "../lib/v2_api.js";
+import { auditLogPath } from "../core/paths.js";
+import { buildClientSource, loadAndValidateLocales } from "../scripts/build-client.mjs";
+
+const HERE = path.dirname(fileURLToPath(import.meta.url));
+const PKG_DIR = path.resolve(HERE, "..");
+
+let passed = 0;
+function ok(cond, msg) {
+  assert.ok(cond, msg);
+  passed += 1;
+  console.log("  ✓", msg);
+}
+
+function zstdFrame(events) {
+  const payload = Buffer.from(events.map((e) => JSON.stringify(e)).join("\n") + "\n", "utf8");
+  const flag = zlib.constants && zlib.constants.ZSTD_c_checksumFlag;
+  return flag != null
+    ? zlib.zstdCompressSync(payload, { params: { [flag]: 1 } })
+    : zlib.zstdCompressSync(payload);
+}
+
+function readAllZstdEvents(filePath) {
+  const buf = fs.readFileSync(filePath);
+  const scan = scanZstdFrames(buf);
+  assert.ok(scan.ok, `valid zstd stream: ${scan.error || "ok"}`);
+  const out = [];
+  for (const f of scan.frames) {
+    const raw = zlib.zstdDecompressSync(buf.subarray(f.start, f.end)).toString("utf8");
+    for (const line of raw.split(/\r?\n/)) {
+      if (line.trim()) out.push(JSON.parse(line));
+    }
+  }
+  return out;
+}
+
+const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "resido-v67-"));
+const bridgeDir = path.join(tmp, "bridge");
+const dataDir = path.join(bridgeDir, "data");
+fs.mkdirSync(dataDir, { recursive: true });
+fs.writeFileSync(path.join(dataDir, "plugin_gate"), "on\n");
+fs.writeFileSync(path.join(dataDir, "distill_switch"), "on\n");
+fs.writeFileSync(path.join(dataDir, "gate_switch"), "act\n");
+fs.writeFileSync(path.join(dataDir, "observe.json"), JSON.stringify({ mode: "global" }) + "\n");
+
+try {
+  // ── 1. Cross-LLM Media Normalizer (@resido/core/media) ────────────────────
+  console.log("\n[1] Cross-LLM multimodal media normalizer (DSH / Anthropic / OpenAI / MCP)");
+  {
+    const dshImg = inspectMediaBlock({
+      type: "image",
+      attachment: { attachmentId: "blob:1", mediaType: "image/png", width: 1920, height: 1080, name: "ui-err.png" },
+    });
+    const dshOff = inspectMediaBlock({
+      type: "image",
+      attachment: { attachmentId: "blob:1", mediaType: "image/png", width: 1920, height: 1080 },
+      offloaded: true,
+    });
+    const anthImg = inspectMediaBlock({ type: "image", source: { type: "base64", media_type: "image/jpeg", data: "AAAA" }, width: 1280, height: 720 });
+    const oaiLow = inspectMediaBlock({ type: "image_url", image_url: { url: "https://example.com/a.png", detail: "low" } });
+    const oaiHigh = inspectMediaBlock({ type: "image_url", image_url: { url: "data:image/png;base64,iVBORw0=", detail: "high" }, width: 1920, height: 1080 });
+    const mcpImg = inspectMediaBlock({ type: "image", mimeType: "image/webp", data: "BBBB" });
+
+    const dshPh = formatImagePlaceholder(dshImg);
+    ok(dshImg.isImage && dshImg.format === "dsh" && !dshImg.offloaded && dshImg.estimatedTokens > 1000 && dshPh.includes("ui-err.png") && dshPh.includes("ref=blob:1"),
+      `DSH image parsed with tile vision tokens & ref placeholder (${dshImg.estimatedTokens} tok)`);
+    ok(dshOff.isImage && dshOff.offloaded && dshOff.estimatedTokens <= 40,
+      `Offloaded image carries 0 active vision cost (placeholder=${dshOff.estimatedTokens} tok)`);
+    ok(anthImg.isImage && anthImg.format === "anthropic" && anthImg.mediaType === "image/jpeg" && anthImg.estimatedTokens >= 700,
+      `Anthropic base64 image normalized (${anthImg.estimatedTokens} tok)`);
+    ok(oaiLow.isImage && oaiLow.format === "openai" && oaiLow.estimatedTokens === 85 && oaiHigh.isImage && oaiHigh.estimatedTokens >= 1000,
+      `OpenAI image_url detail low (${oaiLow.estimatedTokens} tok) vs high (${oaiHigh.estimatedTokens} tok)`);
+    ok(mcpImg.isImage && mcpImg.format === "mcp" && mcpImg.mediaType === "image/webp" && mcpImg.estimatedTokens === 512,
+      `MCP mimeType small image normalized (${mcpImg.estimatedTokens} tok)`);
+
+    const imgOnlyUserEv = {
+      seq: 1,
+      type: "user/message",
+      data: {
+        source: { kind: "user" },
+        content: [{ type: "image", mediaType: "image/png", width: 1440, height: 900, name: "mockup.png", ref: "u1" }],
+      },
+    };
+    ok(isRealUserEvent(imgOnlyUserEv) === true, "isRealUserEvent recognizes image-only user/message as real user turn");
+    const fmtText = formatEventTextWithMedia(imgOnlyUserEv);
+    ok(fmtText.includes("mockup.png") && fmtText.includes("ref=u1"),
+      `formatEventTextWithMedia produces structured placeholder for image-only turn: ${fmtText}`);
+    const evMedia = inspectEventMedia(imgOnlyUserEv);
+    ok(evMedia.activeImages === 1 && evMedia.activeVisionTokens > 1000,
+      `inspectEventMedia counts activeImages=1, tokens=${evMedia.activeVisionTokens}`);
+  }
+
+  // ── 2. SNR Multimodal Vision Accounting + Active-Turn User Image Hard Guard ─
+  console.log("\n[2] SNR vision accounting, maxShadowImages cap & active-turn user image protection");
+  {
+    const evs = new Map([
+      [1, { seq: 1, type: "user/message", data: { source: { kind: "user" }, content: [
+        { type: "text", text: "Turn 1: fix styling" },
+        { type: "image", mediaType: "image/png", width: 1920, height: 1080, name: "t1.png" },
+      ] } }],
+      [2, { seq: 2, type: "assistant/message", data: { message: { content: [
+        { type: "tool-call", id: "tc-img-1", name: "shot" },
+        { type: "tool-call", id: "tc-img-2", name: "shot" },
+        { type: "tool-call", id: "tc-img-3", name: "shot" },
+      ] } } }],
+      [3, { seq: 3, type: "tool/result", data: { toolCallId: "tc-img-1", content: [{ type: "image", mediaType: "image/png", width: 1920, height: 1080, name: "s1.png" }] } }],
+      [4, { seq: 4, type: "tool/result", data: { toolCallId: "tc-img-2", content: [{ type: "image", mediaType: "image/png", width: 1920, height: 1080, name: "s2.png" }] } }],
+      [5, { seq: 5, type: "tool/result", data: { toolCallId: "tc-img-3", content: [{ type: "image", mediaType: "image/png", width: 1920, height: 1080, name: "s3.png" }] } }],
+      [6, { seq: 6, type: "assistant/message", data: { message: { content: [{ type: "text", text: "Done turn 1." }] } } }],
+      [7, { seq: 7, type: "user/message", data: { source: { kind: "user" }, content: "Turn 2" } }],
+      [8, { seq: 8, type: "assistant/message", data: { message: { content: [{ type: "text", text: "Done turn 2." }] } } }],
+      [9, { seq: 9, type: "user/message", data: { source: { kind: "user" }, content: "Turn 3" } }],
+    ]);
+    const nodes = [...evs.keys()];
+    const eventAt = (s) => evs.get(s);
+
+    const m = measureSpanSnr([1, 2, 3, 4, 5, 6], eventAt);
+    ok(m.activeImageCount === 4 && m.userImageCount === 1 && m.toolImageCount === 3 && m.mediaNoiseTokens > 4000,
+      `measureSpanSnr counts activeImageCount=4 (user=1, tool=3) & mediaNoiseTokens=${m.mediaNoiseTokens}`);
+
+    const evTrig = evaluateSnrTrigger({
+      nodes,
+      eventAt,
+      hasPriorCheckpoint: true,
+      lastCheckpointAt: 0,
+      pressureTokens: 12000,
+      contextWindow: 128000,
+      config: { maxShadowImages: 4, minNoiseTokens: 999999, snrThreshold: 0.01 },
+    });
+    ok(evTrig.shouldTrigger === true && evTrig.triggerBasis.includes("imgs=4"),
+      `evaluateSnrTrigger fires on maxShadowImages cap (${evTrig.triggerBasis})`);
+
+    // Sub-turn hard protection of active turn's opening user reference image
+    const subMap = new Map([
+      [10, { seq: 10, type: "user/message", data: { source: { kind: "user" }, content: [
+        { type: "text", text: "Recreate this exact UI mockup" },
+        { type: "image", mediaType: "image/png", width: 1920, height: 1080, name: "user-mockup.png", ref: "u-ref" },
+      ] } }],
+    ]);
+    for (let i = 1; i <= 8; i++) {
+      const aSeq = 10 + i * 2 - 1;
+      const tSeq = 10 + i * 2;
+      subMap.set(aSeq, { seq: aSeq, type: "assistant/message", data: { message: { content: [{ type: "tool-call", id: `tc-${i}`, name: "browser" }] } } });
+      subMap.set(tSeq, { seq: tSeq, type: "tool/result", data: { toolCallId: `tc-${i}`, content: "step log ".repeat(200) } });
+    }
+    const subNodes = [...subMap.keys()];
+    const subProtected = selectSubTurnShadowSpan(subNodes, (s) => subMap.get(s), {
+      retainTailSteps: 2,
+      minFoldSteps: 3,
+      retainTailTokens: 2000,
+      protectUserTurnImages: true,
+    });
+    ok(subProtected && subProtected.protectedUserImageSeq === 10 && !subProtected.shadowedSeqs.includes(10),
+      `selectSubTurnShadowSpan hard-protects active turn's user image (seq=10 excluded, startSeq=${subProtected && subProtected.startSeq})`);
+
+    const subUnprotected = selectSubTurnShadowSpan(subNodes, (s) => subMap.get(s), {
+      retainTailSteps: 2,
+      minFoldSteps: 3,
+      retainTailTokens: 2000,
+      protectUserTurnImages: false,
+    });
+    ok(subUnprotected && subUnprotected.shadowedSeqs.includes(10),
+      "selectSubTurnShadowSpan allows folding seq=10 only when protectUserTurnImages=false");
+
+    // LLM distillation preserves image-only turns & placeholders
+    const distIn = buildDistillInput({ startSeq: 1, endSeq: 6, shadowedSeqs: [1, 2, 3, 4, 5, 6] }, eventAt, 12000, { withSeqs: true });
+    ok(distIn.text.includes("t1.png") && distIn.text.includes("s1.png") && distIn.sourceSeqs.includes(1) && distIn.sourceSeqs.includes(3),
+      "buildDistillInput preserves image placeholders and sourceSeqs for LLM distillation");
+  }
+
+  // ── 3. Intra-Turn Batched Tool Screenshot Pixel Offload (pruner.js) ───────
+  console.log("\n[3] Intra-turn batched native image/offload (keeps 2 recent tool imgs, never touches user img)");
+  {
+    const store = openStore(bridgeDir);
+    const sid = "ses-img-offload";
+    const surf = new Map([
+      [1, { seq: 1, type: "user/message", data: { source: { kind: "user" }, content: [
+        { type: "text", text: "Fix button color per screenshot" },
+        { type: "image", mediaType: "image/png", width: 1920, height: 1080, name: "user-ref.png" },
+      ] } }],
+    ]);
+    const toolSeqs = [];
+    let sIdx = 2;
+    for (let i = 1; i <= 5; i++) {
+      const tSeq = sIdx++;
+      toolSeqs.push(tSeq);
+      surf.set(tSeq, {
+        seq: tSeq,
+        type: "tool/result",
+        data: {
+          toolCallId: `shot-${i}`,
+          content: [
+            { type: "text", text: `screenshot ${i}` },
+            { type: "image", mediaType: "image/png", width: 1920, height: 1080, name: `tool-shot-${i}.png` },
+          ],
+        },
+      });
+      const aSeq = sIdx++;
+      surf.set(aSeq, {
+        seq: aSeq,
+        type: "assistant/message",
+        data: { message: { content: [{ type: "text", text: `Reviewed screenshot ${i}.` }] } },
+      });
+    }
+    const appended = [];
+    let nextSeq = 20;
+    const sess = {
+      id: sid,
+      get seq() { return nextSeq; },
+      surface: { get nodes() { return [...surf.keys()]; } },
+      eventAt: (s) => surf.get(s),
+      append(type, data) {
+        const ev = { seq: nextSeq++, type, data };
+        appended.push(ev);
+        if (type === "image/offload" && data && Array.isArray(data.targets)) {
+          // Simulate DSH MessageProjection setting offloaded=true on targeted 0-based image blocks
+          for (const t of data.targets) {
+            const targetEv = surf.get(t.seq);
+            const blocks = targetEv && targetEv.data && targetEv.data.content;
+            if (Array.isArray(blocks)) {
+              const imgBlocks = blocks.filter((b) => b && (b.type === "image" || b.type === "image_url" || b.type === "input_image"));
+              for (const idx of t.imageIndexes) {
+                if (imgBlocks[idx]) imgBlocks[idx].offloaded = true;
+              }
+            }
+          }
+        }
+        return ev;
+      },
+    };
+
+    const pruner = createIntraTurnPruner({ bridgeDir, store, sessionFileFn: () => null });
+    await pruner.middleware({ step: 4, agent: { session: sess } }, async () => ({ kind: "enter", messages: [] }));
+
+    const offEvs = appended.filter((e) => e.type === "image/offload");
+    ok(offEvs.length === 1, `emitted 1 batched image/offload event (got ${offEvs.length})`);
+    const targetSeqs = offEvs[0].data.targets.map((t) => t.seq);
+    ok(JSON.stringify(targetSeqs) === JSON.stringify(toolSeqs.slice(0, 3)),
+      `offloaded 3 oldest tool screenshots ${JSON.stringify(toolSeqs.slice(0, 3))}, kept 2 newest ${JSON.stringify(toolSeqs.slice(3))} & untouched user seq=1 (got ${JSON.stringify(targetSeqs)})`);
+    ok(!surf.get(1).data.content[1].offloaded, "user/message reference image was NEVER offloaded");
+    ok(!surf.get(toolSeqs[3]).data.content[1].offloaded && !surf.get(toolSeqs[4]).data.content[1].offloaded, "2 newest tool screenshots retained raw pixels");
+
+    // Re-running middleware must be 100% idempotent
+    await pruner.middleware({ step: 5, agent: { session: sess } }, async () => ({ kind: "enter", messages: [] }));
+    ok(appended.filter((e) => e.type === "image/offload").length === 1, "idempotent: already-offloaded images are skipped on next step");
+
+    // SQLite checkpoint telemetry excludes image-offload from getLatestCheckpoint by default
+    const rawCk = store.getLatestCheckpoint(sid, "applied", { includePrune: true });
+    const pageCk = store.getLatestCheckpoint(sid, "applied");
+    ok(rawCk && rawCk.distillMode === "image-offload" && pageCk === null,
+      "image-offload checkpoint recorded in SQLite & skipped by default getLatestCheckpoint()");
+  }
+
+  // ── 4. Pure Node 24 Zero-Copy Zstd Frame Rollback (Pure & 200ms Mixed Frame) ─
+  console.log("\n[4] Pure Node 24 Zstd frame-level rollback (pure frame k=0, 200ms mixed frame k>0, fail-closed)");
+  {
+    const tailDir = path.join(tmp, "tails");
+
+    // 4a. Pure frame (k === 0)
+    const purePath = path.join(tmp, "pure.jsonl.zstd");
+    const f1 = zstdFrame([{ seq: 1, type: "user/message", data: { content: "hello" } }]);
+    const f2 = zstdFrame([{ seq: 2, type: "assistant/message", data: { content: "world" } }]);
+    const f3 = zstdFrame([
+      { seq: 3, type: "compaction/start", data: { compactionId: "resido-pure-1" } },
+      { seq: 4, type: "compaction/summary", data: { compactionId: "resido-pure-1" } },
+      { seq: 5, type: "user/message", data: { source: { kind: "compact-checkpoint", compactionId: "resido-pure-1" } } },
+      { seq: 6, type: "compaction/end", data: { compactionId: "resido-pure-1" } },
+    ]);
+    const f4 = zstdFrame([{ seq: 7, type: "user/message", data: { content: "after fold" } }]);
+    const origPure = Buffer.concat([f1, f2, f3, f4]);
+    fs.writeFileSync(purePath, origPure);
+
+    const rbPure = rollbackZstdSessionToCompaction({
+      filePath: purePath,
+      compactionId: "resido-pure-1",
+      tailBackupDir: tailDir,
+      sessionId: "ses-pure",
+    });
+    ok(rbPure.ok && rbPure.splitMixedFrame === false && rbPure.truncateOffset === f1.length + f2.length,
+      `pure frame rollback truncated cleanly at byte ${rbPure.truncateOffset} (removed ${rbPure.removedFrames} frames, tail=${rbPure.removedTailBytes}B)`);
+    const pureEvsAfter = readAllZstdEvents(purePath);
+    ok(pureEvsAfter.length === 2 && pureEvsAfter[1].seq === 2, "truncated pure Zstd log parses cleanly to exact pre-fold events [1,2]");
+
+    const undoPure = restoreFromTailBackup({ filePath: purePath, tailBackupPath: rbPure.tailBackupPath, truncateOffset: rbPure.truncateOffset });
+    ok(undoPure.ok && fs.readFileSync(purePath).equals(origPure),
+      "restoreFromTailBackup restores pure Zstd file byte-for-byte identically");
+
+    // 4b. 200ms coalesced mixed frame (k > 0: pre-fold events + compaction/start in SAME Zstd frame!)
+    const mixedPath = path.join(tmp, "mixed.jsonl.zstd");
+    const mf1 = zstdFrame([{ seq: 1, type: "user/message", data: { content: "turn 1" } }]);
+    const mf2 = zstdFrame([
+      { seq: 2, type: "assistant/message", data: { content: "pre-fold event A (coalesced within 200ms)" } },
+      { seq: 3, type: "user/message", data: { content: "pre-fold event B (coalesced within 200ms)" } },
+      { seq: 4, type: "compaction/start", data: { compactionId: "resido-mixed-1" } },
+      { seq: 5, type: "compaction/summary", data: { compactionId: "resido-mixed-1" } },
+      { seq: 6, type: "user/message", data: { source: { kind: "compact-checkpoint", compactionId: "resido-mixed-1" } } },
+      { seq: 7, type: "compaction/end", data: { compactionId: "resido-mixed-1" } },
+    ]);
+    const mf3 = zstdFrame([{ seq: 8, type: "assistant/message", data: { content: "post-fold reply" } }]);
+    const origMixed = Buffer.concat([mf1, mf2, mf3]);
+    fs.writeFileSync(mixedPath, origMixed);
+
+    const rbMixed = rollbackZstdSessionToCompaction({
+      filePath: mixedPath,
+      compactionId: "resido-mixed-1",
+      tailBackupDir: tailDir,
+      sessionId: "ses-mixed",
+    });
+    ok(rbMixed.ok && rbMixed.splitMixedFrame === true && rbMixed.preservedPrefixEvents === 2 && rbMixed.removedEventsInFrame === 4,
+      `200ms coalesced mixed frame surgically split (preserved 2 prefix events, removed 4 compaction events)`);
+    const mixedEvsAfter = readAllZstdEvents(mixedPath);
+    ok(mixedEvsAfter.length === 3 && mixedEvsAfter.map((e) => e.seq).join(",") === "1,2,3",
+      `mixed-frame rollback preserved exact pre-fold events [1,2,3] without data loss`);
+
+    const undoMixed = restoreFromTailBackup({ filePath: mixedPath, tailBackupPath: rbMixed.tailBackupPath, truncateOffset: rbMixed.truncateOffset });
+    ok(undoMixed.ok && fs.readFileSync(mixedPath).equals(origMixed),
+      "restoreFromTailBackup restores coalesced mixed Zstd file byte-for-byte identically");
+
+    // 4c. Fail-closed checks
+    const notZstdPath = path.join(tmp, "plain.txt");
+    fs.writeFileSync(notZstdPath, "not-a-zstd-file");
+    const rBadMagic = rollbackZstdSessionToCompaction({ filePath: notZstdPath, compactionId: "resido-x", tailBackupDir: tailDir });
+    ok(!rBadMagic.ok && rBadMagic.code === "not-zstd" && fs.readFileSync(notZstdPath, "utf8") === "not-a-zstd-file",
+      "fail-closed: non-Zstd file rejected untouched");
+
+    const rMissing = rollbackZstdSessionToCompaction({ filePath: purePath, compactionId: "resido-nonexistent", tailBackupDir: tailDir });
+    ok(!rMissing.ok && rMissing.code === "compaction-not-found" && fs.readFileSync(purePath).equals(origPure),
+      "fail-closed: missing compactionId rejected with original Zstd file untouched");
+  }
+
+  // ── 5. E2E distill.js Zero-Copy Fold + Reversible Dual-State Rollback + Maintenance ─
+  console.log("\n[5] E2E distill.js zero-copy fold, dual-state Zstd rollback, orphan cleanup & audit rotation");
+  {
+    const store = openStore(bridgeDir);
+    const sid = "ses-zerocopy-e2e";
+    const proj = path.join(tmp, "proj-zc");
+    fs.mkdirSync(proj, { recursive: true });
+    const sessZstd = path.join(tmp, sid, "session.v4.jsonl.zstd");
+    fs.mkdirSync(path.dirname(sessZstd), { recursive: true });
+
+    const preMem = store.createMemory({
+      sessionId: sid, projectKey: proj, scope: "session", slot: "decision",
+      content: "Keep zero-copy Zstd frame rollback as default", userLocked: false, origin: "llm",
+    });
+
+    const surf = new Map([
+      [1, { seq: 1, type: "user/message", data: { source: { kind: "user" }, content: "Turn 1: analyze storage" } }],
+      [2, { seq: 2, type: "tool/result", data: { content: "LONG_OUTPUT_LINE\n".repeat(700) } }],
+      [3, { seq: 3, type: "assistant/message", data: { message: { content: [{ type: "text", text: "Analyzed." }] } } }],
+      [4, { seq: 4, type: "user/message", data: { source: { kind: "user" }, content: "Turn 2: proceed" } }],
+      [5, { seq: 5, type: "assistant/message", data: { message: { content: [{ type: "text", text: "Proceeding." }] } } }],
+      [6, { seq: 6, type: "user/message", data: { source: { kind: "user" }, content: "Turn 3: verify" } }],
+    ]);
+    // Write real concatenated Zstd frames for pre-fold events
+    fs.writeFileSync(sessZstd, Buffer.concat([...surf.values()].map((e) => zstdFrame([e]))));
+    const preFoldZstdBytes = fs.readFileSync(sessZstd);
+
+    let nextSeq = 20;
+    const sess = {
+      id: sid,
+      cwd: proj,
+      get seq() { return nextSeq; },
+      requestHeader: () => ({ config: { provider: "deepseek", model: "deepseek-chat" } }),
+      requestContext: () => ({ contextWindow: 128000 }),
+      surface: { get nodes() { return [...surf.keys()]; } },
+      eventAt: (s) => surf.get(s),
+      append(type, data, meta) {
+        const seq = nextSeq++;
+        const ev = { seq, time: Date.now(), type, data, meta };
+        const op = meta && meta.surfaceOp;
+        if (op && op.op === "replace") {
+          const keys = [...surf.keys()];
+          const i = keys.indexOf(op.startSeq), j = keys.indexOf(op.endSeq);
+          if (i >= 0 && j >= i) {
+            for (const k of keys.slice(i, j + 1)) surf.delete(k);
+            surf.set(seq, ev);
+          }
+        }
+        // Persist real Zstd frame like DSH storage.ts
+        fs.appendFileSync(sessZstd, zstdFrame([ev]));
+        return ev;
+      },
+    };
+
+    const fakeLlm = {
+      async *stream() {
+        yield {
+          type: "text-delta",
+          text: JSON.stringify({
+            goal: "Verify zero-copy rollback",
+            constraints: [],
+            decisions: ["Accidental bad decision replacing old one"],
+            progress: [],
+            open_issues: [],
+            next_step: "rollback test",
+          }),
+        };
+        yield { type: "finish", reason: { kind: "stop" } };
+      },
+    };
+
+    const distiller = createDistiller({
+      bridgeDir,
+      config: { distillCheckpoint: true },
+      store,
+      llm: fakeLlm,
+      mustKeepFn: () => ({ status: "no-source", lines: [], markers: [], header: "〔未结事项·必保留〕" }),
+      sessionFileFn: (id) => (id === sid ? sessZstd : null),
+      defer: (fn) => fn(),
+    });
+
+    const snapDir = path.join(dataDir, "cl_snapshots");
+    const res = await distiller.manualRefresh(sess, { mode: "distill" });
+    ok(res && res.applied === true, `zero-copy fold applied (id=${res.compactionId})`);
+
+    const fullSnaps = fs.existsSync(snapDir)
+      ? fs.readdirSync(snapDir).filter((f) => f.endsWith(".jsonl.zstd") || f.startsWith("latest-"))
+      : [];
+    ok(fullSnaps.length === 0, "ZERO full-file snapshots & ZERO latest-*.json written on real Zstd fold hot path!");
+
+    const ck = store.getLatestCheckpoint(sid, "applied");
+    ok(ck && ck.snapshotPath === null && ck.rollbackKind === "zstd-tail" && ck.preFoldSeq === 19,
+      `SQLite Schema v11 recorded snapshotPath=null, rollbackKind=zstd-tail, preFoldSeq=${ck.preFoldSeq}`);
+
+    // Add post-fold user_locked invariant — rollback MUST preserve it
+    const postLocked = store.createMemory({
+      sessionId: sid, projectKey: proj, scope: "session", slot: "constraint",
+      content: "Post-fold locked invariant survives zero-copy rollback", userLocked: true, origin: "user",
+    });
+
+    const rb = distiller.rollbackCheckpoint(ck.id, { isLiveSession: false });
+    ok(rb.ok && rb.method === "zstd-frame-truncate" && rb.memoryRollback && rb.memoryRollback.restored,
+      `rollbackCheckpoint executed zstd-frame-truncate + SQLite memory restore (tail=${rb.removedTailBytes}B)`);
+    ok(fs.readFileSync(sessZstd).equals(preFoldZstdBytes),
+      "real Zstd session file restored byte-for-byte to exact pre-fold state");
+    ok(store.getMemory(preMem.id).status === "active" && store.getMemory(postLocked.id).status === "active",
+      "pre-fold memory restored & post-fold user_locked memory preserved");
+    ok(rb.tailBackupPath && fs.existsSync(rb.tailBackupPath),
+      `small .tail.zstd delta backup saved for rollback reversibility (${path.basename(rb.tailBackupPath)})`);
+
+    // Orphan latest-*.json + legacy resident-merge-*.json + tail cap pruning
+    fs.mkdirSync(snapDir, { recursive: true });
+    fs.writeFileSync(path.join(snapDir, "latest-orphan-ses.json"), JSON.stringify({ id: "orphan", backup: path.join(snapDir, "missing.jsonl.zstd") }));
+    fs.writeFileSync(path.join(dataDir, "resident-merge-legacy-1.json"), JSON.stringify({ v1: true }));
+    const usageBefore = inspectSnapshotsUsage(bridgeDir);
+    ok(usageBefore.orphanMetaCount === 1 && usageBefore.legacyFilesCount === 1 && usageBefore.tailBackups.count === 1,
+      "inspectSnapshotsUsage detects orphan latest-*.json, legacy resident-merge-*.json & .tail.zstd");
+
+    const prRes = pruneSnapshotsNative(bridgeDir);
+    ok(prRes.ok && prRes.orphansDeleted === 1 && prRes.legacyDeleted === 1,
+      `pruneSnapshotsNative removed orphan latest-*.json & legacy v1 resident-merge-*.json`);
+
+    // Audit log rotation (>2MB → <=512KB newline-aligned valid JSONL)
+    const ap = auditLogPath(bridgeDir);
+    const bigLine = JSON.stringify({ ts: "2026-12-08T00:00:00.000Z", action: "distill-checkpoint", pad: "X".repeat(200) }) + "\n";
+    fs.writeFileSync(ap, bigLine.repeat(Math.ceil((2.3 * 1024 * 1024) / bigLine.length)), "utf8");
+    const rot = maybeRotateAuditLog(bridgeDir);
+    ok(rot.ok && rot.rotated === true && rot.beforeBytes > 2 * 1024 * 1024 && rot.afterBytes <= 512 * 1024,
+      `maybeRotateAuditLog trimmed ${(rot.beforeBytes / 1024).toFixed(0)}KB → ${(rot.afterBytes / 1024).toFixed(0)}KB`);
+    const rotLines = fs.readFileSync(ap, "utf8").trim().split("\n");
+    ok(rotLines.length > 100 && rotLines.every((l) => { JSON.parse(l); return true; }),
+      `rotated audit.jsonl stays 100% newline-aligned valid JSONL (${rotLines.length} lines)`);
+  }
+
+  // ── 6. /api/resido/v2/settings & /actions + 5-Language i18n Integrity ─────
+  console.log("\n[6] Settings API round-trip, prune-snapshots action & 5-language client i18n integrity");
+  {
+    const store = openStore(bridgeDir);
+    const routes = new Map();
+    const fakeCtx = {
+      llm: null,
+      sessions: { list: () => [], get: () => undefined },
+      connection: { fetch: { register: (spec) => { routes.set(spec.path, spec); return () => routes.delete(spec.path); } } },
+    };
+    registerV2Routes(fakeCtx, { bridgeDir, store });
+
+    const settingsSpec = routes.get("/api/resido/v2/settings");
+    const actionsSpec = routes.get("/api/resido/v2/actions");
+
+    const getRes1 = await (await settingsSpec.fetch(new Request("http://localhost/api/resido/v2/settings"))).json();
+    ok(getRes1.ok && getRes1.storage.rollbackMode === "zero-copy"
+       && getRes1.pruner.imageOffloadEnabled === true && getRes1.pruner.keepRecentToolImages === 2
+       && getRes1.trigger.maxShadowImages === 4 && getRes1.trigger.protectUserTurnImages === true
+       && getRes1.snapshotsSummary && typeof getRes1.snapshotsSummary.totalBytes === "number",
+      "GET /api/resido/v2/settings returns all default multimodal & zero-copy storage settings");
+
+    const postRes = await (await settingsSpec.fetch(new Request("http://localhost/api/resido/v2/settings", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        trigger: { maxShadowImages: 6, protectUserTurnImages: false },
+        pruner: { imageOffloadEnabled: true, keepRecentToolImages: 3, imageOffloadMinTokens: 4500, imageOffloadMinCount: 4 },
+        storage: { rollbackMode: "cow-snapshot", tailBackupMaxTotalMb: 64, tailBackupMaxPerSession: 8, auditMaxBytes: 4 * 1024 * 1024 },
+      }),
+    }))).json();
+    ok(postRes.ok
+       && postRes.trigger.maxShadowImages === 6 && postRes.trigger.protectUserTurnImages === false
+       && postRes.pruner.keepRecentToolImages === 3 && postRes.pruner.imageOffloadMinTokens === 4500 && postRes.pruner.imageOffloadMinCount === 4
+       && postRes.storage.rollbackMode === "cow-snapshot" && postRes.storage.tailBackupMaxTotalMb === 64
+       && postRes.storage.tailBackupMaxPerSession === 8 && postRes.storage.auditMaxBytes === 4 * 1024 * 1024,
+      "POST /api/resido/v2/settings persists and round-trips all multimodal & storage fields");
+
+    // Reset back to defaults and test prune-snapshots action
+    writeStorageConfig(bridgeDir, { rollbackMode: "zero-copy" });
+    writeTriggerConfig(bridgeDir, { maxShadowImages: 4, protectUserTurnImages: true });
+    writePrunerConfig(bridgeDir, { keepRecentToolImages: 2, imageOffloadMinTokens: 3000, imageOffloadMinCount: 3 });
+
+    const pruneAct = await (await actionsSpec.fetch(new Request("http://localhost/api/resido/v2/actions", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ action: "prune-snapshots" }),
+    }))).json();
+    ok(pruneAct.ok === true && pruneAct.snapshotsSummary && typeof pruneAct.snapshotsSummary.totalFiles === "number",
+      "POST /api/resido/v2/actions (prune-snapshots) executes native maintenance & returns snapshotsSummary");
+
+    // Verify all 5 locale files + every static t("...") key across src/client/*.js
+    const srcClientDir = path.join(PKG_DIR, "src", "client");
+    const { locales, keyCount } = loadAndValidateLocales(srcClientDir);
+    const zhDict = locales["zh-CN"];
+    const missingUiKeys = [];
+    for (const f of fs.readdirSync(srcClientDir).filter((x) => x.endsWith(".js"))) {
+      const code = fs.readFileSync(path.join(srcClientDir, f), "utf8");
+      const re = /\bt\(\s*"([a-zA-Z0-9_.-]+)"\s*[,)]/g;
+      let m;
+      while ((m = re.exec(code)) !== null) {
+        const k = m[1];
+        if (!(k in zhDict)) missingUiKeys.push(`${f}:${k}`);
+      }
+    }
+    ok(missingUiKeys.length === 0,
+      `all static t("...") keys across src/client/*.js exist in all 5 locales (${keyCount} keys/locale; missing=${missingUiKeys.join(",") || "none"})`);
+
+    const built = buildClientSource(srcClientDir);
+    const diskClient = fs.readFileSync(path.join(PKG_DIR, "client.js"), "utf8");
+    ok(built.code === diskClient && diskClient.includes("imgOffloadEnabled") && diskClient.includes("rollbackMode") && diskClient.includes("protectUserTurnImages"),
+      "client.js bundle is byte-synced and exposes all new multimodal & zero-copy storage UI controls");
+  }
+} finally {
+  closeAllStores();
+  fs.rmSync(tmp, { recursive: true, force: true });
+}
+
+console.log(`\n✅ smoke_v67_multimodal_and_zerocopy 全部通过 (${passed} 项断言)`);

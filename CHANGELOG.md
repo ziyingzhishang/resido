@@ -8,6 +8,23 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ---
 
+## [Unreleased]
+
+### Added
+- **Cross-LLM Multimodal Image Governance (`@resido/core/media`, `@resido/dsh`, `@resido/mcp`)**:
+  - Added host-agnostic [`@resido/core/media`](./packages/core/src/media.js) normalizer supporting DSH (`attachment`), Anthropic (`source`), OpenAI (`image_url` / `input_image`), and MCP (`mimeType`/`data`) image blocks with `offloaded` idempotency and 512×512 tile vision-token estimation.
+  - Added lifecycle-split image handling: intra-turn batched pixel offloading for consumed `tool/result` screenshots (`pruner.js` via native DSH `image/offload`, retaining `keepRecentToolImages=2`, triggering at `≥3,000` vision tokens or `≥3` stale images) + active-turn hard protection for `user/message` reference images during `sub-turn` compaction (`protectUserTurnImages=true`).
+  - Upgraded `snr.js` with `mediaNoiseTokens`, `activeImageCount`, and an active-image cap (`maxShadowImages=4`), upgraded `llm_distill.js` / `gate.js` / `v2_api.js` source trace to preserve `[image: name · W×H · ref=...]` placeholders on image-only turns, and extended `@resido/mcp`'s `resido_snr_check` with multimodal content arrays and `mediaOffload` advice.
+- **Cross-Platform Zero-Copy Zstd Frame Rollback & Storage Maintenance (`@resido/core` Schema v11, `@resido/dsh`)**:
+  - Idempotent **SQLite Schema v11** migration adding logical `pre_fold_seq` and `rollback_kind` to `checkpoints` across all hosts (`@resido/core` & `@resido/mcp` never copy host chat logs).
+  - Pure Node.js 24 (`node:zlib`) [`zstd_rollback.js`](./packages/dsh/lib/zstd_rollback.js): eliminates whole-file snapshot copies on fold hot paths (`rollbackMode="zero-copy"`, 0 B copy / 0 subprocesses across macOS, Linux, and Windows); on rollback, scans concatenated Zstd frames fail-closed, saves only the tiny `[F.start .. EOF]` `.tail.zstd` delta backup, surgically splits 200 ms coalesced mixed frames when `k > 0`, and restores SQLite memories atomically (verified on a 75.54 MB live log copy: `23.2 ms`, `303.2 KB` tail = `-99.61%`, byte-identical restore).
+  - Upgraded `pruneSnapshotsNative` to clean orphan `latest-*.json`, retired v1 `resident-merge-*.json`, enforce `.tail.zstd` caps, and auto-rotate `audit.jsonl` (`>2 MB` → `512 KB`, newline-aligned).
+- **5-Language Settings UI & API Controls**:
+  - Exposed all multimodal image governance (`imageOffloadEnabled`, `keepRecentToolImages`, `imageOffloadMinTokens`, `imageOffloadMinCount`, `maxShadowImages`, `protectUserTurnImages`) and zero-copy storage maintenance (`rollbackMode`, `tailBackupMaxTotalMb`, `tailBackupMaxPerSession`, `auditMaxBytes`, `snapshotsSummary`, `prune-snapshots` action) in `/api/resido/v2/settings`, `/api/resido/v2/actions`, and `07-settings.js` / `06-timeline.js` across all 5 locales (`zh-CN`, `en`, `zh-HK`, `zh-TW`, `ja`, 1,008 keys each).
+- **Regression Coverage (`smoke_v67_multimodal_and_zerocopy.mjs`, 43 assertions + `smoke_mcp.mjs`, 30 assertions)**: Expanded CI to **26/26 passing test suites**.
+
+---
+
 ## [0.2.0] - 2026-12-08
 
 ### Added

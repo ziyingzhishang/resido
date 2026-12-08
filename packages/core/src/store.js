@@ -301,6 +301,8 @@ function hydrateCheckpoint(row) {
     llmCachedTokens: Number(row.llm_cached_tokens) || 0,
     usageSource: row.usage_source || null,
     hasMemoriesSnapshot: !!(row.memories_snapshot_json && String(row.memories_snapshot_json).length > 2),
+    preFoldSeq: row.pre_fold_seq != null && Number.isFinite(Number(row.pre_fold_seq)) ? Number(row.pre_fold_seq) : null,
+    rollbackKind: row.rollback_kind || null,
     createdAt: Number(row.created_at) || 0,
   };
 }
@@ -525,6 +527,13 @@ export function openStore(bridgeDir, opts = {}) {
       const ckCols10 = new Set(db.prepare("PRAGMA table_info(checkpoints)").all().map((c) => c.name));
       if (!ckCols10.has("memories_snapshot_json")) db.exec("ALTER TABLE checkpoints ADD COLUMN memories_snapshot_json TEXT");
       setMeta("schema_version", "10");
+    }
+    // v0.3（Schema v11）：checkpoints 增加跨宿主逻辑回滚锚点 pre_fold_seq 与 rollback_kind（支持零拷贝帧级/视图回滚）
+    if (Number(getMeta("schema_version") || 0) < 11) {
+      const ckCols11 = new Set(db.prepare("PRAGMA table_info(checkpoints)").all().map((c) => c.name));
+      if (!ckCols11.has("pre_fold_seq")) db.exec("ALTER TABLE checkpoints ADD COLUMN pre_fold_seq INTEGER");
+      if (!ckCols11.has("rollback_kind")) db.exec("ALTER TABLE checkpoints ADD COLUMN rollback_kind TEXT");
+      setMeta("schema_version", "11");
     }
   })();
 
@@ -1608,14 +1617,18 @@ export function openStore(bridgeDir, opts = {}) {
     const usageSource = (rec && rec.usageSource) ? String(rec.usageSource) : null;
     const memoriesSnapshotJson = (rec && typeof rec.memoriesSnapshotJson === "string" && rec.memoriesSnapshotJson.length > 0)
       ? rec.memoriesSnapshotJson : null;
+    const preFoldSeq = (rec && rec.preFoldSeq != null && Number.isFinite(Number(rec.preFoldSeq)))
+      ? Math.round(Number(rec.preFoldSeq)) : null;
+    const rollbackKind = (rec && rec.rollbackKind) ? String(rec.rollbackKind) : null;
     db.prepare(
       `INSERT OR REPLACE INTO checkpoints
        (id, session_id, official_compaction_id, trigger_source, trigger_basis, distill_mode,
         provider, model, reasoning_effort, status, skip_reason, shadow_start_seq, shadow_end_seq,
         shadowed_count, before_tokens, after_tokens, working_set, diff_json, snapshot_path,
         duration_ms, snr_before, pressure_ratio_before,
-        llm_input_tokens, llm_output_tokens, llm_cached_tokens, usage_source, memories_snapshot_json, created_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+        llm_input_tokens, llm_output_tokens, llm_cached_tokens, usage_source, memories_snapshot_json,
+        pre_fold_seq, rollback_kind, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
     ).run(
       id,
       String(rec.sessionId || "unknown"),
@@ -1644,6 +1657,8 @@ export function openStore(bridgeDir, opts = {}) {
       llmCachedTokens,
       usageSource,
       memoriesSnapshotJson,
+      preFoldSeq,
+      rollbackKind,
       now,
     );
     maybeAutoMaintain();
@@ -1658,7 +1673,7 @@ export function openStore(bridgeDir, opts = {}) {
    *  防止 gate.js / 会话摘要把工具残留或未改写 surface 的只读建基误读为工作集换页）。 */
   function getLatestCheckpoint(sessionId, status = "applied", opts = {}) {
     const excludePrune = !(opts && opts.includePrune === true);
-    const pruneClause = excludePrune ? " AND distill_mode NOT IN ('tool-prune', 'adopt-readonly')" : "";
+    const pruneClause = excludePrune ? " AND distill_mode NOT IN ('tool-prune', 'image-offload', 'adopt-readonly')" : "";
     const row = status
       ? db.prepare(`SELECT * FROM checkpoints WHERE session_id = ? AND status = ?${pruneClause} ORDER BY created_at DESC, rowid DESC LIMIT 1`)
           .get(String(sessionId), String(status))

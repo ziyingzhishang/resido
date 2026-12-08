@@ -33,8 +33,115 @@ import { renderWorkingSet, buildFallbackWorkingSet, prependDeterministicGuards }
 import { SUMMARY_OPEN_TAG, SUMMARY_CLOSE_TAG } from "./compact.js";
 import { readTriggerConfig, writeTriggerConfig, evaluateSnrTrigger, evaluateSubTurnTrigger, measureSpanSnr } from "./snr.js";
 import { estimateTokens as _estimateTokens } from "./tokens.js";
+import { ZSTD_MAGIC, rollbackZstdSessionToCompaction, restoreFromTailBackup } from "./zstd_rollback.js";
 
-export { readTriggerConfig, writeTriggerConfig, evaluateSnrTrigger, evaluateSubTurnTrigger, measureSpanSnr };
+export { readTriggerConfig, writeTriggerConfig, evaluateSnrTrigger, evaluateSubTurnTrigger, measureSpanSnr, restoreFromTailBackup };
+
+export const DEFAULT_STORAGE_CONFIG = Object.freeze({
+  rollbackMode: "zero-copy",           // "zero-copy" (默认零拷贝帧截断) | "cow-snapshot"
+  tailBackupMaxTotalMb: 32,            // 回滚尾部差分备份全局体积上限（MB）
+  tailBackupMaxPerSession: 5,          // 单会话最多保留的尾部差分备份份数
+  auditMaxBytes: 2 * 1024 * 1024,      // audit.jsonl 轮转触发阈值（默认 2MB）
+  auditKeepBytes: 512 * 1024,          // 轮转后保留尾部字节数（默认 512KB）
+});
+
+function clampInt(val, def, min, max) {
+  const n = Math.round(Number(val));
+  if (!Number.isFinite(n)) return def;
+  return Math.max(min, Math.min(max, n));
+}
+
+function normalizeStorageConfig(raw = {}) {
+  const mode = raw && raw.rollbackMode === "cow-snapshot" ? "cow-snapshot" : "zero-copy";
+  const auditMaxBytes = clampInt(raw && raw.auditMaxBytes, DEFAULT_STORAGE_CONFIG.auditMaxBytes, 256 * 1024, 20 * 1024 * 1024);
+  const maxKeep = Math.max(64 * 1024, Math.floor(auditMaxBytes / 2));
+  const auditKeepBytes = clampInt(raw && raw.auditKeepBytes, Math.min(DEFAULT_STORAGE_CONFIG.auditKeepBytes, maxKeep), 64 * 1024, maxKeep);
+  return {
+    rollbackMode: mode,
+    tailBackupMaxTotalMb: clampInt(raw && raw.tailBackupMaxTotalMb, DEFAULT_STORAGE_CONFIG.tailBackupMaxTotalMb, 4, 512),
+    tailBackupMaxPerSession: clampInt(raw && raw.tailBackupMaxPerSession, DEFAULT_STORAGE_CONFIG.tailBackupMaxPerSession, 1, 20),
+    auditMaxBytes,
+    auditKeepBytes,
+  };
+}
+
+/** 读取零拷贝回滚与存储维护策略：data/storage.json。 */
+export function readStorageConfig(bridgeDir) {
+  try {
+    const p = path.join(resolveDataRoot(bridgeDir), "storage.json");
+    const j = JSON.parse(fs.readFileSync(p, "utf8"));
+    return normalizeStorageConfig(j);
+  } catch {
+    return { ...DEFAULT_STORAGE_CONFIG };
+  }
+}
+
+/** 写入零拷贝回滚与存储维护策略：data/storage.json。 */
+export function writeStorageConfig(bridgeDir, patch = {}) {
+  const cur = readStorageConfig(bridgeDir);
+  const next = normalizeStorageConfig({ ...cur, ...(patch && typeof patch === "object" ? patch : {}) });
+  const root = resolveDataRoot(bridgeDir);
+  fs.mkdirSync(root, { recursive: true });
+  const p = path.join(root, "storage.json");
+  const tmp = p + ".tmp." + process.pid;
+  fs.writeFileSync(tmp, JSON.stringify(next, null, 2) + "\n");
+  fs.renameSync(tmp, p);
+  return next;
+}
+
+/** 4 字节魔数快检（<0.05ms，绝不整读大文件）：判定会话文件是否为标准 Zstd 容器。 */
+export function isZstdFile(filePath) {
+  if (!filePath) return false;
+  let fd;
+  try {
+    fd = fs.openSync(filePath, "r");
+    const head = Buffer.alloc(4);
+    const n = fs.readSync(fd, head, 0, 4, 0);
+    return n === 4 && head.readUInt32LE(0) === ZSTD_MAGIC;
+  } catch {
+    return false;
+  } finally {
+    if (fd !== undefined) {
+      try { fs.closeSync(fd); } catch { /* ignore */ }
+    }
+  }
+}
+
+function safeFileSize(filePath) {
+  try { return fs.statSync(filePath).size; } catch { return -1; }
+}
+
+/** audit.jsonl 自动轮转：超过 auditMaxBytes（默认 2MB）时原子截断至最近 auditKeepBytes（默认 512KB，按换行符对齐）。 */
+export function maybeRotateAuditLog(bridgeDir, opts = {}) {
+  try {
+    const p = auditLogPath(bridgeDir);
+    if (!fs.existsSync(p)) return { ok: true, rotated: false };
+    const st = fs.statSync(p);
+    const cfg = readStorageConfig(bridgeDir);
+    const maxBytes = clampInt(opts.auditMaxBytes, cfg.auditMaxBytes, 64 * 1024, 50 * 1024 * 1024);
+    const keepBytes = clampInt(opts.auditKeepBytes, cfg.auditKeepBytes, 16 * 1024, Math.max(16 * 1024, Math.floor(maxBytes / 2)));
+    if (st.size <= maxBytes) return { ok: true, rotated: false, size: st.size };
+
+    const fd = fs.openSync(p, "r");
+    let tailText = "";
+    try {
+      const readLen = Math.min(st.size, keepBytes);
+      const buf = Buffer.alloc(readLen);
+      const n = fs.readSync(fd, buf, 0, readLen, st.size - readLen);
+      tailText = buf.toString("utf8", 0, n);
+      const nl = tailText.indexOf("\n");
+      if (nl >= 0) tailText = tailText.slice(nl + 1);
+    } finally {
+      fs.closeSync(fd);
+    }
+    const tmp = p + ".rotate." + process.pid;
+    fs.writeFileSync(tmp, tailText, "utf8");
+    fs.renameSync(tmp, p);
+    return { ok: true, rotated: true, beforeBytes: st.size, afterBytes: Buffer.byteLength(tailText, "utf8") };
+  } catch (e) {
+    return { ok: false, rotated: false, error: String((e && e.message) || e) };
+  }
+}
 
 const KEEP_RECENT_TURNS = 2;
 const COOLDOWN_MS = 2000;
@@ -81,67 +188,292 @@ function lastSnapshotTs(bridgeDir, sid) {
   } catch { return 0; }
 }
 
-/** 纯 Node 原生快照剪枝（零 Python 子进程，<2ms）：
- *  按会话保留最近 maxPerSession 份，且全局不超过 maxTotalFiles 份 / maxTotalBytes 字节。 */
+/** 统计快照、尾部差分备份、孤儿指针、历史遗留与审计日志的磁盘占用。 */
+export function inspectSnapshotsUsage(bridgeDir) {
+  const dataRoot = resolveDataRoot(bridgeDir);
+  const snapDir = path.join(dataRoot, "cl_snapshots");
+  const tailsDir = path.join(snapDir, "tails");
+  const out = {
+    fullSnapshots: { count: 0, bytes: 0 },
+    tailBackups: { count: 0, bytes: 0 },
+    orphanMetaCount: 0,
+    legacyFilesCount: 0,
+    legacyBytes: 0,
+    auditBytes: 0,
+    totalFiles: 0,
+    totalBytes: 0,
+  };
+  try {
+    const ap = auditLogPath(bridgeDir);
+    if (fs.existsSync(ap)) out.auditBytes = fs.statSync(ap).size;
+  } catch { /* ignore */ }
+  if (fs.existsSync(snapDir)) {
+    for (const name of fs.readdirSync(snapDir)) {
+      const full = path.join(snapDir, name);
+      let st;
+      try { st = fs.statSync(full); } catch { continue; }
+      if (!st.isFile()) continue;
+      if (name.endsWith(".jsonl.zstd")) {
+        out.fullSnapshots.count += 1;
+        out.fullSnapshots.bytes += st.size;
+      } else if (name.startsWith("latest-") && name.endsWith(".json")) {
+        let orphan = false;
+        try {
+          const j = JSON.parse(fs.readFileSync(full, "utf8"));
+          if (!j || !j.backup || !fs.existsSync(j.backup)) orphan = true;
+        } catch {
+          orphan = true;
+        }
+        if (orphan) out.orphanMetaCount += 1;
+      } else if (name.startsWith("resident-merge-") && name.endsWith(".json")) {
+        out.legacyFilesCount += 1;
+        out.legacyBytes += st.size;
+      }
+    }
+  }
+  if (fs.existsSync(tailsDir)) {
+    for (const name of fs.readdirSync(tailsDir)) {
+      const full = path.join(tailsDir, name);
+      let st;
+      try { st = fs.statSync(full); } catch { continue; }
+      if (!st.isFile()) continue;
+      if (name.endsWith(".tail.zstd")) {
+        out.tailBackups.count += 1;
+        out.tailBackups.bytes += st.size;
+      }
+    }
+  }
+  if (fs.existsSync(dataRoot)) {
+    for (const name of fs.readdirSync(dataRoot)) {
+      if (!name.startsWith("resident-merge-") || !name.endsWith(".json")) continue;
+      const full = path.join(dataRoot, name);
+      try {
+        const st = fs.statSync(full);
+        if (st.isFile()) {
+          out.legacyFilesCount += 1;
+          out.legacyBytes += st.size;
+        }
+      } catch { /* ignore */ }
+    }
+  }
+  out.totalFiles = out.fullSnapshots.count + out.tailBackups.count + out.orphanMetaCount + out.legacyFilesCount;
+  out.totalBytes = out.fullSnapshots.bytes + out.tailBackups.bytes + out.legacyBytes;
+  return out;
+}
+
+/** 纯 Node 原生快照与存储维护剪枝（零 Python 子进程，<2ms）：
+ *  1. 兼容清理历史整文件 `.jsonl.zstd` 快照（按会话/全局上限）；
+ *  2. 清理指向不存在备份的孤儿 `latest-*.json` 与退役 v1 `resident-merge-*.json`；
+ *  3. 清理 `cl_snapshots/tails/*.tail.zstd`（+ 配对 `.meta.json`）回滚差分备份；
+ *  4. 超过 `auditMaxBytes` 时轮转 `audit.jsonl`。 */
 export function pruneSnapshotsNative(bridgeDir, opts = {}) {
+  const storageCfg = readStorageConfig(bridgeDir);
   const maxPerSession = Math.max(1, Number(opts.maxPerSession) || 3);
   const maxTotalFiles = Math.max(2, Number(opts.maxTotalFiles) || 20);
   const maxTotalBytes = Math.max(1024 * 1024, Number(opts.maxTotalBytes) || (512 * 1024 * 1024));
-  const snapDir = path.join(resolveDataRoot(bridgeDir), "cl_snapshots");
-  if (!fs.existsSync(snapDir)) return { ok: true, scanned: 0, deleted: 0, freedBytes: 0 };
+  const tailMaxPerSession = Math.max(1, Number(opts.tailBackupMaxPerSession) || storageCfg.tailBackupMaxPerSession);
+  const tailMaxTotalBytes = Math.max(1024 * 1024, (Number(opts.tailBackupMaxTotalMb) || storageCfg.tailBackupMaxTotalMb) * 1024 * 1024);
 
-  const files = [];
-  for (const name of fs.readdirSync(snapDir)) {
-    if (!name.endsWith(".jsonl.zstd")) continue;
-    const full = path.join(snapDir, name);
-    let st;
-    try { st = fs.statSync(full); } catch { continue; }
-    if (!st.isFile()) continue;
-    // 文件名格式：<sid>-<timestamp>.jsonl.zstd
-    const m = name.match(/^(.*)-(\d{10,})\.jsonl\.zstd$/);
-    const sid = m ? m[1] : name;
-    const ts = m ? Number(m[2]) : st.mtimeMs;
-    files.push({ name, full, sid, ts, size: st.size, mtimeMs: st.mtimeMs });
-  }
-  if (!files.length) return { ok: true, scanned: 0, deleted: 0, freedBytes: 0 };
+  const dataRoot = resolveDataRoot(bridgeDir);
+  const snapDir = path.join(dataRoot, "cl_snapshots");
+  const tailsDir = path.join(snapDir, "tails");
 
-  // 每会话按时间倒序保留前 maxPerSession 份
-  const bySid = new Map();
-  for (const f of files) {
-    if (!bySid.has(f.sid)) bySid.set(f.sid, []);
-    bySid.get(f.sid).push(f);
-  }
-  const toDelete = new Set();
-  const kept = [];
-  for (const list of bySid.values()) {
-    list.sort((a, b) => (b.ts - a.ts) || (b.mtimeMs - a.mtimeMs));
-    list.forEach((f, idx) => {
-      if (idx < maxPerSession) kept.push(f);
-      else toDelete.add(f);
-    });
-  }
-  // 全局数量与体积硬帽（优先删最旧）
-  kept.sort((a, b) => (b.ts - a.ts) || (b.mtimeMs - a.mtimeMs));
-  let keptBytes = 0;
-  for (let i = 0; i < kept.length; i++) {
-    const f = kept[i];
-    if (i >= maxTotalFiles || (i > 0 && keptBytes + f.size > maxTotalBytes)) {
-      toDelete.add(f);
-    } else {
-      keptBytes += f.size;
+  let scanned = 0;
+  let deleted = 0;
+  let keptCount = 0;
+  let tailsDeleted = 0;
+  let orphansDeleted = 0;
+  let legacyDeleted = 0;
+  let freedBytes = 0;
+
+  // 1) 历史整文件 .jsonl.zstd 快照剪枝（向后兼容）
+  if (fs.existsSync(snapDir)) {
+    const files = [];
+    for (const name of fs.readdirSync(snapDir)) {
+      if (!name.endsWith(".jsonl.zstd")) continue;
+      const full = path.join(snapDir, name);
+      let st;
+      try { st = fs.statSync(full); } catch { continue; }
+      if (!st.isFile()) continue;
+      const m = name.match(/^(.*)-(\d{10,})\.jsonl\.zstd$/);
+      const sid = m ? m[1] : name;
+      const ts = m ? Number(m[2]) : st.mtimeMs;
+      files.push({ name, full, sid, ts, size: st.size, mtimeMs: st.mtimeMs });
+    }
+    scanned = files.length;
+    if (files.length) {
+      const bySid = new Map();
+      for (const f of files) {
+        if (!bySid.has(f.sid)) bySid.set(f.sid, []);
+        bySid.get(f.sid).push(f);
+      }
+      const toDelete = new Set();
+      const kept = [];
+      for (const list of bySid.values()) {
+        list.sort((a, b) => (b.ts - a.ts) || (b.mtimeMs - a.mtimeMs));
+        list.forEach((f, idx) => {
+          if (idx < maxPerSession) kept.push(f);
+          else toDelete.add(f);
+        });
+      }
+      kept.sort((a, b) => (b.ts - a.ts) || (b.mtimeMs - a.mtimeMs));
+      let keptBytes = 0;
+      for (let i = 0; i < kept.length; i++) {
+        const f = kept[i];
+        if (i >= maxTotalFiles || (i > 0 && keptBytes + f.size > maxTotalBytes)) {
+          toDelete.add(f);
+        } else {
+          keptBytes += f.size;
+        }
+      }
+      for (const f of toDelete) {
+        try {
+          fs.unlinkSync(f.full);
+          deleted += 1;
+          freedBytes += f.size;
+        } catch { /* ignore */ }
+      }
+      keptCount = files.length - deleted;
+    }
+
+    // 2) 清理孤儿 latest-*.json（指向已删除或不存在备份文件）与 cl_snapshots 内遗留 resident-merge-*.json
+    for (const name of fs.readdirSync(snapDir)) {
+      const full = path.join(snapDir, name);
+      let st;
+      try { st = fs.statSync(full); } catch { continue; }
+      if (!st.isFile()) continue;
+      if (name.startsWith("latest-") && name.endsWith(".json")) {
+        let isOrphan = false;
+        try {
+          const j = JSON.parse(fs.readFileSync(full, "utf8"));
+          if (!j || !j.backup || !fs.existsSync(j.backup)) isOrphan = true;
+        } catch {
+          isOrphan = true;
+        }
+        if (isOrphan) {
+          try {
+            fs.unlinkSync(full);
+            orphansDeleted += 1;
+            freedBytes += st.size;
+          } catch { /* ignore */ }
+        }
+      } else if (name.startsWith("resident-merge-") && name.endsWith(".json")) {
+        try {
+          fs.unlinkSync(full);
+          legacyDeleted += 1;
+          freedBytes += st.size;
+        } catch { /* ignore */ }
+      }
     }
   }
 
-  let deleted = 0;
-  let freedBytes = 0;
-  for (const f of toDelete) {
-    try {
-      fs.unlinkSync(f.full);
-      deleted += 1;
-      freedBytes += f.size;
-    } catch { /* 单文件删除失败忽略 */ }
+  // 3) 清理 data/ 根目录中退役的 v1 resident-merge-*.json
+  if (fs.existsSync(dataRoot)) {
+    for (const name of fs.readdirSync(dataRoot)) {
+      if (!name.startsWith("resident-merge-") || !name.endsWith(".json")) continue;
+      const full = path.join(dataRoot, name);
+      try {
+        const st = fs.statSync(full);
+        if (st.isFile()) {
+          fs.unlinkSync(full);
+          legacyDeleted += 1;
+          freedBytes += st.size;
+        }
+      } catch { /* ignore */ }
+    }
   }
-  return { ok: true, scanned: files.length, kept: files.length - deleted, deleted, freedBytes };
+
+  // 4) 清理回滚尾部差分备份 cl_snapshots/tails/*.tail.zstd + 孤儿 .meta.json
+  if (fs.existsSync(tailsDir)) {
+    const tailFiles = [];
+    const tailStems = new Set();
+    for (const name of fs.readdirSync(tailsDir)) {
+      if (!name.endsWith(".tail.zstd")) continue;
+      const full = path.join(tailsDir, name);
+      let st;
+      try { st = fs.statSync(full); } catch { continue; }
+      if (!st.isFile()) continue;
+      const stem = name.slice(0, -".tail.zstd".length);
+      tailStems.add(stem);
+      const metaPath = path.join(tailsDir, `${stem}.meta.json`);
+      let sid = stem.split("-resido-")[0] || stem.split("-cl-")[0] || stem;
+      let ts = st.mtimeMs;
+      try {
+        const m = JSON.parse(fs.readFileSync(metaPath, "utf8"));
+        if (m && m.sessionId) sid = String(m.sessionId);
+        if (m && Number(m.createdAt) > 0) ts = Number(m.createdAt);
+      } catch { /* ignore */ }
+      tailFiles.push({ name, full, metaPath, sid, ts, size: st.size, mtimeMs: st.mtimeMs });
+    }
+    const bySid = new Map();
+    for (const f of tailFiles) {
+      if (!bySid.has(f.sid)) bySid.set(f.sid, []);
+      bySid.get(f.sid).push(f);
+    }
+    const delTails = new Set();
+    const keptTails = [];
+    for (const list of bySid.values()) {
+      list.sort((a, b) => (b.ts - a.ts) || (b.mtimeMs - a.mtimeMs));
+      list.forEach((f, idx) => {
+        if (idx < tailMaxPerSession) keptTails.push(f);
+        else delTails.add(f);
+      });
+    }
+    keptTails.sort((a, b) => (b.ts - a.ts) || (b.mtimeMs - a.mtimeMs));
+    let keptTailBytes = 0;
+    for (let i = 0; i < keptTails.length; i++) {
+      const f = keptTails[i];
+      if (i > 0 && keptTailBytes + f.size > tailMaxTotalBytes) {
+        delTails.add(f);
+      } else {
+        keptTailBytes += f.size;
+      }
+    }
+    for (const f of delTails) {
+      try {
+        fs.unlinkSync(f.full);
+        tailsDeleted += 1;
+        freedBytes += f.size;
+      } catch { /* ignore */ }
+      try {
+        if (fs.existsSync(f.metaPath)) {
+          const mst = fs.statSync(f.metaPath);
+          fs.unlinkSync(f.metaPath);
+          freedBytes += mst.size;
+        }
+      } catch { /* ignore */ }
+    }
+    // 清理没有配对 .tail.zstd 的孤儿 .meta.json
+    for (const name of fs.readdirSync(tailsDir)) {
+      if (!name.endsWith(".meta.json")) continue;
+      const stem = name.slice(0, -".meta.json".length);
+      if (!tailStems.has(stem)) {
+        const full = path.join(tailsDir, name);
+        try {
+          const st = fs.statSync(full);
+          fs.unlinkSync(full);
+          orphansDeleted += 1;
+          freedBytes += st.size;
+        } catch { /* ignore */ }
+      }
+    }
+  }
+
+  // 5) 顺带检查 audit.jsonl 大小并按阈值轮转
+  const auditRes = maybeRotateAuditLog(bridgeDir);
+
+  return {
+    ok: true,
+    scanned,
+    kept: keptCount,
+    deleted,
+    tailsDeleted,
+    orphansDeleted,
+    legacyDeleted,
+    totalDeleted: deleted + tailsDeleted + orphansDeleted + legacyDeleted,
+    freedBytes,
+    auditRotated: !!(auditRes && auditRes.rotated),
+  };
 }
 
 /** 写后自动剪枝（纯 Node 原生零子进程，默认节流 1h；失败/节流静默）。 */
@@ -417,14 +749,17 @@ export function readCadenceConfig(bridgeDir) {
   } catch { return { enabled: true, turns: 6 }; }
 }
 
-/** 异步版会话文件快照（绝不阻塞 DSH Node 主事件循环；APFS clonefile 优先，失败降级 fs.promises.copyFile）。 */
-async function snapshotSessionAsync(bridgeDir, sid, sessionPath) {
+/** 异步版会话文件快照（绝不阻塞 DSH Node 主事件循环；APFS clonefile / FICLONE 优先，大文件禁止在非 COW 文件系统物理深拷贝）。 */
+async function snapshotSessionAsync(bridgeDir, sid, sessionPath, opts = {}) {
+  const forbidLargeDeepCopy = !!(opts && opts.forbidLargeDeepCopy);
+  const maxDeepCopyBytes = Math.max(256 * 1024, Number(opts && opts.maxDeepCopyBytes) || (10 * 1024 * 1024));
   try {
     const dir = path.join(resolveDataRoot(bridgeDir), "cl_snapshots");
     await fs.promises.mkdir(dir, { recursive: true });
     const ts = Date.now();
-    const rec = { id: String(sid), ts, file: sessionPath, backup: null };
+    const rec = { id: String(sid), ts, file: sessionPath, backup: null, clone: false };
     if (sessionPath && fs.existsSync(sessionPath)) {
+      const sz = safeFileSize(sessionPath);
       const bak = path.join(dir, String(sid) + "-" + ts + ".jsonl.zstd");
       let cloned = false;
       try {
@@ -439,7 +774,12 @@ async function snapshotSessionAsync(bridgeDir, sid, sessionPath) {
       if (!cloned) {
         try {
           await fs.promises.copyFile(sessionPath, bak, fs.constants.COPYFILE_FICLONE);
+          cloned = true;
         } catch {
+          if (forbidLargeDeepCopy && sz > maxDeepCopyBytes) {
+            try { if (fs.existsSync(bak)) fs.unlinkSync(bak); } catch { /* ignore */ }
+            return { id: String(sid), ts, file: sessionPath, backup: null, clone: false, skippedLargeCopy: true, size: sz };
+          }
           await fs.promises.copyFile(sessionPath, bak);
         }
       }
@@ -449,6 +789,51 @@ async function snapshotSessionAsync(bridgeDir, sid, sessionPath) {
     await fs.promises.writeFile(path.join(dir, "latest-" + String(sid) + ".json"), JSON.stringify(rec, null, 1));
     return rec;
   } catch { return null; }
+}
+
+/**
+ * 换页热路径备份决策（跨平台零拷贝优先）：
+ *  - 默认 `rollbackMode === "zero-copy"`：对真实多帧 Zstd 日志执行 **0 字节拷贝**（`rollbackKind="zstd-tail"`），
+ *    彻底消除每次换页整文件拷贝与 `latest-*.json` 孤儿文件；仅对 <=256KB 的非 Zstd 历史/测试文本桩保留轻量备份。
+ *  - `rollbackMode === "cow-snapshot"`：尝试 APFS/Btrfs/XFS COW 克隆；若底层非 COW 且文件 >10MB，自动拒绝物理深拷贝并降级为 `"zstd-tail"`。
+ */
+async function prepareFoldRollbackBackup(bridgeDir, sid, sessionPath, log = () => {}) {
+  if (!sessionPath || !fs.existsSync(sessionPath)) {
+    return { ok: true, snapRec: null, rollbackKind: "logical" };
+  }
+  const storageCfg = readStorageConfig(bridgeDir);
+  const zstd = isZstdFile(sessionPath);
+  const sz = safeFileSize(sessionPath);
+
+  if (storageCfg.rollbackMode === "zero-copy") {
+    if (zstd) {
+      maybeAutoPrune(bridgeDir);
+      return { ok: true, snapRec: null, rollbackKind: "zstd-tail" };
+    }
+    // 非 Zstd 小型桩文件（<=256KB，如历史纯文本 mock）沿用轻量写前备份保持向后兼容
+    if (sz >= 0 && sz <= 256 * 1024) {
+      const snapRec = await snapshotSessionAsync(bridgeDir, sid, sessionPath);
+      if (!snapRec || !snapRec.backup) return { ok: false, reason: "snapshot-failed" };
+      maybeAutoPrune(bridgeDir);
+      return { ok: true, snapRec, rollbackKind: "snapshot" };
+    }
+    maybeAutoPrune(bridgeDir);
+    return { ok: true, snapRec: null, rollbackKind: "logical" };
+  }
+
+  // cow-snapshot 模式：允许 COW 克隆，拒绝 >10MB 非 COW 物理深拷贝
+  const snapRec = await snapshotSessionAsync(bridgeDir, sid, sessionPath, {
+    forbidLargeDeepCopy: zstd,
+    maxDeepCopyBytes: 10 * 1024 * 1024,
+  });
+  if (snapRec && snapRec.skippedLargeCopy && zstd) {
+    log(`cow-snapshot unavailable for ${(snapRec.size / (1024 * 1024)).toFixed(1)}MB file; falling back to zero-copy zstd-tail`);
+    maybeAutoPrune(bridgeDir);
+    return { ok: true, snapRec: null, rollbackKind: "zstd-tail", cowFallback: true };
+  }
+  if (!snapRec || !snapRec.backup) return { ok: false, reason: "snapshot-failed" };
+  maybeAutoPrune(bridgeDir);
+  return { ok: true, snapRec, rollbackKind: "snapshot" };
 }
 
 /** 会话文件快照（同步版，仅供同步 rollbackCheckpoint 留备份使用）。 */
@@ -577,8 +962,10 @@ export function createDistiller(opts) {
   function audit(entry) {
     try {
       (auditFn || ((e) => {
-        fs.appendFileSync(auditLogPath(bridgeDir),
-          JSON.stringify({ ts: new Date().toISOString(), ...e }) + "\n");
+        const p = auditLogPath(bridgeDir);
+        fs.mkdirSync(path.dirname(p), { recursive: true });
+        fs.appendFileSync(p, JSON.stringify({ ts: new Date().toISOString(), ...e }) + "\n");
+        maybeRotateAuditLog(bridgeDir);
       }))({ action: "distill-checkpoint", ...entry });
     } catch { /* 审计失败不影响主流程（官方产出已保留） */ }
   }
@@ -677,15 +1064,16 @@ export function createDistiller(opts) {
         return { applied: false, reason: "anchor-missing", inputs: inputs };
       }
       writeStatus(bridgeDir, { lastInputs: inputs });
-      // ---- 改写前快照（可回滚前提：异步 clonefile 绝不阻塞事件循环）----
-      let snapRec = null;
-      if (sessionPath && fs.existsSync(sessionPath)) {
-        snapRec = await snapshotSessionAsync(bridgeDir, sid, sessionPath);
-        if (!snapRec || !snapRec.backup) {
-          return { applied: false, reason: "snapshot-failed" };
-        }
-        maybeAutoPrune(bridgeDir);
+      // ---- 改写前备份策略（默认零拷贝 zstd-tail：真实 Zstd 会话 0 字节拷贝）----
+      const backupPrep = await prepareFoldRollbackBackup(bridgeDir, sid, sessionPath, log);
+      if (!backupPrep.ok) {
+        return { applied: false, reason: backupPrep.reason || "snapshot-failed" };
       }
+      const snapRec = backupPrep.snapRec;
+      const rollbackKind = backupPrep.rollbackKind;
+      const preFoldSeq = Number.isInteger(session && session.seq) && session.seq > 0
+        ? session.seq - 1
+        : (nodes.length ? nodes[nodes.length - 1] : null);
       // ---- 改写（compact.js 4 事件事务；失败=官方产出保留 + end{error} 释锁）----
       const compactionId = makeCompactionId();
       boundSet(mine, compactionId, 512);
@@ -740,6 +1128,8 @@ export function createDistiller(opts) {
             afterTokens: afterTok,
             workingSet: chosenWs,
             snapshotPath: (snapRec && snapRec.backup) || null,
+            preFoldSeq,
+            rollbackKind,
             durationMs: Date.now() - t0,
           });
         } catch { /* 留痕失败不阻断换页 */ }
@@ -758,6 +1148,8 @@ export function createDistiller(opts) {
         beforeTokens: beforeTok,
         afterTokens: afterTok,
         snapshotPath: (snapRec && snapRec.backup) || null,
+        preFoldSeq,
+        rollbackKind,
       });
       log("distill-checkpoint applied: " + compactionId);
       return { applied: true, compactionId, shadowedCount: shadow.shadowedSeqs.length };
@@ -841,10 +1233,16 @@ export function createDistiller(opts) {
       }
       const minGapSec = snapMinIntervalSec();
       if (!bypassMinInterval && minGapSec > 0) {
-        const gapMs = Date.now() - lastSnapshotTs(bridgeDir, sid);
+        let lastTs = lastSnapshotTs(bridgeDir, sid);
+        try {
+          const prevCk = getV2Store().getLatestCheckpoint(sid, "applied");
+          if (prevCk && prevCk.createdAt > lastTs) lastTs = prevCk.createdAt;
+        } catch { /* ignore */ }
+        const gapMs = Date.now() - lastTs;
         if (gapMs >= 0 && gapMs < minGapSec * 1000) return skip("min-interval");
       }
       let snapRec = null;
+      let rollbackKind = "logical";
       const sessCwd = (session && session.header && session.header.cwd) || (session && session.cwd) || undefined;
       const parentSessionId = (session && session.header && (session.header.parentSession || session.header.parentSessionId)) || undefined;
       const v2Store = getV2Store();
@@ -1042,16 +1440,19 @@ export function createDistiller(opts) {
         });
       }
 
-      // 异步写前快照（在修改 SQLite 与 surface 之前落盘）
-      if (sessionPath && fs.existsSync(sessionPath)) {
-        snapRec = await snapshotSessionAsync(bridgeDir, sid, sessionPath);
-        if (!snapRec || !snapRec.backup) return skip("snapshot-failed", { distillMode, llmMeta });
-        maybeAutoPrune(bridgeDir);
-      }
+      // 换页前备份策略（默认 zero-copy：真实 Zstd 日志 0 字节拷贝，仅记 preFoldSeq + rollbackKind="zstd-tail"）
+      const backupPrep = await prepareFoldRollbackBackup(bridgeDir, sid, sessionPath, log);
+      if (!backupPrep.ok) return skip(backupPrep.reason || "snapshot-failed", { distillMode, llmMeta });
+      snapRec = backupPrep.snapRec;
+      rollbackKind = backupPrep.rollbackKind;
 
-      // 异步快照后极速复核 surface 未在快照窗口飘移，再落库 SQLite 并提交 surface
+      // 备份准备后极速复核 surface 未在窗口内飘移，再落库 SQLite 并提交 surface
       try { if (!checkSurfaceIntact()) return skip("surface-changed", { distillMode, llmMeta }); }
       catch { return skip("surface-read-failed", { distillMode, llmMeta }); }
+
+      const preFoldSeq = Number.isInteger(session && session.seq) && session.seq > 0
+        ? session.seq - 1
+        : (nodes.length ? nodes[nodes.length - 1] : null);
 
       let preMemoriesSnapshot = null;
       if (v2 && v2Store && typeof v2Store.captureSessionMemoriesSnapshot === "function") {
@@ -1144,6 +1545,8 @@ export function createDistiller(opts) {
             workingSet: chosenWs,
             diff: diffObj,
             snapshotPath: (snapRec && snapRec.backup) || null,
+            preFoldSeq,
+            rollbackKind,
             durationMs: Date.now() - t0,
             snrBefore,
             pressureRatioBefore,
@@ -1173,6 +1576,8 @@ export function createDistiller(opts) {
         beforeTokens: beforeTok,
         afterTokens: afterTok,
         snapshotPath: (snapRec && snapRec.backup) || null,
+        preFoldSeq,
+        rollbackKind,
       });
       log(snap.triggerSource + " 换页 applied: " + compactionId);
       return {
@@ -1221,7 +1626,10 @@ export function createDistiller(opts) {
     });
   }
 
-  /** 按 checkpointId 回滚至该次换页前的 APFS 会话快照（先做当前状态安全备份，再恢复）。
+  /** 按 checkpointId 回滚至该次换页前状态：
+   *  - 优先兼容已有整文件写前快照（snapshotPath 存在时）；
+   *  - 默认零拷贝模式（无整文件快照）：在纯 Node 24 中对多帧 Zstd 日志执行精准帧截断并备份极小 `.tail.zstd` 差分尾段，
+   *    随后原子还原 SQLite 换页前记忆态（保留换页后人工锁定项）。
    *  Phase 1 活会话护栏：若目标会话正处于内存打开态（opts.isLiveSession=true）且未传 opts.force=true，
    *  拒绝裸覆写磁盘文件以免与内存态互相覆盖损坏日志。 */
   function rollbackCheckpoint(checkpointId, opts = {}) {
@@ -1237,40 +1645,93 @@ export function createDistiller(opts) {
       }
       st.markCheckpointStatus(cp.id, "rolled_back");
       audit({ action: "distill-rollback-memories", session: cp.sessionId, checkpointId: cp.id, memoryRollback });
-      return { ok: true, checkpointId: cp.id, sessionId: cp.sessionId, restoredFrom: null, memoryRollback };
+      return { ok: true, method: "memories-only", checkpointId: cp.id, sessionId: cp.sessionId, restoredFrom: null, memoryRollback };
     }
     if (opts && opts.isLiveSession && !opts.force) {
       return { ok: false, code: "session-live", error: "该会话正在内存中打开，请先关闭或切换离开该会话后再回滚（避免内存态覆写磁盘快照）" };
     }
-    if (!cp.snapshotPath || !fs.existsSync(cp.snapshotPath)) {
-      return { ok: false, error: "该次换页无可用的写前快照文件" };
-    }
-    const snapRoot = path.resolve(resolveDataRoot(bridgeDir), "cl_snapshots");
-    const resolvedSnap = path.resolve(cp.snapshotPath);
-    if (!resolvedSnap.startsWith(snapRoot + path.sep)) {
-      return { ok: false, error: "快照路径越界，拒绝回滚" };
-    }
     const targetPath = sessionFileFn(cp.sessionId);
-    if (!targetPath || !fs.existsSync(targetPath)) {
-      return { ok: false, error: "找不到对应会话文件: " + cp.sessionId };
+    // 路径 1：历史/显式整文件快照恢复（向后兼容）
+    if (cp.snapshotPath && fs.existsSync(cp.snapshotPath)) {
+      const snapRoot = path.resolve(resolveDataRoot(bridgeDir), "cl_snapshots");
+      const resolvedSnap = path.resolve(cp.snapshotPath);
+      if (!resolvedSnap.startsWith(snapRoot + path.sep)) {
+        return { ok: false, error: "快照路径越界，拒绝回滚" };
+      }
+      if (!targetPath || !fs.existsSync(targetPath)) {
+        return { ok: false, error: "找不到对应会话文件: " + cp.sessionId };
+      }
+      // 回滚前留一份当前文件安全副本，保证回滚本身也可逆
+      const preBak = snapshotSession(bridgeDir, cp.sessionId + "-pre-rollback", targetPath);
+      fs.copyFileSync(resolvedSnap, targetPath);
+      // Phase 3D：同步原子还原 SQLite 换页前记忆态（保留换页后人工锁定项）
+      const memoryRollback = typeof st.restoreSessionMemoriesSnapshot === "function"
+        ? st.restoreSessionMemoriesSnapshot(cp.id)
+        : { restored: false, reason: "unsupported" };
+      st.markCheckpointStatus(cp.id, "rolled_back");
+      audit({
+        action: "distill-rollback",
+        method: "snapshot-restore",
+        session: cp.sessionId,
+        checkpointId: cp.id,
+        restoredFrom: resolvedSnap,
+        preRollbackBackup: preBak && preBak.backup || null,
+        memoryRollback,
+      });
+      return { ok: true, method: "snapshot-restore", checkpointId: cp.id, sessionId: cp.sessionId, restoredFrom: resolvedSnap, memoryRollback };
     }
-    // 回滚前留一份当前文件安全副本，保证回滚本身也可逆
-    const preBak = snapshotSession(bridgeDir, cp.sessionId + "-pre-rollback", targetPath);
-    fs.copyFileSync(resolvedSnap, targetPath);
-    // Phase 3D：同步原子还原 SQLite 换页前记忆态（保留换页后人工锁定项）
+
+    // 路径 2：默认跨平台零拷贝 Zstd 帧级回滚（仅保存极小 .tail.zstd 差分备份）
+    if (!targetPath || !fs.existsSync(targetPath)) {
+      return { ok: false, error: "该次换页无写前快照文件，且找不到对应会话文件: " + cp.sessionId };
+    }
+    if (!isZstdFile(targetPath)) {
+      return { ok: false, error: "该次换页无可用的写前快照文件，且会话文件非标准 Zstd 容器" };
+    }
+    const tailBackupDir = path.join(resolveDataRoot(bridgeDir), "cl_snapshots", "tails");
+    const zRes = rollbackZstdSessionToCompaction({
+      filePath: targetPath,
+      compactionId: cp.id,
+      tailBackupDir,
+      sessionId: cp.sessionId,
+    });
+    if (!zRes || !zRes.ok) {
+      return {
+        ok: false,
+        code: (zRes && zRes.code) || "zstd-rollback-failed",
+        error: (zRes && zRes.error) || "Zstd 帧级回滚失败",
+      };
+    }
     const memoryRollback = typeof st.restoreSessionMemoriesSnapshot === "function"
       ? st.restoreSessionMemoriesSnapshot(cp.id)
       : { restored: false, reason: "unsupported" };
     st.markCheckpointStatus(cp.id, "rolled_back");
+    maybeAutoPrune(bridgeDir);
     audit({
       action: "distill-rollback",
+      method: "zstd-frame-truncate",
       session: cp.sessionId,
       checkpointId: cp.id,
-      restoredFrom: resolvedSnap,
-      preRollbackBackup: preBak && preBak.backup || null,
+      truncateOffset: zRes.truncateOffset,
+      removedTailBytes: zRes.removedTailBytes,
+      removedFrames: zRes.removedFrames,
+      splitMixedFrame: zRes.splitMixedFrame,
+      tailBackupPath: zRes.tailBackupPath,
       memoryRollback,
     });
-    return { ok: true, checkpointId: cp.id, sessionId: cp.sessionId, restoredFrom: resolvedSnap, memoryRollback };
+    return {
+      ok: true,
+      method: "zstd-frame-truncate",
+      checkpointId: cp.id,
+      sessionId: cp.sessionId,
+      restoredFrom: null,
+      tailBackupPath: zRes.tailBackupPath,
+      truncateOffset: zRes.truncateOffset,
+      removedTailBytes: zRes.removedTailBytes,
+      removedFrames: zRes.removedFrames,
+      splitMixedFrame: zRes.splitMixedFrame,
+      memoryRollback,
+    };
   }
 
   /** 将异步任务真正推迟到 defer(...)（默认 setTimeout(0)）之后再启动，同时纳入 inflight 供 drain() 等待。 */
@@ -1745,6 +2206,8 @@ export function createDistiller(opts) {
               reason: ev.reason,
               snr: ev.metrics && ev.metrics.snr,
               noiseTokens: ev.metrics && ev.metrics.noiseTokens,
+              mediaNoiseTokens: ev.metrics && ev.metrics.mediaNoiseTokens,
+              activeImageCount: ev.metrics && ev.metrics.activeImageCount,
               signalTokens: ev.metrics && ev.metrics.signalTokens,
               totalFoldTokens: ev.metrics && ev.metrics.totalFoldTokens,
             },

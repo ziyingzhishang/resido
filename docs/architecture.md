@@ -2,7 +2,7 @@
 
 **English** | [简体中文](./architecture.zh-CN.md) · [Back to README](../README.md) · [Contributing](../CONTRIBUTING.md)
 
-This document maps the 3-package monorepo, data flows, SQLite Schema v10 layout, and regression test suites so new contributors can locate and modify any subsystem in minutes.
+This document maps the 3-package monorepo, data flows, SQLite Schema v11 layout, and regression test suites so new contributors can locate and modify any subsystem in minutes.
 
 ---
 
@@ -20,21 +20,21 @@ This document maps the 3-package monorepo, data flows, SQLite Schema v10 layout,
 
 Inside `@resido/dsh` (and via equivalent tool calls in `@resido/mcp`), every agent turn passes through four sub-millisecond middleware stages:
 
-1. **Sub-Turn Compaction & Intra-Turn Tool Pruner (`agent/pre-step`)**:
-   - Checks if a runaway single turn needs segmented folding (`selectSubTurnShadowSpan`) or if older consumed tool outputs exceed `thresholdChars` (`pruner.js`), mutually excluding any in-flight async distillation (`isSessionDistilling`).
+1. **Sub-Turn Compaction & Intra-Turn Tool / Screenshot Pruner (`agent/pre-step`)**:
+   - Checks if a runaway single turn needs segmented folding (`selectSubTurnShadowSpan`, hard-protecting the active turn's opening user reference image via `protectUserTurnImages`), offloads stale consumed `tool/result` screenshots via native `image/offload` (`pruner.js` + `@resido/core/media`), and prunes oversized consumed text tool outputs while mutually excluding in-flight async distillation (`isSessionDistilling`).
 2. **6-Criterion Outbound Constitutional Gate (`agent/pre-step`, `~1 ms`)**:
    - Verifies Tier-0a (`user_locked`), Tier-0b (`auto_protected`), open workitems (`mustKeep`), working-set token budget, redundancy, and recent-turn retention.
 3. **3-Channel Push Auto-Recall & Live Sync (`agent/pre-step`, `1–2 ms`)**:
    - Injects `<resido-recall>` blocks (`direct`, `focus-augmented`, or `tool-discovery`) from archived/shared pools via FTS5 + CJK 2-gram + semantic tags, weighted by Bayesian citation feedback.
    - Delivers newly created/locked manual rules immediately via `<resido-live-memory hash="...">` when no checkpoint exists yet.
    - On subagent step 1, injects a compact parent working set (`<resido-parent-workset>`, `≤900 tok`).
-4. **SNR Probe & Delta v2 Distillation (`session/event`, `0.35 ms` probe / async LLM)**:
-   - Evaluates Foldable-Span SNR + 3 cold-start regimes (`snr.js`).
-   - When triggered, captures a pre-fold SQLite snapshot (`memories_snapshot_json`) + async APFS COW transcript snapshot, runs incremental Delta v2 (`M1..Mn` `keep / drop / replace / add`), commits via native compaction protocol, and records real LLM `usage` (`cachedInputTokens`) for KV-cache ROI accounting.
+4. **Multimodal SNR Probe, Delta v2 Distillation & Zero-Copy Rollback (`session/event`, `0.35 ms` probe / async LLM)**:
+   - Evaluates Foldable-Span SNR (including vision-token `mediaNoiseTokens` & `maxShadowImages` cap) + 3 cold-start regimes (`snr.js` + `media.js`).
+   - When triggered, captures a pre-fold SQLite snapshot (`memories_snapshot_json`) + logical `pre_fold_seq` with **0-byte transcript copy** (`rollbackMode="zero-copy"`), runs incremental Delta v2 (`M1..Mn` `keep / drop / replace / add`) preserving image placeholders & `ref` pointers, commits via native compaction protocol, and records real LLM `usage` (`cachedInputTokens`). On explicit rollback, `zstd_rollback.js` performs fail-closed Zstd frame-level truncation (including 200 ms coalesced mixed-frame surgical splitting) with a tiny `.tail.zstd` delta backup.
 
 ---
 
-## 3. SQLite Schema v10 Quick Reference (`@resido/core/store`)
+## 3. SQLite Schema v11 Quick Reference (`@resido/core/store`)
 
 Single-file SQLite (`WAL` + `FTS5` + automatic `WAL TRUNCATE`), default path `~/.dsh/resido/data/resido.db` (auto-reusing legacy `~/.dsh/contextledger/data/ledger.db` if present):
 
@@ -42,7 +42,7 @@ Single-file SQLite (`WAL` + `FTS5` + automatic `WAL TRUNCATE`), default path `~/
 |---|---|---|
 | `memories` | Structured working memory & evolution chain | `id`, `session_id`, `scope` (`session`/`project`/`global`), `project_key`, `slot` (7 types), `content`, `tags`, `status`, `user_locked`, `auto_protected`, `survival_count`, `supersedes_id`, `source_seqs`, `recall_hits`, `recall_cites` |
 | `memories_fts` | FTS5 virtual full-text index | Synced via triggers on `memories`; paired with CJK `LIKE` fallback |
-| `checkpoints` | Fold & prune audit trail + reversible state | `id`, `session_id`, `trigger_source`, `distill_mode`, `status`, `before_tokens`, `after_tokens`, `snr_before`, `llm_input_tokens`, `llm_output_tokens`, `llm_cached_tokens`, `usage_source`, `memories_snapshot_json`, `snapshot_path`, `diff_json` |
+| `checkpoints` | Fold, prune & offload trail + reversible state | `id`, `session_id`, `trigger_source`, `distill_mode`, `status`, `before_tokens`, `after_tokens`, `snr_before`, `llm_input_tokens`, `llm_output_tokens`, `llm_cached_tokens`, `usage_source`, `memories_snapshot_json`, `snapshot_path`, `pre_fold_seq`, `rollback_kind`, `diff_json` |
 | `gate_events` | Outbound 6-criterion gate telemetry | `session_id`, `verdict`, `count`, `reasons_json`, `criteria_json`, `check_ms` (7-day rolling cap) |
 | `recall_events` | Push recall funnel & citation loop | `id`, `session_id`, `cue` (secret-redacted), `candidate_count`, `hit_count`, `injected_tokens`, `cited`, `cited_count`, `skip_reason` |
 | `curation_log` | Human/AI mutation audit & atomic undo stack | `memory_id`, `session_id`, `op`, `before_json`, `after_json` |
@@ -65,7 +65,7 @@ Never edit `packages/dsh/client.js` directly. It is deterministically assembled 
 
 ---
 
-## 5. Regression Test Suite Index (25 Suites)
+## 5. Regression Test Suite Index (26 Suites)
 
 All suites run via `npm test` (`scripts/run-tests.mjs`) in ~3 seconds total:
 
@@ -75,4 +75,5 @@ All suites run via `npm test` (`scripts/run-tests.mjs`) in ~3 seconds total:
 | **Compaction & Subagents** | `smoke_v51`–`smoke_v56` | Pre-distill, sub-turn compaction, subagent push-first + eval oracle, auto-protect + cold sessions, `project_key` isolation, system session filtering |
 | **Delta, MustKeep & Live Sync** | `smoke_v57`–`smoke_v60` | Delta distillation & 3-channel recall, `mustkeep` scoping, host instruction mirror & live sync, gate false-positive fixes |
 | **Phase 1–3 Hardening & Spec** | `smoke_v61`–`smoke_v66` | Schema v7–v10, client hydration & `dispose()`, Delta v2 lineage (`supersedes_id`), KV-ROI & `tokens.js`, Bayesian feedback & dual-state rollback, CSRF/redaction/dual-track naming/DSH spec/Format-1 market index |
-| **Universal MCP Server** | `packages/mcp/tests/smoke_mcp.mjs` | 28 E2E JSON-RPC 2.0 stdio assertions (NDJSON + `Content-Length`, 8 tools, 3 resources, 2 prompts) |
+| **Multimodal & Zero-Copy Rollback** | `smoke_v67` | `@resido/core/media` (DSH/Anthropic/OpenAI/MCP), SNR vision tokens & image cap, active-turn user image protection, batched native `image/offload`, pure Node 24 Zstd frame rollback (incl. 200 ms mixed-frame split), Schema v11, orphan cleanup, `audit.jsonl` rotation, 5-language settings UI & API (43 assertions) |
+| **Universal MCP Server** | `packages/mcp/tests/smoke_mcp.mjs` | 30 E2E JSON-RPC 2.0 stdio assertions (NDJSON + `Content-Length`, 8 tools incl. multimodal `resido_snr_check` & `pre_fold_seq`, 3 resources, 2 prompts) |

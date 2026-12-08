@@ -12,6 +12,7 @@ import { resolveDataRoot, auditLogPath } from "../core/paths.js";
 import { openStore } from "./store.js";
 import { readMustKeep } from "./mustkeep.js";
 import { isInternalSystemSession } from "./compact.js";
+import { formatEventTextWithMedia } from "./media.js";
 
 const FALLBACK_RULES = { low: 2800, high: 3600, keep: 2, exit: 0.45 };   // rules.json 预算/切换缺省
 
@@ -43,11 +44,10 @@ function messageTexts(msgs) {
   return (msgs || []).map((m) => messagesText([m]));
 }
 
-/** surface 节点文本（live 出站口径：链尾基座从 surface 投影出站）。 */
+/** surface 节点文本（live 出站口径：链尾基座从 surface 投影出站；含图片时附紧凑占位符防止纯图消息判空）。 */
 function nodeTextOf(e) {
-  const d = (e && e.data) || {};
-  const c = d.content ?? (d.message && d.message.content) ?? d.text ?? "";
-  return Array.isArray(c) ? c.map((b) => (b && b.text) || "").join("") : String(c || "");
+  if (!e) return "";
+  return formatEventTextWithMedia(e);
 }
 /** 宿主以 user 角色注入的文本（无 source.kind 的老会话/夹具 → 回退标记排除）。 */
 const INJECTED_TEXT_MARKS = ["<system-reminder>", "<available_skills>", "[MNEMON]",

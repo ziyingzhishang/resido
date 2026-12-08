@@ -258,6 +258,48 @@ try {
   ok(snrStorm.shouldTrigger === true && snrStorm.hasFoldableSpan === true && snrStorm.metrics.noiseTokens > 3500,
     `Noisy multi-turn session triggers SNR fold (${snrStorm.triggerSource}, noise=${snrStorm.metrics.noiseTokens} tok)`);
 
+  // ── 6b. Cross-LLM Multimodal SNR Check & Tool Screenshot Offload Advice ───
+  console.log("\n[6b] Multimodal resido_snr_check (OpenAI / Anthropic / MCP / DSH + mediaOffload)");
+  const snrMedia = await client.callTool("resido_snr_check", {
+    messages: [
+      { role: "user", content: [
+        { type: "text", text: "Fix the dashboard alignment based on my mockup" },
+        { type: "image_url", image_url: { url: "data:image/png;base64,iVBORw0KGgo=", detail: "high" } },
+      ] },
+      { role: "tool", content: [
+        { type: "image", source: { type: "base64", media_type: "image/png", data: "AAAA" }, width: 1920, height: 1080 },
+      ] },
+      { role: "assistant", content: "Inspecting step 1 screenshot." },
+      { role: "tool", content: [
+        { type: "image", mediaType: "image/png", data: "BBBB", width: 1920, height: 1080 },
+      ] },
+      { role: "assistant", content: "Inspecting step 2 screenshot." },
+      { role: "tool", content: [
+        { type: "image", mimeType: "image/webp", data: "CCCC", width: 1920, height: 1080 },
+      ] },
+      { role: "assistant", content: "Inspecting step 3 screenshot." },
+      { role: "tool", content: [
+        { type: "image", mediaType: "image/png", width: 1440, height: 900, ref: "img-4" },
+      ] },
+      { role: "assistant", content: "Inspecting step 4 screenshot." },
+      { role: "tool", content: [
+        { type: "image", mediaType: "image/png", width: 1440, height: 900, ref: "img-5" },
+      ] },
+      { role: "assistant", content: "Inspecting step 5 screenshot." },
+      { role: "user", content: "Looks much closer now, check mobile view." },
+      { role: "assistant", content: "Checking mobile layout." },
+      { role: "user", content: "Verify footer padding." },
+    ],
+    context_window: 128000,
+    max_shadow_images: 4,
+    keep_recent_tool_images: 2,
+  });
+  ok(snrMedia.metrics.activeImageCount >= 4 && snrMedia.metrics.mediaNoiseTokens > 3000,
+    `Multimodal SNR counts vision tokens across OpenAI/Anthropic/MCP/DSH (activeImgs=${snrMedia.metrics.activeImageCount}, mediaNoise=${snrMedia.metrics.mediaNoiseTokens} tok)`);
+  ok(snrMedia.mediaOffload && snrMedia.mediaOffload.shouldOffload === true
+     && snrMedia.mediaOffload.candidateImageCount === 3 && snrMedia.mediaOffload.targets.length === 3,
+    `resido_snr_check returns mediaOffload advice keeping 2 newest tool screenshots & offloading 3 older ones (reclaim=${snrMedia.mediaOffload.reclaimableVisionTokens} tok)`);
+
   // ── 7. Reversible Fold Checkpoint + Rollback Preserving Post-Fold Locks ────
   console.log("\n[7] resido_fold + resido_govern(rollback_checkpoint) & undo");
   const folded = await client.callTool("resido_fold", {
@@ -269,9 +311,11 @@ try {
     llm_input_tokens: 2400,
     llm_output_tokens: 320,
     llm_cached_tokens: 1200,
+    pre_fold_seq: 128,
   });
-  ok(folded.ok === true && folded.reversible === true && folded.netSavedTokens > 30000,
-    `resido_fold applies structured checkpoint with reversible snapshot (saved=${folded.netSavedTokens} tok)`);
+  ok(folded.ok === true && folded.reversible === true && folded.netSavedTokens > 30000
+     && folded.preFoldSeq === 128 && folded.rollbackKind === "logical",
+    `resido_fold applies structured checkpoint with reversible snapshot & preFoldSeq=128 (saved=${folded.netSavedTokens} tok)`);
 
   // Add a post-fold manually locked invariant — rollback MUST preserve it!
   const postLock = await client.callTool("resido_remember", {
@@ -284,8 +328,8 @@ try {
     action: "rollback_checkpoint",
     checkpoint_id: folded.checkpointId,
   });
-  ok(rb.restored === true && rb.revertedCreatedCount >= 1,
-    `rollback_checkpoint atomically restores pre-fold SQLite memories (reverted=${rb.revertedCreatedCount}, restored=${rb.restoredCount})`);
+  ok(rb.restored === true && rb.revertedCreatedCount >= 1 && rb.preFoldSeq === 128 && rb.rollbackKind === "logical",
+    `rollback_checkpoint atomically restores pre-fold SQLite memories & returns preFoldSeq=128 (reverted=${rb.revertedCreatedCount}, restored=${rb.restoredCount})`);
 
   const wsAfterRb = await client.callTool("resido_workset", { session_id: "ses_mcp_1", project_key: projA });
   ok(wsAfterRb.workingSet.includes(postLock.memory.content) && !wsAfterRb.workingSet.includes("Support both NDJSON"),

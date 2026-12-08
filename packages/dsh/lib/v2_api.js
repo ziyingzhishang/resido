@@ -22,7 +22,16 @@ import { renderWorkingSet, estimateWorksetTokens } from "./workset.js";
 import { readHostInstructions } from "./host_instructions.js";
 import { inspectSurfaceCheckpoint, evaluateLiveMemoryPatch } from "./live_sync.js";
 import { readLlmDistillConfig, writeLlmDistillConfig, listAvailableModels } from "./llm_distill.js";
-import { readCadenceConfig, resolveContextWindow, shadowPriceTokens } from "./distill.js";
+import {
+  readCadenceConfig,
+  resolveContextWindow,
+  shadowPriceTokens,
+  readStorageConfig,
+  writeStorageConfig,
+  inspectSnapshotsUsage,
+  pruneSnapshotsNative,
+} from "./distill.js";
+import { formatEventTextWithMedia } from "./media.js";
 import { readTriggerConfig, writeTriggerConfig, evaluateSnrTrigger } from "./snr.js";
 import { readRecallConfig, writeRecallConfig } from "./recall.js";
 import { readPrunerConfig, writePrunerConfig } from "./pruner.js";
@@ -37,14 +46,7 @@ function json(body, status = 200) {
 }
 
 function eventText(ev) {
-  if (!ev || !ev.data) return "";
-  const d = ev.data;
-  const c = d.content ?? (d.message && d.message.content) ?? d.text ?? "";
-  if (typeof c === "string") return c;
-  if (Array.isArray(c)) {
-    return c.filter((b) => b && typeof b.text === "string").map((b) => b.text).join("\n");
-  }
-  return "";
+  return formatEventTextWithMedia(ev);
 }
 
 function liveSessionsList(ctx) {
@@ -293,6 +295,7 @@ export function captureSessionSnapshot(session, opts = {}) {
       tool: Number(metrics.toolNoiseTokens) || 0,
       host: Number(metrics.hostNoiseTokens) || 0,
       dup: Number(metrics.duplicateNoiseTokens) || 0,
+      media: Number(metrics.mediaNoiseTokens) || 0,
     } : null,
     sampledAt: now,
   };
@@ -1106,6 +1109,14 @@ export function registerV2Routes(ctx, opts) {
             dbStats: store.stats(),
           });
         }
+        if (action === "prune-snapshots") {
+          const res = pruneSnapshotsNative(bridgeDir);
+          return json({
+            ok: true,
+            ...res,
+            snapshotsSummary: inspectSnapshotsUsage(bridgeDir),
+          });
+        }
         if (action === "adopt-cold") {
           const sid = String((body && body.sessionId) || "").trim();
           let filePath = String((body && body.filePath) || "").trim();
@@ -1171,6 +1182,8 @@ export function registerV2Routes(ctx, opts) {
             trigger: readTriggerConfig(bridgeDir, { defaultMode: "snr" }),
             recall: readRecallConfig(bridgeDir),
             pruner: readPrunerConfig(bridgeDir),
+            storage: readStorageConfig(bridgeDir),
+            snapshotsSummary: inspectSnapshotsUsage(bridgeDir),
             cadence: readCadenceConfig(bridgeDir),
             llmDistill: readLlmDistillConfig(bridgeDir, config),
             models: avail.models || [],
@@ -1209,6 +1222,9 @@ export function registerV2Routes(ctx, opts) {
         if (body.pruner && typeof body.pruner === "object") {
           writePrunerConfig(bridgeDir, body.pruner);
         }
+        if (body.storage && typeof body.storage === "object") {
+          writeStorageConfig(bridgeDir, body.storage);
+        }
         if (body.llmDistill && typeof body.llmDistill === "object") {
           writeLlmDistillConfig(bridgeDir, body.llmDistill);
         }
@@ -1232,6 +1248,8 @@ export function registerV2Routes(ctx, opts) {
           trigger: readTriggerConfig(bridgeDir, { defaultMode: "snr" }),
           recall: readRecallConfig(bridgeDir),
           pruner: readPrunerConfig(bridgeDir),
+          storage: readStorageConfig(bridgeDir),
+          snapshotsSummary: inspectSnapshotsUsage(bridgeDir),
           cadence: readCadenceConfig(bridgeDir),
           llmDistill: readLlmDistillConfig(bridgeDir, config),
           observeMode: observeMode(bridgeDir),
@@ -1446,6 +1464,8 @@ export function registerV2Routes(ctx, opts) {
             snrThreshold: trigCfg.snrThreshold,
             pressureCeiling: trigCfg.pressureRatioCeiling,
             prunerEnabled: !!prunerCfg.enabled,
+            imageOffloadEnabled: !!prunerCfg.imageOffloadEnabled,
+            rollbackMode: readStorageConfig(bridgeDir).rollbackMode,
             recallEnabled: !!recallCfg.enabled,
             recallMaxTokens: recallCfg.maxTokens,
           },

@@ -305,17 +305,19 @@
 
                     if (ev.kind === "checkpoint") {
                       const isPrune = d.triggerSource === "intra-turn-prune" || d.distillMode === "tool-prune";
+                      const isImgOffload = d.triggerSource === "image-offload" || d.distillMode === "image-offload";
+                      const isNonPage = isPrune || isImgOffload || d.distillMode === "adopt-readonly";
                       const isRb = d.status === "rolled_back";
                       const isSkip = d.status === "skipped";
                       const saved = Math.max(0, (Number(d.beforeTokens) || 0) - (Number(d.afterTokens) || 0));
                       const ratio = (Number(d.beforeTokens) || 0) > 0 ? saved / Number(d.beforeTokens) : null;
-                      nodeCol = isRb ? "var(--cl-crit)" : isSkip ? "var(--cl-ink3)" : isPrune ? "var(--cl-cyan)" : "var(--cl-acc)";
+                      nodeCol = isRb ? "var(--cl-crit)" : isSkip ? "var(--cl-ink3)" : (isPrune || isImgOffload) ? "var(--cl-cyan)" : "var(--cl-acc)";
                       cardCls = isRb ? "crit" : "";
                       const typeLbl = isRb ? t("tl.ckRolledBack") : isSkip ? t("tl.ckSkipped", { reason: skipReasonLabel(d.skipReason) || t("tl.ckSkippedWord") })
-                        : isPrune ? t("tl.ckPrune") : t("tl.ckPage");
+                        : isImgOffload ? t("tl.ckImageOffload") : isPrune ? t("tl.ckPrune") : t("tl.ckPage");
                       badge = h("span", {
-                        className: "clv2-pill " + (isRb ? "crit" : isSkip ? "" : isPrune ? "" : "acc"),
-                        style: isPrune && !isRb ? { color: "var(--cl-cyan)", borderColor: "color-mix(in srgb, var(--cl-cyan) 45%, transparent)" } : undefined,
+                        className: "clv2-pill " + (isRb ? "crit" : isSkip ? "" : (isPrune || isImgOffload) ? "" : "acc"),
+                        style: (isPrune || isImgOffload) && !isRb ? { color: "var(--cl-cyan)", borderColor: "color-mix(in srgb, var(--cl-cyan) 45%, transparent)" } : undefined,
                       }, typeLbl);
                       if (d.status === "applied") {
                         metricBadge = h("span", { className: "clv2-pill ok ck-mono" },
@@ -324,19 +326,22 @@
                       const trigLbl = triggerLabel(d.triggerSource) || "";
                       const modeLbl = d.distillMode ? distillModeMeta(d.distillMode).label : "";
                       summary = [
-                        trigLbl && !isPrune ? trigLbl : null,
-                        modeLbl && !isPrune ? modeLbl : null,
+                        trigLbl && !isPrune && !isImgOffload ? trigLbl : null,
+                        modeLbl && !isPrune && !isImgOffload ? modeLbl : null,
                         d.snrBefore != null ? t("tl.ckSnrBefore", { pct: fmtPct(d.snrBefore, 0) }) : null,
                         d.shadowedCount ? t("tl.ckShadowed", { n: d.shadowedCount }) : null,
                         d.diff ? `+${(d.diff.added || []).length}/-${(d.diff.removed || []).length}/🔒${(d.diff.lockedKept || []).length}` : null,
                       ].filter(Boolean).join(" · ");
                       durTxt = d.durationMs != null ? `${d.durationMs}ms` : "";
-                      if (d.status === "applied" && d.snapshotPath) {
+                      const canRollback = d.status === "applied" && !isNonPage
+                        && (!!d.snapshotPath || d.rollbackKind === "zstd-tail");
+                      if (canRollback) {
+                        const rbTitle = d.rollbackKind === "zstd-tail" && !d.snapshotPath ? t("tl.rollbackZeroCopyTip") : "";
                         rightAction = confirmRb === d.id
                           ? h("span", { style: { display: "inline-flex", gap: 4 }, onClick: (e) => e.stopPropagation() },
                               h("button", { className: "clv2-btn sm crit", disabled: busy, onClick: () => doRollback(d.id) }, t("tl.confirmRollback")),
                               h("button", { className: "clv2-btn sm", onClick: () => setConfirmRb(null) }, t("common.cancel")))
-                          : h("button", { className: "clv2-btn sm warn", onClick: (e) => { e.stopPropagation(); setConfirmRb(d.id); } }, t("tl.rollback"));
+                          : h("button", { className: "clv2-btn sm warn", title: rbTitle, onClick: (e) => { e.stopPropagation(); setConfirmRb(d.id); } }, t("tl.rollback"));
                       }
                       if (isOpen) {
                         detailNode = h("div", { className: "tl-detail" },

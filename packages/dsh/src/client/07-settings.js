@@ -14,6 +14,8 @@
       minGapSec: 60,
       preDistillEnabled: true,
       subTurnEnabled: true,
+      maxShadowImages: 4,
+      protectUserTurnImages: true,
       llmEnabled: true,
       llmMode: "inherit",
       llmProv: "",
@@ -24,10 +26,18 @@
       pruneKeep: 4,
       pruneNoise: 12000,
       pruneThresh: 3000,
+      imgOffloadEnabled: true,
+      imgKeepRecent: 2,
+      imgMinTokens: 3000,
+      imgMinCount: 3,
       recEnabled: true,
       recMaxItems: 4,
       recMaxTok: 500,
       recMinScore: 32,
+      rollbackMode: "zero-copy",
+      tailMaxMb: 32,
+      tailMaxPerSess: 5,
+      auditMaxMb: 2,
     });
 
     const SETTINGS_PRESETS = Object.freeze({
@@ -35,13 +45,17 @@
       aggressive: {
         ...SETTINGS_DEFAULTS,
         snrPct: 42, minNoise: 3500, coldNoise: 2500, maxFold: 12000, capPct: 35, stormNoise: 10000, minGapSec: 40,
+        maxShadowImages: 3,
         pruneKeep: 3, pruneNoise: 8000, pruneThresh: 2000,
+        imgKeepRecent: 1, imgMinTokens: 1500, imgMinCount: 2,
         recMaxItems: 5, recMaxTok: 650, recMinScore: 28,
       },
       conservative: {
         ...SETTINGS_DEFAULTS,
         snrPct: 25, minNoise: 8000, coldNoise: 5000, maxFold: 28000, capPct: 46, stormNoise: 22000, minGapSec: 120,
+        maxShadowImages: 8,
         pruneKeep: 6, pruneNoise: 20000, pruneThresh: 5000,
+        imgKeepRecent: 4, imgMinTokens: 6000, imgMinCount: 4,
         recMaxItems: 3, recMaxTok: 400, recMinScore: 42,
       },
       observe: {
@@ -49,6 +63,7 @@
         gateMode: "check",
         trigEnabled: false,
         pruneEnabled: false,
+        imgOffloadEnabled: false,
         recEnabled: true,
       },
     });
@@ -143,6 +158,34 @@
           vMin: 100, vMax: 2000, cMin: 100, cMax: 2000, step: 50,
           ticks: [{ v: 100, l: "100" }, { v: 500, l: rec("500"), rec: true }, { v: 1000, l: "1k" }, { v: 1500, l: "1.5k" }, { v: 2000, l: "2k" }],
         },
+        maxShadowImages: {
+          vMin: 1, vMax: 12, cMin: 1, cMax: 24, step: 1,
+          ticks: [{ v: 1, l: "1" }, { v: 4, l: rec("4"), rec: true }, { v: 8, l: "8" }, { v: 12, l: "12" }],
+        },
+        imgKeepRecent: {
+          vMin: 1, vMax: 8, cMin: 1, cMax: 12, step: 1,
+          ticks: [{ v: 1, l: "1" }, { v: 2, l: rec("2"), rec: true }, { v: 4, l: "4" }, { v: 8, l: "8" }],
+        },
+        imgMinTokens: {
+          vMin: 500, vMax: 12000, cMin: 500, cMax: 50000, step: 500,
+          ticks: [{ v: 500, l: "0.5k" }, { v: 3000, l: rec("3k"), rec: true }, { v: 6000, l: "6k" }, { v: 12000, l: "12k" }],
+        },
+        imgMinCount: {
+          vMin: 1, vMax: 8, cMin: 1, cMax: 20, step: 1,
+          ticks: [{ v: 1, l: "1" }, { v: 3, l: rec("3"), rec: true }, { v: 5, l: "5" }, { v: 8, l: "8" }],
+        },
+        tailMaxMb: {
+          vMin: 4, vMax: 128, cMin: 4, cMax: 512, step: 4,
+          ticks: [{ v: 4, l: "4MB" }, { v: 32, l: rec("32MB"), rec: true }, { v: 64, l: "64MB" }, { v: 128, l: "128MB" }],
+        },
+        tailMaxPerSess: {
+          vMin: 1, vMax: 15, cMin: 1, cMax: 20, step: 1,
+          ticks: [{ v: 1, l: "1" }, { v: 5, l: rec("5"), rec: true }, { v: 10, l: "10" }, { v: 15, l: "15" }],
+        },
+        auditMaxMb: {
+          vMin: 1, vMax: 10, cMin: 1, cMax: 20, step: 1,
+          ticks: [{ v: 1, l: "1MB" }, { v: 2, l: rec("2MB"), rec: true }, { v: 5, l: "5MB" }, { v: 10, l: "10MB" }],
+        },
       };
       return map[specKey];
     }
@@ -165,6 +208,8 @@
         minGapSec: { label: t("st.field.minGapSec"), pane: "trigger", fmt: (v) => v + " " + t("common.unitSec") },
         preDistillEnabled: { label: t("st.field.preDistillEnabled"), pane: "trigger", fmt: onOff },
         subTurnEnabled: { label: t("st.field.subTurnEnabled"), pane: "trigger", fmt: onOff },
+        maxShadowImages: { label: t("st.field.maxShadowImages"), pane: "trigger", fmt: (v) => String(v) },
+        protectUserTurnImages: { label: t("st.field.protectUserTurnImages"), pane: "trigger", fmt: onOff },
         llmEnabled: { label: t("st.field.llmEnabled"), pane: "llm", fmt: onOff },
         llmMode: { label: t("st.field.llmMode"), pane: "llm", fmt: (v) => (v === "custom" ? t("st.val.llmCustom") : t("st.val.llmInherit")) },
         llmProv: { label: t("st.field.llmProv"), pane: "llm", fmt: (v) => v || t("common.unfilled") },
@@ -175,10 +220,18 @@
         pruneKeep: { label: t("st.field.pruneKeep"), pane: "pruner", fmt: (v) => v + " " + t("common.unitItemShort") },
         pruneNoise: { label: t("st.field.pruneNoise"), pane: "pruner", fmt: (v) => fmtNum(v) + " tok" },
         pruneThresh: { label: t("st.field.pruneThresh"), pane: "pruner", fmt: (v) => fmtNum(v) + " " + t("common.unitChars") },
+        imgOffloadEnabled: { label: t("st.field.imgOffloadEnabled"), pane: "pruner", fmt: onOff },
+        imgKeepRecent: { label: t("st.field.imgKeepRecent"), pane: "pruner", fmt: (v) => String(v) },
+        imgMinTokens: { label: t("st.field.imgMinTokens"), pane: "pruner", fmt: (v) => fmtNum(v) + " tok" },
+        imgMinCount: { label: t("st.field.imgMinCount"), pane: "pruner", fmt: (v) => String(v) },
         recEnabled: { label: t("st.field.recEnabled"), pane: "recall", fmt: onOff },
         recMaxItems: { label: t("st.field.recMaxItems"), pane: "recall", fmt: (v) => v + " " + t("common.unitItemShort") },
         recMaxTok: { label: t("st.field.recMaxTok"), pane: "recall", fmt: (v) => v + " tok" },
         recMinScore: { label: t("st.field.recMinScore"), pane: "recall", fmt: (v) => v + "%" },
+        rollbackMode: { label: t("st.field.rollbackMode"), pane: "data", fmt: (v) => (v === "cow-snapshot" ? t("st.val.rbCow") : t("st.val.rbZeroCopy")) },
+        tailMaxMb: { label: t("st.field.tailMaxMb"), pane: "data", fmt: (v) => v + " MB" },
+        tailMaxPerSess: { label: t("st.field.tailMaxPerSess"), pane: "data", fmt: (v) => String(v) },
+        auditMaxMb: { label: t("st.field.auditMaxMb"), pane: "data", fmt: (v) => v + " MB" },
       };
     }
 
@@ -202,6 +255,7 @@
       const rc = (j && j.recall) || {};
       const pr = (j && j.pruner) || {};
       const ld = (j && j.llmDistill) || {};
+      const sg = (j && j.storage) || {};
       return {
         gateMode: (j && (j.gateMode === "off" || j.gateMode === "check" || j.gateMode === "act")) ? j.gateMode : "act",
         obsMode: (j && j.observeMode === "allowlist") ? "allowlist" : "global",
@@ -217,6 +271,8 @@
         minGapSec: Math.max(0, Math.min(3600, Math.round(tr.minIntervalSec !== undefined ? Number(tr.minIntervalSec) : 60))),
         preDistillEnabled: tr.preDistillEnabled !== false,
         subTurnEnabled: tr.subTurnEnabled !== false,
+        maxShadowImages: Math.max(1, Math.min(24, Math.round(Number(tr.maxShadowImages) || 4))),
+        protectUserTurnImages: tr.protectUserTurnImages !== false,
         llmEnabled: ld.enabled !== false,
         llmMode: ld.mode === "custom" ? "custom" : "inherit",
         llmProv: String(ld.provider || ""),
@@ -227,10 +283,18 @@
         pruneKeep: Math.max(1, Math.min(16, Math.round(Number(pr.keepRecentToolResults) || 4))),
         pruneNoise: Math.max(2000, Math.min(80000, Math.round(Number(pr.triggerNoiseTokens) || 12000))),
         pruneThresh: Math.max(1200, Math.min(30000, Math.round(Number(pr.thresholdChars) || 3000))),
+        imgOffloadEnabled: pr.imageOffloadEnabled !== false,
+        imgKeepRecent: Math.max(1, Math.min(12, Math.round(Number(pr.keepRecentToolImages) || 2))),
+        imgMinTokens: Math.max(500, Math.min(50000, Math.round(Number(pr.imageOffloadMinTokens) || 3000))),
+        imgMinCount: Math.max(1, Math.min(20, Math.round(Number(pr.imageOffloadMinCount) || 3))),
         recEnabled: rc.enabled !== false,
         recMaxItems: Math.max(1, Math.min(10, Math.round(Number(rc.maxItems) || 4))),
         recMaxTok: Math.max(100, Math.min(2000, Math.round(Number(rc.maxTokens) || 500))),
         recMinScore: Math.max(10, Math.min(90, Math.round((Number(rc.minScore) || 0.32) * 100))),
+        rollbackMode: sg.rollbackMode === "cow-snapshot" ? "cow-snapshot" : "zero-copy",
+        tailMaxMb: Math.max(4, Math.min(512, Math.round(Number(sg.tailBackupMaxTotalMb) || 32))),
+        tailMaxPerSess: Math.max(1, Math.min(20, Math.round(Number(sg.tailBackupMaxPerSession) || 5))),
+        auditMaxMb: Math.max(1, Math.min(20, Math.round((Number(sg.auditMaxBytes) || (2 * 1024 * 1024)) / (1024 * 1024)))),
       };
     }
 
@@ -381,12 +445,14 @@
       const [engAdvOpen, setEngAdvOpen] = useState(false);
       const [diffOpen, setDiffOpen] = useState(false);
       const [confirmPrune, setConfirmPrune] = useState(false);
+      const [confirmSnapPrune, setConfirmSnapPrune] = useState(false);
       const [modelQ, setModelQ] = useState("");
       const [coldSessions, setColdSessions] = useState([]);
       const [coldQ, setColdQ] = useState("");
       const [coldPage, setColdPage] = useState(1);
       const [adoptingSid, setAdoptingSid] = useState("");
       const pruneTimerRef = useRef(null);
+      const snapPruneTimerRef = useRef(null);
 
       const load = useCallback(async () => {
         try {
@@ -407,6 +473,7 @@
       useEffect(() => { load(); }, [load]);
       useEffect(() => () => {
         if (pruneTimerRef.current) clearTimeout(pruneTimerRef.current);
+        if (snapPruneTimerRef.current) clearTimeout(snapPruneTimerRef.current);
       }, []);
 
       const setField = useCallback((key, val) => {
@@ -436,7 +503,7 @@
 
       const changedKeys = useMemo(() => new Set(diffs.map((d) => d.key)), [diffs]);
       const diffByPane = useMemo(() => {
-        const m = { trigger: 0, llm: 0, pruner: 0, recall: 0, scope: 0 };
+        const m = { trigger: 0, llm: 0, pruner: 0, recall: 0, scope: 0, data: 0 };
         for (const d of diffs) m[d.pane] = (m[d.pane] || 0) + 1;
         return m;
       }, [diffs]);
@@ -471,6 +538,8 @@
                 minIntervalSec: Math.max(0, Math.min(3600, Number(form.minGapSec) || 60)),
                 preDistillEnabled: form.preDistillEnabled,
                 subTurnEnabled: form.subTurnEnabled,
+                maxShadowImages: Math.max(1, Math.min(24, Number(form.maxShadowImages) || 4)),
+                protectUserTurnImages: form.protectUserTurnImages,
               },
               recall: {
                 enabled: form.recEnabled,
@@ -483,6 +552,17 @@
                 keepRecentToolResults: Math.max(1, Math.min(16, Number(form.pruneKeep) || 4)),
                 triggerNoiseTokens: Math.max(2000, Math.min(80000, Number(form.pruneNoise) || 12000)),
                 thresholdChars: Math.max(1200, Math.min(30000, Number(form.pruneThresh) || 3000)),
+                imageOffloadEnabled: form.imgOffloadEnabled,
+                keepRecentToolImages: Math.max(1, Math.min(12, Number(form.imgKeepRecent) || 2)),
+                imageOffloadMinTokens: Math.max(500, Math.min(50000, Number(form.imgMinTokens) || 3000)),
+                imageOffloadMinCount: Math.max(1, Math.min(20, Number(form.imgMinCount) || 3)),
+              },
+              storage: {
+                rollbackMode: form.rollbackMode === "cow-snapshot" ? "cow-snapshot" : "zero-copy",
+                tailBackupMaxTotalMb: Math.max(4, Math.min(512, Number(form.tailMaxMb) || 32)),
+                tailBackupMaxPerSession: Math.max(1, Math.min(20, Number(form.tailMaxPerSess) || 5)),
+                auditMaxBytes: Math.max(1, Math.min(20, Number(form.auditMaxMb) || 2)) * 1024 * 1024,
+                auditKeepBytes: Math.min(512 * 1024, Math.floor((Math.max(1, Math.min(20, Number(form.auditMaxMb) || 2)) * 1024 * 1024) / 2)),
               },
               llmDistill: {
                 enabled: form.llmEnabled,
@@ -521,6 +601,34 @@
             body: JSON.stringify({ action: "prune" }),
           });
           onNotify("ok", t("st.prunedOk"));
+          await load();
+        } catch (e) {
+          onNotify("err", String((e && e.message) || e));
+        } finally {
+          setSaving(false);
+        }
+      };
+
+      const onPruneSnapshotsClick = async () => {
+        if (!confirmSnapPrune) {
+          setConfirmSnapPrune(true);
+          if (snapPruneTimerRef.current) clearTimeout(snapPruneTimerRef.current);
+          snapPruneTimerRef.current = setTimeout(() => setConfirmSnapPrune(false), 4500);
+          return;
+        }
+        setConfirmSnapPrune(false);
+        if (snapPruneTimerRef.current) clearTimeout(snapPruneTimerRef.current);
+        setSaving(true);
+        try {
+          const r = await apiJson("/api/resido/v2/actions", {
+            method: "POST",
+            headers: { "content-type": "application/json" },
+            body: JSON.stringify({ action: "prune-snapshots" }),
+          });
+          onNotify("ok", t("st.data.pruneSnapOk", {
+            files: fmtNum(r.totalDeleted || 0),
+            kb: ((Number(r.freedBytes) || 0) / 1024).toFixed(1),
+          }));
           await load();
         } catch (e) {
           onNotify("err", String((e && e.message) || e));
@@ -687,7 +795,12 @@
                           h("div", null,
                             h("div", { className: "clst-feat-t" }, t("st.trig.subTurnTitle"), h("span", { className: "clv2-pill", style: { color: "var(--cl-cyan)" } }, "Sub-Turn")),
                             h("div", { className: "clst-feat-d" }, t("st.trig.subTurnDesc"))),
-                          h(ToggleSwitch, { checked: form.subTurnEnabled, onChange: (v) => setField("subTurnEnabled", v), tone: "acc" }))),
+                          h(ToggleSwitch, { checked: form.subTurnEnabled, onChange: (v) => setField("subTurnEnabled", v), tone: "acc" })),
+                        h("div", { className: "clst-feat-row" },
+                          h("div", null,
+                            h("div", { className: "clst-feat-t" }, t("st.trig.protectImgTitle"), h("span", { className: "clv2-pill ok" }, t("st.trig.protectImgPill"))),
+                            h("div", { className: "clst-feat-d" }, t("st.trig.protectImgDesc"))),
+                          h(ToggleSwitch, { checked: form.protectUserTurnImages, onChange: (v) => setField("protectUserTurnImages", v), tone: "acc" }))),
                       h("div", { key: "adv", className: "clst-adv" },
                         h("button", { type: "button", className: "clst-adv-btn", onClick: () => setSnrAdvOpen(!snrAdvOpen) },
                           h("span", null, (snrAdvOpen ? "▾ " : "▸ ") + t("st.trig.advTitle")),
@@ -695,13 +808,15 @@
                             h("span", { className: "clv2-pill ck-mono" }, t("st.trig.advMinNoise", { k: settingsFmtK(form.minNoise) })),
                             h("span", { className: "clv2-pill ck-mono" }, t("st.trig.advCold", { k: settingsFmtK(form.coldNoise) })),
                             h("span", { className: "clv2-pill ck-mono" }, t("st.trig.advMaxFold", { k: settingsFmtK(form.maxFold) })),
-                            h("span", { className: "clv2-pill ck-mono" }, t("st.trig.advStorm", { k: settingsFmtK(form.stormNoise) })))),
+                            h("span", { className: "clv2-pill ck-mono" }, t("st.trig.advStorm", { k: settingsFmtK(form.stormNoise) })),
+                            h("span", { className: "clv2-pill ck-mono" }, t("st.trig.advMaxImg", { n: form.maxShadowImages })))),
                         snrAdvOpen ? h("div", { className: "clst-adv-bd" },
                           h("div", { className: "clst-grid" },
                             h(SliderCard, { specKey: "minNoise", title: t("st.field.minNoise"), hint: t("st.trig.minNoiseHint"), unit: "tok", value: form.minNoise, changed: changedKeys.has("minNoise"), onChange: (v) => setField("minNoise", v) }),
                             h(SliderCard, { specKey: "coldNoise", title: t("st.field.coldNoise"), hint: t("st.trig.coldNoiseHint"), unit: "tok", value: form.coldNoise, changed: changedKeys.has("coldNoise"), onChange: (v) => setField("coldNoise", v) }),
                             h(SliderCard, { specKey: "maxFold", title: t("st.field.maxFold"), hint: t("st.trig.maxFoldHint"), unit: "tok", value: form.maxFold, changed: changedKeys.has("maxFold"), onChange: (v) => setField("maxFold", v) }),
-                            h(SliderCard, { specKey: "stormNoise", title: t("st.field.stormNoise"), hint: t("st.trig.stormNoiseHint"), unit: "tok", value: form.stormNoise, changed: changedKeys.has("stormNoise"), onChange: (v) => setField("stormNoise", v) }))) : null),
+                            h(SliderCard, { specKey: "stormNoise", title: t("st.field.stormNoise"), hint: t("st.trig.stormNoiseHint"), unit: "tok", value: form.stormNoise, changed: changedKeys.has("stormNoise"), onChange: (v) => setField("stormNoise", v) }),
+                            h(SliderCard, { specKey: "maxShadowImages", title: t("st.field.maxShadowImages"), hint: t("st.trig.maxImgHint"), unit: t("common.unitItemShort"), value: form.maxShadowImages, changed: changedKeys.has("maxShadowImages"), onChange: (v) => setField("maxShadowImages", v) }))) : null),
                     ]
                   : [
                       h(SliderCard, {
@@ -877,7 +992,27 @@
                 h("div", { style: { display: "flex", gap: 6, flexWrap: "wrap" } },
                   h("span", { className: "clv2-pill ok" }, t("st.prune.guard1")),
                   h("span", { className: "clv2-pill" }, t("st.prune.guard2")),
-                  h("span", { className: "clv2-pill" }, t("st.prune.guard3"))))));
+                  h("span", { className: "clv2-pill" }, t("st.prune.guard3"))),
+
+                h("div", { style: { borderTop: "1px solid var(--cl-line)", paddingTop: 12, marginTop: 6, display: "flex", flexDirection: "column", gap: 10 } },
+                  h("div", { className: "clst-feat-row" },
+                    h("div", null,
+                      h("div", { className: "clst-feat-t" },
+                        t("st.prune.imgTitle"),
+                        h("span", { className: "clv2-pill", style: form.imgOffloadEnabled ? { color: "var(--cl-cyan)" } : undefined },
+                          form.imgOffloadEnabled ? t("st.prune.imgPillOn", { n: form.imgKeepRecent }) : t("common.disabled"))),
+                      h("div", { className: "clst-feat-d" }, t("st.prune.imgDesc"))),
+                    h(ToggleSwitch, { checked: form.imgOffloadEnabled, onChange: (v) => setField("imgOffloadEnabled", v), tone: "acc", title: t("st.prune.imgSwitchTip") })),
+                  form.imgOffloadEnabled ? [
+                    h("div", { key: "img-grid", className: "clst-grid" },
+                      h(SliderCard, { specKey: "imgKeepRecent", title: t("st.field.imgKeepRecent"), hint: t("st.prune.imgKeepHint"), unit: t("common.unitItemShort"), value: form.imgKeepRecent, changed: changedKeys.has("imgKeepRecent"), onChange: (v) => setField("imgKeepRecent", v), variant: "ok", thumbTone: "ok" }),
+                      h(SliderCard, { specKey: "imgMinTokens", title: t("st.field.imgMinTokens"), hint: t("st.prune.imgTokHint"), unit: "tok", value: form.imgMinTokens, changed: changedKeys.has("imgMinTokens"), onChange: (v) => setField("imgMinTokens", v) }),
+                      h(SliderCard, { specKey: "imgMinCount", title: t("st.field.imgMinCount"), hint: t("st.prune.imgCntHint"), unit: t("common.unitItemShort"), value: form.imgMinCount, changed: changedKeys.has("imgMinCount"), onChange: (v) => setField("imgMinCount", v) })),
+                    h("div", { key: "img-guards", style: { display: "flex", gap: 6, flexWrap: "wrap" } },
+                      h("span", { className: "clv2-pill ok" }, t("st.prune.imgGuard1")),
+                      h("span", { className: "clv2-pill" }, t("st.prune.imgGuard2")),
+                      h("span", { className: "clv2-pill" }, t("st.prune.imgGuard3"))),
+                  ] : null))));
         }
 
         if (activePane === "recall") {
@@ -993,6 +1128,11 @@
         }
 
         // activePane === "data"
+        const snapSum = (cfg && cfg.snapshotsSummary) || {};
+        const snapFull = snapSum.fullSnapshots || { count: 0, bytes: 0 };
+        const snapTail = snapSum.tailBackups || { count: 0, bytes: 0 };
+        const snapOrphanCnt = Number(snapSum.orphanMetaCount || 0) + Number(snapSum.legacyFilesCount || 0);
+        const auditKb = ((Number(snapSum.auditBytes) || 0) / 1024).toFixed(1);
         const cq = coldQ.trim().toLowerCase();
         const filteredCold = cq
           ? coldSessions.filter((cs) => String(cs.title || "").toLowerCase().includes(cq) || String(cs.sessionId || "").toLowerCase().includes(cq))
@@ -1027,6 +1167,46 @@
                 h("span", { className: "clst-kpik" }, t("st.data.kpiGate")),
                 h("span", { className: "clst-kpiv" }, fmtNum(st.gateEvents)),
                 h("span", { className: "clst-kpis" }, t("st.data.kpiPrunable")))),
+
+            h("div", { style: { borderTop: "1px solid var(--cl-line)", paddingTop: 10, display: "flex", flexDirection: "column", gap: 10 } },
+              h("div", null,
+                h("div", { className: "clst-field-lbl" },
+                  h("span", null, t("st.data.rbTitle")),
+                  h("span", { className: "clv2-pill " + (form.rollbackMode === "zero-copy" ? "ok" : "acc") },
+                    form.rollbackMode === "zero-copy" ? t("st.val.rbZeroCopy") : t("st.val.rbCow"))),
+                h("div", { className: "clst-rcards cols-2" },
+                  h("button", { type: "button", className: "clst-rcard" + (form.rollbackMode === "zero-copy" ? " on" : ""), onClick: () => setField("rollbackMode", "zero-copy") },
+                    h("span", { className: "clst-rcard-dot" }),
+                    h("div", null,
+                      h("div", { className: "clst-rcard-t" }, t("st.data.rbZeroTitle"), h("span", { className: "clv2-pill ok" }, t("common.recommended"))),
+                      h("div", { className: "clst-rcard-d" }, t("st.data.rbZeroDesc")))),
+                  h("button", { type: "button", className: "clst-rcard" + (form.rollbackMode === "cow-snapshot" ? " on" : ""), onClick: () => setField("rollbackMode", "cow-snapshot") },
+                    h("span", { className: "clst-rcard-dot" }),
+                    h("div", null,
+                      h("div", { className: "clst-rcard-t" }, t("st.data.rbCowTitle")),
+                      h("div", { className: "clst-rcard-d" }, t("st.data.rbCowDesc")))))),
+              h("div", { className: "clst-grid" },
+                h(SliderCard, { specKey: "tailMaxMb", title: t("st.field.tailMaxMb"), hint: t("st.data.tailMbHint"), unit: "MB", value: form.tailMaxMb, changed: changedKeys.has("tailMaxMb"), onChange: (v) => setField("tailMaxMb", v) }),
+                h(SliderCard, { specKey: "tailMaxPerSess", title: t("st.field.tailMaxPerSess"), hint: t("st.data.tailSessHint"), unit: t("common.unitItemShort"), value: form.tailMaxPerSess, changed: changedKeys.has("tailMaxPerSess"), onChange: (v) => setField("tailMaxPerSess", v) }),
+                h(SliderCard, { specKey: "auditMaxMb", title: t("st.field.auditMaxMb"), hint: t("st.data.auditMbHint"), unit: "MB", value: form.auditMaxMb, changed: changedKeys.has("auditMaxMb"), onChange: (v) => setField("auditMaxMb", v) })),
+              h("div", { className: "clst-feat-row" },
+                h("div", null,
+                  h("div", { className: "clst-feat-t" }, t("st.data.pruneSnapTitle")),
+                  h("div", { className: "clst-feat-d ck-mono" },
+                    t("st.data.pruneSnapDesc", {
+                      fullCnt: fmtNum(snapFull.count),
+                      fullMb: ((Number(snapFull.bytes) || 0) / (1024 * 1024)).toFixed(1),
+                      tailCnt: fmtNum(snapTail.count),
+                      tailKb: ((Number(snapTail.bytes) || 0) / 1024).toFixed(1),
+                      orphanCnt: fmtNum(snapOrphanCnt),
+                      auditKb,
+                    }))),
+                h("button", {
+                  type: "button",
+                  className: "clv2-btn sm " + (confirmSnapPrune ? "clst-save-btn" : "warn"),
+                  disabled: saving,
+                  onClick: onPruneSnapshotsClick,
+                }, confirmSnapPrune ? t("st.data.pruneSnapConfirm") : t("st.data.pruneSnapBtn")))),
 
             h("div", { className: "clst-feat-row" },
               h("div", null,
@@ -1147,7 +1327,9 @@
                 h("span", { className: "clst-rail-t" },
                   h("span", { className: "clst-dot acc" }),
                   h("span", null, t("st.rail.data"))),
-                coldSessions.length > 0 ? h("span", { className: "clv2-pill", style: { padding: "0 5px", fontSize: 9.5 } }, String(coldSessions.length)) : null),
+                diffByPane.data > 0
+                  ? h("span", { className: "clst-chg" }, String(diffByPane.data))
+                  : (coldSessions.length > 0 ? h("span", { className: "clv2-pill", style: { padding: "0 5px", fontSize: 9.5 } }, String(coldSessions.length)) : null)),
               h("div", { className: "clst-rail-sub" },
                 h("span", { className: "clst-rail-sub-txt ck-mono" }, t("st.rail.dataSub", { kb: ((Number(st.dbBytes) || 0) / 1024).toFixed(1), mem: fmtNum(st.activeMemories) })),
                 h("span", { className: "clst-rail-stage" }, t("st.rail.dataStage")))),
