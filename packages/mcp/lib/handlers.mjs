@@ -17,6 +17,7 @@ import {
 } from "@resido/core/store";
 import {
   renderWorkingSet,
+  normalizeSlotName,
   DEFAULT_WORKSET_MAX_TOKENS,
 } from "@resido/core/workset";
 import {
@@ -69,8 +70,8 @@ export const TOOLS = Object.freeze([
         content: { type: "string", description: "Concise distilled conclusion, rule, decision, or fact (max 400 chars)." },
         slot: {
           type: "string",
-          enum: ["goal", "constraint", "decision", "progress", "open_issue", "next_step", "note"],
-          description: "Semantic slot type (default: constraint).",
+          enum: ["goal", "constraint", "decision", "progress", "verified_state", "open_issue", "open_questions", "next_step", "next_action", "note"],
+          description: "Semantic slot type (supports Strict 6-Slot Schema v2 aliases: verified_state→progress, open_questions→open_issue, next_action→next_step; default: constraint).",
         },
         scope: {
           type: "string",
@@ -121,7 +122,7 @@ export const TOOLS = Object.freeze([
         mode: { type: "string", enum: ["supersede", "lineage"], description: "Operation mode (default: supersede)." },
         memory_id: { type: "string", description: "Target memory ID to supersede or inspect." },
         content: { type: "string", description: "Replacement memory content (required when mode=supersede)." },
-        slot: { type: "string", enum: ["goal", "constraint", "decision", "progress", "open_issue", "next_step", "note"] },
+        slot: { type: "string", enum: ["goal", "constraint", "decision", "progress", "verified_state", "open_issue", "open_questions", "next_step", "next_action", "note"] },
         scope: { type: "string", enum: ["session", "project", "global"] },
         lock: { type: "boolean", description: "Whether the replacement memory should be user_locked." },
         tags: { type: "array", items: { type: "string" } },
@@ -206,10 +207,25 @@ export const TOOLS = Object.freeze([
         goal: { type: "string" },
         constraints: { type: "array", items: { type: "string" } },
         decisions: { type: "array", items: { type: "string" } },
+        verified_state: { type: "array", items: { type: "string" }, description: "Canonical Schema v2 alias for progress (verified paths, metrics, artifacts)." },
         progress: { type: "array", items: { type: "string" } },
+        open_questions: { type: "array", items: { type: "string" }, description: "Canonical Schema v2 alias for open_issues." },
         open_issues: { type: "array", items: { type: "string" } },
+        next_action: { type: "string", description: "Canonical Schema v2 alias for next_step." },
         next_step: { type: "string" },
         notes: { type: "array", items: { type: "string" } },
+        retirements: {
+          type: "array",
+          description: "Schema v2 explicit retirements archiving obsolete non-locked, non-constraint memories from finished milestones.",
+          items: {
+            type: "object",
+            required: ["id"],
+            properties: {
+              id: { type: "string" },
+              reason: { type: "string" },
+            },
+          },
+        },
         replacements: {
           type: "array",
           description: "Delta v2 explicit replacements archiving old_id and linking supersedes_id.",
@@ -219,7 +235,7 @@ export const TOOLS = Object.freeze([
             properties: {
               old_id: { type: "string" },
               content: { type: "string" },
-              slot: { type: "string", enum: ["goal", "constraint", "decision", "progress", "open_issue", "next_step", "note"] },
+              slot: { type: "string", enum: ["goal", "constraint", "decision", "progress", "verified_state", "open_issue", "open_questions", "next_step", "next_action", "note"] },
               tags: { type: "array", items: { type: "string" } },
             },
           },
@@ -239,7 +255,7 @@ export const TOOLS = Object.freeze([
   {
     name: "resido_status",
     description:
-      "Inspect Resido SQLite database health, Schema v10 statistics, constitutional invariant counts, " +
+      "Inspect Resido SQLite database health, Schema v11 statistics (incl. auto_vacuum & freelist), constitutional invariant counts, " +
       "project isolation scope, latest checkpoint, recall summary, and KV-aware ROI metrics.",
     inputSchema: {
       type: "object",
@@ -420,10 +436,12 @@ export function createResidoMcpHandlers(opts = {}) {
       renderedTokens: tokens,
       budgetRemaining: Math.max(0, maxTokens - tokens),
       droppedByBudgetCap: (rendered && rendered.droppedCount) || 0,
+      cappedBySlotCap: (rendered && rendered.cappedCount) || 0,
       activeCount: memories.length,
       lockedCount,
       autoProtectedCount,
       counts: (rendered && rendered.counts) || null,
+      schema: (rendered && rendered.schema) || null,
       workingSet: text || "(empty working set — use resido_remember or resido_fold to populate)",
       memories: memories.map(summarizeMemory),
     };
@@ -435,7 +453,8 @@ export function createResidoMcpHandlers(opts = {}) {
     if (!rawContent) throw new Error("content is required");
     const safeContent = redactSecrets(rawContent);
     const redacted = safeContent !== rawContent;
-    const slot = VALID_SLOTS.has(args.slot) ? args.slot : "constraint";
+    const normalizedSlot = normalizeSlotName(args.slot, "");
+    const slot = VALID_SLOTS.has(normalizedSlot) ? normalizedSlot : "constraint";
     const scope = VALID_SCOPES.has(args.scope) ? args.scope : "session";
     const lock = Boolean(args.lock);
     const created = store.createMemory({
@@ -538,7 +557,7 @@ export function createResidoMcpHandlers(opts = {}) {
     const { sessionId, projectKey } = resolveScope(args);
     const res = store.supersedeMemory(memoryId, {
       content: safeContent,
-      slot: args.slot,
+      slot: args.slot ? normalizeSlotName(args.slot, args.slot) : undefined,
       scope: args.scope,
       sessionId,
       projectKey,
@@ -671,17 +690,22 @@ export function createResidoMcpHandlers(opts = {}) {
       goal: args.goal ? redactSecrets(String(args.goal)) : "",
       constraints: redactArr(args.constraints),
       decisions: redactArr(args.decisions),
-      progress: redactArr(args.progress),
-      open_issues: redactArr(args.open_issues),
-      next_step: args.next_step ? redactSecrets(String(args.next_step)) : "",
+      progress: [...redactArr(args.verified_state), ...redactArr(args.progress)],
+      open_issues: [...redactArr(args.open_questions), ...redactArr(args.open_issues)],
+      next_step: (args.next_action || args.next_step) ? redactSecrets(String(args.next_action || args.next_step)) : "",
       notes: redactArr(args.notes),
+      retirements: Array.isArray(args.retirements)
+        ? args.retirements
+          .filter((r) => r && r.id)
+          .map((r) => ({ id: String(r.id), reason: r.reason ? redactSecrets(String(r.reason)) : "retired-by-mcp" }))
+        : [],
       replacements: Array.isArray(args.replacements)
         ? args.replacements
           .filter((r) => r && r.old_id && r.content)
           .map((r) => ({
             oldId: String(r.old_id),
             content: redactSecrets(String(r.content)),
-            slot: r.slot,
+            slot: r.slot ? normalizeSlotName(r.slot, r.slot) : undefined,
             tags: Array.isArray(r.tags) ? r.tags : undefined,
           }))
         : [],
@@ -698,6 +722,7 @@ export function createResidoMcpHandlers(opts = {}) {
       checkpointId,
       origin: "mcp-fold",
       archiveMissing: args.archive_missing === true,
+      applyReplacements: true,
     });
 
     const rendered = renderWorkingSet({ memories: applied.memories, maxTokens });
@@ -750,6 +775,8 @@ export function createResidoMcpHandlers(opts = {}) {
       netSavedTokens: Math.max(0, beforeTokens - afterTokens),
       roi,
       diff: applied.diff,
+      cappedBySlotCap: (rendered && rendered.cappedCount) || 0,
+      schema: (rendered && rendered.schema) || null,
       workingSet: renderedText,
     };
   }
@@ -874,10 +901,10 @@ export function createResidoMcpHandlers(opts = {}) {
             content: {
               type: "text",
               text:
-                `Distill the recent conversation into a concise attention-budgeted checkpoint and call \`resido_fold\`.\n` +
+                `Distill the recent conversation into a Strict 6-Slot Schema v2 checkpoint (NO free-form prose) and call \`resido_fold\`.\n` +
+                `- Strict 6 slots: goal (1), constraints (≤6 hard rules only), decisions (≤5 active rulings), verified_state (≤5 verified paths/metrics), open_questions (≤5), next_action (1).\n` +
                 `- Never drop LOCKED constitutional invariants.\n` +
-                `- When updating an existing non-locked memory, pass \`replacements: [{ old_id, content }]\` to preserve supersession lineage.\n` +
-                `- Keep conclusions, constraints, decisions, and open issues; discard raw process noise.\n\n` +
+                `- When updating an existing non-locked memory, pass \`replacements: [{ old_id, content }]\` to preserve supersession lineage; pass \`retirements: [{ id, reason }]\` to retire obsolete non-locked milestone decisions/progress.\n\n` +
                 `Current Active Memory Catalog:\n${catalog}`,
             },
           },

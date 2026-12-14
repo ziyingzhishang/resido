@@ -86,8 +86,8 @@ claude mcp add resido -- npx -y @resido/mcp --db ~/.resido/resido.db
 
 | Tool | Purpose |
 |---|---|
-| `resido_workset` | Render a deterministic attention-budgeted working set (`≤ max_tokens`), exempting Tier-0a (`user_locked`) and Tier-0b (`auto_protected`) invariants. |
-| `resido_remember` | Store a typed slot (`goal`, `constraint`, `decision`, `progress`, `open_issue`, `next_step`, `note`) with automatic secret redaction, project isolation, and Turn-1 hard-constraint auto-protection. |
+| `resido_workset` | Render a deterministic Strict 6-Slot Schema v2 working set (`≤ max_tokens`, per-slot cardinality caps) plus structured `schema` JSON (`goal`, `constraints`, `decisions`, `verified_state`, `open_questions`, `next_action`), exempting Tier-0a (`user_locked`) and Tier-0b (`auto_protected`) invariants. |
+| `resido_remember` | Store a typed slot (`goal`, `constraint`, `decision`, `verified_state`/`progress`, `open_questions`/`open_issue`, `next_action`/`next_step`, `note`) with automatic secret redaction, project isolation, and Turn-1 hard-constraint auto-protection. |
 | `resido_recall` | Hybrid FTS5 + CJK substring + semantic tag recall across active and archived pools, hiding superseded rules and updating Bayesian citation feedback. |
 | `resido_evolve` | Delta v2 memory evolution: atomically supersede an outdated rule (`supersedes_id`) or inspect full ancestor/descendant lineage (`mode="lineage"`). |
 | `resido_govern` | Lock, unlock, unprotect, resolve, archive, delete, restore memories, `undo` last curation, or `rollback_checkpoint` (restores SQLite memory while preserving post-fold manual locks, returning logical `preFoldSeq` & `rollbackKind`). |
@@ -119,7 +119,7 @@ claude mcp add resido -- npx -y @resido/mcp --db ~/.resido/resido.db
 ## Verification & Development
 
 ```bash
-# Run end-to-end stdio JSON-RPC 2.0 test suite (30 assertions)
+# Run end-to-end stdio JSON-RPC 2.0 test suite
 node packages/mcp/tests/smoke_mcp.mjs
 ```
 

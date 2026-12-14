@@ -40,15 +40,15 @@ Resido 核心引擎已在 **DeepSeek Harness（DSH）** 真实生产环境中完
 
 | 模块 | 当前状态 | 已落地并验证的能力 |
 |---|---|---|
-| **单库原生存储底座** | ✅ 已完成 | 纯 Node 24 + 内置 `node:sqlite`（**Schema v11**，`WAL + FTS5` + 自动 WAL TRUNCATE + 逻辑锚点 `pre_fold_seq` / `rollback_kind`）。旧版 v1 Python（`cl.py`）已正式退役，运行时零外部 npm 依赖。 |
+| **有界单库原生存储底座** | ✅ 已完成 | 纯 Node 24 + 内置 `node:sqlite`（**Schema v11**，`WAL + FTS5`、新库默认 `PRAGMA auto_vacuum = INCREMENTAL` + 非阻塞 `incremental_vacuum(128)`、`checkpoints` 分级载荷瘦身、30 天僵死会话自动归档、`30/project_key` 项目活跃帽、`curation_log` 30 天衰减、自动 WAL TRUNCATE 与逻辑锚点 `pre_fold_seq` / `rollback_kind`）。旧版 v1 Python（`cl.py`）已正式退役，运行时零外部 npm 依赖。 |
 | **可折叠区间 SNR 与冷启触发** | ✅ 已完成 | 零 LLM（`0.35 ms`）无状态三臂触发器（`snr-degraded` / `snr-coldstart` / `capacity-ceiling`）、三类冷启分层治理、视觉 Token 计量（`mediaNoiseTokens` + 活跃图片上限 `maxShadowImages=4`）、轮内大工具瘦身、超长单轮分段换页与助手空窗后台预蒸馏。 |
 | **跨 LLM 多模态图片治理** | ✅ 已完成 | 宿主无关 `@resido/core/media` 归一化器（兼容 DSH / Anthropic / OpenAI / MCP + 512×512 瓦片视觉 Token 估算）；轮内步级批量原生 `image/offload` 卸载已消费旧 `tool/result` 截图（保近 `2` 张）；当轮 `user/message` 参考图硬保护（`protectUserTurnImages=true`）；蒸馏与溯源保留 `[图片: ... · ref=...]` 占位符。 |
-| **Delta v2 记忆演化链** | ✅ 已完成 | 增量差分协议（`M1..Mn`：`keep / drop / replace / add` + `supersedes_id`）；非人工锁定旧记忆（含 `auto_protected=1`）支持显式演进归档，消除新旧矛盾并存；`<70%` 压力下 LLM 超时安全跳过（严禁盲折）。 |
+| **严格 6 槽 Schema v2 与 Delta v2 演化链** | ✅ 已完成 | 强制抽取 6 槽结构化工作集（`goal`[1] / `constraints`[≤6] / `decisions`[≤5] / `verified_state`[≤5] / `open_questions`[≤5] / `next_action`[1]），配单槽硬基数帽、结构化 `schema` JSON 输出、`officialMode="structured-schema"` 防散文默认策略，以及增量 `keep / drop / replace / retire / add` + `supersedes_id` 协议（`M1..Mn`），消除僵尸决策与 `<70%` 超时盲折。 |
 | **分语言 Token 计量与 KV ROI** | ✅ 已完成 | O(N) 按字符族加权估算（`lib/tokens.js`：CJK `0.68` / ASCII `0.25` / 代码 `0.35` / Emoji 代理对）+ 捕获真实 LLM `usage`（含 `cachedInputTokens`）落库 Schema v9–v11，驾驶舱直接核算 KV 前缀重建折损、3 步净省与回本步数。 |
 | **宪法不变量与亚毫秒守门** | ✅ 已完成 | Tier 0a（`user_locked` 不可覆盖）+ Tier 0b 零干预 `auto_protected` + 跨 ≥3 轮自动晋升 `scope='project'` 并严格绑定 `project_key`（异项目串味率 **0.0%**）；6 判据出站守门均值 **~1 ms**。 |
 | **全平台零拷贝可逆回滚** | ✅ 已完成 | 换页热路径 **0 字节文件拷贝**（默认 `rollbackMode="zero-copy"`，跨 macOS / Linux / Windows 生效），仅落库 `memories_snapshot_json` + `pre_fold_seq`；回滚时由纯 Node 24 `zstd_rollback.js` 执行 Fail-Closed Zstd 帧截断（含 200 ms 写缓冲混帧外科拆分）并留存极小 `.tail.zstd` 差分备份（75.54 MB 真机副本实测 **`23.2 ms` / `303.2 KB` / `-99.61%`**），同步原子还原记忆态（保留换页后人工锁定项）；自动清理孤儿 `latest-*.json` / 遗留 v1 文件并轮转 `audit.jsonl`（`>2 MB` → `512 KB`）。 |
 | **引用反馈加权三通道 Push 召回** | ✅ 已完成 | 零 LLM（`1–2 ms`）FTS5 + CJK 2-gram + 语义 `tags` 检索（`direct` / `focus-augmented` / `tool-discovery`），兼容 DSH claimed-batch 契约，自动屏蔽已被替代旧规，引入 `recall_hits`/`recall_cites` 贝叶斯平滑反馈加权与落库前密钥自动脱敏（`[REDACTED]`）。 |
-| **通用 MCP Server（`@resido/mcp`）** | ✅ 已完成 | 零外部依赖 JSON-RPC 2.0 Stdio MCP Server（依赖 `@resido/core`，兼容 `2024-11-05` & `2025-03-26`，同时支持 NDJSON 与 `Content-Length`），暴露 **8 个 `resido_*` 工具**（含支持多模态数组与 `mediaOffload` 建议的 `resido_snr_check` 及 `pre_fold_seq` 锚点）、**3 个 `resido://` 资源与 2 个 Prompt 模板**，60 秒接入 Claude Code / Cursor / Codex CLI / Antigravity（`30/30` E2E 断言全绿）。 |
+| **通用 MCP Server（`@resido/mcp`）** | ✅ 已完成 | 零外部依赖 JSON-RPC 2.0 Stdio MCP Server（依赖 `@resido/core`，兼容 `2024-11-05` & `2025-03-26`，同时支持 NDJSON 与 `Content-Length`），暴露 **8 个 `resido_*` 工具**（含 Schema v2 规范槽位别名、`resido_workset` 结构化 `schema` JSON、支持多模态数组与 `mediaOffload` 建议的 `resido_snr_check` 及 `pre_fold_seq` 锚点）、**3 个 `resido://` 资源与 2 个 Prompt 模板**，60 秒接入 Claude Code / Cursor / Codex CLI / Antigravity。 |
 | **DSH 四视图 5 语言工作台（`@resido/dsh`）** | ✅ 已完成 | 前端拆分为 `src/client/01..08.js` 自动构建 `client.js`（带 SHA-256 `src-manifest`），内置完整 **5 语言国际化（`zh-CN` / `en` / `zh-HK` / `zh-TW` / `ja`，每语种 1,008 键）**，10 条带 CSRF/Origin 守卫的 `/api/resido/v2/*` 路由（自动兼容 `/api/contextledger/v2/*`），策略页开放全部多模态图片治理与零拷贝存储维护配置，7 个纯 SQLite Agent 工具（`resido_*`），子代理 Push-First 继承与宿主指令只读镜像。 |
 | **公网 npm 三包发布（`@resido/*`）** | ✅ 已上线（`0.2.0`） | `@resido/core`、`@resido/mcp`、`@resido/dsh` 均已公开发布至 npm（零第三方运行时依赖），CI 内置 `/tmp` 隔离 tarball 安装验证门禁（`npm run pack:verify`）。 |
 
@@ -77,7 +77,7 @@ Resido 核心引擎已在 **DeepSeek Harness（DSH）** 真实生产环境中完
 Resido 将会话上下文治理形式化为**带有损压缩与无损指针的在线加权可变大小分页问题**：
 
 - **每个 Token 都要付租金**：已消费的过程性载荷（大工具日志、失败尝试、被推翻方案）不应继续占据常驻窗口。
-- **过程可弃，结论必留，指针代全文**：换页前先蒸馏为类型化语义槽（`GOAL` / `CONSTRAINT` / `DECISION` / `FACT` / `LESSON` / `OPEN`），原文沉淀到归档层并保留 O(1) `seq` 指针。
+- **过程可弃，结论必留，指针代全文**：换页前强制蒸馏为**严格六槽结构化工作集 Schema v2**（`goal`[1] / `constraints`[≤6] / `decisions`[≤5] / `verified_state`[≤5] / `open_questions`[≤5] / `next_action`[1]）——拒绝自由文本散文摘要——原文沉淀到归档层并保留 O(1) `seq` 指针。
 - **非对称惩罚（λ₂ ≫ λ₁）**：违反一条硬约束的代价远高于多留若干 Token。因此常驻工作集在物理上拆为两层：
   1. **宪法内核（Constitutional Kernel）**：`GOAL`、硬 `CONSTRAINT`、人工锁定裁定、本会话活跃必保留事项，焦点切换永不驱逐。
   2. **焦点工作集（Focal Working Set）**：在严格预算帽（默认 `2,500 tok`）内动态换页，冷层事实按需换入。

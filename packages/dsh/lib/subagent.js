@@ -66,11 +66,16 @@ export function buildParentWorksetBlock({ parentSessionId, projectKey = undefine
     });
   } catch { /* fail-soft */ }
 
-  // 子代理仅需最高价值槽位（必保留、人工锁定、目标、约束、决策、下一步），剔除冗余历史进展
+  // 子代理仅需最高价值槽位（必保留、人工锁定、目标、约束、决策、待确认、下一步），剔除冗余历史进展并施加更紧单槽基数帽
   const focused = memories.filter((m) => m.userLocked || ["goal", "constraint", "decision", "next_step", "open_issue"].includes(m.slot));
   if (!focused.length && !(mk && mk.status === "ok" && mk.lines && mk.lines.length)) return null;
 
-  const rendered = renderWorkingSet({ mustKeep: mk, memories: focused, maxTokens });
+  const rendered = renderWorkingSet({
+    mustKeep: mk,
+    memories: focused,
+    maxTokens,
+    slotCaps: { goal: 1, constraint: 5, decision: 4, progress: 0, open_issue: 3, next_step: 1, note: 0 },
+  });
   if (!rendered.text) return null;
 
   const block = [
@@ -84,6 +89,7 @@ export function buildParentWorksetBlock({ parentSessionId, projectKey = undefine
     text: block,
     tokens: rendered.tokens + 35,
     counts: rendered.counts,
+    schema: rendered.schema,
   };
 }
 

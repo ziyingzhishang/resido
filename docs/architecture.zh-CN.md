@@ -29,13 +29,13 @@
    - 尚未换页的活会话通过 `<resido-live-memory hash="...">` 即时下发工作台刚锁定的规则；子代理首步自动注入父会话精简工作集（`<resido-parent-workset>`，`≤900 tok`）。
 4. **多模态 SNR 探针、Delta v2 增量蒸馏与零拷贝回滚（`session/event`，`0.35 ms` 探针 / 异步 LLM）**：
    - 评估可折叠区间 SNR（计入视觉 Token `mediaNoiseTokens` 与活跃图片上限 `maxShadowImages`）及三类冷启态（`snr.js` + `media.js`）；
-   - 触发换页前仅拍摄 SQLite 记忆态快照（`memories_snapshot_json`）并记录逻辑 `pre_fold_seq`，**热路径 0 字节拷贝会话文件**（`rollbackMode="zero-copy"`）；执行 Delta v2（`M1..Mn`：`keep / drop / replace / add`）保留图片占位符与 `ref` 指针，按原生 compaction 协议提交并落库真实 LLM `usage`。显式回滚时由 `zstd_rollback.js` 执行 Fail-Closed Zstd 帧级截断（含 200 ms 混帧外科拆分）与极小 `.tail.zstd` 差分备份。
+   - 触发换页前仅拍摄 SQLite 记忆态快照（`memories_snapshot_json`）并记录逻辑 `pre_fold_seq`，**热路径 0 字节拷贝会话文件**（`rollbackMode="zero-copy"`）；按**严格六槽工作集 Schema v2**（`goal`[1] / `constraints`[≤6] / `decisions`[≤5] / `verified_state`[≤5] / `open_questions`[≤5] / `next_action`[1]）执行 Delta v2（`M1..Mn`：`keep / drop / replace / retire / add`）保留图片占位符与 `ref` 指针，按原生 compaction 协议提交（B-Path 宿主强压缩默认走 `officialMode="structured-schema"` 杜绝散文覆写）并落库真实 LLM `usage`。显式回滚时由 `zstd_rollback.js` 执行 Fail-Closed Zstd 帧级截断（含 200 ms 混帧外科拆分）与极小 `.tail.zstd` 差分备份。
 
 ---
 
 ## 3. SQLite Schema v11 表结构速查（`@resido/core/store`）
 
-单文件 SQLite（`WAL` + `FTS5` + 自动 `WAL TRUNCATE`），全新安装默认落 `~/.dsh/resido/data/resido.db`，若检测到存量 `~/.dsh/contextledger/data/ledger.db` 则自动无损沿用：
+单文件 SQLite（`WAL` + `FTS5` + 新库默认 `PRAGMA auto_vacuum = INCREMENTAL` + 自动 `WAL TRUNCATE` 与 `DEFAULT_RETENTION_CONFIG` 有界清理），全新安装默认落 `~/.dsh/resido/data/resido.db`，若检测到存量 `~/.dsh/contextledger/data/ledger.db` 则自动无损沿用。四层有界持久化防单调膨胀：`skipped` 换页记录 3 天清理，`checkpoints` 每会话 50 条 / 全局 1,500 条封顶，`memories_snapshot_json` 仅保最新 3 条且 ≤7 天，`working_set`/`diff_json` 仅保最新 10 条且 ≤14 天；超 30 天无活动会话的非锁定活跃记忆自动归档，`project` 活跃记忆每项目封顶 30 条（`user_locked=1` 100% 豁免）；`curation_log` 30 天 / 1,500 条封顶（保底留最新 200 条）；每次维护执行非阻塞 `PRAGMA incremental_vacuum(128)`：
 
 | 数据表 | 职责 | 核心字段 |
 |---|---|---|
@@ -74,5 +74,5 @@
 | **分段换页与子代理** | `smoke_v51`–`smoke_v56` | 后台预蒸馏、单轮分段换页、子代理 Push-First + 评测校验、自动保护与冷会话、`project_key` 隔离、系统会话过滤 |
 | **Delta、必保留与实时同步** | `smoke_v57`–`smoke_v60` | Delta 蒸馏与三通道召回、`mustkeep` 作用域隔离、宿主指令镜像与即时下发、守门假阳修复 |
 | **Phase 1–3 加固与 DSH 规范** | `smoke_v61`–`smoke_v66` | Schema v7–v10、前端水合与 `dispose()`、Delta v2 演化链、KV-ROI 与 `tokens.js`、贝叶斯反馈与双态回滚、CSRF/脱敏/双轨命名/DSH 规范/Format-1 市场索引 |
-| **多模态与零拷贝回滚** | `smoke_v67` | `@resido/core/media`（DSH/Anthropic/OpenAI/MCP）、SNR 视觉 Token 与图片上限、当轮用户图硬保护、轮内原生 `image/offload`、纯 Node 24 Zstd 帧级回滚（含 200 ms 混帧拆分）、Schema v11、孤儿清理、`audit.jsonl` 轮转、5 语言设置面板与 API（43 项断言） |
-| **通用 MCP Server** | `packages/mcp/tests/smoke_mcp.mjs` | 30 项 JSON-RPC 2.0 Stdio 端到端断言（NDJSON + `Content-Length`、8 工具含多模态 `resido_snr_check` 与 `pre_fold_seq`、3 资源、2 Prompt） |
+| **多模态、零拷贝、Schema v2 与有界存储** | `smoke_v67` | `@resido/core/media`（DSH/Anthropic/OpenAI/MCP）、SNR 视觉 Token 与图片上限、当轮用户图硬保护、轮内原生 `image/offload`、纯 Node 24 Zstd 帧级回滚（含 200 ms 混帧拆分）、Schema v11、**严格 6 槽 Schema v2**（`DEFAULT_SLOT_CAPS` / `retire` / `schema` JSON / `officialMode="structured-schema"`）、**四层有界持久化**（`auto_vacuum = INCREMENTAL` / `checkpoints` 分级载荷瘦身 / 僵死会话自动归档 / 项目活跃帽）、5 语言设置面板与 API |
+| **通用 MCP Server** | `packages/mcp/tests/smoke_mcp.mjs` | JSON-RPC 2.0 Stdio 端到端断言（NDJSON + `Content-Length`、8 工具含规范 Schema v2 槽位别名与 `resido_workset` `schema` JSON、多模态 `resido_snr_check` 与 `pre_fold_seq`、3 资源、2 Prompt） |

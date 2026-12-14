@@ -7,6 +7,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import zlib from "node:zlib";
+import { DatabaseSync } from "node:sqlite";
 import { fileURLToPath } from "node:url";
 
 import {
@@ -18,7 +19,18 @@ import {
 } from "../lib/media.js";
 import { isRealUserEvent, selectSubTurnShadowSpan } from "../lib/compact.js";
 import { measureSpanSnr, evaluateSnrTrigger, readTriggerConfig, writeTriggerConfig } from "../lib/snr.js";
-import { buildDistillInput } from "../lib/llm_distill.js";
+import {
+  buildDistillInput,
+  parseDistillJson,
+  parseDeltaDistillJson,
+  readLlmDistillConfig,
+  writeLlmDistillConfig,
+} from "../lib/llm_distill.js";
+import {
+  renderWorkingSet,
+  normalizeSlotName,
+  DEFAULT_SLOT_CAPS,
+} from "../lib/workset.js";
 import { createIntraTurnPruner, readPrunerConfig, writePrunerConfig } from "../lib/pruner.js";
 import {
   scanZstdFrames,
@@ -656,6 +668,221 @@ try {
        && zeroSnap.pressure.contextWindow === 1000000
        && zeroSnap.pressure.capacityBasis === "tokenMeter-surface-fallback",
       `collectSnapshot rejects host tokenMeter pressureTokens=0 and falls back to surface estimate (${zeroSnap.pressure.pressureTokens} tok / ${zeroSnap.pressure.contextWindow})`);
+  }
+
+  // ── 8. Strict 6-Slot Schema v2 (caps, canonical aliases, retire, goal continuity, officialMode) ──
+  console.log("\n[8] Strict 6-Slot Schema v2 (cardinality caps, retire anti-zombie, goal continuity & officialMode)");
+  {
+    ok(normalizeSlotName("verified_state") === "progress"
+       && normalizeSlotName("open_questions") === "open_issue"
+       && normalizeSlotName("next_action") === "next_step"
+       && DEFAULT_SLOT_CAPS.goal === 1 && DEFAULT_SLOT_CAPS.progress === 5 && DEFAULT_SLOT_CAPS.next_step === 1,
+      "normalizeSlotName maps Schema v2 canonical aliases & DEFAULT_SLOT_CAPS enforces strict per-slot limits");
+
+    const now = Date.now();
+    const synthMems = [
+      { id: "g1", status: "active", slot: "goal", content: "Old goal", updatedAt: now - 5000 },
+      { id: "g2", status: "active", slot: "goal", content: "Latest active goal", updatedAt: now },
+      { id: "c_lock", status: "active", slot: "constraint", userLocked: true, content: "Locked invariant rule", updatedAt: now - 1000 },
+      { id: "c_auto", status: "active", slot: "constraint", autoProtected: true, content: "Auto-protected hard constraint", updatedAt: now - 1000 },
+      ...Array.from({ length: 8 }, (_, i) => ({
+        id: `p${i}`, status: "active", slot: "progress", content: `Verified artifact #${i}`, updatedAt: now - (8 - i) * 100,
+      })),
+      { id: "o1", status: "active", slot: "open_issue", content: "Pending API confirmation", updatedAt: now },
+      { id: "n1", status: "active", slot: "next_step", content: "Old next step", updatedAt: now - 5000 },
+      { id: "n2", status: "active", slot: "next_step", content: "Run final verification gate", updatedAt: now },
+    ];
+    const ws = renderWorkingSet({ memories: synthMems, maxTokens: 4000 });
+    ok(ws.text.includes("〔当前目标〕 goal:") && ws.text.includes("〔已验证进展〕 verified_state:")
+       && ws.text.includes("〔待确认事项〕 open_questions:") && ws.text.includes("〔下一步〕 next_action:")
+       && ws.counts.goal === 1 && ws.counts.progress === 5 && ws.counts.nextStep === 1 && ws.cappedCount === 5,
+      `renderWorkingSet enforces strict per-slot caps & split 6-slot headers (capped=${ws.cappedCount}, progress=${ws.counts.progress})`);
+    ok(ws.schema && ws.schema.goal === "Latest active goal"
+       && ws.schema.next_action === "Run final verification gate"
+       && ws.schema.verified_state.length === 5 && ws.schema.constraints.includes("Locked invariant rule")
+       && ws.schema.open_questions[0] === "Pending API confirmation",
+      "renderWorkingSet returns complete machine-readable Schema v2 JSON object");
+
+    // Full JSON parser accepts canonical verified_state / open_questions / next_action
+    const fullParsed = parseDistillJson(JSON.stringify({
+      goal: "Ship Schema v2 cleanly",
+      constraints: [{ text: "Never drop user_locked items", seqs: [1] }],
+      decisions: [{ text: "Use 6 fixed slots", seqs: [2] }],
+      verified_state: [{ text: "workset.js updated", seqs: [3] }],
+      open_questions: [{ text: "Check legacy DB compact path", seqs: [4] }],
+      next_action: "Run full CI gates",
+    }));
+    ok(fullParsed.progress[0] === "workset.js updated"
+       && fullParsed.open_issues[0] === "Check legacy DB compact path"
+       && fullParsed.next_step === "Run full CI gates",
+      "parseDistillJson accepts canonical Schema v2 keys (verified_state / open_questions / next_action)");
+
+    // Delta v2 retire: retires auto_protected zombie decision, blocks user_locked & constraint, preserves omitted goal
+    const s2 = openStore(bridgeDir);
+    const sid = "ses-schema-v2-delta";
+    const mGoal = s2.createMemory({ sessionId: sid, slot: "goal", content: "Deliver Resido Schema v2", userLocked: false, origin: "llm" });
+    const mZombie = s2.createMemory({ sessionId: sid, slot: "decision", content: "v0.7.0 dev branch had 2 failing tests", userLocked: false, origin: "llm" });
+    s2.updateMemory(mZombie.id, { autoProtected: true, recordLog: false });
+    const mHardCon = s2.createMemory({ sessionId: sid, slot: "constraint", content: "严禁绕过沙箱修改宿主代码", userLocked: false, origin: "llm" });
+    s2.updateMemory(mHardCon.id, { autoProtected: true, recordLog: false });
+    const mLocked = s2.createMemory({ sessionId: sid, slot: "decision", content: "Locked architectural choice", userLocked: true, origin: "user" });
+
+    const deltaParsed = parseDeltaDistillJson(JSON.stringify({
+      mode: "delta",
+      keep: ["M3"],
+      retire: [
+        { id: "M2", reason: "v0.7.0 milestone finished" },
+        { id: "M3", reason: "must be blocked because constraint" },
+        { id: "M4", reason: "must be blocked because user_locked" },
+      ],
+      add: [{ slot: "verified_state", text: "All v0.8.4 tests passing", seqs: [10] }],
+      next_action: "Push verified commit",
+    }), [
+      { mid: "M1", mem: s2.getMemory(mGoal.id) },
+      { mid: "M2", mem: s2.getMemory(mZombie.id) },
+      { mid: "M3", mem: s2.getMemory(mHardCon.id) },
+      { mid: "M4", mem: s2.getMemory(mLocked.id) },
+    ]);
+    ok(deltaParsed.goal === "Deliver Resido Schema v2"
+       && deltaParsed.retirements.length === 1 && deltaParsed.retirements[0].id === mZombie.id
+       && deltaParsed.progress.includes("All v0.8.4 tests passing")
+       && deltaParsed.next_step === "Push verified commit",
+      "parseDeltaDistillJson preserves omitted goal, allows retiring zombie decision, and blocks retiring constraint/user_locked");
+
+    const applied = s2.applyDistilledSlots(sid, deltaParsed, { archiveMissing: true });
+    ok(s2.getMemory(mZombie.id).status === "archived"
+       && s2.getMemory(mHardCon.id).status === "active"
+       && s2.getMemory(mLocked.id).status === "active"
+       && applied.diff.retired.length === 1,
+      "applyDistilledSlots archives retired autoProtected decision while keeping constraint & user_locked active");
+
+    // Default officialMode is "structured-schema", still allowing explicit "preserve-official"
+    const defLlm = readLlmDistillConfig(bridgeDir);
+    ok(defLlm.officialMode === "structured-schema", `default llm_distill officialMode is "${defLlm.officialMode}"`);
+    writeLlmDistillConfig(bridgeDir, { officialMode: "preserve-official" });
+    ok(readLlmDistillConfig(bridgeDir).officialMode === "preserve-official", "writeLlmDistillConfig supports explicit preserve-official override");
+    writeLlmDistillConfig(bridgeDir, { officialMode: "structured-schema" });
+  }
+
+  // ── 9. Bounded SQLite Persistence (auto_vacuum, tiered checkpoints, stale archival, project cap, curation TTL) ──
+  console.log("\n[9] Bounded SQLite persistence (auto_vacuum=INCREMENTAL, tiered checkpoints, stale archival & project cap)");
+  {
+    const boundedDir = path.join(tmp, "bounded-db");
+    fs.mkdirSync(boundedDir, { recursive: true });
+    const bStore = openStore(boundedDir);
+    const st0 = bStore.stats();
+    ok(st0.autoVacuum === 2, `new SQLite database enables PRAGMA auto_vacuum = INCREMENTAL (autoVacuum=${st0.autoVacuum})`);
+
+    const now = Date.now();
+    const DAY = 24 * 3600 * 1000;
+    const sesCk = "ses-bounded-ck";
+    // Insert 12 applied checkpoints + 2 old skipped checkpoints
+    for (let i = 0; i < 12; i++) {
+      bStore.recordCheckpoint({
+        id: `ck_b_${i}`,
+        sessionId: sesCk,
+        triggerSource: "snr-degraded",
+        distillMode: "llm-delta",
+        status: "applied",
+        beforeTokens: 20000,
+        afterTokens: 1500,
+        workingSet: "W".repeat(400),
+        diff: { added: [i] },
+        memoriesSnapshotJson: JSON.stringify([{ id: `m_${i}` }]),
+        createdAt: now - (12 - i) * 60_000,
+      });
+    }
+    bStore.recordCheckpoint({
+      id: "ck_skip_old",
+      sessionId: sesCk,
+      triggerSource: "snr-degraded",
+      distillMode: "llm-delta",
+      status: "skipped",
+      skipReason: "cooldown",
+      createdAt: now - 5 * DAY,
+    });
+    bStore.recordCheckpoint({
+      id: "ck_skip_fresh",
+      sessionId: sesCk,
+      triggerSource: "snr-degraded",
+      distillMode: "llm-delta",
+      status: "skipped",
+      skipReason: "cooldown",
+      createdAt: now - 10_000,
+    });
+
+    // Stale session active memory (>35d old) vs locked memory (>35d old)
+    const mStale = bStore.createMemory({ sessionId: "ses-dead-35d", slot: "decision", content: "Old inactive session decision", userLocked: false, origin: "llm" });
+    const mStaleLocked = bStore.createMemory({ sessionId: "ses-dead-35d", slot: "constraint", content: "Old inactive session locked rule", userLocked: true, origin: "user" });
+
+    // Per-project active cap: 35 non-locked project memories + 2 locked project memories
+    const projCapKey = "/tmp/resido-bounded-proj";
+    for (let i = 0; i < 35; i++) {
+      bStore.createMemory({
+        sessionId: "ses-proj-cap",
+        projectKey: projCapKey,
+        scope: "project",
+        slot: "constraint",
+        content: `Project rule #${i}`,
+        userLocked: false,
+        origin: "llm",
+      });
+    }
+    const mProjLocked = bStore.createMemory({
+      sessionId: "ses-proj-cap",
+      projectKey: projCapKey,
+      scope: "project",
+      slot: "constraint",
+      content: "Locked project invariant never evicted",
+      userLocked: true,
+      origin: "user",
+    });
+
+    // Backdate stale session memories + insert old curation_log rows
+    const rawDb = new DatabaseSync(bStore.dbPath);
+    rawDb.prepare("UPDATE memories SET updated_at = ? WHERE id IN (?, ?)").run(now - 35 * DAY, mStale.id, mStaleLocked.id);
+    for (let i = 0; i < 15; i++) {
+      rawDb.prepare("INSERT INTO curation_log(memory_id, session_id, op, before_json, after_json, created_at) VALUES (?, ?, 'edit', NULL, NULL, ?)")
+        .run(`old_cur_${i}`, "ses-cur", now - 45 * DAY + i);
+    }
+    rawDb.close();
+
+    const pRes = bStore.pruneRetention({
+      now,
+      checkpointMaxPerSession: 10,
+      memorySnapshotKeepPerSession: 3,
+      checkpointBodyKeepPerSession: 6,
+      curationLogMinKeep: 5,
+    });
+
+    const cksAfter = bStore.listCheckpoints({ sessionId: sesCk, limit: 50 });
+    const snapNonNull = cksAfter.filter((c) => !!c.hasMemoriesSnapshot).length;
+    const bodyNonNull = cksAfter.filter((c) => !!c.workingSet || !!c.diff).length;
+    ok(pRes.deletedSkippedCheckpoints === 1
+       && bStore.getCheckpoint("ck_skip_old") === null
+       && bStore.getCheckpoint("ck_skip_fresh") !== null
+       && cksAfter.length === 10
+       && snapNonNull === 3 && bodyNonNull === 6,
+      `pruneRetention enforces skipped 3d TTL, per-session cap (10), snapshot cap (3) & body cap (6)`);
+
+    const staleAfter = bStore.getMemory(mStale.id);
+    const staleLockedAfter = bStore.getMemory(mStaleLocked.id);
+    ok(staleAfter !== null && staleAfter.status === "archived"
+       && staleLockedAfter !== null && staleLockedAfter.status === "active",
+      "stale >30d session active memory transitions to archived (getMemory intact) while user_locked stays active");
+
+    const projActive = bStore.listMemories({ sessionId: "ses-proj-cap", projectKey: projCapKey, status: "active", includeShared: true, limit: 100 })
+      .filter((m) => m.scope === "project");
+    const projUnlockedActive = projActive.filter((m) => !m.userLocked);
+    ok(projUnlockedActive.length === 30 && bStore.getMemory(mProjLocked.id).status === "active",
+      `per-project non-locked active cap enforced at 30 while user_locked remains 100% exempt (unlocked=${projUnlockedActive.length})`);
+
+    ok(pRes.deletedCurationLog >= 10 && pRes.incrementalVacuumRan === true,
+      `curation_log >30d TTL pruned (${pRes.deletedCurationLog}) & non-blocking incremental_vacuum ran`);
+
+    const cmp = bStore.compactDatabase();
+    ok(cmp.ok === true && cmp.autoVacuum === 2, `compactDatabase succeeds with autoVacuum=${cmp.autoVacuum}`);
+    bStore.close();
   }
 } finally {
   closeAllStores();

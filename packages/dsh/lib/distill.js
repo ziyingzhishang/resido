@@ -23,6 +23,7 @@ import { gateState, sessionGateCheck } from "../core/tools.js";
 import { resolveDataRoot, auditLogPath } from "../core/paths.js";
 import {
   effectiveLlmDistillSwitch,
+  readLlmDistillConfig,
   distillWithLlm,
   LLM_DISTILL_TAG,
   OFFICIAL_PRESERVED_TAG,
@@ -1119,7 +1120,14 @@ export function createDistiller(opts) {
       let distillMode = "sqlite-fallback";
       let wmTag = "";
       const officialBody = extractOfficialBody(event);
-      if (officialBody && effectiveLlmDistillSwitch(bridgeDir, config)) {
+      const llmCfg = readLlmDistillConfig(bridgeDir, config);
+      if (llmCfg.officialMode !== "preserve-official" && v2Mems.length > 0) {
+        // Schema v2 默认 B 路护栏：已有结构化活跃记忆时优先渲染严格 6 槽工作集，避免被宿主自由文本散文摘要覆写
+        const rendered = renderWorkingSet({ mustKeep: v2Mk, memories: v2Mems });
+        chosenWs = rendered.text;
+        distillMode = "official-structured";
+        wmTag = LLM_DISTILL_TAG;
+      } else if (officialBody && effectiveLlmDistillSwitch(bridgeDir, config)) {
         chosenWs = prependDeterministicGuards(officialBody, { mustKeep: v2Mk, memories: v2Mems });
         distillMode = "official-preserved";
         wmTag = OFFICIAL_PRESERVED_TAG;

@@ -16,6 +16,7 @@ import { resolveDataRoot, auditLogPath } from "./paths.js";
 import { isCheckpointEvent, isRealUserEvent, SUMMARY_OPEN_TAG, SUMMARY_CLOSE_TAG } from "./compact.js";
 import { estimateTokens, extractStreamUsage } from "./tokens.js";
 import { formatEventTextWithMedia } from "./media.js";
+import { normalizeSlotName } from "./workset.js";
 
 export const LLM_DISTILL_TAG = "✨llm";
 export const OFFICIAL_PRESERVED_TAG = "✨official+mk";
@@ -29,56 +30,58 @@ const DEFAULT_CFG = Object.freeze({
   timeoutMs: 25000,
   maxTokens: 2400,
   maxInputChars: 24000,
-  officialMode: "preserve-official",
+  officialMode: "structured-schema", // "structured-schema"（默认，优先用严格 6 槽工作集替代宿主散文） | "preserve-official"
 });
 
-/** Iter 12A + Phase 3 Delta v2 增量蒸馏系统提示词（支持 keep/drop/replace/add，支持记忆演化链与冲突消解，输出体积降 ~70%）。 */
+/** Iter 12A + Phase 3 + Schema v2 严格六槽增量蒸馏系统提示词（支持 keep/drop/replace/retire/add，严禁散文与僵尸决策）。 */
 const DISTILL_DELTA_SYSTEM_PROMPT = [
-  "你是 Resido 的增量上下文蒸馏器。输入中已给出【当前已有结构化记忆】（编号 M1..Mn）与【待折叠新对话片段】。",
-  "为了极速响应并防止跨轮语义漂移，严禁逐字重抄未变化的旧记忆！请只输出一个紧凑合法 JSON 对象：",
+  "你是 Resido 的严格六槽增量上下文蒸馏器。输入中已给出【当前已有结构化记忆】（编号 M1..Mn）与【待折叠新对话片段】。",
+  "禁止自由文本散文摘要，严禁逐字重抄未变化的旧记忆！请只输出一个紧凑合法 JSON 对象：",
   "{",
   '  "mode": "delta",',
   '  "keep": ["M1", "M2"],',
   '  "drop": ["M8"],',
-  '  "replace": [{"old": "M3", "text": "修订/推翻后的新结论（≤100字，保留路径/符号/精确数值）", "seqs": [48], "tags": ["同义词"]}],',
-  '  "add": [{"slot": "progress|decision|constraint|open_issue", "text": "新增关键结论（≤100字，保留路径/符号/精确数值）", "seqs": [42], "tags": ["同义词"]}],',
-  '  "goal": "仅核心目标发生变化时填写，否则省略或空串",',
-  '  "next_step": "紧接最近进展的下一步（无变化可省略）"',
+  '  "retire": [{"id": "M4", "reason": "该里程碑已结束，旧状态/临时决策已过时"}],',
+  '  "replace": [{"old": "M3", "text": "修订/推翻后的新结论（≤70字，保留路径/符号/精确数值）", "seqs": [48], "tags": ["同义词"]}],',
+  '  "add": [{"slot": "verified_state|decision|constraint|open_questions", "text": "新增关键结论（≤70字，保留路径/符号/精确数值）", "seqs": [42], "tags": ["同义词"]}],',
+  '  "goal": "当前核心任务目标（1句，有变化时更新，无变化可省略但勿清空）",',
+  '  "next_action": "紧接最近进展的唯一明确下一步（≤1句，无变化可省略）"',
   "}",
-  "硬性要求：",
-  "1. 未变化且仍有效的旧记忆直接把其编号放入 keep，绝不要放到 add 里重复写；已解决/过时的旧记忆编号放入 drop；",
-  "2. 若新对话明确推翻、修订或更改了某条已有记忆 M#（包括带 🛡️ 的自动保护项），必须写入 replace（指定 old:\"M#\" 与修订后 text），严禁同时保留旧项又在 add 里写矛盾新项；",
-  "3. 仅把新对话中新产生的关键进展、新决策、新约束、新未决项写入 add（最多 8 条，每条 ≤100 字）；",
-  "4. 简洁中文，路径/符号/报错保留英文；若对话含 [图片: ... ref=...]，请提炼关键视觉结论并保留 ref 指针；seqs 仅填新片段真实出现的 1~3 个 [seq=N]；tags 选填 2~3 个简短同义检索词；",
-  "5. 只输出单个 JSON 对象，不要附加解释，不要调用任何工具。",
+  "严格六槽分类纪律与硬性要求：",
+  "1. 槽位边界：constraints 仅放不可违反的硬约束/工程红线（严禁把一次性调研事实放进 constraint）；decisions 仅放仍在生效的技术方案/裁定（严禁放临时状态）；verified_state（progress）仅放已验证文件路径/实测指标/客观产物；open_questions（open_issue）仅放未决问题/阻塞项；goal 与 next_action 各最多 1 条；",
+  "2. 未变化且仍有效的旧记忆直接把编号放入 keep；已解决或过时的普通旧项放入 drop；",
+  "3. 若某条旧决策/旧进展（含带 🛡️ 的自动保护项，但不含人工锁定约束）对应的旧里程碑已完结且不再指导后续工作，请写入 retire（提供 id 与简短 reason）退役归档，杜绝僵尸条目；",
+  "4. 若新对话推翻或修订了某条已有记忆 M#，必须写入 replace（old:\"M#\" + 新 text），严禁新旧矛盾并存；",
+  "5. add 最多 6 条、每条 ≤70 字（极精炼要点，禁止散文）；路径/符号/报错保留英文；含 [图片: ... ref=...] 时提炼关键视觉结论并保留 ref；seqs 仅填新片段真实出现的 1~3 个 [seq=N]；tags 选填 2~3 个简短同义检索词；",
+  "6. 只输出单个 JSON 对象，不要附加解释，不要调用任何工具。",
 ].join("\n");
 
 const DISTILL_DELTA_USER_DIRECTIVE = [
-  "【增量蒸馏指令】请严格输出单个紧凑 JSON（不要重抄未变旧记忆，不要输出说明文字，不要调工具）：",
-  '{"mode":"delta","keep":["M1","M2"],"drop":["M8"],"replace":[{"old":"M3","text":"...","seqs":[48],"tags":["同义词"]}],"add":[{"slot":"progress","text":"...","seqs":[42],"tags":["同义词"]}],"goal":"","next_step":"..."}',
-  "要求：未变旧记忆填进 keep；过期/已解决填进 drop；被新对话推翻或修订的旧记忆填进 replace（避免新旧矛盾并存）；纯新增项填进 add（最多 8 条，≤100 字）。",
+  "【严格六槽增量蒸馏指令】只输出单个紧凑 JSON（零散文、不重抄未变旧项、不调工具）：",
+  '{"mode":"delta","keep":["M1","M2"],"drop":["M8"],"retire":[{"id":"M4","reason":"已完成"}],"replace":[{"old":"M3","text":"...","seqs":[48],"tags":["同义词"]}],"add":[{"slot":"verified_state","text":"...","seqs":[42],"tags":["同义词"]}],"goal":"","next_action":"..."}',
+  "要求：未变项进 keep；过时普通项进 drop；已完成里程碑的过时决策/进展进 retire；被推翻/修订项进 replace；纯新增项进 add（最多 6 条，≤70 字；调研事实归 verified_state 勿入 constraint）。",
 ].join("\n");
 
 const DISTILL_SYSTEM_PROMPT = [
-  "你是 Resido 的上下文结构化蒸馏器。请将下面即将被折叠的对话片段提炼为紧凑、高信噪比的 JSON，供后续模型无缝接续工作。",
+  "你是 Resido 的严格六槽结构化上下文蒸馏器。严禁输出自由文本散文摘要，请将待折叠对话强制提炼为固定 6 槽高信噪比 JSON：",
   "必须且只能输出一个合法 JSON 对象，不要包含额外说明文字，字段如下：",
   "{",
-  '  "goal": "当前核心目标（1~2 句，若无明显目标则为空串）",',
+  '  "goal": "当前唯一核心任务目标（1句，≤80字，不可遗漏）",',
   '  "goal_seqs": [12],',
   '  "goal_tags": ["同义检索词", "核心概念"],',
-  '  "constraints": [{"text": "仍然生效的用户明确约束、规范与工程红线（剔除已解决的旧吐槽和系统通知）", "seqs": [12, 15], "tags": ["同义词", "概念词"]}],',
-  '  "decisions": [{"text": "已确认的技术方案、取舍与关键理由", "seqs": [18], "tags": ["同义词"]}],',
-  '  "progress": [{"text": "已完成的关键修改/验证结论（保留精确文件路径、函数名、关键数值）", "seqs": [20, 21], "tags": ["模块名"]}],',
-  '  "open_issues": [{"text": "当前未解决的问题、阻塞点或待验证项", "seqs": [24], "tags": ["风险点"]}],',
-  '  "next_step": "紧接最近请求的下一步行动（无则空串）",',
-  '  "next_step_seqs": [25],',
-  '  "next_step_tags": ["行动词"]',
+  '  "constraints": [{"text": "不可违反的硬约束、规范与工程红线（≤6条，严禁混入一次性调研事实或旧吐槽）", "seqs": [12, 15], "tags": ["同义词"]}],',
+  '  "decisions": [{"text": "仍在生效的关键技术方案、取舍与裁定（≤5条，严禁放临时状态）", "seqs": [18], "tags": ["同义词"]}],',
+  '  "verified_state": [{"text": "已验证的文件路径、修改产物、实测指标与客观结论（≤5条）", "seqs": [20, 21], "tags": ["模块名"]}],',
+  '  "open_questions": [{"text": "当前待确认事项、未决风险或阻塞点（≤5条）", "seqs": [24], "tags": ["风险点"]}],',
+  '  "next_action": "紧接最近进展的唯一明确下一步（1句，≤80字，无则空串）",',
+  '  "next_action_seqs": [25],',
+  '  "next_action_tags": ["行动词"]',
   "}",
   "硬性要求：",
-  "1. 用简洁中文输出，专业术语/路径/符号/报错原文保留英文；",
-  "2. 若输入中已有前序 <compacted-summary> 或已有记忆，保留仍有效的结论并尽量沿用原措辞（无必要勿微调字眼），剔除已过期条目；",
+  "1. 简洁中文要点（禁止散文段落），专业术语/路径/符号/报错原文保留英文；",
+  "2. 若输入已有前序工作集或已有记忆，保留仍有效结论并沿用原措辞，剔除已完结里程碑的过期状态；",
   "3. 忽略系统提示、技能目录、成员中断通知等平台噪声；",
-  "4. 每条列表项尽量精炼（≤120 字），每类最多 8 条；若片段含 [图片: ... ref=...]，保留关键视觉结论与 ref 指针；seqs 仅填输入片段中真实出现过的 1~3 个 [seq=N] 整数；tags 选填 2~4 个未在正文中逐字出现的简短同义检索词/上位概念（用于历史召回）；",
+  "4. 每条列表项 ≤70 字（最多 ≤100 字）；constraints ≤6 条，decisions/verified_state/open_questions 各 ≤5 条；含 [图片: ... ref=...] 时保留关键视觉结论与 ref 指针；seqs 仅填真实出现的 1~3 个 [seq=N]；tags 选填 2~3 个简短同义检索词；",
   "5. 只输出 JSON，不要调用任何工具。",
 ].join("\n");
 
@@ -119,7 +122,7 @@ export function readLlmDistillConfig(bridgeDir, config) {
     timeoutMs: clampInt(raw.timeoutMs, 5000, 120000, DEFAULT_CFG.timeoutMs),
     maxTokens: clampInt(raw.maxTokens, 400, 4096, DEFAULT_CFG.maxTokens),
     maxInputChars: clampInt(raw.maxInputChars, 4000, 60000, DEFAULT_CFG.maxInputChars),
-    officialMode: "preserve-official",
+    officialMode: raw.officialMode === "preserve-official" ? "preserve-official" : DEFAULT_CFG.officialMode,
   };
 }
 
@@ -134,6 +137,9 @@ export function writeLlmDistillConfig(bridgeDir, patch) {
   if (mode === "custom" && (!provider || !model)) {
     throw new Error("指定模型模式必须同时填写 provider 和 model");
   }
+  const officialMode = p.officialMode === "preserve-official"
+    ? "preserve-official"
+    : (p.officialMode === "structured-schema" ? "structured-schema" : cur.officialMode);
   const next = {
     enabled: p.enabled !== undefined ? !!p.enabled : cur.enabled,
     mode,
@@ -143,7 +149,7 @@ export function writeLlmDistillConfig(bridgeDir, patch) {
     maxTokens: p.maxTokens !== undefined ? clampInt(p.maxTokens, 400, 4096, cur.maxTokens) : cur.maxTokens,
     maxInputChars: p.maxInputChars !== undefined
       ? clampInt(p.maxInputChars, 4000, 60000, cur.maxInputChars) : cur.maxInputChars,
-    officialMode: "preserve-official",
+    officialMode,
     updatedAt: new Date().toISOString(),
   };
   fs.mkdirSync(root, { recursive: true });
@@ -535,16 +541,25 @@ export function parseDistillJson(rawText, validSeqs = null) {
     }
     return { texts, seqLists, tagLists };
   };
+  const rawProgress = [
+    ...(Array.isArray(obj.verified_state) ? obj.verified_state : []),
+    ...(Array.isArray(obj.progress) ? obj.progress : []),
+  ];
+  const rawOpen = [
+    ...(Array.isArray(obj.open_questions) ? obj.open_questions : []),
+    ...(Array.isArray(obj.open_issues) ? obj.open_issues : []),
+  ];
+  const rawNext = obj.next_action !== undefined ? obj.next_action : obj.next_step;
   const cList = cleanList(obj.constraints, 8, 240);
-  const dList = cleanList(obj.decisions, 8, 240);
-  const pList = cleanList(obj.progress, 10, 240);
-  const oList = cleanList(obj.open_issues, 8, 240);
+  const dList = cleanList(obj.decisions, 6, 240);
+  const pList = cleanList(rawProgress, 6, 240);
+  const oList = cleanList(rawOpen, 6, 240);
   const goalText = (obj.goal && typeof obj.goal === "object") ? cleanStr(obj.goal.text, 400) : cleanStr(obj.goal, 400);
   const goalSeqs = cleanSeqs((obj.goal && typeof obj.goal === "object" ? obj.goal.seqs : null) || obj.goal_seqs);
   const goalTags = cleanTags((obj.goal && typeof obj.goal === "object" ? obj.goal.tags : null) || obj.goal_tags);
-  const nextText = (obj.next_step && typeof obj.next_step === "object") ? cleanStr(obj.next_step.text, 300) : cleanStr(obj.next_step, 300);
-  const nextSeqs = cleanSeqs((obj.next_step && typeof obj.next_step === "object" ? obj.next_step.seqs : null) || obj.next_step_seqs);
-  const nextTags = cleanTags((obj.next_step && typeof obj.next_step === "object" ? obj.next_step.tags : null) || obj.next_step_tags);
+  const nextText = (rawNext && typeof rawNext === "object") ? cleanStr(rawNext.text, 300) : cleanStr(rawNext, 300);
+  const nextSeqs = cleanSeqs((rawNext && typeof rawNext === "object" ? rawNext.seqs : null) || obj.next_action_seqs || obj.next_step_seqs);
+  const nextTags = cleanTags((rawNext && typeof rawNext === "object" ? rawNext.tags : null) || obj.next_action_tags || obj.next_step_tags);
 
   const parsed = {
     goal: goalText,
@@ -589,8 +604,10 @@ export function parseDeltaDistillJson(rawText, deltaCatalog = [], validSeqs = nu
   const obj = extractJsonObject(rawText);
   if (!obj || typeof obj !== "object" || Array.isArray(obj)) throw new Error("json-not-object");
 
-  const looksFull = !Array.isArray(obj.keep) && !Array.isArray(obj.drop) && !Array.isArray(obj.add) && !Array.isArray(obj.replace)
-    && (Array.isArray(obj.constraints) || Array.isArray(obj.decisions) || Array.isArray(obj.progress) || Array.isArray(obj.open_issues));
+  const looksFull = !Array.isArray(obj.keep) && !Array.isArray(obj.drop) && !Array.isArray(obj.add)
+    && !Array.isArray(obj.replace) && !Array.isArray(obj.retire)
+    && (Array.isArray(obj.constraints) || Array.isArray(obj.decisions) || Array.isArray(obj.progress)
+      || Array.isArray(obj.verified_state) || Array.isArray(obj.open_issues) || Array.isArray(obj.open_questions));
   if (looksFull) {
     const fullParsed = parseDistillJson(rawText, validSeqs);
     fullParsed._deltaApplied = false;
@@ -654,12 +671,16 @@ export function parseDeltaDistillJson(rawText, deltaCatalog = [], validSeqs = nu
     decision: "decisions",
     decisions: "decisions",
     progress: "progress",
+    verified_state: "progress",
+    verified: "progress",
     open_issue: "open_issues",
     open_issues: "open_issues",
+    open_question: "open_issues",
+    open_questions: "open_issues",
     note: "notes",
     notes: "notes",
   };
-  const caps = { constraints: 8, decisions: 8, progress: 10, open_issues: 8, notes: 8 };
+  const caps = { constraints: 8, decisions: 6, progress: 6, open_issues: 6, notes: 4 };
 
   let goalText = "";
   let goalSeqs = [];
@@ -734,7 +755,7 @@ export function parseDeltaDistillJson(rawText, deltaCatalog = [], validSeqs = nu
     if (!newText || newText === oldClean) continue;
 
     const slotRaw = String(rep.slot || oldMem.slot || "decision").trim().toLowerCase();
-    const targetSlot = canonicalSlotMap[slotRaw] || oldMem.slot || "decision";
+    const targetSlot = normalizeSlotName(slotRaw, canonicalSlotMap[slotRaw] || oldMem.slot || "decision");
     const repSeqs = cleanSeqs(rep.seqs);
     const oldSeqs = Array.isArray(oldMem.sourceSeqs) ? oldMem.sourceSeqs.slice(-4) : [];
     const mergedSeqs = [...new Set([...oldSeqs, ...repSeqs])].slice(-6);
@@ -765,6 +786,26 @@ export function parseDeltaDistillJson(rawText, deltaCatalog = [], validSeqs = nu
     }
   }
 
+  // 0b) Schema v2 抗僵尸显式退役 retire（允许退役已完结里程碑的非人工锁定、非硬约束旧项，含 auto_protected 决策/进展；严禁退役 userLocked 或 constraint）
+  const retiredMids = new Set();
+  const retirements = [];
+  for (const ret of (Array.isArray(obj.retire) ? obj.retire : [])) {
+    const rawId = typeof ret === "string" ? ret : (ret && typeof ret === "object" ? (ret.id ?? ret.old ?? ret.target) : "");
+    const retMid = normMid(rawId);
+    if (!retMid || retiredMids.has(retMid) || replacedMids.has(retMid)) continue;
+    const oldMem = catalogByMid.get(retMid);
+    if (!oldMem || !oldMem.id) continue;
+    if (oldMem.userLocked || oldMem.slot === "constraint") continue;
+    retiredMids.add(retMid);
+    retirements.push({
+      id: oldMem.id,
+      mid: retMid,
+      slot: oldMem.slot,
+      content: oldMem.content,
+      reason: (ret && typeof ret === "object" && ret.reason) ? cleanStr(ret.reason, 160) : "retired-by-delta",
+    });
+  }
+
   // 1) 合并保留的旧记忆（原字保留，零重写漂移！）
   let keptCount = 0;
   const retainMem = (m, isProtected) => {
@@ -783,7 +824,7 @@ export function parseDeltaDistillJson(rawText, deltaCatalog = [], validSeqs = nu
   for (const entry of deltaCatalog || []) {
     if (!entry || !entry.mem) continue;
     const mid = normMid(entry.mid);
-    if (replacedMids.has(mid)) continue;
+    if (replacedMids.has(mid) || retiredMids.has(mid)) continue;
     const m = entry.mem;
     const isDropped = dropSet.has(mid);
     const isProt = !!(m.userLocked || m.autoProtected);
@@ -798,11 +839,11 @@ export function parseDeltaDistillJson(rawText, deltaCatalog = [], validSeqs = nu
     retainMem(m, !!(m.userLocked || m.autoProtected));
   }
 
-  // 2) 合并增量新增条目（支持 add 数组以及增量覆盖 goal / next_step）
+  // 2) 合并增量新增条目（支持 add 数组以及增量覆盖 goal / next_action / next_step）
   let addedCount = 0;
   for (const item of (Array.isArray(obj.add) ? obj.add : [])) {
     if (!item || typeof item !== "object") continue;
-    const slotRaw = String(item.slot || item.type || "progress").trim().toLowerCase();
+    const slotRaw = normalizeSlotName(item.slot || item.type || "progress", "progress");
     const txt = cleanStr(item.text ?? item.content ?? "", 240);
     if (!txt) continue;
     const seqs = cleanSeqs(item.seqs);
@@ -823,12 +864,25 @@ export function parseDeltaDistillJson(rawText, deltaCatalog = [], validSeqs = nu
     const gt = cleanTags((obj.goal && typeof obj.goal === "object" ? obj.goal.tags : null) || obj.goal_tags);
     if (gs.length) goalSeqs = gs;
     if (gt.length) goalTags = gt;
+  } else if (!goalText) {
+    // goal 连续性护栏：Delta 省略 goal 字段且未显式 drop/retire 时，自动沿用目录中既有 goal 防止静默丢失
+    const fallbackGoalEntry = (deltaCatalog || []).find((e) => {
+      if (!e || !e.mem || e.mem.slot !== "goal") return false;
+      const mid = normMid(e.mid);
+      return !dropSet.has(mid) && !retiredMids.has(mid) && !replacedMids.has(mid);
+    });
+    if (fallbackGoalEntry && fallbackGoalEntry.mem) {
+      goalText = cleanStr(fallbackGoalEntry.mem.content, 400);
+      goalSeqs = Array.isArray(fallbackGoalEntry.mem.sourceSeqs) ? fallbackGoalEntry.mem.sourceSeqs.slice(-4) : [];
+      goalTags = Array.isArray(fallbackGoalEntry.mem.tags) ? fallbackGoalEntry.mem.tags.slice(0, 6) : [];
+    }
   }
-  const newNext = (obj.next_step && typeof obj.next_step === "object") ? cleanStr(obj.next_step.text, 300) : cleanStr(obj.next_step, 300);
+  const rawNextObj = obj.next_action !== undefined ? obj.next_action : obj.next_step;
+  const newNext = (rawNextObj && typeof rawNextObj === "object") ? cleanStr(rawNextObj.text, 300) : cleanStr(rawNextObj, 300);
   if (newNext) {
     nextText = newNext;
-    const ns = cleanSeqs((obj.next_step && typeof obj.next_step === "object" ? obj.next_step.seqs : null) || obj.next_step_seqs);
-    const nt = cleanTags((obj.next_step && typeof obj.next_step === "object" ? obj.next_step.tags : null) || obj.next_step_tags);
+    const ns = cleanSeqs((rawNextObj && typeof rawNextObj === "object" ? rawNextObj.seqs : null) || obj.next_action_seqs || obj.next_step_seqs);
+    const nt = cleanTags((rawNextObj && typeof rawNextObj === "object" ? rawNextObj.tags : null) || obj.next_action_tags || obj.next_step_tags);
     if (ns.length) nextSeqs = ns;
     if (nt.length) nextTags = nt;
   }
@@ -864,8 +918,16 @@ export function parseDeltaDistillJson(rawText, deltaCatalog = [], validSeqs = nu
       next_step: nextTags,
     },
     replacements,
+    retirements,
     _deltaApplied: true,
-    _deltaMeta: { keptCount, addedCount, replacedCount: replacements.length, droppedCount: dropSet.size, hiddenRetained: (deltaHidden || []).length },
+    _deltaMeta: {
+      keptCount,
+      addedCount,
+      replacedCount: replacements.length,
+      retiredCount: retirements.length,
+      droppedCount: dropSet.size,
+      hiddenRetained: (deltaHidden || []).length,
+    },
   };
   const totalItems = (parsed.goal ? 1 : 0) + parsed.constraints.length + parsed.decisions.length
     + parsed.progress.length + parsed.open_issues.length + parsed.notes.length + (parsed.next_step ? 1 : 0);
@@ -912,30 +974,31 @@ export function enrichParsedSeqs(parsed, seqEntries) {
   return parsed;
 }
 
-/** 将结构化蒸馏结果与确定性 〔未结事项·必保留〕 渲染为工作集正文。 */
+/** 将结构化蒸馏结果与确定性 〔未结事项·必保留〕 渲染为严格 6 槽 Schema v2 工作集正文。 */
 export function renderDistilledWorkingSet(parsed, ckWorkingSet) {
   const sections = [];
   const mk = extractMustKeepSection(ckWorkingSet);
   if (mk) sections.push(mk);
   if (parsed.goal) {
-    sections.push("〔当前目标〕\n  - " + parsed.goal);
+    sections.push("〔当前目标〕 goal:\n  - " + parsed.goal);
   }
   if (parsed.constraints.length) {
-    sections.push("〔生效约束〕\n" + parsed.constraints.map((x) => "  - " + x).join("\n"));
+    sections.push("〔生效约束〕 constraints:\n" + parsed.constraints.map((x) => "  - " + x).join("\n"));
   }
   if (parsed.decisions.length) {
-    sections.push("〔关键决策〕\n" + parsed.decisions.map((x) => "  - " + x).join("\n"));
+    sections.push("〔关键决策〕 decisions:\n" + parsed.decisions.map((x) => "  - " + x).join("\n"));
   }
   if (parsed.progress.length) {
-    sections.push("〔已完成进展与文件〕\n" + parsed.progress.map((x) => "  - " + x).join("\n"));
+    sections.push("〔已验证进展〕 verified_state:\n" + parsed.progress.map((x) => "  - " + x).join("\n"));
   }
-  if (parsed.open_issues.length || parsed.next_step) {
-    const lines = parsed.open_issues.map((x) => "  - [未决] " + x);
-    if (parsed.next_step) lines.push("  - [下一步] " + parsed.next_step);
-    sections.push("〔未决问题与下一步〕\n" + lines.join("\n"));
+  if (parsed.open_issues.length) {
+    sections.push("〔待确认事项〕 open_questions:\n" + parsed.open_issues.map((x) => "  - " + x).join("\n"));
+  }
+  if (parsed.next_step) {
+    sections.push("〔下一步〕 next_action:\n  - " + parsed.next_step);
   }
   if (Array.isArray(parsed.notes) && parsed.notes.length) {
-    sections.push("〔补充备忘〕\n" + parsed.notes.map((x) => "  - " + x).join("\n"));
+    sections.push("〔补充备忘〕 notes:\n" + parsed.notes.map((x) => "  - " + x).join("\n"));
   }
   return sections.join("\n\n");
 }
@@ -956,8 +1019,8 @@ function resolveTargetModel(cfg, session) {
 
 /** 面向 user 消息首部的精简指令头（与 system 双通道保底：兼容忽略 role="developer" 的第三方 OpenAI 兼容网关）。 */
 const DISTILL_USER_DIRECTIVE = [
-  "【蒸馏任务指令】请将以下待折叠对话提炼为单个合法 JSON 对象（不要输出额外说明，不要调用工具），严格包含字段：",
-  '{"goal":"...","goal_seqs":[12],"goal_tags":["同义词"],"constraints":[{"text":"...","seqs":[12],"tags":["同义词"]}],"decisions":[{"text":"...","seqs":[15],"tags":["同义词"]}],"progress":[{"text":"...","seqs":[18],"tags":["模块名"]}],"open_issues":[{"text":"...","seqs":[20],"tags":["风险点"]}],"next_step":"...","next_step_seqs":[21],"next_step_tags":["行动词"]}',
+  "【严格六槽蒸馏任务指令】严禁散文摘要，请将待折叠对话提炼为单个合法 JSON 对象（不要输出额外说明，不要调用工具），严格包含字段：",
+  '{"goal":"...","goal_seqs":[12],"goal_tags":["同义词"],"constraints":[{"text":"...","seqs":[12],"tags":["同义词"]}],"decisions":[{"text":"...","seqs":[15],"tags":["同义词"]}],"verified_state":[{"text":"...","seqs":[18],"tags":["模块名"]}],"open_questions":[{"text":"...","seqs":[20],"tags":["风险点"]}],"next_action":"...","next_action_seqs":[21],"next_action_tags":["行动词"]}',
   "要求：简洁中文（路径/符号/报错保留英文）；合并前序记忆时尽量沿用未变条目的原措辞并剔除过期项；忽略系统提示与平台噪声；每类最多 8 条且每条≤120 字；seqs 填对应输入片段中真实出现的 1~3 个 [seq=N] 序号；tags 选填 2~4 个简短同义检索词。",
 ].join("\n");
 

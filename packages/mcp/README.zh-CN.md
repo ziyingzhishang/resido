@@ -86,8 +86,8 @@ claude mcp add resido -- npx -y @resido/mcp --db ~/.resido/resido.db
 
 | 工具 | 作用 |
 |---|---|
-| `resido_workset` | 渲染预算封顶的确定性工作集（`≤ max_tokens`），自动豁免 Tier-0a/0b 宪法不变量。 |
-| `resido_remember` | 写入 7 类语义槽位（`goal` / `constraint` / `decision` / `progress` / `open_issue` / `next_step` / `note`），自带密钥脱敏、项目隔离与首轮硬约束自动保护。 |
+| `resido_workset` | 渲染预算封顶、带单槽基数帽的严格 6 槽 Schema v2 工作集（`≤ max_tokens`）并返回结构化 `schema` JSON（`goal` / `constraints` / `decisions` / `verified_state` / `open_questions` / `next_action`），自动豁免 Tier-0a/0b 宪法不变量。 |
+| `resido_remember` | 写入结构化语义槽位（支持 `goal` / `constraint` / `decision` / `verified_state`（`progress`） / `open_questions`（`open_issue`） / `next_action`（`next_step`） / `note`），自带密钥脱敏、项目隔离与首轮硬约束自动保护。 |
 | `resido_recall` | FTS5 + 中文子串 + 语义标签混合召回（覆盖活跃与归档池），屏蔽已被替代旧规并更新贝叶斯引用反馈。 |
 | `resido_evolve` | Delta v2 记忆演化：原子替代旧规则（`supersedes_id`）或查询完整祖先/后代演化链（`mode="lineage"`）。 |
 | `resido_govern` | 锁定/解锁/解除自动保护/已解决/归档/删除/恢复、`undo` 上次修订或 `rollback_checkpoint` 原子回滚（保留换页后人工锁定项并返回逻辑 `preFoldSeq` 与 `rollbackKind`）。 |
@@ -119,7 +119,7 @@ claude mcp add resido -- npx -y @resido/mcp --db ~/.resido/resido.db
 ## 验证与协议
 
 ```bash
-# 运行 JSON-RPC 2.0 Stdio 端到端回归测试（30 项断言）
+# 运行 JSON-RPC 2.0 Stdio 端到端回归测试
 node packages/mcp/tests/smoke_mcp.mjs
 ```
 

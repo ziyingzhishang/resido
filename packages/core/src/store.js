@@ -13,10 +13,30 @@ import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { resolveDataRoot } from "./paths.js";
 import { computeKvAwareRoi } from "./tokens.js";
+import { normalizeSlotName } from "./workset.js";
 
 export const VALID_SLOTS = new Set(["goal", "constraint", "decision", "progress", "open_issue", "next_step", "note"]);
 export const VALID_SCOPES = new Set(["session", "project", "global"]);
 export const VALID_STATUSES = new Set(["active", "resolved", "archived", "deleted"]);
+
+/** 有界 SQLite 持久化默认保留策略（防止单调递增无控制增长，同时 100% 豁免 user_locked=1 人工锁定记忆）。 */
+export const DEFAULT_RETENTION_CONFIG = Object.freeze({
+  checkpointMaxPerSession: 50,
+  checkpointMaxTotal: 1500,
+  skippedCheckpointMaxAgeDays: 3,
+  memorySnapshotKeepPerSession: 3,
+  memorySnapshotMaxAgeDays: 7,
+  checkpointBodyKeepPerSession: 10,
+  checkpointBodyMaxAgeDays: 14,
+  staleSessionArchiveDays: 30,
+  projectActiveMaxPerKey: 30,
+  archivedMemoryMaxTotal: 1500,
+  archivedMemoryMaxAgeDays: 30,
+  curationLogMaxTotal: 1500,
+  curationLogMaxAgeDays: 30,
+  curationLogMinKeep: 200,
+  incrementalVacuumPages: 128,
+});
 
 const SCHEMA_SQL = `
 CREATE TABLE IF NOT EXISTS meta (
@@ -389,6 +409,13 @@ export function openStore(bridgeDir, opts = {}) {
 
   if (dbPath !== ":memory:") fs.mkdirSync(path.dirname(dbPath), { recursive: true });
   const db = new DatabaseSync(dbPath);
+  // 对全新空库默认开启 INCREMENTAL auto_vacuum（须在首页创建前执行），后续由 pruneRetention 非阻塞逐页回收磁盘空间
+  try {
+    const pcRow = db.prepare("PRAGMA page_count;").get();
+    if (Number(pcRow && pcRow.page_count) === 0) {
+      db.exec("PRAGMA auto_vacuum = INCREMENTAL;");
+    }
+  } catch { /* ignore */ }
   db.exec("PRAGMA journal_mode = WAL;");
   db.exec("PRAGMA synchronous = NORMAL;");
   db.exec("PRAGMA busy_timeout = 5000;");
@@ -644,7 +671,8 @@ export function openStore(bridgeDir, opts = {}) {
   function createMemory(input) {
     const content = cleanContent(input && input.content, 400);
     if (!content) throw new Error("记忆正文不能为空");
-    const slot = VALID_SLOTS.has(input && input.slot) ? input.slot : "constraint";
+    const rawSlot = normalizeSlotName(input && input.slot, "");
+    const slot = VALID_SLOTS.has(rawSlot) ? rawSlot : "constraint";
     const scope = VALID_SCOPES.has(input && input.scope) ? input.scope : "session";
     const sessionId = String((input && input.sessionId) || (scope === "session" ? "unknown" : scope));
     const projectKey = normalizeProjectKey(input && (input.projectKey ?? input.cwd));
@@ -676,7 +704,8 @@ export function openStore(bridgeDir, opts = {}) {
     if (!old) throw new Error("被替代的记忆条目不存在: " + oldId);
     const content = cleanContent(input && input.content, 400);
     if (!content) throw new Error("新记忆正文不能为空");
-    const slot = VALID_SLOTS.has(input && input.slot) ? input.slot : old.slot;
+    const rawSlot = normalizeSlotName(input && input.slot, "");
+    const slot = VALID_SLOTS.has(rawSlot) ? rawSlot : old.slot;
     const scope = VALID_SCOPES.has(input && input.scope) ? input.scope : old.scope;
     const sessionId = String((input && input.sessionId) || old.sessionId);
     const projectKey = normalizeProjectKey((input && (input.projectKey ?? input.cwd)) ?? old.projectKey);
@@ -1269,10 +1298,15 @@ export function openStore(bridgeDir, opts = {}) {
     };
     pushList("constraint", "constraints");
     pushList("decision", "decisions");
+    pushList("progress", "verified_state");
     pushList("progress", "progress");
+    pushList("open_issue", "open_questions");
     pushList("open_issue", "open_issues");
     pushList("note", "notes");
-    if (p.next_step) pushItem("next_step", p.next_step, p.next_step_seqs || iseq.next_step, p.next_step_tags || itag.next_step);
+    const nextActionText = p.next_action || p.next_step;
+    if (nextActionText) {
+      pushItem("next_step", nextActionText, p.next_action_seqs || p.next_step_seqs || iseq.next_step, p.next_action_tags || p.next_step_tags || itag.next_step);
+    }
 
     return inTx(() => {
       const locked = getLockedMemories(sid, { projectKey: projKey });
@@ -1296,11 +1330,12 @@ export function openStore(bridgeDir, opts = {}) {
       const autoPromote = opts.autoPromote !== false;
       const bumpSurvival = opts.bumpSurvival !== false;
       const archiveMissing = opts.archiveMissing !== false;
-      const applyReplacements = opts.applyReplacements !== false && archiveMissing;
+      const applyReplacements = opts.applyReplacements !== undefined ? !!opts.applyReplacements : archiveMissing;
       const diff = {
         added: [],
         updated: [],
         replaced: [],
+        retired: [],
         removed: [],
         kept: [],
         promoted: [],
@@ -1376,6 +1411,31 @@ export function openStore(bridgeDir, opts = {}) {
         }
       }
 
+      // 0b) Schema v2 抗僵尸显式退役（retire）：允许归档已完结里程碑的非人工锁定、非硬约束旧项（含 auto_protected 决策/进展），全量审计入 curation_log
+      const rawRetirements = applyReplacements && Array.isArray(p.retirements) ? p.retirements : [];
+      if (rawRetirements.length) {
+        const archRetired = db.prepare("UPDATE memories SET status = 'archived', updated_at = ? WHERE id = ?");
+        for (const ret of rawRetirements) {
+          if (!ret || !ret.id) continue;
+          const old = getMemory(ret.id);
+          if (!old || old.status !== "active" || old.userLocked || old.slot === "constraint") continue;
+          const sameSession = old.scope === "session" && old.sessionId === sid;
+          const sameProject = old.scope === "project" && (!projKey || old.projectKey === projKey);
+          if (!sameSession && !sameProject) continue;
+          archRetired.run(now, old.id);
+          const after = { ...old, status: "archived", updatedAt: now, retireReason: ret.reason || "retired-by-delta" };
+          logCuration(old.id, sid, "retire", old, after);
+          keptIds.add(old.id);
+          diff.retired.push({
+            id: old.id,
+            slot: old.slot,
+            scope: old.scope,
+            content: old.content,
+            reason: ret.reason || "retired-by-delta",
+          });
+        }
+      }
+
       for (const it of incoming) {
         if (seenIn.has(it.key)) continue;
         seenIn.add(it.key);
@@ -1426,6 +1486,17 @@ export function openStore(bridgeDir, opts = {}) {
           diff.updated.push({ id: bestOld.id, slot: bestOld.slot, before: bestOld.content, content: it.content });
           diff.kept.push({ id: bestOld.id, slot: bestOld.slot, content: it.content, evolved: true, autoProtected: !!nextAutoProt, survivalCount: nextSurv });
         } else {
+          // 单例槽位（goal / next_step）：新值入库时自动归档同会话旧非锁定单例，防止同毫秒新旧并存
+          if (it.slot === "goal" || it.slot === "next_step") {
+            const archSingle = db.prepare("UPDATE memories SET status = 'archived', updated_at = ? WHERE id = ?");
+            for (const oldSingle of (prevBySlot.get(it.slot) || [])) {
+              if (!keptIds.has(oldSingle.id) && !oldSingle.userLocked) {
+                archSingle.run(now, oldSingle.id);
+                keptIds.add(oldSingle.id);
+                diff.removed.push({ id: oldSingle.id, slot: oldSingle.slot, content: oldSingle.content });
+              }
+            }
+          }
           const id = makeId("mem");
           const initAutoProt = (it.slot === "constraint" && looksLikeHardConstraint(it.content)) ? 1 : 0;
           ins.run(id, sid, "session", projKey, it.slot, it.content, serializeTags(it.tags), initAutoProt, 1, itemOrigin, JSON.stringify(it.sourceSeqs), checkpointId, null, now, now);
@@ -1447,6 +1518,21 @@ export function openStore(bridgeDir, opts = {}) {
             diff.removed.push({ id: old.id, slot: old.slot, content: old.content });
           }
         }
+      }
+
+      // 保护性封顶：限制单项目非人工锁定 scope='project' 活跃记忆上限，防止长期跨会话无限累积（user_locked=1 100% 豁免）
+      const projectCap = Math.max(1, Number(opts.projectActiveMaxPerKey) || DEFAULT_RETENTION_CONFIG.projectActiveMaxPerKey);
+      if (projKey) {
+        db.prepare(
+          `UPDATE memories SET status = 'archived', updated_at = ?
+           WHERE id IN (
+             SELECT id FROM (
+               SELECT id, ROW_NUMBER() OVER (ORDER BY survival_count DESC, recall_cites DESC, updated_at DESC, id DESC) AS rn
+               FROM memories
+               WHERE scope = 'project' AND project_key = ? AND status = 'active' AND user_locked = 0
+             ) WHERE rn > ?
+           )`
+        ).run(now, projKey, projectCap);
       }
 
       const activeMemories = listMemories({ sessionId: sid, projectKey: projKey, status: "active", includeShared: true, limit: 200 });
@@ -1947,43 +2033,177 @@ export function openStore(bridgeDir, opts = {}) {
     return { deletedGate, deletedLegacyTimeout, deletedSkippedCk, totalDeleted: deletedGate + deletedSkippedCk };
   }
 
-  /** 滚动保留清理（防止 SQLite 随长时间运行无界增长，同时回收超期归档/已删记忆与陈旧快照）。 */
-  function pruneRetention() {
-    const cutoff7d = Date.now() - 7 * 24 * 3600 * 1000;
-    const cutoff30d = Date.now() - 30 * 24 * 3600 * 1000;
+  /** 四层有界滚动保留清理（防止 SQLite 单调递增无控制增长；100% 豁免 user_locked=1 人工锁定记忆）。 */
+  function pruneRetention(opts = {}) {
+    const cfg = { ...DEFAULT_RETENTION_CONFIG, ...(opts && typeof opts === "object" ? opts : {}) };
+    const now = Number(opts && opts.now) || Date.now();
+    const DAY = 24 * 3600 * 1000;
+    const cutoff7d = now - 7 * DAY;
+    const cutoffSkipped = now - Math.max(1, Number(cfg.skippedCheckpointMaxAgeDays) || 3) * DAY;
+    const cutoffMemSnap = now - Math.max(1, Number(cfg.memorySnapshotMaxAgeDays) || 7) * DAY;
+    const cutoffCkBody = now - Math.max(1, Number(cfg.checkpointBodyMaxAgeDays) || 14) * DAY;
+    const cutoffStale = now - Math.max(1, Number(cfg.staleSessionArchiveDays) || 30) * DAY;
+    const cutoffArch = now - Math.max(1, Number(cfg.archivedMemoryMaxAgeDays) || 30) * DAY;
+    const cutoffCur = now - Math.max(1, Number(cfg.curationLogMaxAgeDays) || 30) * DAY;
+    const cutoff30d = now - 30 * DAY;
+
+    const ckPerSes = Math.max(1, Math.round(Number(cfg.checkpointMaxPerSession) || 50));
+    const ckTotal = Math.max(1, Math.round(Number(cfg.checkpointMaxTotal) || 1500));
+    const memSnapKeep = Math.max(1, Math.round(Number(cfg.memorySnapshotKeepPerSession) || 3));
+    const ckBodyKeep = Math.max(1, Math.round(Number(cfg.checkpointBodyKeepPerSession) || 10));
+    const projCap = Math.max(1, Math.round(Number(cfg.projectActiveMaxPerKey) || 30));
+    const archCap = Math.max(1, Math.round(Number(cfg.archivedMemoryMaxTotal) || 1500));
+    const curCap = Math.max(1, Math.round(Number(cfg.curationLogMaxTotal) || 1500));
+    const curMinKeep = Math.max(0, Math.round(Number(cfg.curationLogMinKeep) || 200));
+    const incPages = Math.max(0, Math.round(Number(cfg.incrementalVacuumPages) || 128));
+
+    const summary = {
+      deletedSkippedCheckpoints: 0,
+      deletedOverflowCheckpoints: 0,
+      nulledMemorySnapshots: 0,
+      nulledCheckpointBodies: 0,
+      archivedStaleSessionMemories: 0,
+      archivedOverflowProjectMemories: 0,
+      deletedMemories: 0,
+      deletedCurationLog: 0,
+      incrementalVacuumRan: false,
+    };
+
     inTx(() => {
       db.prepare("DELETE FROM gate_events WHERE created_at < ?").run(cutoff7d);
       db.prepare("DELETE FROM gate_events WHERE id NOT IN (SELECT id FROM gate_events ORDER BY id DESC LIMIT 5000)").run();
       db.prepare("DELETE FROM recall_events WHERE created_at < ?").run(cutoff7d);
       db.prepare("DELETE FROM recall_events WHERE rowid NOT IN (SELECT rowid FROM recall_events ORDER BY created_at DESC LIMIT 2000)").run();
-      db.prepare("DELETE FROM curation_log WHERE id NOT IN (SELECT id FROM curation_log ORDER BY id DESC LIMIT 2000)").run();
-      // 每个会话保留最近 200 条 checkpoint 留痕
-      db.prepare(
+
+      // 1) curation_log 30 天衰减 + 1,500 条全局上限（保底留存最新 200 条用于撤销栈）
+      const rCur = db.prepare(
+        `DELETE FROM curation_log
+         WHERE (created_at < ? OR id NOT IN (SELECT id FROM curation_log ORDER BY id DESC LIMIT ?))
+           AND id NOT IN (SELECT id FROM curation_log ORDER BY id DESC LIMIT ?)`
+      ).run(cutoffCur, curCap, curMinKeep);
+      summary.deletedCurationLog = Number(rCur && rCur.changes) || 0;
+
+      // 2) checkpoints 分级清理：skipped 3 天清理 + 单会话 50 条 + 全局 1,500 条封顶
+      const rSkip = db.prepare("DELETE FROM checkpoints WHERE status = 'skipped' AND created_at < ?").run(cutoffSkipped);
+      summary.deletedSkippedCheckpoints = Number(rSkip && rSkip.changes) || 0;
+      const rCkSes = db.prepare(
         `DELETE FROM checkpoints WHERE id IN (
            SELECT id FROM (
-             SELECT id, ROW_NUMBER() OVER (PARTITION BY session_id ORDER BY created_at DESC) AS rn
+             SELECT id, ROW_NUMBER() OVER (PARTITION BY session_id ORDER BY created_at DESC, rowid DESC) AS rn
              FROM checkpoints
-           ) WHERE rn > 200
+           ) WHERE rn > ?
          )`
-      ).run();
-      // 清理超 30 天的已软删记忆与超过 2000 条的陈旧归档记忆（绝不触碰 active 或活跃/归档的 user_locked）
-      db.prepare("DELETE FROM memories WHERE status = 'deleted' AND updated_at < ?").run(cutoff30d);
-      db.prepare(
-        `DELETE FROM memories WHERE status = 'archived' AND user_locked = 0 AND updated_at < ?
-         AND id NOT IN (SELECT id FROM memories WHERE status = 'archived' ORDER BY updated_at DESC LIMIT 2000)`
-      ).run(cutoff30d);
-      // 清理超 30 天且超出最近 20 条的 checkpoint 记忆态大快照字段（防止长期膨胀）
-      db.prepare(
+      ).run(ckPerSes);
+      const rCkGlob = db.prepare(
+        `DELETE FROM checkpoints WHERE id NOT IN (
+           SELECT id FROM checkpoints ORDER BY created_at DESC, rowid DESC LIMIT ?
+         )`
+      ).run(ckTotal);
+      summary.deletedOverflowCheckpoints = (Number(rCkSes && rCkSes.changes) || 0) + (Number(rCkGlob && rCkGlob.changes) || 0);
+
+      // 3) checkpoints 大载荷分级置空（保留轻量 KPI 元数据）：
+      //    memories_snapshot_json 仅留每会话最新 3 条且 ≤7 天；working_set/diff_json 仅留每会话最新 10 条且 ≤14 天
+      const rMemSnap = db.prepare(
         `UPDATE checkpoints SET memories_snapshot_json = NULL
-         WHERE memories_snapshot_json IS NOT NULL AND created_at < ?
-         AND id NOT IN (SELECT id FROM checkpoints WHERE memories_snapshot_json IS NOT NULL ORDER BY created_at DESC LIMIT 20)`
-      ).run(cutoff30d);
-      // 清理超 30 天且超出 500 行的陈旧会话压力快照
+         WHERE memories_snapshot_json IS NOT NULL
+           AND (created_at < ? OR id IN (
+             SELECT id FROM (
+               SELECT id, ROW_NUMBER() OVER (PARTITION BY session_id ORDER BY created_at DESC, rowid DESC) AS rn
+               FROM checkpoints WHERE memories_snapshot_json IS NOT NULL
+             ) WHERE rn > ?
+           ))`
+      ).run(cutoffMemSnap, memSnapKeep);
+      summary.nulledMemorySnapshots = Number(rMemSnap && rMemSnap.changes) || 0;
+
+      const rCkBody = db.prepare(
+        `UPDATE checkpoints SET working_set = NULL, diff_json = NULL
+         WHERE (working_set IS NOT NULL OR diff_json IS NOT NULL)
+           AND (created_at < ? OR id IN (
+             SELECT id FROM (
+               SELECT id, ROW_NUMBER() OVER (PARTITION BY session_id ORDER BY created_at DESC, rowid DESC) AS rn
+               FROM checkpoints WHERE working_set IS NOT NULL OR diff_json IS NOT NULL
+             ) WHERE rn > ?
+           ))`
+      ).run(cutoffCkBody, ckBodyKeep);
+      summary.nulledCheckpointBodies = Number(rCkBody && rCkBody.changes) || 0;
+
+      // 4) 僵死会话非锁定 active 记忆自动转 archived（保留冷召回与 getMemory 可查性，绝不误删）
+      const rStale = db.prepare(
+        `UPDATE memories SET status = 'archived', updated_at = ?
+         WHERE scope = 'session' AND status = 'active' AND user_locked = 0 AND updated_at < ?
+           AND session_id NOT IN (
+             SELECT session_id FROM memories WHERE updated_at >= ?
+             UNION SELECT session_id FROM checkpoints WHERE created_at >= ?
+             UNION SELECT session_id FROM session_snapshots WHERE sampled_at >= ?
+           )`
+      ).run(now, cutoffStale, cutoffStale, cutoffStale, cutoffStale);
+      summary.archivedStaleSessionMemories = Number(rStale && rStale.changes) || 0;
+
+      // 5) 单项目 scope='project' 非锁定活跃记忆封顶（默认 30/project_key，user_locked=1 100% 豁免）
+      const rProj = db.prepare(
+        `UPDATE memories SET status = 'archived', updated_at = ?
+         WHERE id IN (
+           SELECT id FROM (
+             SELECT id, ROW_NUMBER() OVER (
+               PARTITION BY COALESCE(project_key, '')
+               ORDER BY survival_count DESC, recall_cites DESC, updated_at DESC, id DESC
+             ) AS rn
+             FROM memories
+             WHERE scope = 'project' AND status = 'active' AND user_locked = 0
+           ) WHERE rn > ?
+         )`
+      ).run(now, projCap);
+      summary.archivedOverflowProjectMemories = Number(rProj && rProj.changes) || 0;
+
+      // 6) 清理超 30 天已软删记忆（已显式删除）与超期溢出的非锁定归档记忆（绝不触碰活跃/归档的 user_locked=1）
+      const rDel1 = db.prepare("DELETE FROM memories WHERE status = 'deleted' AND updated_at < ?").run(cutoff30d);
+      const rDel2 = db.prepare(
+        `DELETE FROM memories WHERE status = 'archived' AND user_locked = 0 AND updated_at < ?
+         AND id NOT IN (SELECT id FROM memories WHERE status = 'archived' ORDER BY updated_at DESC LIMIT ?)`
+      ).run(cutoffArch, archCap);
+      summary.deletedMemories = (Number(rDel1 && rDel1.changes) || 0) + (Number(rDel2 && rDel2.changes) || 0);
+
+      // 7) 清理超 30 天且超出 500 行的陈旧会话压力快照
       db.prepare(
         `DELETE FROM session_snapshots WHERE sampled_at < ?
          AND session_id NOT IN (SELECT session_id FROM session_snapshots ORDER BY sampled_at DESC LIMIT 500)`
       ).run(cutoff30d);
     });
+
+    // 8) 非阻塞增量物理页回收（仅在 auto_vacuum = INCREMENTAL (2) 时生效，零卡顿）
+    if (incPages > 0) {
+      try {
+        const av = Number(db.prepare("PRAGMA auto_vacuum;").get()?.auto_vacuum || 0);
+        if (av === 2) {
+          db.exec(`PRAGMA incremental_vacuum(${incPages});`);
+          summary.incrementalVacuumRan = true;
+        }
+      } catch { /* ignore */ }
+    }
+    return summary;
+  }
+
+  /** 将存量旧库一次性升级为 auto_vacuum=INCREMENTAL 并紧缩物理磁盘页 + 截断 WAL（用于人工维护或冷启紧缩）。 */
+  function compactDatabase() {
+    if (dbPath === ":memory:") return { ok: true, skipped: "memory", autoVacuum: 2, beforeBytes: 0, afterBytes: 0 };
+    let beforeBytes = 0;
+    try { beforeBytes = fs.statSync(dbPath).size; } catch { /* ignore */ }
+    try {
+      const avBefore = Number(db.prepare("PRAGMA auto_vacuum;").get()?.auto_vacuum || 0);
+      if (avBefore !== 2) {
+        db.exec("PRAGMA auto_vacuum = INCREMENTAL;");
+        db.exec("VACUUM;");
+      } else {
+        db.exec("PRAGMA incremental_vacuum;");
+      }
+      const wal = walCheckpoint("TRUNCATE");
+      const avAfter = Number(db.prepare("PRAGMA auto_vacuum;").get()?.auto_vacuum || 0);
+      let afterBytes = 0;
+      try { afterBytes = fs.statSync(dbPath).size; } catch { /* ignore */ }
+      return { ok: true, beforeBytes, afterBytes, reclaimedBytes: Math.max(0, beforeBytes - afterBytes), autoVacuum: avAfter, wal };
+    } catch (e) {
+      return { ok: false, beforeBytes, error: String((e && e.message) || e).slice(0, 160) };
+    }
   }
 
   function percentileSorted(arr, p) {
@@ -2638,7 +2858,7 @@ export function openStore(bridgeDir, opts = {}) {
         recallRows: dbSt.recallEvents,
         recallCap: 2000,
         curationRows: Number(curCountRow && curCountRow.n) || 0,
-        curationCap: 2000,
+        curationCap: DEFAULT_RETENTION_CONFIG.curationLogMaxTotal,
       },
       dbStats: {
         ...dbSt,
@@ -2655,12 +2875,20 @@ export function openStore(bridgeDir, opts = {}) {
     const gateTotal = db.prepare("SELECT COUNT(*) AS n FROM gate_events").get().n;
     const recallTotal = db.prepare("SELECT COUNT(*) AS n FROM recall_events").get().n;
     const schemaVersion = Number(getMeta("schema_version") || 0);
+    let autoVacuum = 0;
+    let freelistCount = 0;
+    try {
+      autoVacuum = Number(db.prepare("PRAGMA auto_vacuum;").get()?.auto_vacuum || 0);
+      freelistCount = Number(db.prepare("PRAGMA freelist_count;").get()?.freelist_count || 0);
+    } catch { /* ignore */ }
     let dbBytes = 0;
     try { if (dbPath !== ":memory:") dbBytes = fs.statSync(dbPath).size; } catch { /* ignore */ }
     return {
       dbPath,
       dbBytes,
       schemaVersion,
+      autoVacuum,
+      freelistCount,
       activeMemories: Number(memActive) || 0,
       lockedMemories: Number(memLocked) || 0,
       autoProtectedMemories: Number(memAutoProt) || 0,
@@ -2799,6 +3027,7 @@ export function openStore(bridgeDir, opts = {}) {
     previewMaintenance,
     pruneNoiseLogs,
     pruneRetention,
+    compactDatabase,
     walCheckpoint,
     maybeAutoMaintain,
     stats,
@@ -2829,4 +3058,5 @@ export default {
   VALID_SLOTS,
   VALID_SCOPES,
   VALID_STATUSES,
+  DEFAULT_RETENTION_CONFIG,
 };

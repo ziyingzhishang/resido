@@ -11,14 +11,55 @@ import { estimateTokens } from "./tokens.js";
 
 export const LOCKED_HEADER = "〔人工锁定·永不丢失〕";
 
+/** 严格 6 槽工作集 Schema v2 单槽硬基数上限（user_locked 与 auto_protected 硬约束天然豁免淘汰）。 */
+export const DEFAULT_SLOT_CAPS = Object.freeze({
+  goal: 1,
+  constraint: 6,
+  decision: 5,
+  progress: 5,      // canonical Schema v2 key: verified_state
+  open_issue: 5,    // canonical Schema v2 key: open_questions
+  next_step: 1,     // canonical Schema v2 key: next_action
+  note: 3,
+});
+
+/** 规范槽位别名归一化映射（兼容 Schema v2 英文规范名与历史内部槽位名）。 */
+export const SLOT_ALIAS_MAP = Object.freeze({
+  goal: "goal",
+  goals: "goal",
+  constraint: "constraint",
+  constraints: "constraint",
+  decision: "decision",
+  decisions: "decision",
+  progress: "progress",
+  verified_state: "progress",
+  verified: "progress",
+  state: "progress",
+  open_issue: "open_issue",
+  open_issues: "open_issue",
+  open_question: "open_issue",
+  open_questions: "open_issue",
+  next_step: "next_step",
+  next_steps: "next_step",
+  next_action: "next_step",
+  next_actions: "next_step",
+  note: "note",
+  notes: "note",
+});
+
+/** 将任意槽位输入（含 Schema v2 规范别名）归一化为内部存储槽位名。 */
+export function normalizeSlotName(raw, fallback = "note") {
+  const k = String(raw || "").trim().toLowerCase().replace(/[\s-]+/g, "_");
+  return SLOT_ALIAS_MAP[k] || fallback;
+}
+
 export const SLOT_META = Object.freeze([
-  { key: "constraint", label: "生效约束", header: "〔生效约束〕" },
-  { key: "goal",       label: "当前目标", header: "〔当前目标〕" },
-  { key: "decision",   label: "关键决策", header: "〔关键决策〕" },
-  { key: "progress",   label: "已完成进展与文件", header: "〔已完成进展与文件〕" },
-  { key: "open_issue", label: "未决问题", header: "〔未决问题与下一步〕" },
-  { key: "next_step",  label: "下一步",   header: "〔未决问题与下一步〕" },
-  { key: "note",       label: "补充备忘", header: "〔补充备忘〕" },
+  { key: "constraint", schemaKey: "constraints",    label: "生效约束",   header: "〔生效约束〕 constraints:" },
+  { key: "goal",       schemaKey: "goal",           label: "当前目标",   header: "〔当前目标〕 goal:" },
+  { key: "decision",   schemaKey: "decisions",      label: "关键决策",   header: "〔关键决策〕 decisions:" },
+  { key: "progress",   schemaKey: "verified_state", label: "已验证进展", header: "〔已验证进展〕 verified_state:" },
+  { key: "open_issue", schemaKey: "open_questions", label: "待确认事项", header: "〔待确认事项〕 open_questions:" },
+  { key: "next_step",  schemaKey: "next_action",    label: "下一步",     header: "〔下一步〕 next_action:" },
+  { key: "note",       schemaKey: "notes",          label: "补充备忘",   header: "〔补充备忘〕 notes:" },
 ]);
 
 export function estimateWorksetTokens(text) {
@@ -38,14 +79,18 @@ function eventText(ev) {
 
 export const DEFAULT_WORKSET_MAX_TOKENS = 2500;
 
-/** 将 mustKeep 与 SQLite active memories 确定性渲染为最终工作集正文（带分层硬预算帽）。
+/** 将 mustKeep 与 SQLite active memories 确定性渲染为严格 6 槽 Schema v2 工作集正文（带单槽基数帽 + 分层硬预算帽 + 结构化 schema JSON）。
  *  保护层级：
  *    Tier 0（永不裁剪）：〔未结事项·必保留〕 + 〔人工锁定·永不丢失〕
- *    Tier 1..7（按优先级在 maxTokens 内装填）：goal → constraint → next_step → decision → open_issue → progress → note */
-export function renderWorkingSet({ mustKeep, memories = [], maxTokens = DEFAULT_WORKSET_MAX_TOKENS }) {
+ *    Tier 1..7（按优先级在单槽基数帽与 maxTokens 内装填）：goal → constraint → next_step → decision → open_issue → progress → note */
+export function renderWorkingSet({ mustKeep, memories = [], maxTokens = DEFAULT_WORKSET_MAX_TOKENS, slotCaps = null }) {
   const sections = [];
   const active = (Array.isArray(memories) ? memories : []).filter((m) => m && m.status === "active" && m.content);
   const budgetCap = Number.isFinite(Number(maxTokens)) && Number(maxTokens) > 0 ? Math.round(Number(maxTokens)) : 0;
+  const effectiveCaps = {
+    ...DEFAULT_SLOT_CAPS,
+    ...(slotCaps && typeof slotCaps === "object" ? slotCaps : {}),
+  };
 
   if (mustKeep && mustKeep.status === "ok" && Array.isArray(mustKeep.lines) && mustKeep.lines.length) {
     sections.push(MUSTKEEP_HEADER + "\n" + mustKeep.lines.join("\n"));
@@ -64,7 +109,7 @@ export function renderWorkingSet({ mustKeep, memories = [], maxTokens = DEFAULT_
   }
 
   const bySlot = (slot) => unlocked
-    .filter((m) => m.slot === slot)
+    .filter((m) => normalizeSlotName(m.slot, m.slot) === slot)
     .sort((a, b) => ((b.autoProtected ? 1 : 0) - (a.autoProtected ? 1 : 0)) || ((Number(b.updatedAt) || 0) - (Number(a.updatedAt) || 0)));
 
   const picked = {
@@ -78,35 +123,47 @@ export function renderWorkingSet({ mustKeep, memories = [], maxTokens = DEFAULT_
   };
 
   let usedTokens = sections.length ? estimateWorksetTokens(sections.join("\n\n")) : 0;
-  let droppedCount = 0;
+  let budgetDroppedCount = 0;
+  let cappedCount = 0;
   const headerOverhead = {
-    goal: 12,
-    constraint: 12,
-    decision: 12,
-    progress: 14,
-    open_issue: 16,
-    next_step: 16,
-    note: 12,
+    goal: 14,
+    constraint: 15,
+    decision: 15,
+    progress: 17,
+    open_issue: 17,
+    next_step: 14,
+    note: 14,
   };
   const headerCharged = new Set();
 
-  // 按保护优先级依次装填未锁定槽位（Tier 0b autoProtected=true 受预算帽豁免，永不裁剪）
+  // 按保护优先级依次装填未锁定槽位：
+  // - Tier 0b autoProtected=true 豁免预算帽（硬约束同时豁免单槽基数帽）；
+  // - 单例槽位（goal / next_step）严格服从 cap=1；
+  // - 其余非保护条目服从单槽基数帽（DEFAULT_SLOT_CAPS），防散文化膨胀。
   const priorityOrder = ["goal", "constraint", "next_step", "decision", "open_issue", "progress", "note"];
   for (const slot of priorityOrder) {
     const list = bySlot(slot);
-    const groupKey = (slot === "open_issue" || slot === "next_step") ? "open_next" : slot;
+    const rawCap = effectiveCaps[slot];
+    const cap = Number.isFinite(Number(rawCap)) ? Math.max(0, Math.round(Number(rawCap))) : Infinity;
+    const isSingleton = slot === "goal" || slot === "next_step";
     for (const m of list) {
-      const prefix = slot === "open_issue" ? "  - [未决] " : (slot === "next_step" ? "  - [下一步] " : "  - ");
-      const itemTok = estimateWorksetTokens(prefix + m.content) + (headerCharged.has(groupKey) ? 1 : (headerOverhead[slot] || 12));
-      if (!m.autoProtected && budgetCap > 0 && (usedTokens + itemTok) > budgetCap) {
-        droppedCount += 1;
+      const exemptFromCap = !isSingleton && !!m.autoProtected && (slot === "constraint" || cap > 0);
+      if (!exemptFromCap && picked[slot].length >= cap) {
+        cappedCount += 1;
         continue;
       }
-      headerCharged.add(groupKey);
+      const prefix = "  - ";
+      const itemTok = estimateWorksetTokens(prefix + m.content) + (headerCharged.has(slot) ? 1 : (headerOverhead[slot] || 14));
+      if (!m.autoProtected && budgetCap > 0 && (usedTokens + itemTok) > budgetCap) {
+        budgetDroppedCount += 1;
+        continue;
+      }
+      headerCharged.add(slot);
       usedTokens += itemTok;
       picked[slot].push(m);
     }
   }
+  const droppedCount = budgetDroppedCount + cappedCount;
 
   const goals = picked.goal;
   const cons = picked.constraint;
@@ -116,18 +173,13 @@ export function renderWorkingSet({ mustKeep, memories = [], maxTokens = DEFAULT_
   const nexts = picked.next_step;
   const notes = picked.note;
 
-  if (goals.length) sections.push("〔当前目标〕\n" + goals.map((m) => "  - " + m.content).join("\n"));
-  if (cons.length) sections.push("〔生效约束〕\n" + cons.map((m) => "  - " + m.content).join("\n"));
-  if (decs.length) sections.push("〔关键决策〕\n" + decs.map((m) => "  - " + m.content).join("\n"));
-  if (progs.length) sections.push("〔已完成进展与文件〕\n" + progs.map((m) => "  - " + m.content).join("\n"));
-  if (opens.length || nexts.length) {
-    const lines = [
-      ...opens.map((m) => "  - [未决] " + m.content),
-      ...nexts.map((m) => "  - [下一步] " + m.content),
-    ];
-    sections.push("〔未决问题与下一步〕\n" + lines.join("\n"));
-  }
-  if (notes.length) sections.push("〔补充备忘〕\n" + notes.map((m) => "  - " + m.content).join("\n"));
+  if (goals.length) sections.push("〔当前目标〕 goal:\n" + goals.map((m) => "  - " + m.content).join("\n"));
+  if (cons.length) sections.push("〔生效约束〕 constraints:\n" + cons.map((m) => "  - " + m.content).join("\n"));
+  if (decs.length) sections.push("〔关键决策〕 decisions:\n" + decs.map((m) => "  - " + m.content).join("\n"));
+  if (progs.length) sections.push("〔已验证进展〕 verified_state:\n" + progs.map((m) => "  - " + m.content).join("\n"));
+  if (opens.length) sections.push("〔待确认事项〕 open_questions:\n" + opens.map((m) => "  - " + m.content).join("\n"));
+  if (nexts.length) sections.push("〔下一步〕 next_action:\n" + nexts.map((m) => "  - " + m.content).join("\n"));
+  if (notes.length) sections.push("〔补充备忘〕 notes:\n" + notes.map((m) => "  - " + m.content).join("\n"));
 
   // Iter 13：同项目其他会话未结项弱参考区（放工作集末尾、不进 Tier 0、不入 Gate 强校验、不抢占本会话核心预算）
   let peerMustKeepShown = 0;
@@ -142,9 +194,20 @@ export function renderWorkingSet({ mustKeep, memories = [], maxTokens = DEFAULT_
     }
   }
 
-  if (droppedCount > 0) {
-    sections.push(`〔预算帽提示〕已按 ${budgetCap} tok 上限折叠 ${droppedCount} 条低优先级记忆，均保留于 SQLite 供按需自动召回。`);
+  if (budgetDroppedCount > 0) {
+    sections.push(`〔预算帽提示〕已按 ${budgetCap} tok 上限折叠 ${budgetDroppedCount} 条低优先级记忆，均保留于 SQLite 供按需自动召回。`);
   }
+
+  const lockedBySlot = (s) => locked.filter((m) => normalizeSlotName(m.slot, m.slot) === s).map((m) => m.content);
+  const schema = {
+    goal: goals[0] ? goals[0].content : (lockedBySlot("goal")[0] || ""),
+    constraints: [...lockedBySlot("constraint"), ...cons.map((m) => m.content)],
+    decisions: [...lockedBySlot("decision"), ...decs.map((m) => m.content)],
+    verified_state: [...lockedBySlot("progress"), ...progs.map((m) => m.content)],
+    open_questions: [...lockedBySlot("open_issue"), ...opens.map((m) => m.content)],
+    next_action: nexts[0] ? nexts[0].content : (lockedBySlot("next_step")[0] || ""),
+    notes: [...lockedBySlot("note"), ...notes.map((m) => m.content)],
+  };
 
   const text = sections.join("\n\n");
   return {
@@ -152,7 +215,9 @@ export function renderWorkingSet({ mustKeep, memories = [], maxTokens = DEFAULT_
     tokens: text ? estimateWorksetTokens(text) : 0,
     lockedTexts,
     droppedCount,
+    cappedCount,
     budgetCap,
+    schema,
     counts: {
       total: active.length,
       rendered: locked.length + goals.length + cons.length + decs.length + progs.length + opens.length + nexts.length + notes.length,
@@ -198,6 +263,9 @@ export function buildFallbackWorkingSet({ mustKeep, memories = [], shadow = null
     text,
     tokens: estimateWorksetTokens(text),
     lockedTexts: rendered.lockedTexts,
+    droppedCount: rendered.droppedCount || 0,
+    cappedCount: rendered.cappedCount || 0,
+    schema: rendered.schema,
     counts: rendered.counts,
   };
 }
@@ -227,7 +295,10 @@ export function prependDeterministicGuards(officialBody, { mustKeep, memories = 
 
 export default {
   LOCKED_HEADER,
+  DEFAULT_SLOT_CAPS,
+  SLOT_ALIAS_MAP,
   SLOT_META,
+  normalizeSlotName,
   estimateWorksetTokens,
   renderWorkingSet,
   buildFallbackWorkingSet,

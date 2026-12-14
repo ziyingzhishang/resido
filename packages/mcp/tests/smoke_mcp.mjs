@@ -340,6 +340,42 @@ try {
   const undoRes = await client.callTool("resido_govern", { action: "undo", session_id: "ses_mcp_1" });
   ok(undoRes.ok === true, "resido_govern(action='undo') reverts last curation operation");
 
+  // ── 7b. Strict 6-Slot Schema v2 Canonical Aliases & Structured Schema JSON ──
+  console.log("\n[7b] Strict 6-Slot Schema v2 canonical aliases & resido_workset schema JSON");
+  const remVerified = await client.callTool("resido_remember", {
+    slot: "verified_state",
+    content: "All 3 npm tarballs pass isolated /tmp install checks",
+  });
+  const remOpen = await client.callTool("resido_remember", {
+    slot: "open_questions",
+    content: "Should compactDatabase run automatically on cold startup?",
+  });
+  const remNext = await client.callTool("resido_remember", {
+    slot: "next_action",
+    content: "Run scripts/run-tests.mjs solo after code edits",
+  });
+  ok(remVerified.memory.slot === "progress" && remOpen.memory.slot === "open_issue" && remNext.memory.slot === "next_step",
+    "resido_remember normalizes canonical Schema v2 aliases (verified_state / open_questions / next_action)");
+
+  const foldSchema = await client.callTool("resido_fold", {
+    goal: "Maintain high-SNR Strict 6-Slot Schema v2 working set",
+    verified_state: ["packages/core/src/workset.js exports DEFAULT_SLOT_CAPS"],
+    open_questions: ["Verify auto_vacuum=INCREMENTAL on fresh DB"],
+    next_action: "Verify MCP smoke tests pass",
+    retirements: [{ id: remVerified.memory.id, reason: "superseded by newer verification" }],
+  });
+  ok(foldSchema.ok === true && foldSchema.schema
+     && foldSchema.schema.goal === "Maintain high-SNR Strict 6-Slot Schema v2 working set"
+     && foldSchema.schema.next_action === "Verify MCP smoke tests pass"
+     && foldSchema.schema.verified_state.includes("packages/core/src/workset.js exports DEFAULT_SLOT_CAPS"),
+    "resido_fold accepts canonical Schema v2 fields + retirements and returns structured schema JSON");
+
+  const wsSchema = await client.callTool("resido_workset", { session_id: "ses_mcp_1", project_key: projA });
+  ok(wsSchema.schema && wsSchema.schema.goal === "Maintain high-SNR Strict 6-Slot Schema v2 working set"
+     && wsSchema.workingSet.includes("〔已验证进展〕 verified_state:")
+     && wsSchema.workingSet.includes("〔下一步〕 next_action:"),
+    "resido_workset returns structured schema JSON and dual-friendly 6-slot headers");
+
   // ── 8. Resources, Prompts & Status ─────────────────────────────────────────
   console.log("\n[8] MCP resources, prompts, and resido_status");
   const resList = await client.request("resources/list");
@@ -353,12 +389,12 @@ try {
   ok(pList.result.prompts.length === 2, "prompts/list exposes resido-handoff and resido-distill");
 
   const pDistill = await client.request("prompts/get", { name: "resido-distill" });
-  ok(pDistill.result.messages[0].content.text.includes("M1 ("),
-    "prompts/get resido-distill generates M1..Mn Delta catalog from live SQLite memories");
+  ok(pDistill.result.messages[0].content.text.includes("M1 (") && pDistill.result.messages[0].content.text.includes("Strict 6-Slot Schema v2"),
+    "prompts/get resido-distill generates M1..Mn Strict 6-Slot Schema v2 Delta catalog from live SQLite memories");
 
   const status = await client.callTool("resido_status", {});
-  ok(status.engine === "resido-mcp" && status.sessionActiveMemories >= 2,
-    `resido_status reports Schema v10 telemetry (active=${status.sessionActiveMemories}, locked=${status.sessionLockedCount})`);
+  ok(status.engine === "resido-mcp" && status.sessionActiveMemories >= 2 && status.stats.autoVacuum === 2,
+    `resido_status reports Schema v11 telemetry & autoVacuum=INCREMENTAL (active=${status.sessionActiveMemories}, locked=${status.sessionLockedCount})`);
 
   const stderrOut = await client.close();
   ok(stderrOut.trim() === "", `MCP server kept stderr clean with zero unexpected errors`);
