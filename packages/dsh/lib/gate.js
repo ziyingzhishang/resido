@@ -102,7 +102,7 @@ function findLatestWorksetIndex(texts, evs) {
 function contextBasis(payload, session, ck) {
   const msgs = (payload && payload.messages) || [];
   let surfaceTexts = null, surfaceSeqs = null, wsText = null, cueText = null, cueIdx = -1, realUserCount = null;
-  let kinds = null, ckTs = 0, ckSeq = null, wsIsCheckpoint = false, sinceCheckpointUsers = 0;
+  let kinds = null, types = null, realUserIndices = null, ckTs = 0, ckSeq = null, wsIsCheckpoint = false, sinceCheckpointUsers = 0;
   try {
     const nodes = Array.from((session && session.surface && session.surface.nodes) || []);
     if (nodes.length) {
@@ -129,8 +129,11 @@ function contextBasis(payload, session, ck) {
         sinceCheckpointUsers = evs.filter(isRealUser).length;
       }
       kinds = evs.map(sourceKindOf);                       // WI-191：判据④要按节点身份排除重注入
-      realUserCount = evs.filter(isRealUser).length;
-      for (let i = evs.length - 1; i >= 0; i--) if (isRealUser(evs[i])) { cueIdx = i; break; }
+      types = evs.map((e) => (e && e.type) || "");
+      realUserIndices = [];
+      evs.forEach((e, i) => { if (isRealUser(e)) realUserIndices.push(i); });
+      realUserCount = realUserIndices.length;
+      cueIdx = realUserIndices.length ? realUserIndices[realUserIndices.length - 1] : -1;
       cueText = cueIdx >= 0 ? surfaceTexts[cueIdx] : null;
     }
   } catch { /* surface 不可读 → messages 回退 */ }
@@ -179,6 +182,8 @@ function contextBasis(payload, session, ck) {
     texts,
     seqs: surfaceSeqs,
     kinds,                                                // surface 专有：逐节点 source.kind（回退=null）
+    types,                                                // surface 专有：逐节点 ev.type（回退=null）
+    realUserIndices,                                      // surface 专有：真实用户回合索引表（用于界定近轮保护区）
     wsText,
     wsIsCheckpoint,
     ckTs,
@@ -342,6 +347,7 @@ export function createGate(opts) {
   let lastGateCheck = null;
   let switchCache = { v: "act", ts: 0 };
   const lastActBySid = new Map();             // 按会话隔离的 G2 执行臂基线（防多会话互相限流/跨会话比 delta）
+  const lastDupSkipBySid = new Map();         // 按会话记录纯 duplicate 触发后返回 no-foldable/min-interval 的 (seqA:seqB) 冷却
   let lastActGlobal = { at: 0, checks: 0, wsTok: null };   // 仅用于 getState() 向后兼容展示
   const getLastAct = (sid) => {
     const key = String(sid || "unknown");
@@ -557,10 +563,16 @@ export function createGate(opts) {
     } else skips.push("focus:timeout");
     if (now() > deadline) timedOut = true;
 
-    // ④无冗余失效（有界采样 + seq 级 LRU 缓存 + 长度剪枝）
+    // ④无冗余失效（有界采样 + seq 级 LRU 缓存 + 长度剪枝；排除近轮保护区内重复 tool/result 重读防空转）
     if (!timedOut) {
       const win = Math.min(basis.texts.length, 30);
       const from = basis.texts.length - win;
+      let protectedTailStart = Infinity;
+      if (basis.basis === "surface" && Array.isArray(basis.realUserIndices)) {
+        protectedTailStart = basis.realUserIndices.length <= rg.keep
+          ? 0
+          : basis.realUserIndices[basis.realUserIndices.length - rg.keep];
+      }
       const items = [];
       for (let i = from; i < basis.texts.length; i++) {
         const t = String(basis.texts[i] || "");
@@ -568,17 +580,24 @@ export function createGate(opts) {
         const kind = basis.kinds ? basis.kinds[i] : "";
         if (isHostInjected(t, kind)) continue;
         const seq = basis.seqs ? basis.seqs[i] : null;
+        const type = basis.types ? basis.types[i] : "";
         const m = getCachedTf(sid, seq, t);
-        if (m.size) items.push({ idx: i - from, len: t.length, m });
+        if (m.size) items.push({ idx: i - from, origIdx: i, seq, type, len: t.length, m });
       }
       outer: for (let i = 0; i < items.length; i++) {
         for (let j = i + 1; j < items.length; j++) {
           const a = items[i], b = items[j];
+          // 近轮保护区（keepRecentTurns）内同一工具/文件的二次读取属正常核验，且跨轮蒸馏物理不可折，不判冗余失效
+          if (a.type === "tool/result" && b.type === "tool/result"
+              && a.origIdx >= protectedTailStart && b.origIdx >= protectedTailStart) {
+            continue;
+          }
           if (Math.max(a.len, b.len) > Math.min(a.len, b.len) * 3) continue;
           if (cosineSet(a.m, b.m, 0.9) < 0.9) continue;
           const ov = overlapTokens(a.m, b.m);
           if (ov < 120) continue;
           criteria.redundancy = false;
+          if (a.seq != null && b.seq != null) readings.duplicatePair = `${a.seq}:${b.seq}`;
           reasons.push("duplicate:" + a.idx + "~" + b.idx + "(ov=" + ov
             + ",len=" + a.len + "/" + b.len + ")");
           break outer;
@@ -744,6 +763,18 @@ export function createGate(opts) {
     if (rs.length > 0 && rs.every((x) => String(x).startsWith("budget-low:"))) {
       return gateSkip("budget-low-no-compact");
     }
+    // 纯 duplicate 同对节点冷却：同一 (seqA:seqB) 已返回 no-foldable/min-interval 时不再每步空转写 skipped 检查点
+    const isPureDuplicate = rs.length > 0 && rs.every((x) => String(x).startsWith("duplicate:"));
+    const dupPairKey = (r.readings && r.readings.duplicatePair) ? String(r.readings.duplicatePair) : null;
+    if (isPureDuplicate && dupPairKey) {
+      const prevDup = lastDupSkipBySid.get(sid);
+      if (prevDup && prevDup.pairKey === dupPairKey) {
+        const cooldownMs = prevDup.reason === "no-foldable" ? 10 * 60 * 1000 : 60 * 1000;
+        if ((t0 - prevDup.at) < cooldownMs) {
+          return gateSkip("duplicate-pair-cooldown", { pairKey: dupPairKey, prevReason: prevDup.reason });
+        }
+      }
+    }
     const lastAct = getLastAct(sid);
     if (t0 - lastAct.at < rateMinMs) return gateSkip("rate",
       { sinceActMs: t0 - lastAct.at, need: rateMinMs });
@@ -787,9 +818,19 @@ export function createGate(opts) {
       lastAct.checks = lastAct.sessionChecks;
       lastAct.wsTok = wsTok;
       lastActGlobal = { ...lastAct };
+      lastDupSkipBySid.delete(sid);
       return res;
     }
-    return gateSkip((res && res.reason) || "act-failed");
+    const failReason = (res && res.reason) || "act-failed";
+    if (isPureDuplicate && dupPairKey
+        && (failReason === "no-foldable" || failReason === "min-interval" || failReason === "refresh-in-progress")) {
+      if (lastDupSkipBySid.size >= 256) {
+        const oldest = lastDupSkipBySid.keys().next().value;
+        if (oldest !== undefined) lastDupSkipBySid.delete(oldest);
+      }
+      lastDupSkipBySid.set(sid, { pairKey: dupPairKey, reason: failReason, at: now() });
+    }
+    return gateSkip(failReason);
   }
 
   /** pre-step 中间件：判定不动手（check 档）/判定+执行臂（act 档）；任何情况原样放行（fail-open）。 */

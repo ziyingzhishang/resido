@@ -59,7 +59,8 @@ function readPosInt(...vals) {
   return null;
 }
 
-/** 从 DSH / OpenAI / Anthropic / AI-SDK 各类流式 chunk 中容错提取真实 token usage。 */
+/** 从 DSH / Agnes / OpenAI / Anthropic / AI-SDK 各类流式 chunk 中容错提取真实 token usage。
+ *  自动区分 inclusive（OpenAI/DeepSeek：inputTokens 已含缓存）与 exclusive（DSH/Agnes/Anthropic：inputTokens 仅计未命中缓存输入）。 */
 export function extractStreamUsage(chunk) {
   if (!chunk || typeof chunk !== "object") return null;
   const u = (chunk.usage && typeof chunk.usage === "object")
@@ -78,18 +79,42 @@ export function extractStreamUsage(chunk) {
     u.completion && u.completion.tokens,
   );
   const cachedInputTokens = readPosInt(
-    u.cachedInputTokens, u.cachedTokens, u.cacheReadInputTokens,
-    u.cached_input_tokens, u.cached_tokens, u.cache_read_input_tokens,
+    u.cachedInputTokens, u.cacheReadTokens, u.cachedTokens, u.cacheReadInputTokens,
+    u.cached_input_tokens, u.cache_read_tokens, u.cached_tokens, u.cache_read_input_tokens,
     u.promptTokensDetails && u.promptTokensDetails.cachedTokens,
     u.prompt_tokens_details && u.prompt_tokens_details.cached_tokens,
     u.inputTokenDetails && u.inputTokenDetails.cacheReadTokens,
   ) ?? 0;
+  const cacheWriteTokens = readPosInt(
+    u.cacheCreationTokens, u.cacheWriteTokens, u.cacheCreationInputTokens,
+    u.cache_creation_tokens, u.cache_write_tokens, u.cache_creation_input_tokens,
+    u.inputTokenDetails && u.inputTokenDetails.cacheWriteTokens,
+  ) ?? 0;
+  const totalTokens = readPosInt(u.totalTokens, u.total_tokens);
 
-  if (inputTokens == null && outputTokens == null) return null;
+  if (inputTokens == null && outputTokens == null && cachedInputTokens === 0) return null;
+  const rawIn = inputTokens ?? 0;
+  const rawOut = outputTokens ?? 0;
+
+  let isExclusive = false;
+  if (cachedInputTokens > 0 || cacheWriteTokens > 0) {
+    if (totalTokens != null && totalTokens > 0) {
+      const distExclusive = Math.abs((rawIn + cachedInputTokens + cacheWriteTokens + rawOut) - totalTokens);
+      const distInclusive = Math.abs((rawIn + rawOut) - totalTokens);
+      isExclusive = distExclusive < distInclusive;
+    } else {
+      const hasExclusiveField = u.cacheReadTokens != null || u.cache_read_tokens != null
+        || u.cacheReadInputTokens != null || u.cache_read_input_tokens != null
+        || cacheWriteTokens > 0;
+      isExclusive = hasExclusiveField && (cachedInputTokens > rawIn || cacheWriteTokens > 0);
+    }
+  }
+
+  const effectiveIn = isExclusive ? (rawIn + cachedInputTokens + cacheWriteTokens) : rawIn;
   return {
-    inputTokens: inputTokens ?? 0,
-    outputTokens: outputTokens ?? 0,
-    cachedInputTokens: Math.min(inputTokens ?? 0, cachedInputTokens),
+    inputTokens: effectiveIn,
+    outputTokens: rawOut,
+    cachedInputTokens: Math.min(effectiveIn, cachedInputTokens),
   };
 }
 

@@ -39,6 +39,7 @@ export { readTriggerConfig, writeTriggerConfig, evaluateSnrTrigger, evaluateSubT
 
 export const DEFAULT_STORAGE_CONFIG = Object.freeze({
   rollbackMode: "zero-copy",           // "zero-copy" (默认零拷贝帧截断) | "cow-snapshot"
+  legacySnapshotMaxAgeDays: 7,         // 历史整文件 .jsonl.zstd 快照保留天数（默认 7 天后自动过期回收，0=关闭）
   tailBackupMaxTotalMb: 32,            // 回滚尾部差分备份全局体积上限（MB）
   tailBackupMaxPerSession: 5,          // 单会话最多保留的尾部差分备份份数
   auditMaxBytes: 2 * 1024 * 1024,      // audit.jsonl 轮转触发阈值（默认 2MB）
@@ -58,6 +59,7 @@ function normalizeStorageConfig(raw = {}) {
   const auditKeepBytes = clampInt(raw && raw.auditKeepBytes, Math.min(DEFAULT_STORAGE_CONFIG.auditKeepBytes, maxKeep), 64 * 1024, maxKeep);
   return {
     rollbackMode: mode,
+    legacySnapshotMaxAgeDays: clampInt(raw && raw.legacySnapshotMaxAgeDays, DEFAULT_STORAGE_CONFIG.legacySnapshotMaxAgeDays, 0, 365),
     tailBackupMaxTotalMb: clampInt(raw && raw.tailBackupMaxTotalMb, DEFAULT_STORAGE_CONFIG.tailBackupMaxTotalMb, 4, 512),
     tailBackupMaxPerSession: clampInt(raw && raw.tailBackupMaxPerSession, DEFAULT_STORAGE_CONFIG.tailBackupMaxPerSession, 1, 20),
     auditMaxBytes,
@@ -271,6 +273,11 @@ export function pruneSnapshotsNative(bridgeDir, opts = {}) {
   const maxPerSession = Math.max(1, Number(opts.maxPerSession) || 3);
   const maxTotalFiles = Math.max(2, Number(opts.maxTotalFiles) || 20);
   const maxTotalBytes = Math.max(1024 * 1024, Number(opts.maxTotalBytes) || (512 * 1024 * 1024));
+  const legacyMaxAgeDays = opts.legacySnapshotMaxAgeDays !== undefined
+    ? clampInt(opts.legacySnapshotMaxAgeDays, storageCfg.legacySnapshotMaxAgeDays, 0, 365)
+    : storageCfg.legacySnapshotMaxAgeDays;
+  const legacyMaxAgeMs = legacyMaxAgeDays > 0 ? legacyMaxAgeDays * 24 * 60 * 60 * 1000 : 0;
+  const nowMs = Number.isFinite(Number(opts.nowMs)) ? Number(opts.nowMs) : Date.now();
   const tailMaxPerSession = Math.max(1, Number(opts.tailBackupMaxPerSession) || storageCfg.tailBackupMaxPerSession);
   const tailMaxTotalBytes = Math.max(1024 * 1024, (Number(opts.tailBackupMaxTotalMb) || storageCfg.tailBackupMaxTotalMb) * 1024 * 1024);
 
@@ -280,13 +287,14 @@ export function pruneSnapshotsNative(bridgeDir, opts = {}) {
 
   let scanned = 0;
   let deleted = 0;
+  let legacyExpiredDeleted = 0;
   let keptCount = 0;
   let tailsDeleted = 0;
   let orphansDeleted = 0;
   let legacyDeleted = 0;
   let freedBytes = 0;
 
-  // 1) 历史整文件 .jsonl.zstd 快照剪枝（向后兼容）
+  // 1) 历史整文件 .jsonl.zstd 快照剪枝（TTL 过期回收 + 会话/全局上限向后兼容）
   if (fs.existsSync(snapDir)) {
     const files = [];
     for (const name of fs.readdirSync(snapDir)) {
@@ -302,12 +310,22 @@ export function pruneSnapshotsNative(bridgeDir, opts = {}) {
     }
     scanned = files.length;
     if (files.length) {
-      const bySid = new Map();
+      const toDelete = new Set();
+      const expired = new Set();
+      const liveFiles = [];
       for (const f of files) {
+        if (legacyMaxAgeMs > 0 && (nowMs - f.mtimeMs) > legacyMaxAgeMs) {
+          toDelete.add(f);
+          expired.add(f);
+        } else {
+          liveFiles.push(f);
+        }
+      }
+      const bySid = new Map();
+      for (const f of liveFiles) {
         if (!bySid.has(f.sid)) bySid.set(f.sid, []);
         bySid.get(f.sid).push(f);
       }
-      const toDelete = new Set();
       const kept = [];
       for (const list of bySid.values()) {
         list.sort((a, b) => (b.ts - a.ts) || (b.mtimeMs - a.mtimeMs));
@@ -330,6 +348,7 @@ export function pruneSnapshotsNative(bridgeDir, opts = {}) {
         try {
           fs.unlinkSync(f.full);
           deleted += 1;
+          if (expired.has(f)) legacyExpiredDeleted += 1;
           freedBytes += f.size;
         } catch { /* ignore */ }
       }
@@ -467,6 +486,7 @@ export function pruneSnapshotsNative(bridgeDir, opts = {}) {
     scanned,
     kept: keptCount,
     deleted,
+    legacyExpiredDeleted,
     tailsDeleted,
     orphansDeleted,
     legacyDeleted,

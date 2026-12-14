@@ -992,10 +992,13 @@ async function readLlmStream(stream) {
     if (!chunk || typeof chunk !== "object") continue;
     const u = extractStreamUsage(chunk);
     if (u) {
+      const nextIn = Math.max(u.inputTokens || 0, usage ? usage.inputTokens : 0);
+      const nextOut = Math.max(u.outputTokens || 0, usage ? usage.outputTokens : 0);
+      const nextCached = Math.min(nextIn, Math.max(u.cachedInputTokens || 0, usage ? usage.cachedInputTokens : 0));
       usage = {
-        inputTokens: u.inputTokens || (usage ? usage.inputTokens : 0),
-        outputTokens: u.outputTokens || (usage ? usage.outputTokens : 0),
-        cachedInputTokens: u.cachedInputTokens || (usage ? usage.cachedInputTokens : 0),
+        inputTokens: nextIn,
+        outputTokens: nextOut,
+        cachedInputTokens: nextCached,
       };
     }
     if (chunk.type === "text-delta" && typeof chunk.text === "string") {
@@ -1101,22 +1104,27 @@ export async function distillWithLlm(opts) {
     const { text: raw, usage: providerUsage } = await readLlmStream(stream);
     const estIn = estimateTokens(sysPrompt + "\n" + userPrompt);
     const estOut = estimateTokens(raw);
-    const usage = providerUsage
-      ? {
-          inputTokens: providerUsage.inputTokens > 0 ? providerUsage.inputTokens : estIn,
-          outputTokens: providerUsage.outputTokens > 0 ? providerUsage.outputTokens : estOut,
-          cachedInputTokens: Math.min(
-            providerUsage.inputTokens > 0 ? providerUsage.inputTokens : estIn,
-            providerUsage.cachedInputTokens || 0,
-          ),
-          source: "provider",
-        }
-      : {
-          inputTokens: estIn,
-          outputTokens: estOut,
-          cachedInputTokens: 0,
-          source: "estimated",
-        };
+    let usage;
+    if (providerUsage) {
+      const provIn = providerUsage.inputTokens || 0;
+      const provCached = providerUsage.cachedInputTokens || 0;
+      // 异常下限保护：当上游仅回传未命中缓存的极小增量（如 72 tok）且未上报 cacheRead 字段时，避免拉歪成本台账
+      const suspiciousLowIn = provIn > 0 && estIn >= 1000 && provIn < Math.floor(estIn * 0.15) && provCached === 0;
+      const finalIn = (provIn > 0 && !suspiciousLowIn) ? provIn : estIn;
+      usage = {
+        inputTokens: finalIn,
+        outputTokens: providerUsage.outputTokens > 0 ? providerUsage.outputTokens : estOut,
+        cachedInputTokens: Math.min(finalIn, provCached),
+        source: suspiciousLowIn ? "estimated-floor" : "provider",
+      };
+    } else {
+      usage = {
+        inputTokens: estIn,
+        outputTokens: estOut,
+        cachedInputTokens: 0,
+        source: "estimated",
+      };
+    }
     const rawParsed = useDelta
       ? parseDeltaDistillJson(raw, built.deltaCatalog, sourceSeqs, built.deltaHidden)
       : parseDistillJson(raw, sourceSeqs);

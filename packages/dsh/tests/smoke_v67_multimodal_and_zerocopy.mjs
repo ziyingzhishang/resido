@@ -36,6 +36,7 @@ import {
   maybeRotateAuditLog,
 } from "../lib/distill.js";
 import { openStore, closeAllStores } from "../lib/store.js";
+import { createGate } from "../lib/gate.js";
 import { registerV2Routes } from "../lib/v2_api.js";
 import { auditLogPath } from "../core/paths.js";
 import { buildClientSource, loadAndValidateLocales } from "../scripts/build-client.mjs";
@@ -488,6 +489,26 @@ try {
     ok(prRes.ok && prRes.orphansDeleted === 1 && prRes.legacyDeleted === 1,
       `pruneSnapshotsNative removed orphan latest-*.json & legacy v1 resident-merge-*.json`);
 
+    // Legacy full-file snapshot TTL pruning (>7 days auto-expired even below 20-file / 512MB cap, cascading orphan latest-*.json)
+    const oldSnap = path.join(snapDir, "ses-legacy-old-1796000000000.jsonl.zstd");
+    const freshSnap = path.join(snapDir, "ses-legacy-fresh-1797000000000.jsonl.zstd");
+    fs.writeFileSync(oldSnap, "OLD_ZSTD_PLACEHOLDER".repeat(200));
+    fs.writeFileSync(freshSnap, "FRESH_ZSTD_PLACEHOLDER".repeat(200));
+    const nowSec = Date.now() / 1000;
+    fs.utimesSync(oldSnap, nowSec - 9 * 86400, nowSec - 9 * 86400);
+    fs.utimesSync(freshSnap, nowSec - 2 * 86400, nowSec - 2 * 86400);
+    const oldLatest = path.join(snapDir, "latest-ses-legacy-old.json");
+    const freshLatest = path.join(snapDir, "latest-ses-legacy-fresh.json");
+    fs.writeFileSync(oldLatest, JSON.stringify({ id: "old", backup: oldSnap }));
+    fs.writeFileSync(freshLatest, JSON.stringify({ id: "fresh", backup: freshSnap }));
+    const ttlRes = pruneSnapshotsNative(bridgeDir);
+    ok(ttlRes.ok && ttlRes.legacyExpiredDeleted === 1 && ttlRes.orphansDeleted === 1
+       && !fs.existsSync(oldSnap) && !fs.existsSync(oldLatest)
+       && fs.existsSync(freshSnap) && fs.existsSync(freshLatest),
+      "pruneSnapshotsNative expires >7d legacy .jsonl.zstd & cascades its orphan latest-*.json while keeping <7d snapshot");
+    fs.rmSync(freshSnap, { force: true });
+    fs.rmSync(freshLatest, { force: true });
+
     // Audit log rotation (>2MB → <=512KB newline-aligned valid JSONL)
     const ap = auditLogPath(bridgeDir);
     const bigLine = JSON.stringify({ ts: "2026-12-08T00:00:00.000Z", action: "distill-checkpoint", pad: "X".repeat(200) }) + "\n";
@@ -517,6 +538,7 @@ try {
 
     const getRes1 = await (await settingsSpec.fetch(new Request("http://localhost/api/resido/v2/settings"))).json();
     ok(getRes1.ok && getRes1.storage.rollbackMode === "zero-copy"
+       && getRes1.storage.legacySnapshotMaxAgeDays === 7
        && getRes1.pruner.imageOffloadEnabled === true && getRes1.pruner.keepRecentToolImages === 2
        && getRes1.trigger.maxShadowImages === 4 && getRes1.trigger.protectUserTurnImages === true
        && getRes1.snapshotsSummary && typeof getRes1.snapshotsSummary.totalBytes === "number",
@@ -528,13 +550,14 @@ try {
       body: JSON.stringify({
         trigger: { maxShadowImages: 6, protectUserTurnImages: false },
         pruner: { imageOffloadEnabled: true, keepRecentToolImages: 3, imageOffloadMinTokens: 4500, imageOffloadMinCount: 4 },
-        storage: { rollbackMode: "cow-snapshot", tailBackupMaxTotalMb: 64, tailBackupMaxPerSession: 8, auditMaxBytes: 4 * 1024 * 1024 },
+        storage: { rollbackMode: "cow-snapshot", legacySnapshotMaxAgeDays: 14, tailBackupMaxTotalMb: 64, tailBackupMaxPerSession: 8, auditMaxBytes: 4 * 1024 * 1024 },
       }),
     }))).json();
     ok(postRes.ok
        && postRes.trigger.maxShadowImages === 6 && postRes.trigger.protectUserTurnImages === false
        && postRes.pruner.keepRecentToolImages === 3 && postRes.pruner.imageOffloadMinTokens === 4500 && postRes.pruner.imageOffloadMinCount === 4
-       && postRes.storage.rollbackMode === "cow-snapshot" && postRes.storage.tailBackupMaxTotalMb === 64
+       && postRes.storage.rollbackMode === "cow-snapshot" && postRes.storage.legacySnapshotMaxAgeDays === 14
+       && postRes.storage.tailBackupMaxTotalMb === 64
        && postRes.storage.tailBackupMaxPerSession === 8 && postRes.storage.auditMaxBytes === 4 * 1024 * 1024,
       "POST /api/resido/v2/settings persists and round-trips all multimodal & storage fields");
 
@@ -572,6 +595,54 @@ try {
     const diskClient = fs.readFileSync(path.join(PKG_DIR, "client.js"), "utf8");
     ok(built.code === diskClient && diskClient.includes("imgOffloadEnabled") && diskClient.includes("rollbackMode") && diskClient.includes("protectUserTurnImages"),
       "client.js bundle is byte-synced and exposes all new multimodal & zero-copy storage UI controls");
+  }
+
+  // ── 7. Gate Criterion ④ Active-Turn Tool Re-Read Immunity & Duplicate-Pair Cooldown ──
+  console.log("\n[7] Gate Criterion ④ active-turn tool/result re-read immunity & duplicate-pair cooldown");
+  {
+    const store = openStore(bridgeDir);
+    let repairCalls = 0;
+    const gate = createGate({
+      bridgeDir,
+      store,
+      rateMinMs: 0,
+      rateMinSteps: 0,
+      mustKeepFn: () => ({ status: "ok", header: "", markers: [], items: [], total: 0 }),
+      repairFn: async () => {
+        repairCalls += 1;
+        return { applied: false, reason: "no-foldable" };
+      },
+    });
+    const repeatedToolPayload = "WORKITEM_JSON_PAYLOAD_".repeat(120);
+    // Case A: same active turn (within keepRecentTurns=2) re-reading identical tool/result must NOT trigger false suboptimal
+    const activeTurnMap = new Map([
+      [1, { seq: 1, type: "user/message", data: { source: { kind: "user" }, content: "检查 WI-280 侧栏错位修复状态" } }],
+      [2, { seq: 2, type: "tool/result", data: { content: repeatedToolPayload } }],
+      [3, { seq: 3, type: "assistant/message", data: { message: { content: [{ type: "text", text: "已检查 WI-280 侧栏错位修复状态，正在二次核对工单内容。" }] } } }],
+      [4, { seq: 4, type: "tool/result", data: { content: repeatedToolPayload } }],
+    ]);
+    const activeTurnSess = { id: "ses-gate-reread-active", seq: 5, surface: { nodes: [1, 2, 3, 4] }, eventAt: (s) => activeTurnMap.get(s) };
+    const rActive = gate.runChecks({ agent: { session: activeTurnSess }, messages: [], turn: 1, step: 4 });
+    ok(rActive.criteria.redundancy === true && rActive.verdict === "optimal",
+      `active-turn tool/result re-read inside keepRecentTurns does NOT false-trigger duplicate suboptimal (verdict=${rActive.verdict}, reasons=${JSON.stringify(rActive.reasons)})`);
+
+    // Case B: duplicate tool/result outside keepRecentTurns (Turn 1 when 3 turns exist) STILL caught, and duplicate-pair cooldown stops repeated no-foldable loops
+    const oldDupMap = new Map([
+      [1, { seq: 1, type: "user/message", data: { source: { kind: "user" }, content: "第一轮先读 WI-280 工单" } }],
+      [2, { seq: 2, type: "tool/result", data: { content: repeatedToolPayload } }],
+      [3, { seq: 3, type: "tool/result", data: { content: repeatedToolPayload } }],
+      [4, { seq: 4, type: "user/message", data: { source: { kind: "user" }, content: "第二轮继续推进测试修复" } }],
+      [5, { seq: 5, type: "assistant/message", data: { message: { content: [{ type: "text", text: "测试修复已完成，准备核验最终状态。" }] } } }],
+      [6, { seq: 6, type: "user/message", data: { source: { kind: "user" }, content: "核验最终状态" } }],
+    ]);
+    const oldDupSess = { id: "ses-gate-reread-old", seq: 7, surface: { nodes: [1, 2, 3, 4, 5, 6] }, eventAt: (s) => oldDupMap.get(s) };
+    const rOld = gate.runChecks({ agent: { session: oldDupSess }, messages: [], turn: 3, step: 1 });
+    ok(rOld.criteria.redundancy === false && rOld.readings.duplicatePair === "2:3",
+      `foldable-zone duplicate tool/result still detected with pairKey=${rOld.readings.duplicatePair}`);
+    const act1 = await gate.attemptAct({ agent: { session: oldDupSess } }, rOld);
+    const act2 = await gate.attemptAct({ agent: { session: oldDupSess } }, rOld);
+    ok(act1.reason === "no-foldable" && act2.reason === "duplicate-pair-cooldown" && repairCalls === 1,
+      `duplicate-pair cooldown blocked repeated no-foldable repair loop (repairCalls=${repairCalls}, act2=${act2.reason})`);
   }
 } finally {
   closeAllStores();

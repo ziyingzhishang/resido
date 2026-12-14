@@ -64,6 +64,24 @@ try {
   const u3 = extractStreamUsage({ type: "finish", reason: { kind: "stop", usage: { input_tokens: 2800, output_tokens: 310, cache_read_input_tokens: 900 } } });
   ok(u3 && u3.inputTokens === 2800 && u3.outputTokens === 310 && u3.cachedInputTokens === 900,
     "支持 Anthropic cache_read_input_tokens 嵌套在 finish.reason.usage");
+  const u4 = extractStreamUsage({
+    type: "finish",
+    usage: { inputTokens: 805, outputTokens: 282, totalTokens: 73628, cacheReadTokens: 72541 },
+  });
+  ok(u4 && u4.inputTokens === 73346 && u4.outputTokens === 282 && u4.cachedInputTokens === 72541,
+    "支持 DSH/Agnes exclusive 形态（inputTokens=未命中增量 + cacheReadTokens = 总输入 73346，cached=72541）");
+  const u5 = extractStreamUsage({
+    type: "finish",
+    usage: { prompt_tokens: 10000, completion_tokens: 500, total_tokens: 10500, prompt_tokens_details: { cached_tokens: 7000 } },
+  });
+  ok(u5 && u5.inputTokens === 10000 && u5.outputTokens === 500 && u5.cachedInputTokens === 7000,
+    "支持 OpenAI inclusive + total_tokens 形态不重复累加（inputTokens=10000, cached=7000）");
+  const u6 = extractStreamUsage({
+    type: "finish",
+    usage: { inputTokens: 83, outputTokens: 543, cacheReadTokens: 7400 },
+  });
+  ok(u6 && u6.inputTokens === 7483 && u6.outputTokens === 543 && u6.cachedInputTokens === 7400,
+    "无 totalTokens 且 cacheReadTokens > inputTokens 时自动按 exclusive 合并总输入（7483）");
 
   // ── 3. distillWithLlm 真实流式 usage 捕获与估算降级 ───────────────────────
   console.log("\n[3] distillWithLlm 流式 usage 捕获与降级估算");
@@ -107,6 +125,37 @@ try {
   ok(drEst.used === true && drEst.usage && drEst.usage.source === "estimated"
      && drEst.usage.inputTokens > 100 && drEst.usage.outputTokens > 20,
     `provider 未返回 usage 时自动降级为分语言实测文本估算（source=estimated, in=${drEst.usage.inputTokens}, out=${drEst.usage.outputTokens}）`);
+
+  // DSH/Agnes exclusive usage 与异常极小输入下限保护
+  const bigEvMap = new Map([
+    [1, { seq: 1, type: "user/message", data: { source: { kind: "user" }, content: "请排查支付模块延迟并保持时间校验红线：" + "日志明细_".repeat(1200) } }],
+    [2, { seq: 2, type: "assistant/message", data: { message: { content: [{ type: "text", text: "已完成排查并修复。" }] } } }],
+  ]);
+  const mockLlmAgnesExclusive = {
+    async *stream() {
+      yield { type: "text-delta", text: jsonPayload };
+      yield { type: "finish", reason: { kind: "stop" }, usage: { inputTokens: 83, outputTokens: 543, totalTokens: 7926, cacheReadTokens: 7300 } };
+    },
+  };
+  const drAgnes = await distillWithLlm({
+    llm: mockLlmAgnesExclusive, session: fakeSession, shadow, eventAt: (s) => bigEvMap.get(s), bridgeDir,
+  });
+  ok(drAgnes.used === true && drAgnes.usage && drAgnes.usage.source === "provider"
+     && drAgnes.usage.inputTokens === 7383 && drAgnes.usage.cachedInputTokens === 7300 && drAgnes.usage.outputTokens === 543,
+    "Agnes exclusive 流式 usage 正确合并总输入 7383 与缓存命中 7300");
+
+  const mockLlmSuspiciousLow = {
+    async *stream() {
+      yield { type: "text-delta", text: jsonPayload };
+      yield { type: "finish", reason: { kind: "stop" }, usage: { inputTokens: 72, outputTokens: 400 } };
+    },
+  };
+  const drFloor = await distillWithLlm({
+    llm: mockLlmSuspiciousLow, session: fakeSession, shadow, eventAt: (s) => bigEvMap.get(s), bridgeDir,
+  });
+  ok(drFloor.used === true && drFloor.usage && drFloor.usage.source === "estimated-floor"
+     && drFloor.usage.inputTokens >= 1000 && drFloor.usage.outputTokens === 400,
+    `无 cache 字段且上报异常极小输入（72 tok vs est>=1000）时触发 estimated-floor 下限保护（in=${drFloor.usage.inputTokens}, out=400）`);
 
   // ── 4. KV Cache 感知 ROI 模型检验 ─────────────────────────────────────────
   console.log("\n[4] KV Cache 感知 ROI 模型");
