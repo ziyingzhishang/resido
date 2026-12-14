@@ -679,11 +679,11 @@ export function resolveContextWindow(session, pressureFn) {
   return { contextWindow: null, source: "unavailable" };
 }
 
-/** 触发源判定 + 压力快照（WI-138 + P0-2/P0-4 统一口径）。 */
-function collectSnapshot(session, event, official, pressureFn) {
-  const cpSeq = Number.isFinite(event.seq) ? Number(event.seq) : null;
+/** 触发源判定 + 压力快照（WI-138 + P0-2/P0-4 统一口径；屏蔽宿主断网失败回传 pressureTokens=0 污染）。 */
+export function collectSnapshot(session, event, official, pressureFn) {
+  const cpSeq = Number.isFinite(event && event.seq) ? Number(event.seq) : null;
   const eventAt = (seq) => { try { return session.eventAt(seq); } catch { return undefined; } };
-  const start = findCompactionStart(eventAt, cpSeq, official.compactionId);
+  const start = official ? findCompactionStart(eventAt, cpSeq, official.compactionId) : null;
   const triggerSource = !start ? "unknown" : (start.sourceCommandId ? "manual" : "auto");
   const triggerBasis = !start ? "compaction/start 未找到"
     : "compaction/start.sourceCommandId=" + (start.sourceCommandId || "absent");
@@ -696,15 +696,28 @@ function collectSnapshot(session, event, official, pressureFn) {
       return e && e.type === "user/message" && !isCheckpointEvent(e);
     }).length;
   } catch { /* 表面不可读 */ }
-  // 压力口径兜底链（P0-4：区分真实 contextWindow 与输出上限 maxTokens）
+  // 压力口径兜底链（P0-4：区分真实 contextWindow 与输出上限 maxTokens；拒绝采信宿主断网清零的 pressureTokens<=0）
   let pressureTokens = null, contextWindow = null, basis = "unavailable", note = null;
   if (typeof pressureFn === "function") {
     try {
       const p = pressureFn(session) || {};
-      if (p.pressureTokens !== undefined || p.contextWindow !== undefined) {
-        pressureTokens = p.pressureTokens ?? null;
-        contextWindow = Number(p.contextWindow) > 0 ? Number(p.contextWindow) : null;
-        basis = "tokenMeter";
+      const tmPressure = Number(p.pressureTokens);
+      const tmWindow = Number(p.contextWindow);
+      if (tmPressure > 0 || tmWindow > 0) {
+        contextWindow = tmWindow > 0 ? tmWindow : null;
+        if (tmPressure > 0) {
+          pressureTokens = tmPressure;
+          basis = "tokenMeter";
+        } else if (nodesArr.length > 0) {
+          // 宿主 dsh-token-meter 在 LLM 断网失败（assistant/attempt 全零 usage）时会短暂将 pressureTokens 置 0；
+          // 与 v2_api.js 对齐：拒绝采信 0，自动回退表面节点估算并保留 tokenMeter.contextWindow。
+          pressureTokens = shadowPriceTokens(eventAt, nodesArr);
+          basis = "tokenMeter-surface-fallback";
+          note = "tokenMeter.pressureTokens<=0（如 LLM 断网失败清零），已回退表面节点估算值并保留 tokenMeter.contextWindow";
+        } else {
+          pressureTokens = 0;
+          basis = "tokenMeter";
+        }
       }
     } catch { /* tokenMeter 异常 → 走兜底 */ }
   }
@@ -719,6 +732,10 @@ function collectSnapshot(session, event, official, pressureFn) {
       + (pressureTokens !== null ? "表面节点估算值" : "不可得（表面为空）")
       + "；contextWindow=" + (contextWindow !== null ? win.source
         : "不可得（会话无 contextWindow 容量字段，仅走绝对体量兜底）");
+  }
+  if (contextWindow === null) {
+    const win = resolveContextWindow(session, null);
+    if (win.contextWindow !== null) contextWindow = win.contextWindow;
   }
   const pressure = { surfaceNodes, surfaceTurns, pressureTokens, contextWindow,
                      capacityBasis: basis, capacityNote: note };

@@ -29,6 +29,7 @@ import {
 } from "../lib/zstd_rollback.js";
 import {
   createDistiller,
+  collectSnapshot,
   readStorageConfig,
   writeStorageConfig,
   inspectSnapshotsUsage,
@@ -643,6 +644,18 @@ try {
     const act2 = await gate.attemptAct({ agent: { session: oldDupSess } }, rOld);
     ok(act1.reason === "no-foldable" && act2.reason === "duplicate-pair-cooldown" && repairCalls === 1,
       `duplicate-pair cooldown blocked repeated no-foldable repair loop (repairCalls=${repairCalls}, act2=${act2.reason})`);
+
+    // Host tokenMeter pressureTokens=0 (LLM network failure) must fall back to shadowPriceTokens while preserving contextWindow
+    const zeroSnap = collectSnapshot(
+      oldDupSess,
+      { seq: 6 },
+      null,
+      () => ({ pressureTokens: 0, contextWindow: 1000000 }),
+    );
+    ok(zeroSnap.pressure.pressureTokens > 500
+       && zeroSnap.pressure.contextWindow === 1000000
+       && zeroSnap.pressure.capacityBasis === "tokenMeter-surface-fallback",
+      `collectSnapshot rejects host tokenMeter pressureTokens=0 and falls back to surface estimate (${zeroSnap.pressure.pressureTokens} tok / ${zeroSnap.pressure.contextWindow})`);
   }
 } finally {
   closeAllStores();
