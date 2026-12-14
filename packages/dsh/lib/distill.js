@@ -29,7 +29,7 @@ import {
   OFFICIAL_PRESERVED_TAG,
 } from "./llm_distill.js";
 import { openStore } from "./store.js";
-import { readMustKeep } from "./mustkeep.js";
+import { readMustKeep, readRecentSettledTasks } from "./mustkeep.js";
 import { renderWorkingSet, buildFallbackWorkingSet, prependDeterministicGuards } from "./workset.js";
 import { SUMMARY_OPEN_TAG, SUMMARY_CLOSE_TAG } from "./compact.js";
 import { readTriggerConfig, writeTriggerConfig, evaluateSnrTrigger, evaluateSubTurnTrigger, measureSpanSnr } from "./snr.js";
@@ -1362,9 +1362,13 @@ export function createDistiller(opts) {
             }
           }
           if (!dr) {
+            let settledTasksText = "";
+            try {
+              settledTasksText = readRecentSettledTasks({ sessionId: sid, parentSessionId }).text || "";
+            } catch { /* fail-soft */ }
             dr = await runLlmDistill({
               llm, session, shadow, eventAt, ck, bridgeDir, config, deadline,
-              existingMemories: unlockedMems, lockedMemories: lockedMems,
+              existingMemories: unlockedMems, lockedMemories: lockedMems, settledTasksText,
               timeoutMsOverride: (shadow.subTurn || snap.triggerSource === "snr-coldstart") ? 35000 : null,
             });
           }
@@ -1890,9 +1894,14 @@ export function createDistiller(opts) {
       const runLlmDistill = llmDistillFn || distillWithLlm;
       const promise = (async () => {
         try {
+          const preParentSid = (session && session.header && (session.header.parentSession || session.header.parentSessionId)) || undefined;
+          let settledTasksText = "";
+          try {
+            settledTasksText = readRecentSettledTasks({ sessionId: sid, parentSessionId: preParentSid }).text || "";
+          } catch { /* fail-soft */ }
           const dr = await runLlmDistill({
             llm, session, shadow, eventAt, ck: null, bridgeDir, config, deadline: null,
-            existingMemories: unlockedMems, lockedMemories: lockedMems,
+            existingMemories: unlockedMems, lockedMemories: lockedMems, settledTasksText,
           });
           if (dr && dr.used && (dr.parsed || dr.workingSet)) {
             boundMap(preDistillCache, sid, {

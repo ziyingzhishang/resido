@@ -26,6 +26,9 @@ const STATUS_RANK = { working: 0, assigned: 1, open: 2 };
 
 const _cache = new Map();
 const _cwdCache = new Map();
+const _archiveWiCache = new Map();
+const ARCHIVE_MAX_FILES = 3;
+const ARCHIVE_TIMEBOX_MS = 2;
 const _fnIds = new WeakMap();
 let _nextFnId = 1;
 
@@ -308,8 +311,57 @@ export function readMustKeep(opts = {}) {
   const ownRows = [];
   const peerRows = [];
 
+  // M1：仅在活跃 AT 关联的 workitemId 于活跃 workitems.json 未命中时，按倒序最多查最近 3 个月档（带 mtime:size 轻量索引缓存 + 2ms 时间盒，超时 fail-closed）
+  let archiveBudgetStart = null;
+  let archiveTimedOut = false;
+  const lookupArchivedWorkitem = (targetId) => {
+    if (!targetId || archiveTimedOut) return null;
+    if (archiveBudgetStart === null) archiveBudgetStart = performance.now();
+    const archDir = path.join(dir, "archive");
+    let files;
+    try {
+      files = fs.readdirSync(archDir)
+        .filter((f) => /^workitems-\d{4}-\d{2}\.json$/.test(f))
+        .sort()
+        .reverse()
+        .slice(0, ARCHIVE_MAX_FILES);
+    } catch {
+      return null;
+    }
+    for (const f of files) {
+      if ((performance.now() - archiveBudgetStart) > ARCHIVE_TIMEBOX_MS) {
+        archiveTimedOut = true;
+        return null;
+      }
+      const fp = path.join(archDir, f);
+      const fsig = statSig(fp);
+      let entry = _archiveWiCache.get(fp);
+      if (!entry || entry.sig !== fsig) {
+        const parsed = readJsonSoft(fp);
+        const idx = new Map();
+        for (const x of (Array.isArray(parsed && parsed.items) ? parsed.items : [])) {
+          if (x && typeof x === "object" && x.id) {
+            idx.set(String(x.id), {
+              sessionId: x.sessionId || "",
+              scope: x.scope || "",
+              cwd: x.cwd || "",
+              workspace: x.workspace || "",
+            });
+          }
+        }
+        if (_archiveWiCache.size > 32) _archiveWiCache.clear();
+        entry = { sig: fsig, idx };
+        _archiveWiCache.set(fp, entry);
+      }
+      const hit = entry.idx.get(targetId);
+      if (hit) return hit;
+    }
+    return null;
+  };
+
   const classifyAndPush = (kind, rawItem) => {
-    const linkedWi = (kind === "AT" && rawItem.workitemId) ? (wiById.get(String(rawItem.workitemId)) || null) : null;
+    const rawWiId = (kind === "AT" && rawItem.workitemId) ? String(rawItem.workitemId) : "";
+    const linkedWi = rawWiId ? (wiById.get(rawWiId) || lookupArchivedWorkitem(rawWiId)) : null;
     const effSid = String(rawItem.sessionId || (linkedWi && linkedWi.sessionId) || "").trim();
     const effScope = String(rawItem.scope || (linkedWi && linkedWi.scope) || "").trim().toLowerCase();
     const explicitCwd = normPath(rawItem.cwd || rawItem.workspace || (linkedWi && (linkedWi.cwd || linkedWi.workspace)) || "");
@@ -429,9 +481,70 @@ export function readMustKeep(opts = {}) {
   return val;
 }
 
+/** M2：只读抽取最近 windowHours（默认 24h）内本会话已完结的外部工单与已销账关注项摘要，
+ *  仅在 LLM 蒸馏前作为只读提示喂入 buildDistillInput，交由蒸馏模型在锁与事务内安全决定是否 retire；
+ *  零旁路写库、零 memVersion 扰动、零 Gate 热路径开销。 */
+export function readRecentSettledTasks(opts = {}) {
+  const dir = resolveSuperagentDir(opts.dir);
+  const reqSid = opts && opts.sessionId ? String(opts.sessionId).trim() : "";
+  const parentSid = opts && opts.parentSessionId ? String(opts.parentSessionId).trim() : "";
+  const ownSids = new Set([reqSid, parentSid].filter(Boolean));
+  if (!ownSids.size) return { lines: [], text: "" };
+
+  const nowMs = Number.isFinite(Number(opts.nowMs)) ? Number(opts.nowMs) : Date.now();
+  const windowHours = Number.isFinite(Number(opts.windowHours)) ? Math.max(1, Number(opts.windowHours)) : 24;
+  const windowMs = windowHours * 3600 * 1000;
+  const maxItems = Number.isFinite(Number(opts.maxItems)) ? Math.max(1, Math.min(12, Math.round(Number(opts.maxItems)))) : 6;
+  const maxChars = Number.isFinite(Number(opts.maxChars)) ? Math.max(120, Math.round(Number(opts.maxChars))) : 420;
+
+  const wi = readJsonSoft(path.join(dir, "workitems.json"));
+  const at = readJsonSoft(path.join(dir, "attention.json"));
+  if (wi === null && at === null) return { lines: [], text: "" };
+
+  const rawWis = Array.isArray(wi && wi.items) ? wi.items : [];
+  const wiById = new Map();
+  for (const x of rawWis) {
+    if (x && typeof x === "object" && x.id) wiById.set(String(x.id), x);
+  }
+
+  const hits = [];
+  for (const x of rawWis) {
+    if (!x || typeof x !== "object") continue;
+    if (x.status !== "done" && x.status !== "failed") continue;
+    const sid = String(x.sessionId || "").trim();
+    if (!sid || !ownSids.has(sid)) continue;
+    const ts = parseTsMs(x.updatedAt || x.createdAt);
+    if (!ts || (nowMs - ts) > windowMs || (ts - nowMs) > 60_000) continue;
+    const suffix = x.result ? ` → ${oneLine(x.result, 70)}` : "";
+    hits.push({ ts, line: `- [${x.id}|${x.status}] ${oneLine(x.title, 60)}${suffix}` });
+  }
+  for (const a of (Array.isArray(at && at.items) ? at.items : [])) {
+    if (!a || typeof a !== "object" || a.resolvedAt == null) continue;
+    const linked = a.workitemId ? (wiById.get(String(a.workitemId)) || null) : null;
+    const sid = String(a.sessionId || (a.source && a.source.id) || (linked && linked.sessionId) || "").trim();
+    if (!sid || !ownSids.has(sid)) continue;
+    const ts = parseTsMs(a.resolvedAt);
+    if (!ts || (nowMs - ts) > windowMs || (ts - nowMs) > 60_000) continue;
+    const note = a.resolution && a.resolution.note ? ` → ${oneLine(a.resolution.note, 50)}` : "";
+    hits.push({ ts, line: `- [${a.id}|cleared] ${oneLine(a.question, 60)}${note}` });
+  }
+
+  hits.sort((a, b) => b.ts - a.ts);
+  const lines = [];
+  let used = 0;
+  for (const h of hits) {
+    if (lines.length >= maxItems) break;
+    if (lines.length > 0 && (used + h.line.length + 1) > maxChars) break;
+    lines.push(h.line);
+    used += h.line.length + 1;
+  }
+  return { lines, text: lines.join("\n") };
+}
+
 export function clearMustKeepCache() {
   _cache.clear();
   _cwdCache.clear();
+  _archiveWiCache.clear();
 }
 
 export default {
@@ -440,5 +553,6 @@ export default {
   resolveSuperagentDir,
   resolveSessionCwdFromProjCache,
   readMustKeep,
+  readRecentSettledTasks,
   clearMustKeepCache,
 };

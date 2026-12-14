@@ -305,6 +305,7 @@ export function buildDistillInput(shadow, eventAt, maxInputChars = DEFAULT_CFG.m
   const lockedMems = extra && Array.isArray(extra.lockedMemories) ? extra.lockedMemories : [];
   const existingMems = extra && Array.isArray(extra.existingMemories) ? extra.existingMemories : [];
   const priorSummaries = extra && Array.isArray(extra.priorSummaries) ? extra.priorSummaries.filter(Boolean) : [];
+  const settledTasksText = (extra && typeof extra.settledTasksText === "string") ? extra.settledTasksText.trim() : "";
   const isBootstrap = lockedMems.length === 0 && existingMems.length === 0 && !priorCheckpoint;
 
   if (lockedMems.length) {
@@ -353,6 +354,12 @@ export function buildDistillInput(shadow, eventAt, maxInputChars = DEFAULT_CFG.m
     const joined = priorSummaries.map((s, i) => `--- 历史官方摘要 #${i + 1} ---\n${s}`).join("\n");
     const block = "【既有会话历次历史摘要（请合并其中仍有效的目标/约束/决策）】\n"
       + clipText(joined, Math.min(5000, Math.floor(budget * 0.35)));
+    parts.push(block);
+    budget -= block.length + 2;
+  }
+  if (settledTasksText && budget > 600) {
+    const block = "【近期已完结外部工单/已销账关注项（只读参考：若上方已有记忆中存在仅对应这些已结项的过时未决问题或旧待办，可用 retire/drop 退役；严禁误退仍被依赖的约束或人工锁定项）】\n"
+      + clipText(settledTasksText, 420);
     parts.push(block);
     budget -= block.length + 2;
   }
@@ -1087,6 +1094,7 @@ export async function distillWithLlm(opts) {
   const {
     llm, session, shadow, eventAt, ck, bridgeDir, config = {}, deadline = null,
     existingMemories = null, lockedMemories = null, priorSummaries = null, timeoutMsOverride = null,
+    settledTasksText = "",
     deltaMode = undefined,
   } = opts || {};
   const t0 = Date.now();
@@ -1118,7 +1126,7 @@ export async function distillWithLlm(opts) {
     : cfg.maxInputChars;
 
   const built = buildDistillInput(shadow, eventAt, effectiveMaxInputChars, {
-    existingMemories: existingList, lockedMemories, priorSummaries, withSeqs: true, deltaMode: useDelta,
+    existingMemories: existingList, lockedMemories, priorSummaries, settledTasksText, withSeqs: true, deltaMode: useDelta,
   });
   const input = built.text;
   const sourceSeqs = built.sourceSeqs;

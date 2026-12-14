@@ -49,6 +49,7 @@ import {
   maybeRotateAuditLog,
 } from "../lib/distill.js";
 import { openStore, closeAllStores } from "../lib/store.js";
+import { readMustKeep, readRecentSettledTasks, clearMustKeepCache } from "../lib/mustkeep.js";
 import { createGate } from "../lib/gate.js";
 import { registerV2Routes } from "../lib/v2_api.js";
 import { auditLogPath } from "../core/paths.js";
@@ -883,6 +884,78 @@ try {
     const cmp = bStore.compactDatabase();
     ok(cmp.ok === true && cmp.autoVacuum === 2, `compactDatabase succeeds with autoVacuum=${cmp.autoVacuum}`);
     bStore.close();
+  }
+
+  // ── 10. M1 Bounded Archive Lookup & M2 Read-Only Settled Tasks Hint ───────
+  console.log("\n[10] M1 bounded AT→archive/workitems lookup & M2 read-only settled task hints for distillation");
+  {
+    const samDir = path.join(tmp, "sam-m1-m2");
+    const archDir = path.join(samDir, "archive");
+    fs.mkdirSync(archDir, { recursive: true });
+    clearMustKeepCache();
+
+    const nowMs = Date.now();
+    const recentIso = new Date(nowMs - 2 * 3600 * 1000).toISOString();
+    const oldIso = new Date(nowMs - 48 * 3600 * 1000).toISOString();
+
+    // Active workitems.json has 1 recent done WI for ses-m1, 1 old done WI (>24h), 1 other-session done WI; WI-10 was archived!
+    fs.writeFileSync(path.join(samDir, "workitems.json"), JSON.stringify({
+      seq: 20,
+      items: [
+        { id: "WI-12", title: "Phase 1 store archival", status: "done", sessionId: "ses-m1", cwd: "/tmp/proj-m1", result: "archived 49 old workitems", updatedAt: recentIso, createdAt: recentIso },
+        { id: "WI-13", title: "Old done workitem >24h", status: "done", sessionId: "ses-m1", cwd: "/tmp/proj-m1", result: "old result", updatedAt: oldIso, createdAt: oldIso },
+        { id: "WI-14", title: "Other session workitem", status: "done", sessionId: "ses-other", cwd: "/tmp/proj-other", result: "other result", updatedAt: recentIso, createdAt: recentIso },
+      ],
+    }, null, 2));
+
+    // Create 4 monthly archive files: WI-10 in newest (within 3-file cap), WI-01 in 4th oldest (outside 3-file cap)
+    fs.writeFileSync(path.join(archDir, "workitems-2026-12.json"), JSON.stringify({
+      items: [{ id: "WI-10", title: "Archived parent WI", status: "done", scope: "project", sessionId: "ses-m1", cwd: "/tmp/proj-m1", updatedAt: oldIso }],
+    }));
+    fs.writeFileSync(path.join(archDir, "workitems-2026-11.json"), JSON.stringify({ items: [] }));
+    fs.writeFileSync(path.join(archDir, "workitems-2026-10.json"), JSON.stringify({ items: [] }));
+    fs.writeFileSync(path.join(archDir, "workitems-2026-09.json"), JSON.stringify({
+      items: [{ id: "WI-01", title: "Ancient 4th-month archived WI", status: "done", scope: "project", sessionId: "ses-m1", cwd: "/tmp/proj-m1", updatedAt: oldIso }],
+    }));
+
+    // Active attention.json: AT-99 links to archived WI-10 (no own sessionId); AT-98 links to 4th-month WI-01; AT-97 recently cleared for ses-m1
+    fs.writeFileSync(path.join(samDir, "attention.json"), JSON.stringify({
+      seq: 99,
+      items: [
+        { id: "AT-99", kind: "review", workitemId: "WI-10", question: "Review archived WI-10 follow-up", resolvedAt: null, createdAt: recentIso },
+        { id: "AT-98", kind: "review", workitemId: "WI-01", question: "Beyond 3-archive cap", resolvedAt: null, createdAt: recentIso },
+        { id: "AT-97", kind: "decision", workitemId: "WI-12", question: "Confirm Phase 1 archival?", resolvedAt: recentIso, resolution: { note: "approved" }, createdAt: recentIso },
+      ],
+    }, null, 2));
+
+    const mk = readMustKeep({ dir: samDir, sessionId: "ses-m1", cwd: "/tmp/proj-m1", nowMs });
+    ok(mk.status === "ok"
+       && mk.items.some((x) => x.id === "AT-99")
+       && !mk.items.some((x) => x.id === "AT-98")
+       && mk.filtered.globalOrOrphan === 1,
+      "M1 readMustKeep inherits sessionId/cwd from recent archive/workitems-*.json (≤3 files) and fails closed beyond 3-file cap");
+
+    const settled = readRecentSettledTasks({ dir: samDir, sessionId: "ses-m1", nowMs });
+    ok(settled.lines.length === 2
+       && settled.text.includes("[WI-12|done]")
+       && settled.text.includes("[AT-97|cleared]")
+       && !settled.text.includes("WI-13")
+       && !settled.text.includes("WI-14")
+       && settled.text.length <= 420,
+      `M2 readRecentSettledTasks returns strictly own-session 24h settled digest (${settled.lines.length} lines, ${settled.text.length} chars)`);
+
+    const evMap = new Map([
+      [1, { seq: 1, type: "user/message", data: { source: { kind: "user" }, content: "继续推进 Phase 2 M1+M2" } }],
+      [2, { seq: 2, type: "assistant/message", data: { message: { content: [{ type: "text", text: "已完成只读归档回查与蒸馏提示注入。" }] } } }],
+    ]);
+    const built = buildDistillInput(
+      { shadowedSeqs: [1, 2] },
+      (s) => evMap.get(s),
+      8000,
+      { settledTasksText: settled.text, withSeqs: true },
+    );
+    ok(built.text.includes("近期已完结外部工单/已销账关注项") && built.text.includes("[WI-12|done]") && built.text.includes("[AT-97|cleared]"),
+      "M2 buildDistillInput injects read-only settled tasks hint cleanly for LLM retire decisions");
   }
 } finally {
   closeAllStores();
