@@ -19,7 +19,7 @@ import { createResidoMcpHandlers } from "./handlers.mjs";
 
 export const SERVER_INFO = Object.freeze({
   name: "@resido/mcp",
-  version: "0.2.0",
+  version: "0.3.0",
 });
 
 export const SUPPORTED_PROTOCOL_VERSIONS = new Set([

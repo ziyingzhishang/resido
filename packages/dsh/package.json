@@ -1,7 +1,7 @@
 {
   "name": "@resido/dsh",
-  "version": "0.2.0",
-  "description": "Resido v2.8 plugin for DeepSeek Harness — attention-budget context governance, 4-view 5-language workbench UI, and 7 SQLite agent tools.",
+  "version": "0.3.0",
+  "description": "Resido v2.9 plugin for DeepSeek Harness — attention-budget context governance, multi-turn ROI workbench UI (5 languages), and 7 SQLite agent tools.",
   "author": "ziyingzhishang",
   "icon": "./icon.svg",
   "type": "module",
