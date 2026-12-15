@@ -15,7 +15,7 @@ import { resolveDataRoot, defaultBridgeDir, auditLogPath } from "./core/paths.js
 import { createDistiller, writeStatus, effectiveSwitch } from "./lib/distill.js";
 import { createGate } from "./lib/gate.js";
 import { effectiveV2Switch, openStore } from "./lib/store.js";
-import { registerV2Routes, captureSessionSnapshot } from "./lib/v2_api.js";
+import { registerV2Routes, captureSessionSnapshot, createLivePulseCollector } from "./lib/v2_api.js";
 import { createPushRecall } from "./lib/recall.js";
 import { createIntraTurnPruner } from "./lib/pruner.js";
 import { createSubagentGovernor } from "./lib/subagent.js";
@@ -289,6 +289,10 @@ export function apply(ctx, config) {
         try { return ctx.sessionQuery ?? (ctx.get && ctx.get("sessionQuery")) ?? null; }
         catch { return null; }
       })();
+      const pulseCollector = createLivePulseCollector({ bridgeDir, pressureFn: sharedPressureFn });
+      pulseCollector.startTimer(ctx, 3000);
+      effects.push(() => { try { pulseCollector.dispose(); } catch {} });
+
       const disposeV2 = registerV2Routes(ctx, {
         bridgeDir,
         config: config || {},
@@ -299,6 +303,8 @@ export function apply(ctx, config) {
         readSessionTitle,
         resolveSessionCwd,
         sessionQuery: sessionQuerySvc,
+        pulseCollector,
+        enablePulseTimer: false,
       });
       effects.push(() => { try { disposeV2?.(); } catch {} });
 
@@ -314,13 +320,17 @@ export function apply(ctx, config) {
             const sid = String(session.id || session.sessionId || "");
             if (!sid) return;
             const nowMs = Date.now();
-            if ((nowMs - (lastSnapAt.get(sid) || 0)) < SNAP_MIN_MS && t !== "compaction/checkpoint") return;
-            if (lastSnapAt.size >= 512 && !lastSnapAt.has(sid)) {
-              const oldest = lastSnapAt.keys().next().value;
-              if (oldest !== undefined) lastSnapAt.delete(oldest);
+            let snapHint = null;
+            if ((nowMs - (lastSnapAt.get(sid) || 0)) >= SNAP_MIN_MS || t === "compaction/checkpoint") {
+              if (lastSnapAt.size >= 512 && !lastSnapAt.has(sid)) {
+                const oldest = lastSnapAt.keys().next().value;
+                if (oldest !== undefined) lastSnapAt.delete(oldest);
+              }
+              lastSnapAt.set(sid, nowMs);
+              const cap = captureSessionSnapshot(session, { store: sharedStore, bridgeDir, pressureFn: sharedPressureFn });
+              snapHint = cap && cap.snap;
             }
-            lastSnapAt.set(sid, nowMs);
-            captureSessionSnapshot(session, { store: sharedStore, bridgeDir, pressureFn: sharedPressureFn });
+            pulseCollector.recordEvent(session, event, snapHint);
           } catch { /* fail-soft */ }
         }, { global: true });
         effects.push(() => { try { dSnap?.(); } catch {} });

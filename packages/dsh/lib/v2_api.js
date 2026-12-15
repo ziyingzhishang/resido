@@ -305,6 +305,407 @@ export function captureSessionSnapshot(session, opts = {}) {
   return { info, snap };
 }
 
+export const PULSE_GLOBAL_MAX = 288;
+export const PULSE_SESSION_MAX = 120;
+export const PULSE_MAX_SESSIONS = 64;
+export const PULSE_WINDOW_8H_MS = 8 * 3600 * 1000;
+
+/**
+ * 进程内有界实时脉搏采集器（零 SQLite 轮询热路径、<1ms 切片、内存严格封顶）：
+ *   - 全局缓冲：最多 288 点（~30KB），驱动全局 24H 股票级实时图
+ *   - 活会话缓冲：最多 64 会话 × 120 点（<600KB），驱动单会话实时锯齿削峰图
+ */
+export function createLivePulseCollector(opts = {}) {
+  const bridgeDir = opts.bridgeDir || "";
+  const pressureFn = opts.pressureFn || null;
+  const globalPoints = [];
+  const sessionMap = new Map();
+  let seeded = false;
+  let lastCumSaved = 0;
+  let lastActiveMeta = { activeCount: 0, maxPressure: 0, avgPressure: 0 };
+  let timer = null;
+
+  const pushGlobal = (pt) => {
+    if (!pt || !Number.isFinite(Number(pt.ts))) return;
+    const norm = {
+      ts: Number(pt.ts),
+      cumSaved: Math.round(Number(pt.cumSaved) || 0),
+      deltaSaved: Math.round(Number(pt.deltaSaved) || 0),
+      maxPressure: Number((Number(pt.maxPressure) || 0).toFixed(4)),
+      avgPressure: Number((Number(pt.avgPressure) || 0).toFixed(4)),
+      activeCount: Math.max(0, Math.round(Number(pt.activeCount) || 0)),
+      pageEvt: Math.max(0, Math.round(Number(pt.pageEvt) || 0)),
+      pruneEvt: Math.max(0, Math.round(Number(pt.pruneEvt) || 0)),
+      turnEvt: Math.max(0, Math.round(Number(pt.turnEvt) || 0)),
+    };
+    const last = globalPoints.length ? globalPoints[globalPoints.length - 1] : null;
+    if (last && norm.ts <= last.ts) {
+      last.cumSaved = Math.max(last.cumSaved, norm.cumSaved);
+      last.deltaSaved += norm.deltaSaved;
+      last.maxPressure = Math.max(last.maxPressure, norm.maxPressure);
+      last.avgPressure = norm.avgPressure;
+      last.activeCount = norm.activeCount;
+      last.pageEvt += norm.pageEvt;
+      last.pruneEvt += norm.pruneEvt;
+      last.turnEvt = (Number(last.turnEvt) || 0) + norm.turnEvt;
+    } else {
+      globalPoints.push(norm);
+      if (globalPoints.length > PULSE_GLOBAL_MAX) {
+        globalPoints.splice(0, globalPoints.length - PULSE_GLOBAL_MAX);
+      }
+    }
+    lastCumSaved = Math.max(lastCumSaved, norm.cumSaved);
+    lastActiveMeta = {
+      activeCount: norm.activeCount,
+      maxPressure: norm.maxPressure,
+      avgPressure: norm.avgPressure,
+    };
+  };
+
+  const pushSession = (sid, pt) => {
+    const clean = String(sid || "").trim();
+    if (!clean || !pt || !Number.isFinite(Number(pt.ts))) return;
+    let buf = sessionMap.get(clean);
+    if (!buf) {
+      if (sessionMap.size >= PULSE_MAX_SESSIONS) {
+        const oldestKey = sessionMap.keys().next().value;
+        if (oldestKey !== undefined) sessionMap.delete(oldestKey);
+      }
+      buf = [];
+      sessionMap.set(clean, buf);
+    } else {
+      // LRU refresh
+      sessionMap.delete(clean);
+      sessionMap.set(clean, buf);
+    }
+    const norm = {
+      ts: Number(pt.ts),
+      pressure: pt.pressure != null && Number.isFinite(Number(pt.pressure)) ? Number(Number(pt.pressure).toFixed(4)) : 0,
+      snr: pt.snr != null && Number.isFinite(Number(pt.snr)) ? Number(Number(pt.snr).toFixed(4)) : null,
+      tokens: Math.max(0, Math.round(Number(pt.tokens) || 0)),
+      maxTokens: Math.max(1000, Math.round(Number(pt.maxTokens) || 128000)),
+      event: pt.event ? String(pt.event) : null,
+      deltaTokens: Math.round(Number(pt.deltaTokens) || 0),
+    };
+    const last = buf.length ? buf[buf.length - 1] : null;
+    if (last && norm.ts <= last.ts && !norm.event) {
+      last.pressure = norm.pressure;
+      last.snr = norm.snr != null ? norm.snr : last.snr;
+      last.tokens = norm.tokens;
+      last.maxTokens = norm.maxTokens;
+    } else {
+      buf.push(norm);
+      if (buf.length > PULSE_SESSION_MAX) {
+        buf.splice(0, buf.length - PULSE_SESSION_MAX);
+      }
+    }
+  };
+
+  const sampleLiveSessions = (ctx, extra = {}) => {
+    const live = liveSessionsList(ctx).filter((s) => isMainLiveSession(s));
+    if (!live.length) {
+      lastActiveMeta = { activeCount: 0, maxPressure: 0, avgPressure: 0 };
+      return 0;
+    }
+    const now = Number(extra.now) || Date.now();
+    let maxP = 0;
+    let sumP = 0;
+    let cnt = 0;
+    for (const s of live) {
+      try {
+        const info = inspectLiveSession(s, pressureFn);
+        if (!info || !info.sessionId) continue;
+        const cw = Number(info.contextWindow) > 0 ? Number(info.contextWindow) : 128000;
+        const p = Number((info.pressureTokens / cw).toFixed(4));
+        maxP = Math.max(maxP, p);
+        sumP += p;
+        cnt += 1;
+        const prevBuf = sessionMap.get(info.sessionId);
+        const prevS = prevBuf && prevBuf.length ? prevBuf[prevBuf.length - 1] : null;
+        const sessChanged = !prevS
+          || Math.abs(p - (Number(prevS.pressure) || 0)) >= 0.002
+          || Math.abs(info.pressureTokens - (Number(prevS.tokens) || 0)) >= 100
+          || (now - (Number(prevS.ts) || 0)) >= 60_000;
+        if (sessChanged) {
+          pushSession(info.sessionId, {
+            ts: now,
+            pressure: p,
+            snr: null,
+            tokens: info.pressureTokens,
+            maxTokens: cw,
+            event: null,
+            deltaTokens: 0,
+          });
+        }
+      } catch { /* fail-soft */ }
+    }
+    if (cnt > 0) {
+      const avgP = Number((sumP / cnt).toFixed(4));
+      const prevG = globalPoints.length ? globalPoints[globalPoints.length - 1] : null;
+      // 变化感知采样：压力变化 >=0.2%、活跃数变化或净节约变动立即落点；空闲态 120s 一次心跳，避免 3s 空采 14 分钟冲刷清空 8H 历史
+      const globalChanged = !prevG
+        || Math.abs(maxP - (Number(prevG.maxPressure) || 0)) >= 0.002
+        || Math.abs(avgP - (Number(prevG.avgPressure) || 0)) >= 0.002
+        || cnt !== (Number(prevG.activeCount) || 0)
+        || lastCumSaved !== (Number(prevG.cumSaved) || 0)
+        || (now - (Number(prevG.ts) || 0)) >= 120_000;
+      if (globalChanged) {
+        pushGlobal({
+          ts: now,
+          cumSaved: lastCumSaved,
+          deltaSaved: 0,
+          maxPressure: maxP,
+          avgPressure: avgP,
+          activeCount: cnt,
+          pageEvt: 0,
+          pruneEvt: 0,
+          turnEvt: 0,
+        });
+      } else {
+        lastActiveMeta = { activeCount: cnt, maxPressure: maxP, avgPressure: avgP };
+      }
+    }
+    return cnt;
+  };
+
+  const recordEvent = (session, event, snapHint) => {
+    try {
+      if (!session || !isMainLiveSession(session)) return;
+      const sid = String(session.id || session.sessionId || "").trim();
+      if (!sid) return;
+      const now = Date.now();
+      const evType = String((event && event.type) || "");
+      const isPage = evType === "compaction/checkpoint";
+      const isPrune = evType === "compaction/prune";
+      const evKind = isPage ? "page" : isPrune ? "prune" : (evType === "turn/end" || evType === "assistant/message") ? "step" : null;
+      if (!evKind) return;
+
+      const snap = snapHint || (() => {
+        const info = inspectLiveSession(session, pressureFn);
+        if (!info) return null;
+        const cw = Number(info.contextWindow) > 0 ? Number(info.contextWindow) : 128000;
+        return {
+          pressureTokens: info.pressureTokens,
+          contextWindow: cw,
+          pressureRatio: Number((info.pressureTokens / cw).toFixed(4)),
+          snr: null,
+        };
+      })();
+      if (!snap) return;
+
+      const deltaTokens = Math.max(0, Math.round(Number((event && (event.savedTokens || event.deltaTokens)) || 0)));
+      pushSession(sid, {
+        ts: now,
+        pressure: snap.pressureRatio,
+        snr: snap.snr,
+        tokens: snap.pressureTokens,
+        maxTokens: snap.contextWindow || 128000,
+        event: evKind,
+        deltaTokens,
+      });
+
+      const nextCum = lastCumSaved + deltaTokens;
+      pushGlobal({
+        ts: now,
+        cumSaved: nextCum,
+        deltaSaved: deltaTokens,
+        maxPressure: Math.max(lastActiveMeta.maxPressure || 0, Number(snap.pressureRatio) || 0),
+        avgPressure: Number(snap.pressureRatio) || 0,
+        activeCount: Math.max(1, lastActiveMeta.activeCount || 1),
+        pageEvt: isPage ? 1 : 0,
+        pruneEvt: isPrune ? 1 : 0,
+        turnEvt: evKind === "step" ? 1 : 0,
+      });
+    } catch { /* fail-soft */ }
+  };
+
+  const seedFromStore = (store, now = Date.now()) => {
+    if (seeded || !store || typeof store.getCockpitAnalytics !== "function") return;
+    seeded = true;
+    try {
+      const winStart = now - PULSE_WINDOW_8H_MS;
+      const a = store.getCockpitAnalytics({ range: "24h", granularity: "15m", now });
+      const allBuckets = Array.isArray(a && a.buckets) ? a.buckets : [];
+      const buckets = allBuckets.filter((b) => (Number(b.endMs) || 0) >= winStart);
+      const mt = (a && a.multiTurn) || (a && a.checkpoints && a.checkpoints.multiTurn) || null;
+      const totalSaved = mt ? (Number(mt.realPromptNetSaved) || 0) : Number((a && a.checkpoints && a.checkpoints.totalSavedTokens) || 0);
+      const rawTotal = allBuckets.reduce((acc, b) => acc + (Number(b.pageTok) || 0) + (Number(b.pruneTok) || 0), 0);
+      const scale = rawTotal > 0 && totalSaved !== 0 ? (totalSaved / rawTotal) : 1;
+
+      // 从近 8H checkpoints（含换页前/后压力回落锯齿）与持久化快照回填真实压力波形
+      const pressureEvents = [];
+      if (typeof store.listCheckpoints === "function") {
+        for (const c of store.listCheckpoints({ sinceMs: winStart, limit: 120 })) {
+          const ts = Number(c && c.createdAt) || 0;
+          if (!ts || ts < winStart) continue;
+          const pr = Number(c && c.pressureRatioBefore);
+          const beforeT = Number(c && c.beforeTokens) || 0;
+          const afterT = Number(c && c.afterTokens) || 0;
+          const isPrune = String((c && c.distillMode) || "").includes("prune");
+          const savedRaw = Math.max(0, beforeT - afterT);
+          if (Number.isFinite(pr) && pr > 0) {
+            pressureEvents.push({ ts: Math.max(winStart, ts - 1000), p: pr, kind: "before", savedRaw: 0, isPrune: false });
+            if (c.status === "applied" && beforeT > 0 && afterT >= 0 && afterT <= beforeT) {
+              const pAfter = Math.max(0.01, Number((pr * (afterT / beforeT)).toFixed(4)));
+              pressureEvents.push({ ts, p: pAfter, kind: "after", savedRaw, isPrune });
+            }
+          }
+        }
+      }
+      let snapMaxP = 0;
+      let snapSumP = 0;
+      let snapCntP = 0;
+      if (typeof store.listSessionSnapshots === "function") {
+        for (const sn of store.listSessionSnapshots(PULSE_MAX_SESSIONS)) {
+          if (!sn || !sn.sessionId) continue;
+          const pr = Number(sn.pressureRatio);
+          if (Number.isFinite(pr) && pr > 0) {
+            snapMaxP = Math.max(snapMaxP, pr);
+            snapSumP += pr;
+            snapCntP += 1;
+            if ((Number(sn.sampledAt) || 0) >= winStart) {
+              pressureEvents.push({ ts: Number(sn.sampledAt) || now, p: pr, kind: "snap", savedRaw: 0, isPrune: false });
+            }
+          }
+          pushSession(sn.sessionId, {
+            ts: Number(sn.sampledAt) || now,
+            pressure: sn.pressureRatio,
+            snr: sn.snr,
+            tokens: sn.pressureTokens,
+            maxTokens: sn.contextWindow || 128000,
+            event: "snapshot",
+            deltaTokens: 0,
+          });
+        }
+      }
+      pressureEvents.sort((x, y) => x.ts - y.ts);
+      const snapAvgP = snapCntP > 0 ? Number((snapSumP / snapCntP).toFixed(4)) : snapMaxP;
+
+      // 计算 8H 窗口起点之前的累计节约基数，保持 24H 口径连贯
+      let running = 0;
+      for (const b of allBuckets) {
+        if ((Number(b.endMs) || 0) < winStart) {
+          const dRaw = (Number(b.pageTok) || 0) + (Number(b.pruneTok) || 0);
+          running += Math.round(dRaw * scale);
+        }
+      }
+      let carryP = pressureEvents.length ? pressureEvents[0].p : snapMaxP;
+      let carryAvgP = snapAvgP > 0 ? Math.min(carryP, snapAvgP) : carryP;
+      let pIdx = 0;
+      for (const b of buckets) {
+        const endTs = Number(b.endMs) || now;
+        const startTs = Number(b.startMs) || (endTs - 15 * 60 * 1000);
+        const dRaw = (Number(b.pageTok) || 0) + (Number(b.pruneTok) || 0);
+        const dScaled = Math.round(dRaw * scale);
+        const bucketStartRunning = running;
+
+        // 先按精确时间戳注入该桶内的真实换页前后锯齿转折点
+        let emittedInBucket = 0;
+        let inBucketRunning = bucketStartRunning;
+        while (pIdx < pressureEvents.length && pressureEvents[pIdx].ts <= endTs) {
+          const ev = pressureEvents[pIdx++];
+          carryP = ev.p;
+          carryAvgP = snapAvgP > 0 ? Number(((carryP + snapAvgP) * 0.5).toFixed(4)) : carryP;
+          if (ev.ts >= startTs) {
+            const evDelta = ev.kind === "after" && ev.savedRaw > 0 ? Math.round(ev.savedRaw * scale) : 0;
+            inBucketRunning += evDelta;
+            pushGlobal({
+              ts: ev.ts,
+              cumSaved: inBucketRunning,
+              deltaSaved: evDelta,
+              maxPressure: carryP,
+              avgPressure: carryAvgP,
+              activeCount: Math.max(1, Array.isArray(b.sids) ? b.sids.length : snapCntP),
+              pageEvt: ev.kind === "after" && !ev.isPrune ? 1 : 0,
+              pruneEvt: ev.kind === "after" && ev.isPrune ? 1 : 0,
+              turnEvt: 0,
+            });
+            emittedInBucket += 1;
+          }
+        }
+
+        running = Math.max(inBucketRunning, bucketStartRunning + dScaled);
+        const remDelta = Math.max(0, running - inBucketRunning);
+        pushGlobal({
+          ts: endTs,
+          cumSaved: running,
+          deltaSaved: remDelta,
+          maxPressure: carryP,
+          avgPressure: carryAvgP,
+          activeCount: Array.isArray(b.sids) && b.sids.length ? b.sids.length : snapCntP,
+          pageEvt: emittedInBucket === 0 && (Number(b.pageTok) || 0) > 0 ? Math.max(1, Number(b.ops) || 1) : 0,
+          pruneEvt: emittedInBucket === 0 && (Number(b.pruneTok) || 0) > 0 ? 1 : 0,
+          turnEvt: (Number(b.gateChecks) || 0) + (Number(b.recallInj) || 0),
+        });
+      }
+    } catch { /* fail-soft */ }
+  };
+
+  const startTimer = (ctx, intervalMs = 3000) => {
+    if (timer) return;
+    timer = setInterval(() => {
+      try { sampleLiveSessions(ctx); } catch { /* fail-soft */ }
+    }, Math.max(1000, Number(intervalMs) || 3000));
+    if (timer && typeof timer.unref === "function") timer.unref();
+  };
+
+  const query = (q = {}) => {
+    const sinceTs = Number(q.sinceTs) || 0;
+    const windowMs = Number(q.windowMs) > 0 ? Number(q.windowMs) : 0;
+    const now = Date.now();
+    const minTs = windowMs > 0 ? (now - windowMs) : 0;
+    const sid = q.sessionId ? String(q.sessionId).trim() : "";
+    const limit = Math.max(1, Math.min(PULSE_GLOBAL_MAX, Number(q.limit) || PULSE_GLOBAL_MAX));
+    const gBase = minTs > 0 ? globalPoints.filter((p) => p.ts >= minTs) : globalPoints;
+    const gFiltered = sinceTs > 0
+      ? gBase.filter((p) => p.ts > sinceTs)
+      : gBase.slice(-limit);
+    const sRaw = sid ? (sessionMap.get(sid) || []) : null;
+    const sFiltered = sRaw
+      ? (sinceTs > 0 ? sRaw.filter((p) => p.ts > sinceTs) : sRaw.slice(-PULSE_SESSION_MAX))
+      : null;
+    const latestTs = Math.max(
+      gFiltered.length ? gFiltered[gFiltered.length - 1].ts : 0,
+      sFiltered && sFiltered.length ? sFiltered[sFiltered.length - 1].ts : 0,
+      globalPoints.length ? globalPoints[globalPoints.length - 1].ts : 0,
+    );
+    return {
+      ok: true,
+      now,
+      latestTs,
+      windowMs: windowMs || PULSE_WINDOW_8H_MS,
+      globalPoints: gFiltered,
+      ...(sid ? { sessionId: sid, sessionPoints: sFiltered || [] } : {}),
+      liveMeta: {
+        ...lastActiveMeta,
+        trackedSessions: sessionMap.size,
+        globalBufferLen: globalPoints.length,
+      },
+    };
+  };
+
+  const dispose = () => {
+    if (timer) {
+      clearInterval(timer);
+      timer = null;
+    }
+    globalPoints.length = 0;
+    sessionMap.clear();
+  };
+
+  return {
+    pushGlobal,
+    pushSession,
+    sampleLiveSessions,
+    recordEvent,
+    seedFromStore,
+    startTimer,
+    query,
+    dispose,
+    _meta: { bridgeDir },
+  };
+}
+
 /** 注册 ContextLedger v2 全套 HTTP 路由，返回统一清理函数数组。 */
 export function registerV2Routes(ctx, opts) {
   const {
@@ -320,7 +721,12 @@ export function registerV2Routes(ctx, opts) {
     resolveSessionCwd = null,
     sessionsRoot = undefined,
     sessionQuery = null,
+    pulseCollector = null,
+    enablePulseTimer = true,
   } = opts || {};
+
+  const ownsPulse = !pulseCollector;
+  const pulse = pulseCollector || createLivePulseCollector({ bridgeDir, pressureFn });
 
   const resolveCwdForSid = (targetSid) => {
     const clean = String(targetSid || "").trim();
@@ -1479,6 +1885,8 @@ export function registerV2Routes(ctx, opts) {
             warnCount,
           },
           checkpoints: analytics.checkpoints,
+          multiTurn: analytics.multiTurn || null,
+          ...(analytics.sessionDetail ? { sessionDetail: analytics.sessionDetail } : {}),
           snrBeforeStats: analytics.snrBeforeStats,
           triggerDist: analytics.triggerDist,
           distillModes: analytics.distillModes,
@@ -1508,9 +1916,143 @@ export function registerV2Routes(ctx, opts) {
     },
   });
 
+  // 12. GET /api/resido/v2/live-pulse?sinceTs=&sessionId=&buckets=24h — 轻量实时脉搏 + 可选 24H×10m 细粒度堆叠分桶
+  if (enablePulseTimer && ownsPulse) {
+    pulse.startTimer(ctx, 3000);
+    disposers.push(() => { try { pulse.dispose(); } catch {} });
+  }
+  const FINE_BUCKET_MS = 10 * 60 * 1000;
+  const FINE_BUCKET_COUNT = 144; // 24H / 10m = 144 桶，8H 视口 = 48 桶
+  let fineBucketsCache = { at: 0, data: null };
+  const buildFine24hBuckets = (nowMs) => {
+    if (fineBucketsCache.data && nowMs - fineBucketsCache.at < 2500) {
+      return fineBucketsCache.data;
+    }
+    const endMs = Math.ceil(nowMs / FINE_BUCKET_MS) * FINE_BUCKET_MS;
+    const originMs = endMs - FINE_BUCKET_COUNT * FINE_BUCKET_MS;
+    const buckets = Array.from({ length: FINE_BUCKET_COUNT }, (_, i) => ({
+      startMs: originMs + i * FINE_BUCKET_MS,
+      endMs: originMs + (i + 1) * FINE_BUCKET_MS,
+      pageTok: 0,
+      pruneTok: 0,
+      recallTok: 0,
+      gateChecks: 0,
+      pageEvt: 0,
+      pruneEvt: 0,
+      maxPressure: 0,
+      avgPressure: 0,
+      _pSum: 0,
+      _pCnt: 0,
+    }));
+    const idxOf = (ts) => {
+      const t = Number(ts) || 0;
+      if (t < originMs || t > endMs) return -1;
+      const idx = Math.floor((t - originMs) / FINE_BUCKET_MS);
+      return idx >= FINE_BUCKET_COUNT ? FINE_BUCKET_COUNT - 1 : idx;
+    };
+    const pushP = (b, pr) => {
+      const n = Number(pr);
+      if (!Number.isFinite(n) || n <= 0) return;
+      const clamped = Math.min(1, n);
+      if (clamped > b.maxPressure) b.maxPressure = clamped;
+      b._pSum += clamped;
+      b._pCnt += 1;
+    };
+    try {
+      if (store && typeof store.listCheckpoints === "function") {
+        for (const c of store.listCheckpoints({ sinceMs: originMs, limit: 200 })) {
+          const bi = idxOf(c && c.createdAt);
+          if (bi < 0) continue;
+          const b = buckets[bi];
+          if (c.status === "applied") {
+            const saved = Math.max(0, (Number(c.beforeTokens) || 0) - (Number(c.afterTokens) || 0));
+            const isPrune = String(c.distillMode || "").includes("prune");
+            if (isPrune) { b.pruneTok += saved; b.pruneEvt += 1; }
+            else { b.pageTok += saved; b.pageEvt += 1; }
+          }
+          pushP(b, c.pressureRatioBefore);
+        }
+      }
+      if (store && typeof store.listRecallEvents === "function") {
+        for (const r of store.listRecallEvents({ sinceMs: originMs, limit: 200 })) {
+          const bi = idxOf(r && r.createdAt);
+          if (bi < 0) continue;
+          buckets[bi].recallTok += Math.max(0, Number(r.injectedTokens) || 0);
+        }
+      }
+      if (store && typeof store.listGateEvents === "function") {
+        for (const g of store.listGateEvents({ sinceMs: originMs, limit: 200 })) {
+          const bi = idxOf(g && g.createdAt);
+          if (bi < 0) continue;
+          const b = buckets[bi];
+          b.gateChecks += Math.max(1, Number(g.count) || 1);
+          const pr = g && g.readings && (g.readings.pressureRatio ?? g.readings.pressure);
+          pushP(b, pr);
+        }
+      }
+      if (store && typeof store.listSessionSnapshots === "function") {
+        for (const sn of store.listSessionSnapshots(PULSE_MAX_SESSIONS)) {
+          const bi = idxOf(sn && sn.sampledAt);
+          if (bi < 0) continue;
+          pushP(buckets[bi], sn.pressureRatio);
+        }
+      }
+      const liveQ = pulse.query({ sinceTs: 0, windowMs: 24 * 3600 * 1000, limit: PULSE_GLOBAL_MAX });
+      for (const p of (liveQ.globalPoints || [])) {
+        const bi = idxOf(p && p.ts);
+        if (bi < 0) continue;
+        const b = buckets[bi];
+        pushP(b, p.maxPressure);
+        if ((Number(p.turnEvt) || 0) > 0) b.gateChecks = Math.max(b.gateChecks, Number(p.turnEvt));
+      }
+    } catch { /* fail-soft */ }
+
+    const clean = buckets.map((b) => ({
+      startMs: b.startMs,
+      endMs: b.endMs,
+      pageTok: Math.round(b.pageTok),
+      pruneTok: Math.round(b.pruneTok),
+      recallTok: Math.round(b.recallTok),
+      gateChecks: Math.round(b.gateChecks),
+      pageEvt: b.pageEvt,
+      pruneEvt: b.pruneEvt,
+      maxPressure: Number(b.maxPressure.toFixed(4)),
+      avgPressure: b._pCnt > 0 ? Number((b._pSum / b._pCnt).toFixed(4)) : Number(b.maxPressure.toFixed(4)),
+    }));
+    fineBucketsCache = { at: nowMs, data: { bucketMs: FINE_BUCKET_MS, originMs, endMs, buckets: clean } };
+    return fineBucketsCache.data;
+  };
+
+  reg({
+    path: "/api/resido/v2/live-pulse",
+    methods: ["GET", "HEAD"],
+    requestBody: "buffered",
+    fetch: (request) => {
+      try {
+        const u = new URL(String((request && request.url) || ""), "http://local");
+        const sinceTs = Number(u.searchParams.get("sinceTs")) || 0;
+        const windowHours = Number(u.searchParams.get("windowHours")) || 8;
+        const windowMs = Math.max(1, Math.min(24, windowHours)) * 3600 * 1000;
+        const sid = String(u.searchParams.get("sessionId") || "").trim();
+        const limit = Number(u.searchParams.get("limit")) || PULSE_GLOBAL_MAX;
+        const wantBuckets24h = u.searchParams.get("buckets") === "24h";
+        const nowMs = Date.now();
+        pulse.seedFromStore(store, nowMs);
+        if (sinceTs === 0) pulse.sampleLiveSessions(ctx);
+        const res = pulse.query({ sinceTs, sessionId: sid, limit, windowMs });
+        if (wantBuckets24h) {
+          res.buckets24h = buildFine24hBuckets(nowMs);
+        }
+        return json(res);
+      } catch (e) {
+        return json({ ok: false, error: String((e && e.message) || e) }, 500);
+      }
+    },
+  });
+
   return () => {
     for (const d of disposers) { try { d(); } catch {} }
   };
 }
 
-export default { registerV2Routes };
+export default { registerV2Routes, createLivePulseCollector };

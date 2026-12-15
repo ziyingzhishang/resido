@@ -12,7 +12,11 @@ import fs from "node:fs";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { resolveDataRoot } from "./paths.js";
-import { computeKvAwareRoi } from "./tokens.js";
+import {
+  computeKvAwareRoi,
+  computeMultiTurnEventRoi,
+  summarizeMultiTurnSavings,
+} from "./tokens.js";
 import { normalizeSlotName } from "./workset.js";
 
 export const VALID_SLOTS = new Set(["goal", "constraint", "decision", "progress", "open_issue", "next_step", "note"]);
@@ -2416,6 +2420,9 @@ export function openStore(bridgeDir, opts = {}) {
     ];
     let pruneDurSum = 0, pruneDurCnt = 0;
 
+    const sessAppliedEvents = new Map();
+    const sessGateTicks = new Map();
+
     for (const r of ckRowsAll) {
       const isPrune = r.trigger_source === "intra-turn-prune" || r.distill_mode === "tool-prune";
       const before = Number(r.before_tokens) || 0;
@@ -2423,6 +2430,18 @@ export function openStore(bridgeDir, opts = {}) {
       const saved = Math.max(0, before - after);
       const dur = Number(r.duration_ms) || 0;
       const ts = Number(r.created_at) || 0;
+
+      const recIn = Math.max(0, Number(r.llm_input_tokens) || 0);
+      const recOut = Math.max(0, Number(r.llm_output_tokens) || 0);
+      const recCached = Math.min(recIn, Math.max(0, Number(r.llm_cached_tokens) || 0));
+      const dmStr = String(r.distill_mode || "");
+      let rowIn = recIn;
+      let rowOut = recOut;
+      if (r.status === "applied" && !isPrune && dmStr.startsWith("llm") && recIn === 0 && recOut === 0) {
+        // 仅对 Schema v9 之前的历史无 usage 记录使用保守兜底估算（保持 7500 / 10000 / 12000 历史口径连续性）
+        rowIn = dmStr === "llm-delta" ? 7000 : (dmStr === "llm-predistill" ? 9000 : 10800);
+        rowOut = dmStr === "llm-delta" ? 500 : (dmStr === "llm-predistill" ? 1000 : 1200);
+      }
 
       const so = touchSess(r.session_id);
       if (so) {
@@ -2438,6 +2457,26 @@ export function openStore(bridgeDir, opts = {}) {
           if (!so.byTrigger[tkS]) so.byTrigger[tkS] = { count: 0, savedTokens: 0 };
           so.byTrigger[tkS].count += 1;
           so.byTrigger[tkS].savedTokens += saved;
+          let arr = sessAppliedEvents.get(r.session_id);
+          if (!arr) { arr = []; sessAppliedEvents.set(r.session_id, arr); }
+          arr.push({
+            ts,
+            before,
+            after,
+            saved,
+            isPrune,
+            rowIn,
+            rowOut,
+            recCached,
+            triggerSource: tkS,
+            distillMode: dmStr || "rules",
+            snrBefore: (r.snr_before != null && Number.isFinite(Number(r.snr_before)))
+              ? Number(r.snr_before)
+              : parseSnrFromBasis(r.trigger_basis),
+            pressureRatioBefore: (r.pressure_ratio_before != null && Number.isFinite(Number(r.pressure_ratio_before)))
+              ? Number(r.pressure_ratio_before)
+              : null,
+          });
         } else if (r.status === "rolled_back") {
           so.rolledBack += 1;
         } else if (r.status === "skipped") {
@@ -2451,12 +2490,6 @@ export function openStore(bridgeDir, opts = {}) {
       if (r.status === "applied") {
         kpiCk.totalBeforeTokens += before;
         kpiCk.totalAfterTokens += after;
-        const recIn = Math.max(0, Number(r.llm_input_tokens) || 0);
-        const recOut = Math.max(0, Number(r.llm_output_tokens) || 0);
-        const recCached = Math.min(recIn, Math.max(0, Number(r.llm_cached_tokens) || 0));
-        const dmStr = String(r.distill_mode || "");
-        let rowIn = recIn;
-        let rowOut = recOut;
         if (isPrune) {
           kpiCk.savedPruneTokens += saved;
           kpiCk.prunePasses += 1;
@@ -2469,12 +2502,8 @@ export function openStore(bridgeDir, opts = {}) {
           if (dmStr.startsWith("llm")) {
             kpiCk.llmPages += 1;
             if (dur > 0) llmDurs.push(dur);
-            if (recIn > 0 || recOut > 0) {
-              if (r.usage_source === "provider") kpiCk.realUsagePages += 1;
-            } else {
-              // 仅对 Schema v9 之前的历史无 usage 记录使用保守兜底估算（保持 7500 / 10000 / 12000 历史口径连续性）
-              rowIn = dmStr === "llm-delta" ? 7000 : (dmStr === "llm-predistill" ? 9000 : 10800);
-              rowOut = dmStr === "llm-delta" ? 500 : (dmStr === "llm-predistill" ? 1000 : 1200);
+            if ((recIn > 0 || recOut > 0) && r.usage_source === "provider") {
+              kpiCk.realUsagePages += 1;
             }
           }
           const snrVal = (r.snr_before != null && Number.isFinite(Number(r.snr_before)))
@@ -2577,6 +2606,9 @@ export function openStore(bridgeDir, opts = {}) {
       const so = touchSess(r.session_id);
       const critParsed = isSub ? parseJsonSafe(r.criteria_json, {}) : null;
       if (so) {
+        let gArr = sessGateTicks.get(r.session_id);
+        if (!gArr) { gArr = []; sessGateTicks.set(r.session_id, gArr); }
+        gArr.push({ ts, count: cnt });
         so.lastActivityAt = Math.max(so.lastActivityAt, ts);
         so.gateChecks += cnt;
         so.gateMsWeighted += cnt * ms;
@@ -2626,6 +2658,124 @@ export function openStore(bridgeDir, opts = {}) {
       budget: 50,
       timeouts: gateSum.timeouts,
     };
+
+    // 2b) 多轮真实节约核算（零额外 SQL：基于同会话后续 gate_events 实际观测步数 S_i，O(N log G)）
+    const sumGateStepsInWindow = (ticks, startExclusive, endInclusive) => {
+      if (!ticks || !ticks.length || endInclusive <= startExclusive) return 0;
+      let lo = 0, hi = ticks.length;
+      while (lo < hi) {
+        const mid = (lo + hi) >> 1;
+        if (ticks[mid].ts <= startExclusive) lo = mid + 1;
+        else hi = mid;
+      }
+      let sum = 0;
+      for (let i = lo; i < ticks.length && ticks[i].ts <= endInclusive; i++) {
+        sum += ticks[i].count;
+      }
+      return sum;
+    };
+
+    const scopedMultiTurnEvents = [];
+    let sidSavingsEvents = null;
+    let sidSawtoothHistory = null;
+
+    for (const [sId, evList] of sessAppliedEvents.entries()) {
+      const ticks = sessGateTicks.get(sId) || [];
+      const pageTsList = [];
+      for (const ev of evList) {
+        if (!ev.isPrune) pageTsList.push(ev.ts);
+      }
+      let pagePtr = 0;
+      const computed = [];
+      const detailed = (sid && sId === sid) ? [] : null;
+      const sawPts = (sid && sId === sid) ? [] : null;
+
+      for (const ev of evList) {
+        while (pagePtr < pageTsList.length && pageTsList[pagePtr] <= ev.ts) pagePtr += 1;
+        const nextPageTs = pagePtr < pageTsList.length ? pageTsList[pagePtr] : now;
+        const endTs = ev.isPrune ? Math.min(nextPageTs, ev.ts + 30 * MIN_MS) : nextPageTs;
+        const observedSteps = sumGateStepsInWindow(ticks, ev.ts, endTs);
+        const agedFallback = observedSteps === 0 && (now - ev.ts) > 7 * DAY_MS;
+
+        const mt = computeMultiTurnEventRoi({
+          savedTokens: ev.saved,
+          afterTokens: ev.after,
+          llmInputTokens: ev.rowIn,
+          llmOutputTokens: ev.rowOut,
+          cachedInputTokens: ev.recCached,
+          isPrune: ev.isPrune,
+          observedSteps,
+          agedFallback,
+        });
+        computed.push(mt);
+        if (!sid || sId === sid) scopedMultiTurnEvents.push(mt);
+        if (detailed) {
+          detailed.push({
+            ts: ev.ts,
+            isPrune: ev.isPrune,
+            triggerSource: ev.triggerSource,
+            distillMode: ev.distillMode,
+            beforeTokens: ev.before,
+            afterTokens: ev.after,
+            savedTokens: ev.saved,
+            observedSteps: mt.observedSteps,
+            effectiveSteps: mt.effectiveSteps,
+            wasCapped: mt.wasCapped,
+            stepsSource: mt.stepsSource,
+            distillRawTokens: mt.distillRawTokens,
+            distillWeightedCost: mt.distillWeightedCost,
+            kvPenalty: mt.kvPenalty,
+            realPromptNetSaved: mt.realPromptNetSaved,
+            realKvNetSaved: mt.realKvNetSaved,
+            paidBackPrompt: mt.paidBackPrompt,
+            paidBackKv: mt.paidBackKv,
+            tailUnpaid: mt.tailUnpaid,
+            roiMultiple: mt.roiMultiple,
+          });
+        }
+        if (sawPts) {
+          const pBefore = ev.pressureRatioBefore != null ? ev.pressureRatioBefore : null;
+          const pAfter = (pBefore != null && ev.before > 0)
+            ? Number(Math.max(0, pBefore * (ev.after / ev.before)).toFixed(4))
+            : null;
+          sawPts.push({
+            ts: ev.ts,
+            tokens: ev.before,
+            pressureRatio: pBefore,
+            snr: ev.snrBefore,
+            event: ev.isPrune ? "prune_before" : "page_before",
+            deltaTokens: ev.saved,
+          });
+          sawPts.push({
+            ts: ev.ts + 1,
+            tokens: ev.after,
+            pressureRatio: pAfter,
+            snr: ev.snrBefore != null ? Math.min(0.95, Number((ev.snrBefore + 0.18).toFixed(3))) : null,
+            event: ev.isPrune ? "prune_after" : "page_after",
+            deltaTokens: ev.saved,
+          });
+        }
+      }
+
+      const so = sessMap.get(sId);
+      if (so && computed.length > 0) {
+        const sMt = summarizeMultiTurnSavings(computed);
+        so.multiTurn = {
+          promptNet: sMt.realPromptNetSaved,
+          kvNet: sMt.realKvNetSaved,
+          avgSteps: sMt.observedAvgSteps,
+          paidBack: sMt.paidBackCount,
+          pages: sMt.totalAppliedPages,
+          tailUnpaid: sMt.tailUnpaidCount,
+          roiX: sMt.effectiveRoiMultiple,
+        };
+      }
+      if (detailed) sidSavingsEvents = detailed.slice(-30).reverse();
+      if (sawPts) sidSawtoothHistory = sawPts.slice(-60);
+    }
+
+    const globalMultiTurn = summarizeMultiTurnSavings(scopedMultiTurnEvents);
+    kpiCk.multiTurn = globalMultiTurn;
 
     // 3) recall_events 聚合（严禁 SELECT items_json）
     const recRowsAll = db.prepare(
@@ -2810,10 +2960,46 @@ export function openStore(bridgeDir, opts = {}) {
       if (Object.keys(s.byTrigger).length > 0) row.byTrigger = s.byTrigger;
       if (Object.keys(s.criteriaFail).length > 0) row.criteriaFail = s.criteriaFail;
       if (Object.keys(s.slotCounts).length > 0) row.slotCounts = s.slotCounts;
+      if (s.multiTurn) row.multiTurn = s.multiTurn;
       return row;
     });
 
-    return {
+    const sessionDetail = sid ? {
+      sessionId: sid,
+      savingsEvents: sidSavingsEvents || [],
+      sawtoothHistory: sidSawtoothHistory || [],
+      runtimeStages: {
+        gate: {
+          checks: gateSum.checks,
+          optimal: gateSum.optimal,
+          suboptimal: gateSum.suboptimal,
+          timeouts: gateSum.timeouts,
+          passRate: gateSum.passRate,
+          avgMs: gateSum.avgMs,
+          criteriaFail,
+        },
+        recall: {
+          checks: recallFunnel.checks,
+          injected: recallFunnel.injected,
+          cited: recallFunnel.cited,
+          citationRate: recallFunnel.citationRate,
+          avgInjectedTokens: recallFunnel.avgInjectedTokens,
+        },
+        prune: {
+          passes: kpiCk.prunePasses,
+          savedTokens: kpiCk.savedPruneTokens,
+          avgMs: pruneDurCnt > 0 ? Math.round((pruneDurSum / pruneDurCnt) * 100) / 100 : 0,
+        },
+        pages: {
+          applied: kpiCk.appliedPages,
+          rolledBack: kpiCk.rolledBack,
+          skipped: kpiCk.skipped,
+          savedTokens: kpiCk.savedPageTokens,
+        },
+      },
+    } : null;
+
+    const result = {
       range,
       sinceMs,
       now,
@@ -2822,6 +3008,7 @@ export function openStore(bridgeDir, opts = {}) {
       bucketOptions,
       bucketMs,
       checkpoints: kpiCk,
+      multiTurn: globalMultiTurn,
       snrBeforeStats,
       triggerDist: [...trigMap.values()].sort((a, b) => b.savedTokens - a.savedTokens || b.count - a.count),
       distillModes: [...modeMap.entries()].map(([key, count]) => ({ key, count })).sort((a, b) => b.count - a.count),
@@ -2865,6 +3052,8 @@ export function openStore(bridgeDir, opts = {}) {
         curationLog: Number(curCountRow && curCountRow.n) || 0,
       },
     };
+    if (sessionDetail) result.sessionDetail = sessionDetail;
+    return result;
   }
 
   function stats() {

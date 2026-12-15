@@ -465,3 +465,60 @@
         items,
       };
     }
+
+    // ==================== v2.9 工作台图标与布局偏好常量 ====================
+    const CL_ASIDE_WIDTH_KEY = "resido-aside-width";
+    const CL_ASIDE_OPEN_KEY = "resido-aside-open";
+    const CL_ROI_MODE_KEY = "resido-roi-mode";
+
+    const ICON_PATHS = Object.freeze({
+      back: ["M19 12H5", "M12 19l-7-7 7-7"],
+      export: ["M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4", "M7 10l5 5 5-5", "M12 15V3"],
+      sidebar: ["M3 5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5z", "M15 3v18"],
+      settings: ["M12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6z", "M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.85 1 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"],
+      pulse: ["M22 12h-4l-3 9L9 3l-3 9H2"],
+      pin: ["M12 17v5", "M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8a2 2 0 0 0 0 4 1 1 0 0 1 1 1v3.76z"],
+      chat: ["M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"],
+      play: ["M6 4l14 8-14 8V4z"],
+      pause: ["M6 4h4v16H6z", "M14 4h4v16h-4z"],
+      expand: ["M15 3h6v6", "M9 21H3v-6", "M21 3l-7 7", "M3 21l7-7"],
+      close: ["M18 6L6 18", "M6 6l12 12"],
+      refresh: ["M23 4v6h-6", "M20.49 15a9 9 0 1 1-2.12-9.36L23 10"],
+      arrowRight: ["M5 12h14", "M12 5l7 7-7 7"],
+      sparkles: ["M12 3l1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8L12 3z"],
+      lock: ["M5 11h14a2 2 0 0 1 2 2v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-7a2 2 0 0 1 2-2z", "M7 11V7a5 5 0 0 1 10 0v4"],
+      edit: ["M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7", "M18.5 2.5a2.12 2.12 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z"],
+      trash: ["M3 6h18", "M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2", "M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"],
+      zap: ["M13 2L3 14h9l-1 8 10-12h-9l1-8z"],
+      list: ["M8 6h13", "M8 12h13", "M8 18h13", "M3 6h.01", "M3 12h.01", "M3 18h.01"],
+      search: ["M11 19a8 8 0 1 0 0-16 8 8 0 0 0 0 16z", "M21 21l-4.35-4.35"],
+    });
+
+    function Icon({ name, size = 15, strokeWidth = 1.75, className = "" }) {
+      const paths = ICON_PATHS[name] || ICON_PATHS.sparkles;
+      return h("svg", {
+        width: size,
+        height: size,
+        viewBox: "0 0 24 24",
+        fill: "none",
+        stroke: "currentColor",
+        strokeWidth,
+        strokeLinecap: "round",
+        strokeLinejoin: "round",
+        className: "clv2-ico" + (className ? " " + className : ""),
+        "aria-hidden": "true",
+      }, paths.map((d, i) => h("path", { key: i, d })));
+    }
+
+    function IconBtn({ icon, title, active, ok, sm, danger, dot, dotColor, onClick, disabled, className = "" }) {
+      return h("button", {
+        type: "button",
+        className: "clv2-ibtn" + (sm ? " sm" : "") + (active ? " on" : "") + (ok ? " ok" : "") + (danger ? " danger" : "") + (className ? " " + className : ""),
+        title: title || "",
+        "aria-label": title || icon,
+        disabled: !!disabled,
+        onClick,
+      },
+        h(Icon, { name: icon, size: sm ? 13 : 15 }),
+        dot ? h("span", { className: "clv2-ibtn-dot", style: dotColor ? { background: dotColor } : undefined }) : null);
+    }

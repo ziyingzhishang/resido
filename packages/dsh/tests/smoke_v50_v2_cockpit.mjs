@@ -286,16 +286,17 @@ store.updateMemory(m1.id, { content: "严禁绕过沙箱与生产写保护" });
      "clOpenSessionSidebar 可一键打开右侧分栏「记忆账本」同屏对照");
   const tree = mainSlot.comp({ clBack: () => {}, clOpenSession: injectedProps.clOpenSession });
   const textDump = JSON.stringify(tree);
-  ok(textDump.includes("全局驾驶舱") && textDump.includes("全局时间线") && textDump.includes("策略与模型") && !textDump.includes("上下文工作台"),
-     "client.js 全局面板收敛为纯粹 3 Tab（全局驾驶舱 / 全局时间线 / 策略与模型）");
+  ok(textDump.includes("全局驾驶舱") && textDump.includes("clv2-topbar2") && textDump.includes("clv2-scope-lbl") && !textDump.includes("clv2-scope-sel")
+     && textDump.includes("策略与模型设置") && !textDump.includes("上下文工作台"),
+     "client.js 全局面板升级为极简图标顶栏（无左上角会话下拉）+ 策略设置浮窗入口");
   ok(convViewSlot && convViewSlot.spec.id === "contextledger-session" && convViewSlot.spec.label() === "Resido",
      "client.js 在 conversation.view 注册专属品牌名「Resido」（绝不与“上下文”泛词冲突）");
   const convProps = typeof convViewSlot.spec.inject === "function" ? convViewSlot.spec.inject(sid1) : {};
   const convTree = convViewSlot.comp(convProps);
   const convTreeDump = JSON.stringify(convTree);
-  ok(convTreeDump.includes("Resido") && convTreeDump.includes("工作记忆") && convTreeDump.includes("运作记录")
+  ok(convTreeDump.includes("Resido") && !convTreeDump.includes("ck-seg")
      && convTreeDump.includes("clv2-in-conv") && convTree.props["data-cl-hide-composer"] === "true",
-     "会话顶栏「Resido」正确渲染工作记忆/运作记录分段并自动隐藏底部会话输入框");
+     "会话顶栏「Resido」已移除冗余顶部[工作记忆|运作记录]选择器并自动隐藏底部会话输入框");
   ok(registeredRightTypes.some((d) => d.id === "@resido/dsh/sidebar" && d.kind === "contextledger" && d.title() === "Resido")
      && rightPaneSlot && rightPaneSlot.spec.key === "@resido/dsh/sidebar",
      "右侧分栏 sidebarRightTabs + sidebar.right.pane.tab 同源注册「Resido」");
@@ -304,12 +305,12 @@ store.updateMemory(m1.id, { content: "严禁绕过沙箱与生产写保护" });
   const sbTreeDump = JSON.stringify(sbTree);
   ok(sbTreeDump.includes("clv2-in-sidebar") && sbTreeDump.includes("全宽展开") && !sbTree.props["data-cl-hide-composer"],
      "右侧分栏视图保持紧凑分栏态、不隐藏主对话输入框，并提供「全宽展开」回切顶栏能力");
-  ok(clientCode.includes("@container cockpit") && clientCode.includes("@container card") && clientCode.includes("ResizeObserver") && clientCode.includes("导出快照"),
-     "client.js 包含三层 Container Queries、ResizeObserver 双主图铺满与观测快照导出");
-  ok(clientCode.includes("resido-cockpit-range") && clientCode.includes("cl-v2-cockpit-range") && clientCode.includes("安全区聚合簇") && clientCode.includes("聚焦轴")
-     && clientCode.includes("智能标签") && clientCode.includes("打开原对话") && clientCode.includes("clv2-drill-bar")
-     && clientCode.includes("ck-scope-chip") && clientCode.includes("ck-ins-grid"),
-     "client.js 包含时间窗持久化、四重防叠压象限、会话速览抽屉与解耦下钻返回条");
+  ok(clientCode.includes("@container ck2main") && clientCode.includes("ResizeObserver") && clientCode.includes("导出当前驾驶舱观测快照"),
+     "client.js 包含容器查询、ResizeObserver 1:1 动态象限与观测快照导出");
+  ok(clientCode.includes("resido-ck-range") && clientCode.includes("resido-aside-width") && clientCode.includes("function SettingsModal(")
+     && clientCode.includes("function RiskQuadrantCard(") && clientCode.includes("function TrendPulseCard(")
+     && clientCode.includes("function SessionCockpitView(") && clientCode.includes("function AsideInspectorPane("),
+     "client.js 包含时间窗持久化、可拖拽右侧运作记录分栏、策略浮窗、1:1 动态象限、实时脉搏 Canvas 与单会话驾驶舱");
   ok(clientCode.includes("body[data-ds-dark-theme] .clv2")
      && clientCode.includes("--dsw-alias-bg-base")
      && clientCode.includes("--dsw-alias-bg-module-platform")
@@ -322,26 +323,22 @@ store.updateMemory(m1.id, { content: "严禁绕过沙箱与生产写保护" });
      && clientCode.includes("prune-noise") && clientCode.includes("⟪ 最新") && clientCode.includes("tl-day-hd"),
      "client.js 运作时间线具备时间维度、默认降噪、异常聚焦、日分组时间轴、栈式游标翻页与安全维护入口");
   ok(clientCode.includes("function PaginationBar(")
-     && clientCode.includes("resido-ps-cockpit-sess")
      && clientCode.includes("resido-ps-ws-mem")
      && clientCode.includes("resido-ps-timeline")
      && clientCode.includes("clv2-pane-sticky")
      && clientCode.includes("clv2-slot-bar")
      && !clientCode.includes("coldSessions.slice(0, 8)"),
      "client.js 全视图统一接入 PaginationBar 分页/快筛/Sticky 均衡并消除冷会话硬截断");
-  ok(clientCode.indexOf('className: "ck-pulse-strip"') > 0
-     && clientCode.indexOf('className: "ck-pulse-obs"') > clientCode.indexOf('className: "ck-pulse-strip"')
-     && clientCode.indexOf('className: "ck-pulse-obs"') < clientCode.indexOf('className: "ck-row-main"'),
-     "client.js 去重融合脉搏带（核心数字 + 引擎自观测）位于双主图上方");
-  ok(clientCode.includes("ck-tl-shell") && clientCode.includes("ck-tl-scroll") && clientCode.includes("Math.min(10")
-     && clientCode.includes("ck-tl-bar") && clientCode.includes("ck-tl-thumb") && clientCode.includes("scrollbar-width: none")
-     && clientCode.includes("function CockpitDrawer(") && clientCode.includes("ck-drawer-back")
-     && clientCode.includes("ck-drill-card") && clientCode.includes("ck-mem-card")
-     && clientCode.includes("ck-slot-chips") && clientCode.includes("ck-lat-hero")
-     && clientCode.includes("ck-funnel-h") && clientCode.includes("grid-template-columns: repeat(4, minmax(0, 1fr))")
-     && clientCode.includes("@container cockpit (max-width: 1159px)")
-     && !clientCode.includes("if (list.length === 1 && !spec.forceList)"),
-     "client.js 落地固定双 Y 轴下边沿按需滑槽（零遮挡）、4 卡同行优先（<1160px 分化 2×2）与严守先清单后记忆卡片的两级钻取");
+  ok(clientCode.indexOf('className: "ck2-sum-strip"') > 0
+     && clientCode.indexOf('className: "ck2-dual"') > clientCode.indexOf('className: "ck2-kpi-grid"')
+     && clientCode.indexOf('className: "ck2-sess-card"') > clientCode.indexOf('className: "ck2-diag-grid"'),
+     "client.js 全局驾驶舱严格遵守 4 层顺序（KPI → 双主图 → 4 诊断卡 → 底部独立分页会话表）");
+  ok(clientCode.includes("ck2-split") && clientCode.includes("ck2-splitter") && clientCode.includes("ck2-aside")
+     && clientCode.includes("renderLiveStockCanvas") && clientCode.includes("renderSawtoothCanvas")
+     && clientCode.includes("grid-template-columns: repeat(4, minmax(0, 1fr))")
+     && clientCode.includes("@container ck2main (max-width: 839px)")
+     && clientCode.includes("wm2-budget") && clientCode.includes("wm2-tier0"),
+     "client.js 落地可拖拽右侧分栏、高分屏 Canvas 实时图、全宽 4 列单行诊断卡与清晰版工作记忆");
   ok(clientCode.includes("width: 100%; max-width: none; min-width: 0; flex: 1 1 auto; min-height: 0; align-self: stretch;")
      && clientCode.includes(".clv2 .ck-inner { width: 100%; max-width: none; min-width: 0; margin: 0; }")
      && clientCode.includes(".clv2 .tl-inner { width: 100%; max-width: none; min-width: 0; margin: 0; }")

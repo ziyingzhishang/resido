@@ -27,16 +27,21 @@
 
     function TimelineView(props) {
       const { locale } = useI18n();
-      const { sessionId, lockSession = false, sessionTitle = "", onClearSession, onNotify, initialFilter, initialOnlyCurrent, initialTimeRange, onClearTimeRange, onOpenWorkspace } = props;
+      const {
+        sessionId, lockSession = false, sessionTitle = "", onClearSession, onNotify,
+        initialFilter, initialOnlyCurrent, initialTimeRange, onClearTimeRange,
+        onOpenWorkspace, compact = false, externalRange = null, onSelectSession = null,
+        onCountChange = null,
+      } = props;
       const [events, setEvents] = useState([]);
       const [loading, setLoading] = useState(true);
       const [hasMore, setHasMore] = useState(false);
       const [nextCursor, setNextCursor] = useState(null); // { ts, keys }
       const [cursorStack, setCursorStack] = useState([null]); // [null] = 第1页；压栈翻下一页，弹栈回上一页
-      const [pageSize, setPageSizeState] = useState(() => readSavedPageSize("resido-ps-timeline", 25, [25, 50, 100]));
+      const [pageSize, setPageSizeState] = useState(() => compact ? 15 : readSavedPageSize("resido-ps-timeline", 25, [25, 50, 100]));
       const [maint, setMaint] = useState(null);
 
-      const [range, setRange] = useState(lockSession ? "all" : "24h"); // 1h | 24h | 7d | all
+      const [range, setRange] = useState(externalRange || (lockSession ? "all" : "24h")); // 1h | 24h | 7d | 30d | all
       const [filterType, setFilterType] = useState(initialFilter || "all");
       const [onlyCurrent, setOnlyCurrent] = useState(lockSession ? true : (initialOnlyCurrent !== undefined ? !!initialOnlyCurrent : false));
       const [hideNoise, setHideNoise] = useState(true);
@@ -53,9 +58,14 @@
 
       useEffect(() => { if (initialFilter) setFilterType(initialFilter); }, [initialFilter]);
       useEffect(() => { if (!lockSession && initialOnlyCurrent !== undefined) setOnlyCurrent(!!initialOnlyCurrent); }, [initialOnlyCurrent, lockSession]);
+      useEffect(() => {
+        if (externalRange) {
+          setRange(externalRange === "live" ? "24h" : externalRange);
+        }
+      }, [externalRange]);
 
       const buildQs = useCallback((cursor = null, limOverride = null) => {
-        const lim = limOverride || pageSize || 25;
+        const lim = limOverride || pageSize || (compact ? 15 : 25);
         const qs = ["type=" + encodeURIComponent(filterType), "limit=" + encodeURIComponent(String(lim))];
         if ((lockSession || onlyCurrent) && sessionId) qs.push("sessionId=" + encodeURIComponent(sessionId));
         if (hideNoise) qs.push("hideNoise=1");
@@ -65,7 +75,10 @@
           qs.push("sinceMs=" + encodeURIComponent(String(initialTimeRange.startMs)));
           if (initialTimeRange.endMs) qs.push("untilMs=" + encodeURIComponent(String(initialTimeRange.endMs)));
         } else if (range !== "all") {
-          const spanMs = range === "1h" ? 3600 * 1000 : range === "24h" ? 24 * 3600 * 1000 : 7 * 24 * 3600 * 1000;
+          const spanMs = range === "1h" ? 3600 * 1000
+            : range === "24h" ? 24 * 3600 * 1000
+            : range === "30d" ? 30 * 24 * 3600 * 1000
+            : 7 * 24 * 3600 * 1000;
           qs.push("sinceMs=" + encodeURIComponent(String(Date.now() - spanMs)));
         }
         const beforeTs = cursor && typeof cursor === "object" ? cursor.ts : cursor;
@@ -81,7 +94,9 @@
         try {
           const j = await apiJson("/api/resido/v2/timeline?" + buildQs(cursor, limOverride));
           if (seq !== reqSeqRef.current) return;
-          setEvents(j.events || []);
+          const list = j.events || [];
+          setEvents(list);
+          if (typeof onCountChange === "function") onCountChange(list.length);
           setHasMore(!!j.hasMore);
           setNextCursor(j.nextBeforeTs ? { ts: j.nextBeforeTs, keys: j.nextBeforeKeys || [] } : null);
           setExpanded({});
@@ -201,42 +216,45 @@
             : `${fmtClock(events[0].ts)} ~ ${fmtClock(events[events.length - 1].ts)}`)
         : "";
 
-      return h("div", { className: "tl-inner", ref: tlTopRef },
-        // 工具栏：时间维度 + 事件类型 + 降噪/异常聚焦 + 搜索 + 安全维护入口
-        h("div", { className: "tl-toolbar" },
-          h("div", { className: "ck-seg" },
+      return h("div", { className: "tl-inner" + (compact ? " compact" : ""), ref: tlTopRef },
+        // 工具栏：紧凑侧栏模式自动隐藏冗余时间段与维护栏，聚焦类型 + 仅异常 + 搜索
+        h("div", { className: "tl-toolbar", style: compact ? { gap: 6, padding: "6px 0", flexWrap: "wrap" } : undefined },
+          !compact && !externalRange ? h("div", { className: "ck-seg" },
             [["1h", "1h"], ["24h", "24h"], ["7d", "7d"], ["all", t("common.all")]].map(([k, l]) =>
               h("button", {
                 key: k,
                 className: (!initialTimeRange && range === k) ? "on" : "",
                 onClick: () => { if (onClearTimeRange) onClearTimeRange(); setRange(k); },
-              }, l))),
+              }, l))) : null,
           h("div", { className: "ck-seg" },
             [["all", t("tl.typeAll")], ["checkpoint", t("tl.typeCheckpoint")], ["recall", t("tl.typeRecall")], ["gate", t("tl.typeGate")], ["curation", t("tl.typeCuration")]].map(([tp, l]) =>
               h("button", { key: tp, className: filterType === tp ? "on" : "", onClick: () => setFilterType(tp) }, l))),
-          h("label", { className: "tl-chk", title: t("tl.hideNoiseTip") },
+          !compact ? h("label", { className: "tl-chk", title: t("tl.hideNoiseTip") },
             h("input", { type: "checkbox", checked: hideNoise, onChange: (e) => setHideNoise(!!e.target.checked) }),
-            t("tl.hideNoise")),
+            t("tl.hideNoise")) : null,
           h("label", { className: "tl-chk", title: t("tl.onlyAnomalyTip") },
             h("input", { type: "checkbox", checked: onlyAnomaly, onChange: (e) => setOnlyAnomaly(!!e.target.checked) }),
             t("tl.onlyAnomaly")),
-          !lockSession && sessionId ? h("label", { className: "tl-chk" },
+          !compact && !lockSession && sessionId ? h("label", { className: "tl-chk" },
             h("input", { type: "checkbox", checked: onlyCurrent, onChange: (e) => setOnlyCurrent(!!e.target.checked) }),
             t("tl.onlyCurrent")) : null,
           h("input", {
             className: "tl-search",
+            style: compact ? { flex: "1 1 130px", minWidth: 110 } : undefined,
             placeholder: lockSession ? t("tl.searchLocal") : t("tl.searchGlobal"),
             value: searchQ,
             onChange: (e) => setSearchQ(e.target.value),
             onKeyDown: (e) => { if (e.key === "Enter") resetAndLoad(); },
           }),
           h("div", { style: { marginLeft: "auto", display: "inline-flex", gap: 6, alignItems: "center" } },
-            !lockSession ? h("button", {
+            !compact && !lockSession ? h("button", {
               className: "clv2-btn sm" + (showMaint ? " warn" : ""),
               onClick: () => { setShowMaint(!showMaint); setConfirmMaint(null); },
               title: t("tl.maintTip"),
             }, t("tl.maintBtn", { cnt: (noiseTotal + expiredTotal) > 0 ? ` (${fmtNum(noiseTotal + expiredTotal)})` : "" })) : null,
-            h("button", { className: "clv2-btn sm", onClick: () => loadPage(cursorStack[cursorStack.length - 1] || null) }, t("common.refresh")))),
+            compact
+              ? h(IconBtn, { icon: "refresh", title: t("common.refresh"), onClick: () => loadPage(cursorStack[cursorStack.length - 1] || null) })
+              : h("button", { className: "clv2-btn sm", onClick: () => loadPage(cursorStack[cursorStack.length - 1] || null) }, t("common.refresh")))),
 
         // 全局时间线按单会话筛选胶囊（不依赖全局顶栏下拉框）
         !lockSession && onlyCurrent && sessionId ? h("div", { className: "ck-scope-bar" },
@@ -422,13 +440,47 @@
                       }
                     }
 
+                    if (compact) {
+                      const isAnomCard = cardCls === "crit" || (ev.kind === "gate" && d.verdict !== "optimal" && d.verdict !== "optimal_agg");
+                      return h("div", {
+                        key,
+                        className: "ck2-op-card" + (cardCls === "crit" ? " crit" : isAnomCard ? " anom" : ""),
+                        onClick: () => toggleExpand(key),
+                      },
+                        h("div", { style: { display: "flex", alignItems: "center", justifyContent: "space-between", gap: 6 } },
+                          badge,
+                          h("span", { className: "ck-mono clv2-muted", style: { fontSize: 11 } }, fmtClock(ev.ts))),
+                        h("div", { style: { fontWeight: 500, lineHeight: 1.4, color: "var(--cl-ink)", wordBreak: "break-word" } }, summary || sessName),
+                        h("div", { style: { display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8 } },
+                          onSelectSession && ev.sessionId
+                            ? h("button", {
+                                type: "button",
+                                className: "ck2-op-sess",
+                                title: sessName,
+                                onClick: (e) => { e.stopPropagation(); onSelectSession(ev.sessionId); },
+                              }, sessName)
+                            : h("span", { className: "clv2-muted", style: { fontSize: 11, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" } }, sessName),
+                          h("span", { style: { display: "inline-flex", alignItems: "center", gap: 6, flex: "none" } },
+                            metricBadge || (durTxt ? h("span", { className: "ck-mono", style: { fontSize: 11, fontWeight: 600, color: "var(--cl-ink)" } }, durTxt) : null),
+                            rightAction)),
+                        detailNode);
+                    }
+
                     return h("div", { key, className: "tl-item" },
                       h("div", { className: "tl-ts", title: fmtTime(ev.ts) }, fmtClock(ev.ts)),
                       h("div", { className: "tl-rail" }, h("span", { className: "tl-node", style: { background: nodeCol } })),
                       h("div", { className: "tl-card " + cardCls },
                         h("div", { className: "tl-row-hd", onClick: () => toggleExpand(key) },
                           badge,
-                          h("span", { className: "tl-sess", title: sessName }, sessName),
+                          onSelectSession && ev.sessionId
+                            ? h("button", {
+                                type: "button",
+                                className: "tl-sess",
+                                style: { background: "transparent", border: 0, padding: 0, cursor: "pointer", textDecoration: "underline", textUnderlineOffset: 2 },
+                                title: sessName,
+                                onClick: (e) => { e.stopPropagation(); onSelectSession(ev.sessionId); },
+                              }, sessName)
+                            : h("span", { className: "tl-sess", title: sessName }, sessName),
                           metricBadge,
                           h("span", { className: "tl-summary", title: summary }, summary),
                           h("span", { className: "tl-meta ck-mono" },

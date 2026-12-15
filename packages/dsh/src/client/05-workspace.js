@@ -1,11 +1,13 @@
     // ==================== 视图 1：上下文工作台 ====================
     function WorkspaceView(props) {
       const { locale } = useI18n();
-      const { sessionId, onNotify, openSession } = props;
+      const { sessionId, onNotify, openSession, embedded = false, scrollable = false } = props;
       const [ws, setWs] = useState(null);
       const [loading, setLoading] = useState(true);
       const [err, setErr] = useState(null);
       const [busy, setBusy] = useState(false);
+      const [memViewMode, setMemViewMode] = useState("grouped"); // "grouped" | "compact"
+      const [tier0Open, setTier0Open] = useState(false);
 
       // 新增记忆内联表单
       const [adding, setAdding] = useState(false);
@@ -285,37 +287,15 @@
         const isSel = selMem && selMem.id === m.id;
         const promo = promoMap.get(m.id) || null;
         const tags = Array.isArray(m.tags) ? m.tags : [];
+        const borderCol = m.userLocked ? "var(--cl-warn)" : (SLOT_COLOR[m.slot] || "var(--cl-acc)");
         return h("div", {
           key: m.id,
-          className: "clv2-mcard" + (m.userLocked ? " locked" : "") + (isSel ? " sel" : ""),
+          className: "clv2-mcard wm2-styled" + (m.userLocked ? " locked" : "") + (isSel ? " sel" : ""),
+          style: { borderLeftColor: borderCol },
+          onClick: () => { if (!isEdit) loadSource(m); },
         },
-          h("div", { className: "clv2-mbar" },
-            h("span", { className: "clv2-pill" }, slotLabel(m.slot)),
-            h("span", { className: "clv2-pill " + (m.scope === "global" ? "acc" : m.scope === "project" ? "ok" : "") },
-              scopeLabel(m.scope)),
-            m.userLocked ? h("span", { className: "clv2-pill warn", title: t("ws.lockedTip") }, t("ws.lockedPill")) : null,
-            !m.userLocked && m.autoProtected ? h("span", {
-              className: "clv2-pill acc",
-              title: t("ws.autoProtTip", { n: m.survivalCount || 1 }),
-            }, t("ws.autoProtPill")) : null,
-            m.supersedesId ? h("span", {
-              className: "clv2-pill ok",
-              title: t("ws.supersedesTip", { id: m.supersedesId, preview: m.supersededPreview ? " — " + m.supersededPreview : "" }),
-            }, t("ws.supersedesPill")) : null,
-            promo && !m.userLocked ? h("button", {
-              className: "clv2-btn sm",
-              style: { fontSize: 11, padding: "1px 6px" },
-              disabled: busy,
-              title: promo.reason,
-              onClick: () => promo.recommendedAction === "lock"
-                ? actMem(m.id, "lock")
-                : actMem(m.id, "scope", { scope: "project" }),
-            }, promo.recommendedAction === "lock" ? t("ws.promoLock") : t("ws.promoProject")) : null,
-            h("span", { className: "clv2-muted" }, originLabel(m.origin))),
-          tags.length && !isEdit ? h("div", { style: { display: "flex", gap: 4, flexWrap: "wrap", marginTop: 4 } },
-            tags.slice(0, 5).map((tg) => h("span", { key: tg, className: "clv2-pill", style: { fontSize: 10, opacity: 0.78 } }, "#" + tg))) : null,
           isEdit
-            ? h("div", { style: { marginTop: 8 } },
+            ? h("div", { onClick: (e) => e.stopPropagation() },
                 h("div", { style: { display: "flex", gap: 8, marginBottom: 6 } },
                   h("select", { className: "clv2-select", value: editSlot, onChange: (e) => setEditSlot(e.target.value) },
                     slotDefs.map((s) => h("option", { key: s.key, value: s.key }, s.label)))),
@@ -329,40 +309,65 @@
                     onClick: () => actMem(m.id, "edit", { content: editText.trim(), slot: editSlot }),
                   }, t("ws.saveApply")),
                   h("button", { className: "clv2-btn sm", onClick: () => setEditId(null) }, t("common.cancel"))))
-            : h("div", { className: "clv2-mtxt" }, m.content),
-          !isEdit ? h("div", { className: "clv2-mbar" },
-            h("button", {
-              className: "clv2-btn sm", disabled: busy,
-              onClick: () => { setEditId(m.id); setEditText(m.content); setEditSlot(m.slot); },
-            }, t("common.edit")),
-            h("button", {
-              className: "clv2-btn sm", disabled: busy,
-              onClick: () => actMem(m.id, m.userLocked ? "unlock" : "lock"),
-            }, m.userLocked ? t("common.unlock") : t("common.lock")),
-            !m.userLocked && m.autoProtected ? h("button", {
-              className: "clv2-btn sm", disabled: busy,
-              onClick: () => actMem(m.id, "unprotect"),
-            }, t("ws.unprotect")) : null,
-            m.status === "active"
-              ? h("button", { className: "clv2-btn sm", disabled: busy, onClick: () => actMem(m.id, "resolve") }, t("common.resolve"))
-              : h("button", { className: "clv2-btn sm pri", disabled: busy, onClick: () => actMem(m.id, "restore") }, t("common.restore")),
-            h("select", {
-              className: "clv2-select", style: { padding: "1px 6px", fontSize: 11 },
-              value: m.scope, disabled: busy,
-              onChange: (e) => actMem(m.id, "scope", { scope: e.target.value }),
-            },
-              h("option", { value: "session" }, t("scope.short.session")),
-              h("option", { value: "project" }, t("scope.short.project")),
-              h("option", { value: "global" }, t("scope.short.global"))),
-            h("button", { className: "clv2-btn sm", onClick: () => loadSource(m) },
-              t("ws.sourceBtn", { cnt: m.sourceSeqs && m.sourceSeqs.length ? ` (${m.sourceSeqs.length})` : "" })),
-            h("button", { className: "clv2-btn sm crit", style: { marginLeft: "auto" }, disabled: busy, onClick: () => actMem(m.id, "delete") }, t("common.delete")))
+            : h("div", { style: { display: "flex", alignItems: "flex-start", justifyContent: "space-between", gap: 8 } },
+                h("div", { className: "wm2-card-txt" }, m.content),
+                h("div", { style: { display: "inline-flex", alignItems: "center", gap: 4, flex: "none" } },
+                  m.userLocked ? h("span", { className: "clv2-pill warn", style: { padding: "0 6px", fontSize: 10.5 }, title: t("ws.lockedTip") }, t("ws.lockedPill")) : null,
+                  !m.userLocked && m.autoProtected ? h("span", { className: "clv2-pill acc", style: { padding: "0 6px", fontSize: 10.5 }, title: t("ws.autoProtTip", { n: m.survivalCount || 1 }) }, t("ws.autoProtPill")) : null,
+                  m.supersedesId ? h("span", { className: "clv2-pill ok", style: { padding: "0 6px", fontSize: 10.5 }, title: t("ws.supersedesTip", { id: m.supersedesId, preview: m.supersededPreview ? " — " + m.supersededPreview : "" }) }, t("ws.supersedesPill")) : null)),
+          tags.length && !isEdit ? h("div", { style: { display: "flex", gap: 4, flexWrap: "wrap" } },
+            tags.slice(0, 5).map((tg) => h("span", { key: tg, className: "clv2-pill", style: { fontSize: 10, opacity: 0.78 } }, "#" + tg))) : null,
+          !isEdit ? h("div", { className: "wm2-card-meta" },
+            h("div", { style: { display: "inline-flex", alignItems: "center", gap: 6, flexWrap: "wrap" } },
+              h("span", { style: { color: SLOT_COLOR[m.slot] || "var(--cl-ink2)", fontWeight: 600 } }, slotLabel(m.slot)),
+              h("span", null, "·"),
+              h("span", null, scopeLabel(m.scope)),
+              h("span", null, "·"),
+              h("span", null, `${originLabel(m.origin)}${m.updatedAt ? " · " + fmtAgo(m.updatedAt) : ""}`),
+              promo && !m.userLocked ? h("button", {
+                className: "clv2-btn sm",
+                style: { fontSize: 10.5, padding: "1px 6px" },
+                disabled: busy,
+                title: promo.reason,
+                onClick: (e) => {
+                  e.stopPropagation();
+                  if (promo.recommendedAction === "lock") actMem(m.id, "lock");
+                  else actMem(m.id, "scope", { scope: "project" });
+                },
+              }, promo.recommendedAction === "lock" ? t("ws.promoLock") : t("ws.promoProject")) : null),
+            h("div", { className: "wm2-card-acts", onClick: (e) => e.stopPropagation() },
+              h("button", {
+                className: "clv2-btn sm", disabled: busy,
+                onClick: () => { setEditId(m.id); setEditText(m.content); setEditSlot(m.slot); },
+              }, t("common.edit")),
+              h("button", {
+                className: "clv2-btn sm", disabled: busy,
+                onClick: () => actMem(m.id, m.userLocked ? "unlock" : "lock"),
+              }, m.userLocked ? t("common.unlock") : t("common.lock")),
+              !m.userLocked && m.autoProtected ? h("button", {
+                className: "clv2-btn sm", disabled: busy,
+                onClick: () => actMem(m.id, "unprotect"),
+              }, t("ws.unprotect")) : null,
+              m.status === "active"
+                ? h("button", { className: "clv2-btn sm", disabled: busy, onClick: () => actMem(m.id, "resolve") }, t("common.resolve"))
+                : h("button", { className: "clv2-btn sm pri", disabled: busy, onClick: () => actMem(m.id, "restore") }, t("common.restore")),
+              h("select", {
+                className: "clv2-select", style: { padding: "1px 6px", fontSize: 11 },
+                value: m.scope, disabled: busy,
+                onChange: (e) => actMem(m.id, "scope", { scope: e.target.value }),
+              },
+                h("option", { value: "session" }, t("scope.short.session")),
+                h("option", { value: "project" }, t("scope.short.project")),
+                h("option", { value: "global" }, t("scope.short.global"))),
+              h("button", { className: "clv2-btn sm", onClick: () => loadSource(m) },
+                t("ws.sourceBtn", { cnt: m.sourceSeqs && m.sourceSeqs.length ? ` (${m.sourceSeqs.length})` : "" })),
+              h("button", { className: "clv2-btn sm crit", disabled: busy, onClick: () => actMem(m.id, "delete") }, t("common.delete"))))
           : null);
       };
 
-      return h("div", { className: "clv2-view" },
-        // 顶部健康条
-        h("div", { className: "clv2-ribbon" },
+      return h("div", { className: scrollable ? "clv2-view wm2-scroll-root" : "clv2-view" },
+        // 顶部健康条（内嵌单会话驾驶舱时自动隐藏重复压力条，仅保留核心写操作按钮）
+        !embedded ? h("div", { className: "clv2-ribbon" },
           h("span", { className: "clv2-pill " + (ws.live ? "ok" : "") },
             h("span", { className: "clv2-dot", style: { background: ws.live ? "var(--cl-ok)" : "var(--cl-ink3)" } }),
             ws.live ? t("ws.statusLive") : t("ws.statusHistory")),
@@ -424,45 +429,66 @@
             ws.sessionId && openSession ? h("button", {
               className: "clv2-btn", onClick: () => openSession(ws.sessionId),
             }, t("ws.enterSessionBtn")) : null,
-            h("button", { className: "clv2-btn", disabled: busy, onClick: load }, t("common.refreshPlain")))),
+            h("button", { className: "clv2-btn", disabled: busy, onClick: load }, t("common.refreshPlain")))) : null,
 
-        // 主体左右分栏
-        h("div", { className: "clv2-split" },
-          // 左栏：生效工作集（槽位快筛芯片 + 优先级排序分页 + 已解决区独立分页）
-          h("div", { className: "clv2-pane", ref: memPaneRef },
-            h("div", { className: "clv2-pane-hd" },
-              h("h3", null, t("ws.memHeader", { count: filteredMems.length, tok: fmtNum(ws.renderedWorkingSet && ws.renderedWorkingSet.tokens) })),
-              h("div", { style: { display: "flex", gap: 6, alignItems: "center", flexWrap: "wrap" } },
+        // 单块顶部控制面板（1:1 对齐 v5 原型：预算分段条 + 搜索 + 语义分组/紧凑清单 + 新增记忆 + 彩色圆点槽位快筛）
+        (() => {
+          const usedTok = Number((ws.renderedWorkingSet && ws.renderedWorkingSet.tokens) || 0);
+          const maxTok = Number((ws.renderedWorkingSet && ws.renderedWorkingSet.maxTokens) || 2400);
+          const pctUsed = Math.min(100, Math.round((usedTok / Math.max(1, maxTok)) * 100));
+          const allMems = (ws && ws.memories) || [];
+          const slotCntMap = {};
+          for (const m of allMems) slotCntMap[m.slot] = (slotCntMap[m.slot] || 0) + 1;
+          const lockedN = searchedMems.filter((m) => !!m.userLocked).length;
+          return h("div", { className: "wm2-budget" },
+            h("div", { style: { display: "flex", alignItems: "center", justifyContent: "space-between", gap: 10, flexWrap: "wrap" } },
+              h("div", { style: { display: "inline-flex", alignItems: "center", gap: 10, flexWrap: "wrap" } },
+                h("span", { style: { fontSize: 12, fontWeight: 600, color: "var(--cl-ink)" } }, "工作集预算占用"),
+                h("div", { className: "ck2-bar lg", style: { width: 150 } },
+                  Object.entries(slotCntMap).map(([sk, cnt]) => h("div", {
+                    key: sk,
+                    className: "ck2-bar-fill",
+                    style: { width: `${(cnt / Math.max(1, allMems.length)) * pctUsed}%`, background: SLOT_COLOR[sk] || "var(--cl-acc)" },
+                  }))),
+                h("span", { className: "ck-mono clv2-muted", style: { fontSize: 11.5 } },
+                  `~${fmtNum(usedTok)} / ${fmtNum(maxTok)} tok (${pctUsed}%)`)),
+              h("div", { style: { display: "inline-flex", alignItems: "center", gap: 7, flexWrap: "wrap" } },
                 h("input", {
-                  className: "clv2-input", style: { width: 150 }, placeholder: t("ws.memSearch"),
+                  className: "clv2-input", style: { width: 165 }, placeholder: t("ws.memSearch"),
                   value: searchQ, onChange: (e) => { setSearchQ(e.target.value); setMemPage(1); },
                 }),
-                h("button", { className: "clv2-btn pri", onClick: () => setAdding(!adding) }, adding ? t("common.collapse") : t("ws.addBtn")))),
+                h("div", { className: "ck2-seg sm" },
+                  h("button", { type: "button", className: "ck2-seg-btn" + (memViewMode === "grouped" ? " on" : ""), onClick: () => setMemViewMode("grouped") }, t("wm2.viewGrouped")),
+                  h("button", { type: "button", className: "ck2-seg-btn" + (memViewMode === "compact" ? " on" : ""), onClick: () => setMemViewMode("compact") }, t("wm2.viewCompact"))),
+                h("button", { type: "button", className: "clv2-btn sm pri", onClick: () => setAdding(!adding) }, adding ? t("common.collapse") : t("ws.addBtn")),
+                embedded && ws.canUndo ? h("button", { type: "button", className: "clv2-btn sm", disabled: busy, onClick: doUndo }, t("ws.undoBtn")) : null,
+                embedded && ws.live && ws.hasPendingEdits ? h("button", { type: "button", className: "clv2-btn sm warn", disabled: busy, onClick: () => doAction("apply-memories") }, t("ws.resyncBtn")) : null)),
+            searchedMems.length > 0 ? h("div", { className: "clv2-slot-bar", style: { margin: 0 } },
+              h("button", {
+                className: "clv2-chip" + (slotFilter === "all" ? " on" : ""),
+                onClick: () => { setSlotFilter("all"); setMemPage(1); },
+              }, t("ws.chipAll", { n: searchedMems.length })),
+              lockedN > 0 ? h("button", {
+                className: "clv2-chip" + (slotFilter === "locked" ? " on" : ""),
+                onClick: () => { setSlotFilter(slotFilter === "locked" ? "all" : "locked"); setMemPage(1); },
+              }, t("ws.chipLocked", { n: lockedN })) : null,
+              slotDefs.map((sd) => {
+                const cnt = searchedMems.filter((m) => m.slot === sd.key).length;
+                if (!cnt) return null;
+                return h("button", {
+                  key: sd.key,
+                  className: "clv2-chip" + (slotFilter === sd.key ? " on" : ""),
+                  onClick: () => { setSlotFilter(slotFilter === sd.key ? "all" : sd.key); setMemPage(1); },
+                },
+                  h("span", { className: "clv2-dot", style: { background: sd.color, width: 6, height: 6 } }),
+                  `${sd.label} (${cnt})`);
+              })) : null);
+        })(),
 
-            // 槽位快筛芯片条（仅展示非空槽位 + 仅锁定）
-            searchedMems.length > 0 ? (() => {
-              const lockedN = searchedMems.filter((m) => !!m.userLocked).length;
-              return h("div", { className: "clv2-slot-bar" },
-                h("button", {
-                  className: "clv2-chip" + (slotFilter === "all" ? " on" : ""),
-                  onClick: () => { setSlotFilter("all"); setMemPage(1); },
-                }, t("ws.chipAll", { n: searchedMems.length })),
-                lockedN > 0 ? h("button", {
-                  className: "clv2-chip" + (slotFilter === "locked" ? " on" : ""),
-                  onClick: () => { setSlotFilter(slotFilter === "locked" ? "all" : "locked"); setMemPage(1); },
-                }, t("ws.chipLocked", { n: lockedN })) : null,
-                slotDefs.map((sd) => {
-                  const cnt = searchedMems.filter((m) => m.slot === sd.key).length;
-                  if (!cnt) return null;
-                  return h("button", {
-                    key: sd.key,
-                    className: "clv2-chip" + (slotFilter === sd.key ? " on" : ""),
-                    onClick: () => { setSlotFilter(slotFilter === sd.key ? "all" : sd.key); setMemPage(1); },
-                  },
-                    h("span", { className: "clv2-dot", style: { background: sd.color, width: 6, height: 6 } }),
-                    `${sd.label} (${cnt})`);
-                }));
-            })() : null,
+        // 主体 7:5 左右分栏（左清晰记忆流 + 右 Sticky/独立滚动检视器）
+        h("div", { className: scrollable ? "wm2-layout wm2-scroll-split" : "wm2-layout" },
+          // 左栏：Tier 0 折叠条 + 语义分组/紧凑清单 + 已解决区
+          h("div", { ref: memPaneRef, className: scrollable ? "wm2-col-scroll" : undefined, style: { minWidth: 0, display: "flex", flexDirection: "column", gap: 10 } },
 
             // 内联新增表单
             adding ? h("div", { className: "clv2-mcard locked", style: { background: "var(--cl-card2)", marginBottom: 12 } },
@@ -485,85 +511,40 @@
                 h("button", { className: "clv2-btn pri", disabled: busy || !newText.trim(), onClick: createMem }, t("ws.saveApply")),
                 h("button", { className: "clv2-btn", onClick: () => { setAdding(false); setNewText(""); } }, t("common.cancel")))) : null,
 
-            // Iter 14：DSH 宿主全局与工作区约束只读镜像（单一真源，绝不重复写入工作集正文）
-            ws.hostInstructions && Array.isArray(ws.hostInstructions.sources) && ws.hostInstructions.sources.length
-              ? h("div", { style: { marginBottom: 10 } },
-                  h("div", { className: "clv2-sec-hd", style: { cursor: "pointer" }, onClick: () => setShowHostInst(!showHostInst) },
-                    h("span", null, t("ws.hostInstTitle")),
-                    h("span", { style: { display: "inline-flex", gap: 6, alignItems: "center" } },
-                      h("span", { className: "clv2-pill" },
-                        t("ws.hostInstMeta", { sources: ws.hostInstructions.totalSources, tok: fmtNum(ws.hostInstructions.totalTokens) })),
-                      h("button", {
-                        className: "clv2-btn sm",
-                        onClick: (e) => { e.stopPropagation(); setShowHostInst(!showHostInst); },
-                      }, showHostInst ? t("common.collapse") : t("common.expandView")))),
-                  h("div", {
-                    className: "clv2-mcard",
-                    style: { borderLeft: "3px solid var(--cl-acc)", background: "var(--cl-bg2)", padding: "8px 10px" },
-                  },
-                    !showHostInst
-                      ? h("div", { style: { display: "flex", flexDirection: "column", gap: 4 } },
-                          h("div", { style: { display: "flex", gap: 6, flexWrap: "wrap" } },
-                            ws.hostInstructions.sources.map((src) =>
-                              h("span", {
-                                key: src.id,
-                                className: "clv2-pill acc",
-                                title: src.path,
-                                style: { fontSize: 11 },
-                              }, `${src.label} (~${fmtNum(src.tokens)} tok)`))),
-                          h("div", { className: "clv2-muted", style: { fontSize: 11 } },
-                            t("ws.hostInstDefaultNote")))
-                      : h("div", { style: { display: "flex", flexDirection: "column", gap: 8 } },
-                          h("div", { className: "clv2-muted", style: { fontSize: 11 } }, t("ws.hostInstFullNote")),
-                          ws.hostInstructions.sources.map((src) =>
-                            h("div", {
-                              key: src.id,
-                              style: { padding: "6px 8px", borderRadius: 6, background: "var(--cl-card)", border: "1px solid var(--cl-bd)" },
-                            },
-                              h("div", { style: { display: "flex", justifyContent: "space-between", gap: 8, alignItems: "center", marginBottom: 4 } },
-                                h("strong", { style: { fontSize: 12, color: "var(--cl-ink)" } }, src.label),
-                                h("span", { className: "clv2-muted", style: { fontSize: 10.5 } }, `${src.path} · ~${fmtNum(src.tokens)} tok`)),
-                              Array.isArray(src.summaryLines) && src.summaryLines.length
-                                ? h("ul", { style: { margin: "4px 0 6px 16px", padding: 0, fontSize: 11.5, color: "var(--cl-ink2)" } },
-                                    src.summaryLines.map((ln, idx) => h("li", { key: idx, style: { marginBottom: 2 } }, ln)))
-                                : null,
-                              h("details", { style: { fontSize: 11, color: "var(--cl-ink3)" } },
-                                h("summary", { style: { cursor: "pointer", userSelect: "none" } }, t("ws.hostInstRaw", { chars: fmtNum(src.chars) })),
-                                h("pre", {
-                                  style: {
-                                    marginTop: 6, padding: 8, borderRadius: 6, background: "var(--cl-bg2)",
-                                    whiteSpace: "pre-wrap", wordBreak: "break-word", maxHeight: 220, overflowY: "auto",
-                                    fontSize: 11, lineHeight: 1.45, color: "var(--cl-ink2)",
-                                  },
-                                }, src.content)))))))
-              : null,
-
-            // 必保留区（superagent-mode 只读真源，Iter 13 fail-closed + 同项目强弱分层）
-            ws.mustKeep && ws.mustKeep.status === "ok" && ws.mustKeep.items && ws.mustKeep.items.length
-              ? h("div", { style: { marginBottom: 10 } },
-                  h("div", { className: "clv2-sec-hd" },
-                    h("span", null, t("ws.mustKeepTitle")),
-                    h("span", { className: "clv2-pill ok" }, t("cockpit.drawerMemCount", { n: ws.mustKeep.total }))),
-                  h("div", { className: "clv2-mcard", style: { borderLeft: "3px solid var(--cl-ok)" } },
-                    ws.mustKeep.items.map((it, idx) =>
-                      h("div", { key: idx, style: { fontSize: 12, padding: "2px 0", color: "var(--cl-ink2)" } },
-                        h("strong", { style: { color: "var(--cl-ink)", marginRight: 6 } }, `[${it.id}|${it.state}]`),
-                        it.title))))
-              : null,
-
-            // 同项目其他会话弱参考区（不进 Tier 0、不入守门强校验）
-            ws.mustKeep && Array.isArray(ws.mustKeep.peerItems) && ws.mustKeep.peerItems.length
-              ? h("div", { style: { marginBottom: 10 } },
-                  h("div", { className: "clv2-sec-hd" },
-                    h("span", null, t("ws.peerKeepTitle")),
-                    h("span", { className: "clv2-pill" },
-                      t("cockpit.drawerMemCount", { n: ws.mustKeep.peerShown + (ws.mustKeep.peerTotal > ws.mustKeep.peerShown ? "/" + ws.mustKeep.peerTotal : "") }))),
-                  h("div", { className: "clv2-mcard", style: { borderLeft: "3px solid var(--cl-warn)", opacity: 0.92 } },
-                    ws.mustKeep.peerItems.map((it, idx) =>
-                      h("div", { key: idx, style: { fontSize: 12, padding: "2px 0", color: "var(--cl-ink2)" } },
-                        h("strong", { style: { color: "var(--cl-ink)", marginRight: 6 } }, `[${it.id}|${it.state}|${t("ws.peerKeepTag")}]`),
-                        it.title))))
-              : null,
+            // 折叠式 Tier 0 只读护栏与宿主指令摘要条（默认收起释放首屏空间，点击可展开）
+            (() => {
+              const hostSources = (ws.hostInstructions && Array.isArray(ws.hostInstructions.sources)) ? ws.hostInstructions.sources : [];
+              const mustItems = (ws.mustKeep && ws.mustKeep.status === "ok" && Array.isArray(ws.mustKeep.items)) ? ws.mustKeep.items : [];
+              const peerItems = (ws.mustKeep && Array.isArray(ws.mustKeep.peerItems)) ? ws.mustKeep.peerItems : [];
+              const tier0Count = hostSources.length + mustItems.length;
+              if (tier0Count === 0 && peerItems.length === 0) return null;
+              return h("div", { className: "wm2-tier0", style: { marginBottom: 10 } },
+                h("div", {
+                  style: { display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8, cursor: "pointer" },
+                  onClick: () => setTier0Open((v) => !v),
+                },
+                  h("span", { style: { fontWeight: 600 } }, t("wm2.tier0Strip", { n: tier0Count })),
+                  h("span", { className: "clv2-muted", style: { fontSize: 11 } }, tier0Open ? t("common.collapse") : t("common.expandView"))),
+                tier0Open ? h("div", { style: { marginTop: 8, display: "flex", flexDirection: "column", gap: 8 } },
+                  hostSources.length ? h("div", { style: { display: "flex", flexDirection: "column", gap: 6 } },
+                    hostSources.map((src) => h("div", {
+                      key: src.id,
+                      style: { padding: "6px 8px", borderRadius: 6, background: "var(--cl-card)", border: "1px solid var(--cl-line)" },
+                    },
+                      h("div", { style: { display: "flex", justifyContent: "space-between", gap: 8, fontSize: 11.5 } },
+                        h("strong", null, src.label),
+                        h("span", { className: "clv2-muted ck-mono" }, `~${fmtNum(src.tokens)} tok`)),
+                      Array.isArray(src.summaryLines) && src.summaryLines.length
+                        ? h("ul", { style: { margin: "4px 0 0 16px", padding: 0, fontSize: 11, color: "var(--cl-ink2)" } },
+                            src.summaryLines.map((ln, idx) => h("li", { key: idx }, ln)))
+                        : null))) : null,
+                  mustItems.length ? h("div", { style: { padding: "6px 8px", borderRadius: 6, background: "var(--cl-card)", borderLeft: "3px solid var(--cl-ok)" } },
+                    mustItems.map((it, idx) => h("div", { key: idx, style: { fontSize: 11.5, padding: "2px 0" } },
+                      h("strong", { style: { marginRight: 6 } }, `[${it.id}|${it.state}]`), it.title))) : null,
+                  peerItems.length ? h("div", { style: { padding: "6px 8px", borderRadius: 6, background: "var(--cl-card)", borderLeft: "3px solid var(--cl-warn)", opacity: 0.9 } },
+                    peerItems.map((it, idx) => h("div", { key: idx, style: { fontSize: 11.5, padding: "2px 0" } },
+                      h("strong", { style: { marginRight: 6 } }, `[${it.id}|${it.state}|${t("ws.peerKeepTag")}]`), it.title))) : null) : null);
+            })(),
 
             // 客观展示已隔离的跨项目/其他会话/全局/过期未结项（零污染自证）
             (() => {
@@ -582,7 +563,7 @@
               }, t("ws.isolatedBanner", { blocked, parts: parts.join(" · ") }));
             })(),
 
-            // 优先级排序分页后的生效工作记忆（当前页内按槽位轻分组，锁定约束稳居首页顶部）
+            // 清晰版工作记忆：语义分组（核心护栏 / 任务推进）⇄ 紧凑清单
             (() => {
               if (!filteredMems.length) {
                 return h("div", { className: "clv2-muted", style: { padding: "24px 8px", textAlign: "center" } },
@@ -594,21 +575,47 @@
               const pageMems = memPageSize === 0
                 ? filteredMems
                 : filteredMems.slice((safeMemPage - 1) * effSize, safeMemPage * effSize);
-              const groups = [];
-              const gMap = new Map();
-              for (const m of pageMems) {
-                const k = m.slot || "note";
-                let g = gMap.get(k);
-                if (!g) { g = { key: k, items: [] }; gMap.set(k, g); groups.push(g); }
-                g.items.push(m);
+
+              if (memViewMode === "compact") {
+                return [
+                  ...pageMems.map((m) => h("div", {
+                    key: "cm-" + m.id,
+                    className: "wm2-card" + (selMem && selMem.id === m.id ? " sel" : ""),
+                    style: { padding: "6px 9px", marginBottom: 5 },
+                    onClick: () => loadSource(m),
+                  },
+                    h("div", { style: { display: "flex", alignItems: "center", gap: 6, fontSize: 12 } },
+                      h("span", { className: "clv2-dot", style: { background: SLOT_COLOR[m.slot] || "var(--cl-ink3)", flex: "none" } }),
+                      m.userLocked ? h("span", { title: t("common.lock") }, "🔒") : null,
+                      h("span", { style: { flex: 1, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }, title: m.content }, m.content),
+                      h("span", { className: "clv2-pill", style: { fontSize: 10 } }, slotLabel(m.slot))))),
+                  h(PaginationBar, {
+                    key: "mem-pg",
+                    page: safeMemPage,
+                    total: filteredMems.length,
+                    pageSize: memPageSize,
+                    pageSizeOptions: [12, 24, 0],
+                    unitLabel: t("common.unitItems"),
+                    onPageChange: (p) => { setMemPage(p); scrollAnchor(memPaneRef); },
+                    onPageSizeChange: setMemPageSize,
+                  }),
+                ];
               }
+
+              const GUARD_SLOTS = new Set(["goal", "constraint", "decision"]);
+              const guardItems = pageMems.filter((m) => GUARD_SLOTS.has(m.slot));
+              const progItems = pageMems.filter((m) => !GUARD_SLOTS.has(m.slot));
               return [
-                ...groups.map((g) => h("div", { key: "sg-" + g.key },
-                  h("div", { className: "clv2-sec-hd" },
-                    h("span", { className: "clv2-dot", style: { background: SLOT_COLOR[g.key] || "var(--cl-ink3)" } }),
-                    h("span", null, slotLabel(g.key)),
-                    h("span", { className: "clv2-muted" }, "(" + g.items.length + ")")),
-                  g.items.map(renderMemCard))),
+                guardItems.length ? h("div", { key: "grp-guard", className: "wm2-group" },
+                  h("div", { className: "wm2-group-hd" },
+                    h("span", null, t("wm2.groupGuardrails")),
+                    h("span", { className: "ck-mono" }, String(guardItems.length))),
+                  guardItems.map(renderMemCard)) : null,
+                progItems.length ? h("div", { key: "grp-prog", className: "wm2-group" },
+                  h("div", { className: "wm2-group-hd" },
+                    h("span", null, t("wm2.groupProgress")),
+                    h("span", { className: "ck-mono" }, String(progItems.length))),
+                  progItems.map(renderMemCard)) : null,
                 h(PaginationBar, {
                   key: "mem-pg",
                   page: safeMemPage,
@@ -646,13 +653,13 @@
                 })()
               : null),
 
-          // 右栏：换页 Diff / 原文溯源 / 完整工作集预览（宽屏 Sticky + 内部自适应滚动）
-          h("div", { className: "clv2-pane clv2-pane-sticky" },
-            h("div", { className: "clv2-pane-hd" },
-              h("div", { style: { display: "flex", gap: 4 } },
-                h("button", { className: "clv2-tab" + (rightTab === "diff" ? " on" : ""), onClick: () => setRightTab("diff") }, t("ws.tabDiff")),
-                h("button", { className: "clv2-tab" + (rightTab === "source" ? " on" : ""), onClick: () => setRightTab("source") }, t("ws.tabSource")),
-                h("button", { className: "clv2-tab" + (rightTab === "raw" ? " on" : ""), onClick: () => setRightTab("raw") }, t("ws.tabRaw"))),
+          // 右栏：换页 Diff / 原文溯源 / 完整工作集预览（独立容器滚动或宽屏 Sticky）
+          h("div", { className: scrollable ? "wm2-inspector wm2-col-scroll" : "wm2-inspector clv2-pane-sticky" },
+            h("div", { style: { display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8, flexWrap: "wrap" } },
+              h("div", { className: "ck2-seg sm" },
+                h("button", { type: "button", className: "ck2-seg-btn" + (rightTab === "diff" ? " on" : ""), onClick: () => setRightTab("diff") }, t("ws.tabDiff")),
+                h("button", { type: "button", className: "ck2-seg-btn" + (rightTab === "source" ? " on" : ""), onClick: () => setRightTab("source") }, t("ws.tabSource")),
+                h("button", { type: "button", className: "ck2-seg-btn" + (rightTab === "raw" ? " on" : ""), onClick: () => setRightTab("raw") }, t("ws.tabRaw"))),
               rightTab === "diff" && ckList.length > 1
                 ? h("select", {
                     className: "clv2-select", style: { maxWidth: 180, fontSize: 11 },

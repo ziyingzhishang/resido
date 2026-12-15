@@ -434,7 +434,7 @@
 
     function SettingsView(props) {
       const { locale } = useI18n();
-      const { onNotify, onSessionsChanged } = props;
+      const { onNotify, onSessionsChanged, modalMode = false, onSaved, onDirtyChange } = props;
       const [cfg, setCfg] = useState(null);
       const [form, setForm] = useState(() => ({ ...SETTINGS_DEFAULTS }));
       const [savedForm, setSavedForm] = useState(() => ({ ...SETTINGS_DEFAULTS }));
@@ -511,6 +511,10 @@
       const hasCustomModel = Boolean(String(form.llmProv || "").trim() && String(form.llmModel || "").trim());
       const isCustomInvalid = form.llmEnabled && form.llmMode === "custom" && !hasCustomModel;
 
+      useEffect(() => {
+        if (typeof onDirtyChange === "function") onDirtyChange(diffs.length > 0);
+      }, [diffs.length, onDirtyChange]);
+
       const save = async () => {
         if (isCustomInvalid) {
           onNotify("err", t("st.customModelErr"));
@@ -577,6 +581,7 @@
           setDiffOpen(false);
           onNotify("ok", t("st.savedOk"));
           await load();
+          if (typeof onSaved === "function") onSaved();
         } catch (e) {
           onNotify("err", String((e && e.message) || e));
         } finally {

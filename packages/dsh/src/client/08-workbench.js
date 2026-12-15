@@ -63,10 +63,7 @@
           h("div", { style: { display: "inline-flex", alignItems: "center", gap: 8, flexWrap: "wrap" } },
             h("span", { className: "clv2-brand", style: { fontSize: 12.5 } },
               h("span", { className: "clv2-dot", style: { background: "var(--cl-acc)" } }),
-              t("nav.memoryLedger")),
-            h("div", { className: "ck-seg" },
-              h("button", { className: subTab === "workspace" ? "on" : "", onClick: () => setSubTab("workspace") }, t("nav.subWorkingMemory")),
-              h("button", { className: subTab === "timeline" ? "on" : "", onClick: () => setSubTab("timeline") }, t("nav.subOpsLog")))),
+              t("nav.memoryLedger"))),
           h("div", { style: { display: "inline-flex", alignItems: "center", gap: 6, flexWrap: "wrap" } },
             mode === "conv" && openSidebar ? h("button", {
               className: "clv2-btn sm",
@@ -87,48 +84,110 @@
               onClick: () => openCockpit(sid),
             }, t("nav.openCockpit")) : null,
             h(LocalePicker, { compact: true, onChanged: (msg) => onNotify("ok", msg) }))),
-        h("div", { className: "clv2-body" },
-          toast ? h("div", { className: "clv2-toast " + (toast.kind || "") }, (toast.kind === "err" ? "⚠ " : "✓ ") + toast.text) : null,
+        h("div", { className: "clv2-body", style: { padding: 0, display: "flex", flexDirection: "column", minHeight: 0 } },
+          toast ? h("div", { className: "clv2-toast " + (toast.kind || ""), style: { margin: "8px 10px 0" } }, (toast.kind === "err" ? "⚠ " : "✓ ") + toast.text) : null,
           !sid
             ? h("div", { className: "clv2-muted", style: { padding: 20, textAlign: "center" } }, t("nav.noSessionBound"))
-            : subTab === "workspace"
-              ? h(WorkspaceView, { sessionId: sid, onNotify, openSession: null })
-              : h(TimelineView, {
-                  sessionId: sid,
-                  lockSession: true,
-                  onNotify,
-                  onOpenWorkspace: () => setSubTab("workspace"),
-                })));
+            : h(SessionCockpitView, {
+                sessionId: sid,
+                mode,
+                initialSubTab: subTab,
+                onNotify,
+                openSession: null,
+              })));
     }
 
-    // ==================== 顶层全局工作台容器（收敛为 3 个纯粹全局 Tab：全局驾驶舱 / 全局时间线 / 策略与模型） ====================
-    function readSavedTab() {
-      try {
-        const v = typeof localStorage !== "undefined"
-          ? (localStorage.getItem("resido-tab") || localStorage.getItem("cl-v2-tab"))
-          : "";
-        if (v === "cockpit" || v === "timeline" || v === "settings") return v;
-      } catch { /* ignore */ }
-      return "cockpit";
+    // ==================== 策略与模型设置居中浮窗（零重写复用 SettingsView） ====================
+    function SettingsModal(props) {
+      const { open, onClose, onNotify, onSessionsChanged, onSaved } = props;
+      const [dirty, setDirty] = useState(false);
+      const [confirmDiscard, setConfirmDiscard] = useState(false);
+
+      const requestClose = useCallback(() => {
+        if (dirty) {
+          setConfirmDiscard(true);
+        } else {
+          setConfirmDiscard(false);
+          onClose();
+        }
+      }, [dirty, onClose]);
+
+      useEffect(() => {
+        if (!open) {
+          setConfirmDiscard(false);
+          return;
+        }
+        if (typeof window === "undefined" || typeof window.addEventListener !== "function") return;
+        const onKey = (ev) => {
+          if (ev && ev.key === "Escape") requestClose();
+        };
+        window.addEventListener("keydown", onKey);
+        return () => { try { window.removeEventListener("keydown", onKey); } catch {} };
+      }, [open, requestClose]);
+
+      if (!open) return null;
+
+      return h("div", {
+        className: "clv2-modal-bg",
+        role: "dialog",
+        "aria-modal": "true",
+        "aria-label": t("wb2.settingsTitle"),
+        onClick: (e) => { if (e && e.target === e.currentTarget) requestClose(); },
+      },
+        h("div", { className: "clv2-modal" },
+          h("div", { className: "clv2-modal-hd" },
+            h("div", { style: { display: "inline-flex", alignItems: "center", gap: 8 } },
+              h(Icon, { name: "settings", size: 15 }),
+              h("strong", { style: { fontSize: 13.5 } }, t("wb2.settingsTitle"))),
+            h(IconBtn, { icon: "close", title: t("common.close"), onClick: requestClose })),
+          confirmDiscard ? h("div", { className: "clv2-modal-guard" },
+            h("span", null, t("wb2.settingsDirtyGuard")),
+            h("div", { style: { display: "inline-flex", gap: 6 } },
+              h("button", { type: "button", className: "clv2-btn sm", onClick: () => setConfirmDiscard(false) }, t("wb2.settingsKeepEdit")),
+              h("button", { type: "button", className: "clv2-btn sm crit", onClick: () => { setConfirmDiscard(false); setDirty(false); onClose(); } }, t("wb2.settingsDiscardClose")))) : null,
+          h("div", { className: "clv2-modal-bd" },
+            h(SettingsView, {
+              modalMode: true,
+              onNotify,
+              onSessionsChanged,
+              onDirtyChange: setDirty,
+              onSaved: () => { if (typeof onSaved === "function") onSaved(); },
+            }))));
     }
 
+    // ==================== 顶层双态统一工作台（极简图标顶栏 + 全局/单会话 Scope 切换 + 策略浮窗） ====================
     function ContextLedgerWorkbench(props) {
       useI18n();
-      const [tab, setTabState] = useState(readSavedTab);
       const [sessions, setSessions] = useState([]);
-      const [selectedSid, setSelectedSid] = useState("");
-      const [cockpitScopeSid, setCockpitScopeSid] = useState("");
-      const [drilledFromCockpit, setDrilledFromCockpit] = useState(false);
-      const [tlFilter, setTlFilter] = useState("all");
-      const [tlOnlyCurrent, setTlOnlyCurrent] = useState(false);
-      const [tlTimeRange, setTlTimeRange] = useState(null);
+      const [scopeSid, setScopeSid] = useState("");
+      const [settingsOpen, setSettingsOpen] = useState(false);
+      const [enginePopOpen, setEnginePopOpen] = useState(false);
+      const [asideOpen, setAsideOpenState] = useState(() => {
+        try {
+          if (typeof localStorage !== "undefined") {
+            const v = localStorage.getItem(CL_ASIDE_OPEN_KEY);
+            if (v === "0" || v === "false") return false;
+          }
+        } catch { /* ignore */ }
+        return true;
+      });
+      const [refreshNonce, setRefreshNonce] = useState(0);
+      const [warnInspectNonce, setWarnInspectNonce] = useState(0);
+      const [headerMeta, setHeaderMeta] = useState({
+        warnCount: 0, warnSid: "", engineOn: true, dbBytes: 0,
+        gateMode: "act", snrThreshold: 0.35, pressureCeiling: 0.42,
+        prunerEnabled: true, recallEnabled: true, rollbackMode: "zero-copy",
+        llmP50: 0, llmP95: 0,
+      });
+      const exportFnRef = useRef(null);
       const [toast, setToast] = useState(null);
 
-      const setTab = useCallback((next) => {
-        const safe = (next === "cockpit" || next === "timeline" || next === "settings") ? next : "cockpit";
-        setTabState(safe);
-        if (safe === "cockpit") setDrilledFromCockpit(false);
-        try { if (typeof localStorage !== "undefined") localStorage.setItem("resido-tab", safe); } catch { /* ignore */ }
+      const setAsideOpen = useCallback((next) => {
+        setAsideOpenState((prev) => {
+          const val = typeof next === "function" ? next(prev) : !!next;
+          try { if (typeof localStorage !== "undefined") localStorage.setItem(CL_ASIDE_OPEN_KEY, val ? "1" : "0"); } catch {}
+          return val;
+        });
       }, []);
 
       const onNotify = useCallback((kind, text) => {
@@ -174,29 +233,30 @@
       }, [rawOpenSidebar, onNotify]);
 
       const onNavigate = useCallback((nextTab, opts = {}) => {
-        if (opts && opts.sessionId) {
-          setSelectedSid(opts.sessionId);
+        if (nextTab === "settings") {
+          setSettingsOpen(true);
+          return;
         }
-        // 单会话「工作台」需求全部直达目标会话顶栏的「记忆账本」视图
         if (nextTab === "workspace") {
-          const sid = (opts && opts.sessionId) || selectedSid || (sessions[0] && sessions[0].sessionId) || "";
-          if (sid) openSessionLedger(sid, "workspace");
+          const sid = (opts && opts.sessionId) || scopeSid || (sessions[0] && sessions[0].sessionId) || "";
+          if (sid) setScopeSid(sid);
           else onNotify("err", t("nav.errNoSession"));
           return;
         }
         if (nextTab === "timeline") {
-          setTlFilter((opts && opts.filter) || "all");
-          if (opts && opts.onlyCurrent !== undefined) setTlOnlyCurrent(!!opts.onlyCurrent);
-          setTlTimeRange((opts && opts.timeRange) || null);
+          if (opts && opts.sessionId) setScopeSid(opts.sessionId);
+          else setAsideOpen(true);
+          return;
         }
-        setDrilledFromCockpit(nextTab !== "cockpit" && !!(opts && opts.fromCockpit));
-        setTab(nextTab);
-      }, [setTab, selectedSid, sessions, openSessionLedger, onNotify]);
+        if (nextTab === "cockpit") {
+          setScopeSid((opts && opts.sessionId) || "");
+        }
+      }, [scopeSid, sessions, onNotify, setAsideOpen]);
 
       useEffect(() => {
         if (!toast) return;
-        const t = setTimeout(() => setToast(null), 5000);
-        return () => clearTimeout(t);
+        const tm = setTimeout(() => setToast(null), 5000);
+        return () => clearTimeout(tm);
       }, [toast]);
 
       const loadSessions = useCallback(async () => {
@@ -204,54 +264,155 @@
           const j = await apiJson("/api/resido/v2/sessions");
           const list = j.sessions || [];
           setSessions(list);
-          setSelectedSid((prev) => prev || (list[0] && list[0].sessionId) || "");
         } catch { /* ignore */ }
       }, []);
 
       useEffect(() => { ensureStylesMounted(); }, []);
       useEffect(() => { loadSessions(); }, [loadSessions]);
 
-      const curSessObj = sessions.find((s) => s.sessionId === selectedSid) || null;
+      const isSingle = !!scopeSid;
+      const activeScopeSess = useMemo(() => (isSingle ? sessions.find((s) => s.sessionId === scopeSid) || null : null), [isSingle, sessions, scopeSid]);
 
       return h("div", { className: "clv2" },
-        h("div", { className: "clv2-top", "data-window-drag": true },
-          back ? h("button", { className: "clv2-back", onClick: back }, t("nav.backMain")) : null,
-          h("span", { className: "clv2-brand" },
-            h("span", { className: "clv2-dot", style: { background: "var(--cl-acc)" } }),
-            t("nav.workbench")),
-          h("div", { className: "clv2-tabs" },
-            h("button", { className: "clv2-tab" + (tab === "cockpit" ? " on" : ""), onClick: () => setTab("cockpit") }, t("nav.tabCockpit")),
-            h("button", { className: "clv2-tab" + (tab === "timeline" ? " on" : ""), onClick: () => setTab("timeline") }, t("nav.tabTimeline")),
-            h("button", { className: "clv2-tab" + (tab === "settings" ? " on" : ""), onClick: () => setTab("settings") }, t("nav.tabSettings"))),
-          h(LocalePicker, { onChanged: (msg) => onNotify("ok", msg) })),
-        h("div", { className: "clv2-body" + (tab === "settings" ? " clv2-body-settings" : "") },
-          toast ? h("div", { className: "clv2-toast " + (toast.kind || "") }, (toast.kind === "err" ? "⚠ " : "✓ ") + toast.text) : null,
-          drilledFromCockpit && tab !== "cockpit" ? h("div", { className: "clv2-drill-bar" },
-            h("div", { style: { display: "flex", alignItems: "center", gap: 8 } },
-              h("button", { className: "clv2-btn sm pri", onClick: () => setTab("cockpit") }, t("nav.backCockpit")),
-              curSessObj && tlOnlyCurrent ? h("span", { className: "clv2-muted" }, t("nav.focusSession", { title: curSessObj.title || shortSid(curSessObj.sessionId) })) : null),
-            selectedSid ? h("div", { style: { display: "inline-flex", gap: 6 } },
-              h("button", { className: "clv2-btn sm pri", onClick: () => openSessionLedger(selectedSid, "workspace") }, t("nav.openLedger")),
-              h("button", { className: "clv2-btn sm", onClick: () => openSession(selectedSid) }, t("nav.openChat"))) : null) : null,
-          tab === "cockpit"
-            ? h(CockpitView, {
-                scopeSid: cockpitScopeSid,
-                onSelectSid: (sid) => { setCockpitScopeSid(sid); if (sid) setSelectedSid(sid); },
-                onNavigate, onNotify, openSession, openSessionLedger, openSessionSidebar,
+        // 极简图标顶栏（全局驾驶舱无左上角会话选择器；点击「需关注」展开右侧栏展示对应列表）
+        h("div", { className: "clv2-topbar2", "data-window-drag": true },
+          h("div", { className: "clv2-tb-left" },
+            isSingle
+              ? h(IconBtn, { icon: "back", title: t("wb2.backToGlobal"), onClick: () => setScopeSid("") })
+              : (back ? h(IconBtn, { icon: "back", title: t("nav.backMain"), onClick: back }) : null),
+            h("div", { className: "clv2-brand-wrap", onClick: () => setScopeSid("") },
+              h("span", { className: "clv2-brand-dot" }),
+              h("span", { className: "clv2-brand-name" }, "Resido")),
+            h("span", { className: "clv2-tb-sep" }, "/"),
+            h("span", { className: "clv2-scope-lbl", title: isSingle ? ((activeScopeSess && activeScopeSess.title) || scopeSid) : t("wb2.scopeGlobal") },
+              isSingle ? ((activeScopeSess && activeScopeSess.title) || shortSid(scopeSid)) : t("wb2.scopeGlobal")),
+            !isSingle && headerMeta.warnCount > 0
+              ? h("button", {
+                  type: "button",
+                  className: "clv2-pill warn",
+                  style: { cursor: "pointer", display: "inline-flex", alignItems: "center", gap: 4 },
+                  onClick: () => {
+                    setAsideOpen(true);
+                    setWarnInspectNonce((n) => n + 1);
+                  },
+                }, h(Icon, { name: "zap", size: 12 }), t("wb2.warnSessions", { n: headerMeta.warnCount }))
+              : null),
+
+          h("div", { className: "clv2-tb-right" },
+            !isSingle ? h(IconBtn, {
+              icon: "export",
+              title: t("wb2.exportTip"),
+              onClick: () => { if (typeof exportFnRef.current === "function") exportFnRef.current(); },
+            }) : null,
+            !isSingle ? h(IconBtn, {
+              icon: "sidebar",
+              title: t("wb2.sidebarToggleTip"),
+              active: asideOpen,
+              onClick: () => setAsideOpen((v) => !v),
+            }) : null,
+            isSingle && openSessionSidebar ? h(IconBtn, {
+              icon: "pin",
+              title: t("wb2.pinSidebarTip"),
+              onClick: () => openSessionSidebar(scopeSid),
+            }) : null,
+            isSingle ? h(IconBtn, {
+              icon: "chat",
+              title: t("wb2.openChatTip"),
+              onClick: () => openSession(scopeSid),
+            }) : null,
+            isSingle ? h("span", { className: "clv2-tb-vbar" }) : null,
+            h(IconBtn, {
+              icon: "settings",
+              title: t("wb2.settingsTip"),
+              active: settingsOpen,
+              onClick: () => { setSettingsOpen(true); setEnginePopOpen(false); },
+            }),
+            h(IconBtn, {
+              icon: "pulse",
+              title: t("wb2.engineTip"),
+              ok: headerMeta.engineOn,
+              active: enginePopOpen,
+              dot: true,
+              dotColor: headerMeta.engineOn ? "var(--cl-ok)" : "var(--cl-warn)",
+              onClick: () => setEnginePopOpen((v) => !v),
+            }),
+            enginePopOpen ? h("div", { className: "clv2-engine-pop" },
+              h("div", { style: { display: "flex", alignItems: "center", justifyContent: "space-between", paddingBottom: 8, borderBottom: "1px solid var(--cl-line)" } },
+                h("span", { style: { fontWeight: 600, display: "inline-flex", alignItems: "center", gap: 6 } },
+                  h("span", { className: "clv2-dot", style: { background: headerMeta.engineOn ? "var(--cl-ok)" : "var(--cl-warn)" } }),
+                  headerMeta.engineOn ? t("wb2.engineOn") : t("wb2.engineOff")),
+                h(IconBtn, { icon: "close", sm: true, title: t("common.close"), onClick: () => setEnginePopOpen(false) })),
+              h("div", { className: "clv2-pop-grid2" },
+                h("div", { className: "clv2-pop-cell" },
+                  h("div", { className: "clv2-pop-k" }, t("ck2.diagGateTitle")),
+                  h("div", { className: "clv2-pop-v ck-mono", style: { color: "var(--cl-ok)" } }, String(headerMeta.gateMode || "act").toUpperCase())),
+                h("div", { className: "clv2-pop-cell" },
+                  h("div", { className: "clv2-pop-k" }, "SNR / Ceiling"),
+                  h("div", { className: "clv2-pop-v ck-mono" }, `< ${Math.round((headerMeta.snrThreshold || 0.35) * 100)}% · ${Math.round((headerMeta.pressureCeiling || 0.42) * 100)}%`)),
+                h("div", { className: "clv2-pop-cell" },
+                  h("div", { className: "clv2-pop-k" }, `${t("sc.billActPrune")} / ${t("tl.typeRecall")}`),
+                  h("div", { className: "clv2-pop-v" }, `${headerMeta.prunerEnabled ? "ON" : "OFF"} / ${headerMeta.recallEnabled ? "ON" : "OFF"}`)),
+                h("div", { className: "clv2-pop-cell" },
+                  h("div", { className: "clv2-pop-k" }, "Rollback"),
+                  h("div", { className: "clv2-pop-v ck-mono" }, String(headerMeta.rollbackMode || "zero-copy")))),
+              h("div", { style: { display: "flex", flexDirection: "column", gap: 5, paddingTop: 6, borderTop: "1px solid var(--cl-line)" } },
+                (headerMeta.llmP50 > 0 || headerMeta.llmP95 > 0) ? h("div", { className: "clv2-pop-row" },
+                  h("span", null, "LLM P50 / P95"),
+                  h("span", { className: "ck-mono" }, `${(headerMeta.llmP50 / 1000).toFixed(1)}s / ${(headerMeta.llmP95 / 1000).toFixed(1)}s`)) : null,
+                headerMeta.dbBytes > 0 ? h("div", { className: "clv2-pop-row" },
+                  h("span", null, "SQLite"),
+                  h("span", { className: "ck-mono" }, (headerMeta.dbBytes / 1024).toFixed(1) + " KB")) : null,
+                h("div", { className: "clv2-pop-row" },
+                  h("span", null, t("lang.tooltip")),
+                  h(LocalePicker, { compact: true, onChanged: (msg) => onNotify("ok", msg) }))),
+              h("div", { style: { display: "flex", gap: 6 } },
+                h("button", {
+                  type: "button",
+                  className: "clv2-btn sm pri",
+                  style: { flex: 1, justifyContent: "center" },
+                  onClick: () => { setEnginePopOpen(false); setSettingsOpen(true); },
+                }, h(Icon, { name: "settings", size: 13 }), " " + t("wb2.settingsTitle")),
+                h("button", {
+                  type: "button",
+                  className: "clv2-btn sm",
+                  onClick: () => { setRefreshNonce((n) => n + 1); loadSessions(); setEnginePopOpen(false); },
+                }, t("wb2.refreshNow")))) : null)),
+
+        h("div", { className: "clv2-body", style: { padding: 0, display: "flex", flexDirection: "column", minHeight: 0 } },
+          toast ? h("div", { className: "clv2-toast " + (toast.kind || ""), style: { margin: "8px 14px 0" } }, (toast.kind === "err" ? "⚠ " : "✓ ") + toast.text) : null,
+          isSingle && typeof SessionCockpitView === "function"
+            ? h(SessionCockpitView, {
+                sessionId: scopeSid,
+                mode: "workbench",
+                refreshNonce,
+                onNotify,
+                onBackGlobal: () => setScopeSid(""),
+                openSession,
+                openSessionSidebar,
               })
-            : tab === "timeline"
-              ? h(TimelineView, {
-                  sessionId: selectedSid,
-                  sessionTitle: curSessObj ? (curSessObj.title || shortSid(curSessObj.sessionId)) : "",
-                  onClearSession: () => setTlOnlyCurrent(false),
-                  onNotify,
-                  initialFilter: tlFilter,
-                  initialOnlyCurrent: tlOnlyCurrent,
-                  initialTimeRange: tlTimeRange,
-                  onClearTimeRange: () => setTlTimeRange(null),
-                  onOpenWorkspace: (sid) => openSessionLedger(sid, "workspace"),
-                })
-            : h(SettingsView, { onNotify, onSessionsChanged: loadSessions })));
+            : h(CockpitView, {
+                scopeSid,
+                asideOpen,
+                onToggleAside: setAsideOpen,
+                refreshNonce,
+                warnInspectNonce,
+                onHeaderMeta: setHeaderMeta,
+                onRegisterExport: (fn) => { exportFnRef.current = fn; },
+                onSelectSid: (sid) => setScopeSid(sid || ""),
+                onNavigate,
+                onNotify,
+                openSession,
+                openSessionLedger,
+                openSessionSidebar,
+              })),
+
+        h(SettingsModal, {
+          open: settingsOpen,
+          onClose: () => setSettingsOpen(false),
+          onNotify,
+          onSessionsChanged: loadSessions,
+          onSaved: () => { setRefreshNonce((n) => n + 1); loadSessions(); },
+        }));
     }
 
     const CONV_VIEW_ID = "contextledger-session";

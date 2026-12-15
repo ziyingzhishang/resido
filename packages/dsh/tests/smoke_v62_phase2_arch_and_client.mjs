@@ -271,7 +271,7 @@ try {
   ok(typeof dispose === "function", "client.js apply() 返回 dispose 函数");
 
   // 真状态 + 副作用水合渲染器：执行首帧 + useEffect 拉取 mock API + 二帧完整渲染，收集全部文本断言无早退假 Pass
-  async function mountAndHydrate(RootComp, props, { forceSubTab = null } = {}) {
+  async function mountAndHydrate(RootComp, props, { forceSubTab = null, clickTitle = null } = {}) {
     const fibers = new Map();
     const collectText = (node, acc) => {
       if (node == null || typeof node === "boolean") return;
@@ -312,10 +312,28 @@ try {
       return vnode;
     };
 
+    const findByTitle = (node, title) => {
+      if (!node || typeof node !== "object") return null;
+      if (Array.isArray(node)) {
+        for (const x of node) { const r = findByTitle(x, title); if (r) return r; }
+        return null;
+      }
+      if (node.props && node.props.title === title && typeof node.props.onClick === "function") return node;
+      if (Array.isArray(node.children)) {
+        for (const c of node.children) { const r = findByTitle(c, title); if (r) return r; }
+      }
+      return null;
+    };
+
     let tree = null;
-    for (let pass = 0; pass < 3; pass++) {
+    let clicked = false;
+    for (let pass = 0; pass < (clickTitle ? 5 : 3); pass++) {
       pendingEffects = [];
       tree = renderNode(fakeReact.createElement(RootComp, props), "root");
+      if (clickTitle && !clicked && pass === 1) {
+        const btn = findByTitle(tree, clickTitle);
+        if (btn) { btn.props.onClick(); clicked = true; }
+      }
       const effects = pendingEffects.slice();
       pendingEffects = [];
       for (const eff of effects) { eff(); }
@@ -331,20 +349,17 @@ try {
   const sideEntry = registeredComps.find((r) => r.spec && r.spec.name === "sidebar.right.pane.tab");
   assert.ok(mainEntry && convEntry && sideEntry, "主工作台 / 会话顶栏 / 右侧分栏 3 个入口均已注册");
 
-  sandbox.localStorage = { getItem: (k) => (k === "cl-v2-tab" ? "cockpit" : null), setItem: () => {} };
+  sandbox.localStorage = { getItem: () => null, setItem: () => {} };
   const cockpitTxt = await mountAndHydrate(mainEntry.comp, mainEntry.spec.inject());
-  ok(cockpitTxt.includes("回本 0.13 步") && cockpitTxt.includes("扣实测") && cockpitTxt.includes("KV 前缀重建折损"),
-    "CockpitView 完整数据水合渲染通过：包含实测 usage、KV 折损与回本步数（非加载态假 Pass）");
+  ok(cockpitTxt.includes("0.13步回本") && cockpitTxt.includes("Usage 1/1") && cockpitTxt.includes("KV -3.00K") && cockpitTxt.includes("多轮真实净节约"),
+    "CockpitView 完整数据水合渲染通过：包含多轮净节约、实测 usage、KV 折损与回本步数（非加载态假 Pass）");
 
-  sandbox.localStorage = { getItem: (k) => (k === "cl-v2-tab" ? "timeline" : null), setItem: () => {} };
-  const timelineTxt = await mountAndHydrate(mainEntry.comp, mainEntry.spec.inject());
-  ok(timelineTxt.includes("演化替代") && timelineTxt.includes("换页回滚还原") && timelineTxt.includes("排查签名"),
-    "TimelineView 完整数据水合渲染通过：覆盖 4 类事件卡、hasMore 游标与演化/回滚标签");
+  ok(cockpitTxt.includes("演化替代") && cockpitTxt.includes("换页回滚还原") && cockpitTxt.includes("排查签名"),
+    "全局右侧栏默认 TimelineView 完整数据水合渲染通过：覆盖 4 类事件卡、hasMore 游标与演化/回滚标签");
 
-  sandbox.localStorage = { getItem: (k) => (k === "cl-v2-tab" ? "settings" : null), setItem: () => {} };
-  const settingsTxt = await mountAndHydrate(mainEntry.comp, mainEntry.spec.inject());
+  const settingsTxt = await mountAndHydrate(mainEntry.comp, mainEntry.spec.inject(), { clickTitle: "策略与模型设置" });
   ok(settingsTxt.includes("引擎：v2 原生 SQLite") && settingsTxt.includes("历史冷会话"),
-    "SettingsView 完整数据水合渲染通过：包含 v2 引擎徽章与冷会话导入列表");
+    "SettingsModal 策略浮窗点击打开并完整水合渲染通过：包含 v2 引擎徽章与冷会话导入列表");
 
   const wsTxt = await mountAndHydrate(convEntry.comp, convEntry.spec.inject("ses_render_test"), { forceSubTab: "workspace" });
   ok(wsTxt.includes("↪ 替代旧版") && wsTxt.includes("🛡️ 自动保护") && wsTxt.includes("🔒 已锁定") && wsTxt.includes("旧版：使用 Redis 单节点"),

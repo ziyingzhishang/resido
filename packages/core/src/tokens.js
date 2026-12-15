@@ -155,4 +155,174 @@ export function computeKvAwareRoi(params = {}) {
   };
 }
 
-export default { estimateTokens, extractStreamUsage, computeKvAwareRoi };
+export const DEFAULT_COUNTERFACTUAL_STEP_CAP = 12;
+export const DEFAULT_PRUNE_STEP_CAP = 4;
+export const DEFAULT_CACHE_HIT_RATE = 0.70;
+export const DEFAULT_CACHE_DISCOUNT = 0.10;
+export const AGED_GATE_FALLBACK_STEPS = 3;
+
+/**
+ * 基于实际观测后续推理步数 S_i 的多轮真实节约核算（替代静态 ΣΔ 或硬编码 ×3 假定）：
+ *   - 少发口径（Prompt 真实净节约） = Δ_i × S_{i,cap} - DistillRaw_i
+ *   - KV 折算口径（计费真实净节约） = Δ_i × S_{i,cap} × c_eff - DistillWeighted_i - KVRebuild_i
+ *     其中 c_eff = 1 - cacheHitRate × (1 - cacheDiscount)（默认 0.37）
+ *   - 反事实封顶 S_{i,cap} = min(S_i, stepCap)（换页默认 12 步，瘦身默认 4 步），防止超长对话虚高复利
+ *   - 超过 gate 7 天滚动保留期且 S_i=0 的老记录标 stepsSource="aged_fallback" 并按保守 3 步兜底；
+ *     7 天内确无后续推理步的尾轮换页如实记为负收益并标 tailUnpaid=true。
+ */
+export function computeMultiTurnEventRoi(ev = {}) {
+  const savedTokens = Math.max(0, Number(ev.savedTokens) || 0);
+  const afterTokens = Math.max(0, Number(ev.afterTokens) || 0);
+  const llmInputTokens = Math.max(0, Number(ev.llmInputTokens) || 0);
+  const llmOutputTokens = Math.max(0, Number(ev.llmOutputTokens) || 0);
+  const cachedInputTokens = Math.min(llmInputTokens, Math.max(0, Number(ev.cachedInputTokens) || 0));
+  const isPrune = !!ev.isPrune;
+  const rawSteps = Math.max(0, Math.round(Number(ev.observedSteps) || 0));
+  const stepCap = Math.max(1, Math.round(Number(ev.stepCap) || (isPrune ? DEFAULT_PRUNE_STEP_CAP : DEFAULT_COUNTERFACTUAL_STEP_CAP)));
+  const cacheHitRate = ev.cacheHitRate != null ? Math.max(0, Math.min(1, Number(ev.cacheHitRate))) : DEFAULT_CACHE_HIT_RATE;
+  const cacheDiscount = ev.cacheDiscount != null ? Math.max(0, Math.min(1, Number(ev.cacheDiscount))) : DEFAULT_CACHE_DISCOUNT;
+  const agedFallback = !!ev.agedFallback;
+
+  const roi = computeKvAwareRoi({
+    savedTokens,
+    afterTokens,
+    llmInputTokens,
+    llmOutputTokens,
+    cachedInputTokens,
+    isPrune,
+    horizonSteps: 3,
+  });
+
+  const useFallback = rawSteps === 0 && agedFallback;
+  const stepsSource = useFallback ? "aged_fallback" : "observed";
+  const effectiveSteps = useFallback ? Math.min(stepCap, AGED_GATE_FALLBACK_STEPS) : Math.min(stepCap, rawSteps);
+  const wasCapped = !useFallback && rawSteps > stepCap;
+  const cEff = Number((1 - cacheHitRate * (1 - cacheDiscount)).toFixed(4));
+
+  const promptGrossSaved = savedTokens * effectiveSteps;
+  const realPromptNetSaved = Math.round(promptGrossSaved - roi.distillRawTokens);
+  const kvGrossSaved = Math.round(savedTokens * effectiveSteps * cEff);
+  const realKvNetSaved = Math.round(kvGrossSaved - roi.distillWeightedCost - roi.kvPenalty);
+
+  const paidBackPrompt = realPromptNetSaved > 0;
+  const paidBackKv = realKvNetSaved > 0;
+  const tailUnpaid = !isPrune && stepsSource === "observed" && rawSteps === 0;
+  const roiMultiple = roi.directCost > 0
+    ? Number((kvGrossSaved / roi.directCost).toFixed(2))
+    : (kvGrossSaved > 0 ? 99 : 0);
+
+  return {
+    savedTokens,
+    isPrune,
+    observedSteps: rawSteps,
+    effectiveSteps,
+    stepCap,
+    wasCapped,
+    stepsSource,
+    cacheEffFactor: cEff,
+    distillRawTokens: roi.distillRawTokens,
+    distillWeightedCost: roi.distillWeightedCost,
+    kvPenalty: roi.kvPenalty,
+    directCost: roi.directCost,
+    promptGrossSaved,
+    realPromptNetSaved,
+    kvGrossSaved,
+    realKvNetSaved,
+    paidBackPrompt,
+    paidBackKv,
+    tailUnpaid,
+    roiMultiple,
+  };
+}
+
+/** 汇总一组多轮核算事件（适用于全局驾驶舱或单会话 KPI）。 */
+export function summarizeMultiTurnSavings(events = []) {
+  let rawReleasedTokens = 0;
+  let realPromptNetSaved = 0;
+  let realKvNetSaved = 0;
+  let distillCostRaw = 0;
+  let distillCostWeighted = 0;
+  let kvRebuildEst = 0;
+  let kvGrossTotal = 0;
+  let totalAppliedPages = 0;
+  let totalPrunes = 0;
+  let paidBackCount = 0;
+  let paidBackPromptCount = 0;
+  let tailUnpaidCount = 0;
+  let agedFallbackCount = 0;
+  let cappedCount = 0;
+  let pageStepsSum = 0;
+  let pageObservedStepsSum = 0;
+
+  for (const e of events) {
+    if (!e) continue;
+    rawReleasedTokens += e.savedTokens || 0;
+    realPromptNetSaved += e.realPromptNetSaved || 0;
+    realKvNetSaved += e.realKvNetSaved || 0;
+    distillCostRaw += e.distillRawTokens || 0;
+    distillCostWeighted += e.distillWeightedCost || 0;
+    kvRebuildEst += e.kvPenalty || 0;
+    kvGrossTotal += e.kvGrossSaved || 0;
+    if (e.stepsSource === "aged_fallback") agedFallbackCount += 1;
+    if (e.wasCapped) cappedCount += 1;
+    if (e.isPrune) {
+      totalPrunes += 1;
+    } else {
+      totalAppliedPages += 1;
+      pageStepsSum += e.effectiveSteps || 0;
+      pageObservedStepsSum += e.observedSteps || 0;
+      if (e.paidBackKv) paidBackCount += 1;
+      if (e.paidBackPrompt) paidBackPromptCount += 1;
+      if (e.tailUnpaid) tailUnpaidCount += 1;
+    }
+  }
+
+  const totalDirectCost = distillCostWeighted + kvRebuildEst;
+  const observedAvgSteps = totalAppliedPages > 0
+    ? Number((pageStepsSum / totalAppliedPages).toFixed(2))
+    : null;
+  const rawObservedAvgSteps = totalAppliedPages > 0
+    ? Number((pageObservedStepsSum / totalAppliedPages).toFixed(2))
+    : null;
+  const effectiveRoiMultiple = totalDirectCost > 0
+    ? Number((kvGrossTotal / totalDirectCost).toFixed(2))
+    : (kvGrossTotal > 0 ? 99 : null);
+  const paybackRate = totalAppliedPages > 0
+    ? Number((paidBackCount / totalAppliedPages).toFixed(4))
+    : null;
+
+  return {
+    rawReleasedTokens,
+    realPromptNetSaved,
+    realKvNetSaved,
+    observedAvgSteps,
+    rawObservedAvgSteps,
+    stepCap: DEFAULT_COUNTERFACTUAL_STEP_CAP,
+    cacheEffFactor: Number((1 - DEFAULT_CACHE_HIT_RATE * (1 - DEFAULT_CACHE_DISCOUNT)).toFixed(4)),
+    totalAppliedPages,
+    totalPrunes,
+    paidBackCount,
+    paidBackPromptCount,
+    paybackRate,
+    tailUnpaidCount,
+    agedFallbackCount,
+    cappedCount,
+    effectiveRoiMultiple,
+    distillCostRaw,
+    distillCostWeighted,
+    kvRebuildEst,
+  };
+}
+
+export default {
+  estimateTokens,
+  extractStreamUsage,
+  computeKvAwareRoi,
+  computeMultiTurnEventRoi,
+  summarizeMultiTurnSavings,
+  DEFAULT_COUNTERFACTUAL_STEP_CAP,
+  DEFAULT_PRUNE_STEP_CAP,
+  DEFAULT_CACHE_HIT_RATE,
+  DEFAULT_CACHE_DISCOUNT,
+  AGED_GATE_FALLBACK_STEPS,
+};
