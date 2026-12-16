@@ -5,6 +5,7 @@
 export * from "./paths.js";
 export * from "./tokens.js";
 export * from "./media.js";
+export * from "./execution.js";
 export * from "./compact.js";
 export * from "./store.js";
 export * from "./mustkeep.js";

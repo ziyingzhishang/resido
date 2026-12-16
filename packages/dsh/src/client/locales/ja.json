@@ -1139,5 +1139,16 @@
   "wm2.groupProgress": "タスク推進（進捗・課題・次の手）",
   "wm2.inspectHint": "左の記憶カードを選択すると詳細・ソース・差分を表示",
   "wm2.inspectTitle": "記憶インスペクタ",
-  "wm2.rawWorkingSet": "生ワーキングセット"
+  "wm2.rawWorkingSet": "生ワーキングセット",
+  "wm2.tier0StripWithPlan": "Tier 0/0.5 ガードレール・実行計画（{n}件 · {plan}タスク・読取専用）",
+  "wm2.execTitle": "Tier 0.5 現在の実行計画",
+  "wm2.execProgress": "完了 {done}/{total} · 進行中 {active} · 未着手 {pending}",
+  "wm2.execAllDone": "全 {total} タスク完了",
+  "wm2.execLocTail": "末尾原文",
+  "wm2.execLocCheckpoint": "Checkpoint 化済",
+  "wm2.execStatus.in_progress": "進行中",
+  "wm2.execStatus.blocked": "ブロック",
+  "wm2.execStatus.pending": "未着手",
+  "wm2.execStatus.completed": "完了",
+  "wm2.execStatus.cancelled": "中止"
 }

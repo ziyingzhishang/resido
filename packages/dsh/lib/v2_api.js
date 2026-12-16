@@ -32,6 +32,7 @@ import {
   pruneSnapshotsNative,
 } from "./distill.js";
 import { formatEventTextWithMedia } from "./media.js";
+import { reduceExecutionState, extractExecutionStateFromWorkingSet } from "./execution.js";
 import { readTriggerConfig, writeTriggerConfig, evaluateSnrTrigger } from "./snr.js";
 import { readRecallConfig, writeRecallConfig } from "./recall.js";
 import { readPrunerConfig, writePrunerConfig } from "./pruner.js";
@@ -1051,7 +1052,23 @@ export function registerV2Routes(ctx, opts) {
           ? gateLiveState.lastGateCheck : null;
         const curationLatest = store.listCurationLog({ sessionId: sid || undefined, limit: 1 });
         const canUndo = curationLatest.length > 0;
-        const rendered = renderWorkingSet({ mustKeep: mk, memories });
+        let executionState = null;
+        try {
+          if (liveSess && liveSess.surface) {
+            const liveNodes = Array.from(liveSess.surface.nodes || []);
+            const liveEventAt = (seq) => { try { return liveSess.eventAt(seq); } catch { return undefined; } };
+            const liveDerive = typeof liveSess.deriveEventMessage === "function"
+              ? (e) => liveSess.deriveEventMessage(e) : null;
+            executionState = reduceExecutionState(liveNodes, liveEventAt, { deriveMessage: liveDerive });
+          } else if (latestCheckpoint && latestCheckpoint.workingSet) {
+            executionState = extractExecutionStateFromWorkingSet(latestCheckpoint.workingSet);
+          }
+        } catch { executionState = null; }
+        const rendered = renderWorkingSet({
+          mustKeep: mk,
+          memories,
+          executionState: (executionState && executionState.shouldRender) ? executionState : null,
+        });
         const lastCkAt = latestCheckpoint ? latestCheckpoint.createdAt : 0;
         const surfaceCp = liveSess ? inspectSurfaceCheckpoint(liveSess) : { hasCheckpoint: false };
         const latestCurationAt = curationLatest[0] ? (Number(curationLatest[0].createdAt) || 0) : 0;
@@ -1143,6 +1160,7 @@ export function registerV2Routes(ctx, opts) {
           hostInstructions,
           liveSyncStatus,
           mustKeep: mk,
+          executionState,
           memories: enrichedMemories,
           resolved,
           latestCheckpoint,

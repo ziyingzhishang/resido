@@ -1139,5 +1139,16 @@
   "wm2.groupProgress": "Task Progress (Progress · Next · Open Issues)",
   "wm2.inspectHint": "Select a memory card to inspect details, sources & diff",
   "wm2.inspectTitle": "Memory Inspector",
-  "wm2.rawWorkingSet": "Raw Working Set"
+  "wm2.rawWorkingSet": "Raw Working Set",
+  "wm2.tier0StripWithPlan": "Tier 0/0.5 Guardrails & Active Plan ({n} guardrails · {plan} tasks, read-only)",
+  "wm2.execTitle": "Tier 0.5 Active Execution Plan",
+  "wm2.execProgress": "Done {done}/{total} · Active {active} · Pending {pending}",
+  "wm2.execAllDone": "All {total} tasks completed",
+  "wm2.execLocTail": "Live Tail",
+  "wm2.execLocCheckpoint": "Materialized in Checkpoint",
+  "wm2.execStatus.in_progress": "In Progress",
+  "wm2.execStatus.blocked": "Blocked",
+  "wm2.execStatus.pending": "Pending",
+  "wm2.execStatus.completed": "Done",
+  "wm2.execStatus.cancelled": "Cancelled"
 }

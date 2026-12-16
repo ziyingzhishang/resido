@@ -8,6 +8,7 @@
 import { MUSTKEEP_HEADER, PEER_MUSTKEEP_HEADER } from "./mustkeep.js";
 import { isRealUserEvent } from "./compact.js";
 import { estimateTokens } from "./tokens.js";
+import { EXECUTION_STATE_HEADER, formatExecutionStateSection } from "./execution.js";
 
 export const LOCKED_HEADER = "〔人工锁定·永不丢失〕";
 
@@ -79,11 +80,12 @@ function eventText(ev) {
 
 export const DEFAULT_WORKSET_MAX_TOKENS = 2500;
 
-/** 将 mustKeep 与 SQLite active memories 确定性渲染为严格 6 槽 Schema v2 工作集正文（带单槽基数帽 + 分层硬预算帽 + 结构化 schema JSON）。
+/** 将 mustKeep、executionState 与 SQLite active memories 确定性渲染为严格 6 槽 Schema v2 工作集正文（带单槽基数帽 + 分层硬预算帽 + 结构化 schema JSON）。
  *  保护层级：
  *    Tier 0（永不裁剪）：〔未结事项·必保留〕 + 〔人工锁定·永不丢失〕
+ *    Tier 0.5（独立 600 tok 硬帽）：〔当前执行计划〕（来自 todo_write/update_plan 等结构化执行状态归约）
  *    Tier 1..7（按优先级在单槽基数帽与 maxTokens 内装填）：goal → constraint → next_step → decision → open_issue → progress → note */
-export function renderWorkingSet({ mustKeep, memories = [], maxTokens = DEFAULT_WORKSET_MAX_TOKENS, slotCaps = null }) {
+export function renderWorkingSet({ mustKeep, memories = [], executionState = null, maxTokens = DEFAULT_WORKSET_MAX_TOKENS, slotCaps = null }) {
   const sections = [];
   const active = (Array.isArray(memories) ? memories : []).filter((m) => m && m.status === "active" && m.content);
   const budgetCap = Number.isFinite(Number(maxTokens)) && Number(maxTokens) > 0 ? Math.round(Number(maxTokens)) : 0;
@@ -106,6 +108,15 @@ export function renderWorkingSet({ mustKeep, memories = [], maxTokens = DEFAULT_
       const tag = scopeTag(m.scope);
       return `  - ${tag ? tag + " " : ""}${m.content}`;
     }).join("\n"));
+  }
+
+  // Tier 0.5：活跃执行计划（独立 <=600 tok 硬帽，不经 LLM 改写，不被 Tier 1..7 预算淘汰）
+  const execSection = executionState ? formatExecutionStateSection(executionState) : "";
+  const executionItemCount = execSection && executionState && executionState.counts
+    ? (executionState.counts.remaining || executionState.counts.total || 0)
+    : 0;
+  if (execSection) {
+    sections.push(execSection);
   }
 
   const bySlot = (slot) => unlocked
@@ -230,13 +241,14 @@ export function renderWorkingSet({ mustKeep, memories = [], maxTokens = DEFAULT_
       nextStep: nexts.length,
       note: notes.length,
       peerMustKeep: peerMustKeepShown,
+      executionItems: executionItemCount,
     },
   };
 }
 
 /** 确定性降级工作集（当 LLM 不可达/超时/关闭时零 Python 依赖生成干净工作集）。 */
-export function buildFallbackWorkingSet({ mustKeep, memories = [], shadow = null, eventAt = null }) {
-  const rendered = renderWorkingSet({ mustKeep, memories });
+export function buildFallbackWorkingSet({ mustKeep, memories = [], executionState = null, shadow = null, eventAt = null }) {
+  const rendered = renderWorkingSet({ mustKeep, memories, executionState });
   if (rendered.counts.total > 0) {
     return rendered;
   }
@@ -270,8 +282,8 @@ export function buildFallbackWorkingSet({ mustKeep, memories = [], shadow = null
   };
 }
 
-/** B 路官方 compaction 增强：确定性置顶 〔未结事项·必保留〕 + 〔人工锁定·永不丢失〕 到官方摘要之前。 */
-export function prependDeterministicGuards(officialBody, { mustKeep, memories = [] }) {
+/** B 路官方 compaction 增强：确定性置顶 〔未结事项·必保留〕 + 〔人工锁定·永不丢失〕 + Tier 0.5 〔当前执行计划〕 到官方摘要之前。 */
+export function prependDeterministicGuards(officialBody, { mustKeep, memories = [], executionState = null }) {
   const body = String(officialBody || "").trim();
   if (!body) return "";
   const guards = [];
@@ -282,6 +294,10 @@ export function prependDeterministicGuards(officialBody, { mustKeep, memories = 
   const missingLocked = locked.filter((m) => !body.includes(m.content));
   if (missingLocked.length) {
     guards.push(LOCKED_HEADER + "\n" + missingLocked.map((m) => "  - " + m.content).join("\n"));
+  }
+  if (executionState && !body.includes(EXECUTION_STATE_HEADER)) {
+    const execSection = formatExecutionStateSection(executionState);
+    if (execSection) guards.push(execSection);
   }
   let out = guards.length ? (guards.join("\n\n") + "\n\n" + body) : body;
   if (mustKeep && Array.isArray(mustKeep.peerLines) && mustKeep.peerLines.length) {

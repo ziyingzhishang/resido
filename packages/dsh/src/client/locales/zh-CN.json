@@ -1139,5 +1139,16 @@
   "wm2.groupProgress": "任务推进（进展 · 待办 · 关键发现）",
   "wm2.inspectHint": "点击左侧任意记忆卡片查看详情、原文溯源与换页 Diff",
   "wm2.inspectTitle": "记忆详情检视",
-  "wm2.rawWorkingSet": "原始注入文本"
+  "wm2.rawWorkingSet": "原始注入文本",
+  "wm2.tier0StripWithPlan": "Tier 0/0.5 护栏与活跃执行计划（{n} 条护栏 · {plan} 项任务，只读）",
+  "wm2.execTitle": "Tier 0.5 当前执行计划",
+  "wm2.execProgress": "已完成 {done}/{total} · 进行中 {active} · 待办 {pending}",
+  "wm2.execAllDone": "全部 {total} 项任务已完成",
+  "wm2.execLocTail": "尾窗原文",
+  "wm2.execLocCheckpoint": "已物化 Checkpoint",
+  "wm2.execStatus.in_progress": "进行中",
+  "wm2.execStatus.blocked": "阻塞",
+  "wm2.execStatus.pending": "待办",
+  "wm2.execStatus.completed": "已完成",
+  "wm2.execStatus.cancelled": "已取消"
 }

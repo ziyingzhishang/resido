@@ -1139,5 +1139,16 @@
   "wm2.groupProgress": "任務推進（進展 · 待辦 · 關鍵發現）",
   "wm2.inspectHint": "點選左側任意記憶卡片檢視詳情、原文溯源與換頁 Diff",
   "wm2.inspectTitle": "記憶詳情檢視",
-  "wm2.rawWorkingSet": "原始注入文本"
+  "wm2.rawWorkingSet": "原始注入文本",
+  "wm2.tier0StripWithPlan": "Tier 0/0.5 護欄與活躍執行計劃（{n} 條護欄 · {plan} 項任務，唯讀）",
+  "wm2.execTitle": "Tier 0.5 目前執行計劃",
+  "wm2.execProgress": "已完成 {done}/{total} · 進行中 {active} · 待辦 {pending}",
+  "wm2.execAllDone": "全部 {total} 項任務已完成",
+  "wm2.execLocTail": "尾窗原文",
+  "wm2.execLocCheckpoint": "已物化 Checkpoint",
+  "wm2.execStatus.in_progress": "進行中",
+  "wm2.execStatus.blocked": "阻塞",
+  "wm2.execStatus.pending": "待辦",
+  "wm2.execStatus.completed": "已完成",
+  "wm2.execStatus.cancelled": "已取消"
 }

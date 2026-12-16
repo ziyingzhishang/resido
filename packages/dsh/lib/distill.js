@@ -31,6 +31,7 @@ import {
 import { openStore } from "./store.js";
 import { readMustKeep, readRecentSettledTasks } from "./mustkeep.js";
 import { renderWorkingSet, buildFallbackWorkingSet, prependDeterministicGuards } from "./workset.js";
+import { reduceExecutionState, ensureExecutionStateMaterialized } from "./execution.js";
 import { SUMMARY_OPEN_TAG, SUMMARY_CLOSE_TAG } from "./compact.js";
 import { readTriggerConfig, writeTriggerConfig, evaluateSnrTrigger, evaluateSubTurnTrigger, measureSpanSnr } from "./snr.js";
 import { estimateTokens as _estimateTokens } from "./tokens.js";
@@ -1121,19 +1122,28 @@ export function createDistiller(opts) {
       let wmTag = "";
       const officialBody = extractOfficialBody(event);
       const llmCfg = readLlmDistillConfig(bridgeDir, config);
+      const deriveMsg = (session && typeof session.deriveEventMessage === "function")
+        ? (e) => session.deriveEventMessage(e) : null;
+      const execState = (config && config.executionPlanProtect === false)
+        ? null
+        : reduceExecutionState(nodes, eventAt, { shadowedSeqs: shadow.shadowedSeqs, deriveMessage: deriveMsg });
+      const checkpointExecState = (execState && execState.shouldRender && !execState.inTail) ? execState : null;
       if (llmCfg.officialMode !== "preserve-official" && v2Mems.length > 0) {
         // Schema v2 默认 B 路护栏：已有结构化活跃记忆时优先渲染严格 6 槽工作集，避免被宿主自由文本散文摘要覆写
-        const rendered = renderWorkingSet({ mustKeep: v2Mk, memories: v2Mems });
+        const rendered = renderWorkingSet({ mustKeep: v2Mk, memories: v2Mems, executionState: checkpointExecState });
         chosenWs = rendered.text;
         distillMode = "official-structured";
         wmTag = LLM_DISTILL_TAG;
       } else if (officialBody && effectiveLlmDistillSwitch(bridgeDir, config)) {
-        chosenWs = prependDeterministicGuards(officialBody, { mustKeep: v2Mk, memories: v2Mems });
+        chosenWs = prependDeterministicGuards(officialBody, { mustKeep: v2Mk, memories: v2Mems, executionState: checkpointExecState });
         distillMode = "official-preserved";
         wmTag = OFFICIAL_PRESERVED_TAG;
       } else {
-        const fb = buildFallbackWorkingSet({ mustKeep: v2Mk, memories: v2Mems, shadow, eventAt });
+        const fb = buildFallbackWorkingSet({ mustKeep: v2Mk, memories: v2Mems, executionState: checkpointExecState, shadow, eventAt });
         chosenWs = fb.text;
+      }
+      if (checkpointExecState) {
+        chosenWs = ensureExecutionStateMaterialized(chosenWs, checkpointExecState);
       }
       const beforeTok = Math.max(price, Number(snap && snap.pressure && snap.pressure.pressureTokens) || 0);
       const afterTok = estimateTokens(chosenWs);
@@ -1325,6 +1335,13 @@ export function createDistiller(opts) {
       const compactionId = makeCompactionId();
       boundSet(mine, compactionId, 512);
       const price = shadowPriceTokens(eventAt, shadow.shadowedSeqs);
+      const deriveMsg = (session && typeof session.deriveEventMessage === "function")
+        ? (e) => session.deriveEventMessage(e) : null;
+      const execState = (config && config.executionPlanProtect === false)
+        ? null
+        : reduceExecutionState(nodes, eventAt, { shadowedSeqs: shadow.shadowedSeqs, deriveMessage: deriveMsg });
+      // Tier 0.5 物化原则：仅当最新执行状态位于待折叠区间（!inTail）时物化进 Checkpoint；若在未折叠尾窗则留原文零重复
+      const checkpointExecState = (execState && execState.shouldRender && !execState.inTail) ? execState : null;
 
       let chosenWs = "";
       let distillMode = v2 ? "sqlite-fallback" : "rules";
@@ -1339,8 +1356,8 @@ export function createDistiller(opts) {
         : null;
 
       if (v2 && forceApplyMemories) {
-        const rendered = renderWorkingSet({ mustKeep: v2Mk, memories: v2PrevMems });
-        chosenWs = rendered.text || buildFallbackWorkingSet({ mustKeep: v2Mk, memories: v2PrevMems, shadow, eventAt }).text;
+        const rendered = renderWorkingSet({ mustKeep: v2Mk, memories: v2PrevMems, executionState: checkpointExecState });
+        chosenWs = rendered.text || buildFallbackWorkingSet({ mustKeep: v2Mk, memories: v2PrevMems, executionState: checkpointExecState, shadow, eventAt }).text;
         distillMode = "manual-apply";
         wmTag = "🔒apply";
       } else if (snap.triggerSource !== "gate" || !deadline || (deadline - Date.now()) >= 5000) {
@@ -1369,6 +1386,7 @@ export function createDistiller(opts) {
             dr = await runLlmDistill({
               llm, session, shadow, eventAt, ck, bridgeDir, config, deadline,
               existingMemories: unlockedMems, lockedMemories: lockedMems, settledTasksText,
+              executionState: checkpointExecState,
               timeoutMsOverride: (shadow.subTurn || snap.triggerSource === "snr-coldstart") ? 35000 : null,
             });
           }
@@ -1437,7 +1455,7 @@ export function createDistiller(opts) {
           return skip("llm-failed-skip", { distillMode: "llm", llmMeta, error: llmErr });
         }
         if (v2) {
-          chosenWs = buildFallbackWorkingSet({ mustKeep: v2Mk, memories: v2PrevMems, shadow, eventAt }).text;
+          chosenWs = buildFallbackWorkingSet({ mustKeep: v2Mk, memories: v2PrevMems, executionState: checkpointExecState, shadow, eventAt }).text;
           distillMode = "sqlite-fallback";
         } else {
           chosenWs = ck.workingSet;
@@ -1477,7 +1495,7 @@ export function createDistiller(opts) {
               autoPromote: false,
             });
             nonDestructiveDiff = applied.diff;
-            savedWs = renderWorkingSet({ mustKeep: v2Mk, memories: applied.memories }).text || pendingLlmDr.workingSet || savedWs;
+            savedWs = renderWorkingSet({ mustKeep: v2Mk, memories: applied.memories, executionState: checkpointExecState }).text || pendingLlmDr.workingSet || savedWs;
           } catch { /* fail-soft */ }
         }
         return skip("surface-changed", {
@@ -1514,7 +1532,7 @@ export function createDistiller(opts) {
           projectKey: sessCwd,
           sourceSeqs: (pendingLlmDr.sourceSeqs && pendingLlmDr.sourceSeqs.length) ? pendingLlmDr.sourceSeqs : shadow.shadowedSeqs,
         });
-        const rendered = renderWorkingSet({ mustKeep: v2Mk, memories: applied.memories });
+        const rendered = renderWorkingSet({ mustKeep: v2Mk, memories: applied.memories, executionState: checkpointExecState });
         chosenWs = rendered.text || pendingLlmDr.workingSet;
         diffObj = applied.diff;
       }
@@ -1522,6 +1540,10 @@ export function createDistiller(opts) {
       // Iter 6：单轮分段换页时，若当前轮的原始用户诉求落入被折叠区间，确定性置顶保留原文，绝不让模型丢失当前任务目标
       if (shadow.subTurn && shadow.activeTurnUserText && !chosenWs.includes("〔本轮原始诉求〕")) {
         chosenWs = `〔本轮原始诉求〕\n  - ${shadow.activeTurnUserText}\n\n` + chosenWs;
+      }
+      // v0.7 Iter 1 硬不变量（先物化、后清理）：若最新执行计划位于待折叠区间，提交前必含 Tier 0.5 〔当前执行计划〕
+      if (checkpointExecState) {
+        chosenWs = ensureExecutionStateMaterialized(chosenWs, checkpointExecState);
       }
 
       const beforeTok = v2
@@ -1899,9 +1921,16 @@ export function createDistiller(opts) {
           try {
             settledTasksText = readRecentSettledTasks({ sessionId: sid, parentSessionId: preParentSid }).text || "";
           } catch { /* fail-soft */ }
+          const preDeriveMsg = (session && typeof session.deriveEventMessage === "function")
+            ? (e) => session.deriveEventMessage(e) : null;
+          const preExecState = (config && config.executionPlanProtect === false)
+            ? null
+            : reduceExecutionState(nodes, eventAt, { shadowedSeqs: shadow.shadowedSeqs, deriveMessage: preDeriveMsg });
+          const preCheckpointExecState = (preExecState && preExecState.shouldRender && !preExecState.inTail) ? preExecState : null;
           const dr = await runLlmDistill({
             llm, session, shadow, eventAt, ck: null, bridgeDir, config, deadline: null,
             existingMemories: unlockedMems, lockedMemories: lockedMems, settledTasksText,
+            executionState: preCheckpointExecState,
           });
           if (dr && dr.used && (dr.parsed || dr.workingSet)) {
             boundMap(preDistillCache, sid, {

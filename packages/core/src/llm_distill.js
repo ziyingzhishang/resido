@@ -17,6 +17,7 @@ import { isCheckpointEvent, isRealUserEvent, SUMMARY_OPEN_TAG, SUMMARY_CLOSE_TAG
 import { estimateTokens, extractStreamUsage } from "./tokens.js";
 import { formatEventTextWithMedia } from "./media.js";
 import { normalizeSlotName } from "./workset.js";
+import { formatExecutionToolCallsSummary, formatExecutionStateSection } from "./execution.js";
 
 export const LLM_DISTILL_TAG = "✨llm";
 export const OFFICIAL_PRESERVED_TAG = "✨official+mk";
@@ -281,7 +282,10 @@ export function buildDistillInput(shadow, eventAt, maxInputChars = DEFAULT_CFG.m
         seqEntries.push({ seq: Number(seq), role: "user", text: txt });
       }
     } else if (ev.type === "assistant/message") {
-      const txt = clipText(eventText(ev), 1400);
+      const rawTxt = eventText(ev);
+      const execCallSummary = formatExecutionToolCallsSummary(ev);
+      const combined = [rawTxt, execCallSummary].filter(Boolean).join("\n");
+      const txt = clipText(combined, 1400);
       if (txt) {
         const entry = { order: idx, seq: Number(seq), role: "assistant", text: txt, formatted: `[助手 seq=${seq}]\n${txt}` };
         assistantItems.push(entry);
@@ -306,6 +310,9 @@ export function buildDistillInput(shadow, eventAt, maxInputChars = DEFAULT_CFG.m
   const existingMems = extra && Array.isArray(extra.existingMemories) ? extra.existingMemories : [];
   const priorSummaries = extra && Array.isArray(extra.priorSummaries) ? extra.priorSummaries.filter(Boolean) : [];
   const settledTasksText = (extra && typeof extra.settledTasksText === "string") ? extra.settledTasksText.trim() : "";
+  const executionStateText = (extra && extra.executionState)
+    ? formatExecutionStateSection(extra.executionState)
+    : ((extra && typeof extra.executionStateText === "string") ? extra.executionStateText.trim() : "");
   const isBootstrap = lockedMems.length === 0 && existingMems.length === 0 && !priorCheckpoint;
 
   if (lockedMems.length) {
@@ -360,6 +367,12 @@ export function buildDistillInput(shadow, eventAt, maxInputChars = DEFAULT_CFG.m
   if (settledTasksText && budget > 600) {
     const block = "【近期已完结外部工单/已销账关注项（只读参考：若上方已有记忆中存在仅对应这些已结项的过时未决问题或旧待办，可用 retire/drop 退役；严禁误退仍被依赖的约束或人工锁定项）】\n"
       + clipText(settledTasksText, 420);
+    parts.push(block);
+    budget -= block.length + 2;
+  }
+  if (executionStateText && budget > 600) {
+    const block = "【当前活跃执行计划（系统将自动以 Tier 0.5 确定性保留，无需将每个待办项重复抄入普通槽位，仅需保持 next_action 与其一致）】\n"
+      + clipText(executionStateText, 1200);
     parts.push(block);
     budget -= block.length + 2;
   }
@@ -981,11 +994,13 @@ export function enrichParsedSeqs(parsed, seqEntries) {
   return parsed;
 }
 
-/** 将结构化蒸馏结果与确定性 〔未结事项·必保留〕 渲染为严格 6 槽 Schema v2 工作集正文。 */
-export function renderDistilledWorkingSet(parsed, ckWorkingSet) {
+/** 将结构化蒸馏结果与确定性 〔未结事项·必保留〕 / Tier 0.5 〔当前执行计划〕 渲染为严格 6 槽 Schema v2 工作集正文。 */
+export function renderDistilledWorkingSet(parsed, ckWorkingSet, extra = null) {
   const sections = [];
   const mk = extractMustKeepSection(ckWorkingSet);
   if (mk) sections.push(mk);
+  const execSection = extra && extra.executionState ? formatExecutionStateSection(extra.executionState) : "";
+  if (execSection) sections.push(execSection);
   if (parsed.goal) {
     sections.push("〔当前目标〕 goal:\n  - " + parsed.goal);
   }
@@ -1095,6 +1110,7 @@ export async function distillWithLlm(opts) {
     llm, session, shadow, eventAt, ck, bridgeDir, config = {}, deadline = null,
     existingMemories = null, lockedMemories = null, priorSummaries = null, timeoutMsOverride = null,
     settledTasksText = "",
+    executionState = null,
     deltaMode = undefined,
   } = opts || {};
   const t0 = Date.now();
@@ -1126,7 +1142,7 @@ export async function distillWithLlm(opts) {
     : cfg.maxInputChars;
 
   const built = buildDistillInput(shadow, eventAt, effectiveMaxInputChars, {
-    existingMemories: existingList, lockedMemories, priorSummaries, settledTasksText, withSeqs: true, deltaMode: useDelta,
+    existingMemories: existingList, lockedMemories, priorSummaries, settledTasksText, executionState, withSeqs: true, deltaMode: useDelta,
   });
   const input = built.text;
   const sourceSeqs = built.sourceSeqs;
@@ -1200,7 +1216,7 @@ export async function distillWithLlm(opts) {
       ? parseDeltaDistillJson(raw, built.deltaCatalog, sourceSeqs, built.deltaHidden)
       : parseDistillJson(raw, sourceSeqs);
     const parsed = enrichParsedSeqs(rawParsed, built.seqEntries);
-    const workingSet = renderDistilledWorkingSet(parsed, ck && ck.workingSet);
+    const workingSet = renderDistilledWorkingSet(parsed, ck && ck.workingSet, { executionState });
     return {
       used: true,
       deltaMode: !!parsed._deltaApplied,

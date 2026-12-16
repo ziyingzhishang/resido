@@ -511,21 +511,62 @@
                 h("button", { className: "clv2-btn pri", disabled: busy || !newText.trim(), onClick: createMem }, t("ws.saveApply")),
                 h("button", { className: "clv2-btn", onClick: () => { setAdding(false); setNewText(""); } }, t("common.cancel")))) : null,
 
-            // 折叠式 Tier 0 只读护栏与宿主指令摘要条（默认收起释放首屏空间，点击可展开）
+            // 折叠式 Tier 0/0.5 只读护栏、活跃执行计划与宿主指令摘要条（默认收起释放首屏空间，点击可展开）
             (() => {
               const hostSources = (ws.hostInstructions && Array.isArray(ws.hostInstructions.sources)) ? ws.hostInstructions.sources : [];
               const mustItems = (ws.mustKeep && ws.mustKeep.status === "ok" && Array.isArray(ws.mustKeep.items)) ? ws.mustKeep.items : [];
               const peerItems = (ws.mustKeep && Array.isArray(ws.mustKeep.peerItems)) ? ws.mustKeep.peerItems : [];
+              const execSt = (ws.executionState && ws.executionState.hasPlan && !ws.executionState.staleCompleted)
+                ? ws.executionState : null;
+              const execItems = execSt && Array.isArray(execSt.items) ? execSt.items : [];
+              const execTotal = execSt && execSt.counts ? Number(execSt.counts.total || execItems.length || 0) : 0;
               const tier0Count = hostSources.length + mustItems.length;
-              if (tier0Count === 0 && peerItems.length === 0) return null;
+              if (tier0Count === 0 && peerItems.length === 0 && !execSt) return null;
+              const stripLabel = execSt
+                ? t("wm2.tier0StripWithPlan", { n: tier0Count, plan: execTotal })
+                : t("wm2.tier0Strip", { n: tier0Count });
+              const execStatusColor = (st) => (
+                st === "in_progress" ? "var(--cl-pri, #3b82f6)"
+                  : st === "blocked" ? "var(--cl-err, #ef4444)"
+                    : st === "completed" ? "var(--cl-ok, #10b981)"
+                      : "var(--cl-ink3)"
+              );
               return h("div", { className: "wm2-tier0", style: { marginBottom: 10 } },
                 h("div", {
                   style: { display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8, cursor: "pointer" },
                   onClick: () => setTier0Open((v) => !v),
                 },
-                  h("span", { style: { fontWeight: 600 } }, t("wm2.tier0Strip", { n: tier0Count })),
+                  h("span", { style: { fontWeight: 600 } }, stripLabel),
                   h("span", { className: "clv2-muted", style: { fontSize: 11 } }, tier0Open ? t("common.collapse") : t("common.expandView"))),
                 tier0Open ? h("div", { style: { marginTop: 8, display: "flex", flexDirection: "column", gap: 8 } },
+                  execSt ? h("div", {
+                    style: { padding: "7px 9px", borderRadius: 6, background: "var(--cl-card)", borderLeft: "3px solid var(--cl-pri, #3b82f6)" },
+                  },
+                    h("div", { style: { display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8, marginBottom: 4, flexWrap: "wrap" } },
+                      h("div", { style: { display: "flex", alignItems: "center", gap: 6, fontSize: 11.5 } },
+                        h("strong", null, t("wm2.execTitle")),
+                        h("span", { className: "clv2-muted" }, execSt.allCompleted
+                          ? t("wm2.execAllDone", { total: execTotal })
+                          : t("wm2.execProgress", {
+                              done: (execSt.counts && execSt.counts.completed) || 0,
+                              total: execTotal,
+                              active: (execSt.counts && execSt.counts.inProgress) || 0,
+                              pending: (execSt.counts && execSt.counts.pending) || 0,
+                            }))),
+                      h("span", { className: "clv2-pill", style: { fontSize: 10 } },
+                        execSt.inTail ? t("wm2.execLocTail") : t("wm2.execLocCheckpoint"))),
+                    execItems.length ? h("div", { style: { display: "flex", flexDirection: "column", gap: 3 } },
+                      execItems.slice(0, 12).map((it, idx) => h("div", {
+                        key: (it.id || idx) + "-" + idx,
+                        style: { display: "flex", alignItems: "baseline", gap: 6, fontSize: 11.5, opacity: it.status === "completed" ? 0.65 : 1 },
+                      },
+                        h("span", {
+                          style: {
+                            fontSize: 10, fontWeight: 600, flex: "none",
+                            color: execStatusColor(it.status),
+                          },
+                        }, `[${t("wm2.execStatus." + (it.status || "pending"))}]`),
+                        h("span", { style: { textDecoration: it.status === "completed" ? "line-through" : "none" } }, it.title)))) : null) : null,
                   hostSources.length ? h("div", { style: { display: "flex", flexDirection: "column", gap: 6 } },
                     hostSources.map((src) => h("div", {
                       key: src.id,
