@@ -238,7 +238,7 @@ function replaceTextInBlocks(blocks, nextText) {
 
 const PLAN_ARTIFACT_BASENAME_RE = /^(?:plan|spec|tasks?|todo|roadmap|design|checklist|implementation[_-]?plan|milestone|architecture|prd|rfc)(?:[._-][a-z0-9_-]+)?\.(?:md|mdx|txt|org|rst)$/i;
 const PLAN_ARTIFACT_DIR_RE = /(?:^|\/)(?:\.?plans?|specs?|rfcs?|roadmaps?)\/[^/]+\.(?:md|mdx|txt)$/i;
-const HIGH_SIGNAL_TOOL_RE = /(?:grep|ripgrep|\brg\b|find|search|diff|edit|write|patch|test|lint|typecheck|check|diag)/i;
+const HIGH_SIGNAL_TOOL_RE = /(?:grep|ripgrep|\brg\b|find|glob|search|diff|edit|write|patch|test|lint|typecheck|check|diag|ask[_-]?user|question|approve|workitem|attention|mode[_-]?status|board[_-]?plan|board[_-]?task|recall)/i;
 const HIGH_SIGNAL_TEXT_RE = /(?:TypeError:|ReferenceError:|SyntaxError:|AssertionError|ERR_[A-Z_]+|Traceback \(most recent|^\s*FAIL\s+|FAILED|panic:|Exception:)/m;
 
 function extractFilePathFromCallInput(input) {

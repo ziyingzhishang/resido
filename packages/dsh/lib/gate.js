@@ -610,6 +610,7 @@ export function createGate(opts) {
     if (!timedOut) {
       readings.recentSince = basis.sinceCheckpointUsers;
       let droppedLatestUser = false;
+      let sawRealUserInLog = false;
       if (basis.basis === "surface" && Array.isArray(basis.seqs) && basis.seqs.length > 0
           && session && typeof session.eventAt === "function" && Number.isInteger(session.seq) && session.seq > 0) {
         const surfaceSeqSet = new Set(basis.seqs);
@@ -619,8 +620,21 @@ export function createGate(opts) {
           let ev = null;
           try { ev = session.eventAt(sq); } catch { ev = null; }
           if (ev && isRealUser(ev)) {
+            sawRealUserInLog = true;
             if (!surfaceSeqSet.has(sq)) droppedLatestUser = true;
             break;
+          }
+        }
+        // 长子会话未在尾窗命中真人输入时，再抽查会话最前面 16 条事件区分「全自主子代理会话」与「早期真人输入被误清」
+        if (!sawRealUserInLog && basis.realUserCount === 0 && scanTo > 0) {
+          const headEnd = Math.min(scanTo - 1, 15);
+          for (let sq = 0; sq <= headEnd; sq++) {
+            let ev = null;
+            try { ev = session.eventAt(sq); } catch { ev = null; }
+            if (ev && isRealUser(ev)) {
+              sawRealUserInLog = true;
+              break;
+            }
           }
         }
       }
@@ -628,8 +642,12 @@ export function createGate(opts) {
         criteria.recent = false;
         reasons.push("recent-missing:latest-user-dropped");
       } else if (basis.basis === "surface" && basis.texts.length > 0 && !basis.wsIsCheckpoint && basis.realUserCount === 0) {
-        criteria.recent = false;
-        reasons.push("recent-missing:0-real-users");
+        if (sawRealUserInLog) {
+          criteria.recent = false;
+          reasons.push("recent-missing:0-real-users");
+        } else {
+          skips.push("recent:no-real-user-session");
+        }
       } else if (basis.wsIsCheckpoint && basis.sinceCheckpointUsers === 0) {
         skips.push("recent:just-paged");
       } else if (!basis.wsIsCheckpoint && basis.realUserCount < rg.keep) {

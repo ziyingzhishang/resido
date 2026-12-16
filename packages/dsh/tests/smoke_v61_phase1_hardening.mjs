@@ -284,6 +284,22 @@ try {
     ok(rBad.criteria.recent === false && rBad.reasons.includes("recent-missing:latest-user-dropped"),
       `判据⑤在 v2 下精准检出最新真人轮被误折走（reasons=${JSON.stringify(rBad.reasons)}）`);
 
+    // 自主子代理 / Team Worker 会话（全程仅宿主注入指令，无 source.kind==="user" 真人消息）不得误报 recent-missing:0-real-users
+    const workerEvMap = new Map([
+      [1, { seq: 1, type: "user/message", data: { source: { kind: "team-task" }, content: "执行子任务 T-42 并回报结果" } }],
+      [2, { seq: 2, type: "assistant/message", data: { message: { content: [{ type: "text", text: "开始执行子任务 T-42。" }] } } }],
+    ]);
+    const workerSess = {
+      id: "sess-gate-worker",
+      seq: 3,
+      header: { id: "sess-gate-worker", cwd: "/work/gate-p1" },
+      surface: { nodes: [1, 2] },
+      eventAt: (s) => workerEvMap.get(s),
+    };
+    const rWorker = gate.runChecks({ turn: 1, step: 2, agent: { session: workerSess }, messages: [] });
+    ok(rWorker.criteria.recent === true && rWorker.skips.includes("recent:no-real-user-session"),
+      `自主子代理/Worker 会话无真人输入时软跳过判据⑤不误报（skips=${JSON.stringify(rWorker.skips)}）`);
+
     // 仅有官方 checkpoint 时，跨会话 auto_protected 项记 cross-project-sync-pending 不误报
     const mPeer = store.createMemory({
       sessionId: "sess-gate-peer", scope: "project", projectKey: "/work/gate-p1", slot: "constraint",

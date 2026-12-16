@@ -51,9 +51,11 @@ const EXECUTION_TOOL_EXACT = new Set([
   "updatesteps",
   "set_steps",
   "todos_write",
+  "dsh_team_todo",
+  "team_todo",
 ]);
 
-const EXECUTION_TOOL_PATTERN = /(^|[._:/-])(todo[_-]?write|write[_-]?todos?|todo[_-]?update|update[_-]?todos?|manage[_-]?todo(?:[_-]?list)?|task[_-]?write|update[_-]?plan|write[_-]?plan|plan[_-]?write|set[_-]?plan|update[_-]?steps?|set[_-]?steps?|todowrite|todos[_-]?write)($|[._:/-])/i;
+const EXECUTION_TOOL_PATTERN = /(^|[._:/-])(todo[_-]?write|write[_-]?todos?|todo[_-]?update|update[_-]?todos?|manage[_-]?todo(?:[_-]?list)?|task[_-]?write|update[_-]?plan|write[_-]?plan|plan[_-]?write|set[_-]?plan|update[_-]?steps?|set[_-]?steps?|todowrite|todos[_-]?write|team[_-]?todos?)($|[._:/-])/i;
 
 /**
  * Returns true if the tool name corresponds to an agent execution-state / todo / step tracker.

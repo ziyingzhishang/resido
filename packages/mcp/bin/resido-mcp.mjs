@@ -7,8 +7,22 @@
  */
 import os from "node:os";
 import path from "node:path";
-import { createResidoMcpServer, SERVER_INFO } from "../lib/server.mjs";
-import { DEFAULT_DB_PATH } from "../lib/handlers.mjs";
+
+// Suppress harmless Node 24 ExperimentalWarning for built-in node:sqlite so MCP stdio stderr stays clean.
+const _origEmitWarning = process.emitWarning.bind(process);
+process.emitWarning = (warning, ...args) => {
+  const name = (warning && typeof warning === "object" && warning.name)
+    || (typeof args[0] === "string" ? args[0] : (args[0] && args[0].type))
+    || "";
+  const msg = (warning && typeof warning === "object" && warning.message) || String(warning || "");
+  if (name === "ExperimentalWarning" && /sqlite/i.test(msg)) return;
+  return _origEmitWarning(warning, ...args);
+};
+
+const [{ createResidoMcpServer, SERVER_INFO }, { DEFAULT_DB_PATH }] = await Promise.all([
+  import("../lib/server.mjs"),
+  import("../lib/handlers.mjs"),
+]);
 
 function expandHome(p) {
   if (!p) return p;

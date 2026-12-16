@@ -39,10 +39,19 @@ console.log("1. 工具语义 4 分级与分语言 Token 化公平性");
 {
   ok(classifyToolResult({ toolName: "todo_write", text: "{}" }) === TOOL_CLASS.EXECUTION_STATE,
     "todo_write 归类为 EXECUTION_STATE");
+  ok(classifyToolResult({ toolName: "dsh_team_todo", text: "{\"items\":[]}" }) === TOOL_CLASS.EXECUTION_STATE,
+    "dsh_team_todo 归类为 EXECUTION_STATE");
+  ok(classifyToolResult({ toolName: "get_todo", text: "{}" }) === TOOL_CLASS.BULK,
+    "只读 get_todo 不误判为 EXECUTION_STATE");
   ok(classifyToolResult({ toolName: "read_file", filePath: "/repo/docs/PLAN.md", text: "# Plan" }) === TOOL_CLASS.PLAN_ARTIFACT,
     "read_file 读取 PLAN.md 归类为 PLAN_ARTIFACT");
   ok(classifyToolResult({ toolName: "grep", text: "src/a.js:12: match" }) === TOOL_CLASS.HIGH_SIGNAL,
     "grep 归类为 HIGH_SIGNAL");
+  ok(
+    ["ask_user_question", "glob", "workitem", "attention", "mode_status", "dsh_team_board_plan_submit", "dsh_team_board_task_status", "dsh_team_approve", "mnemon_recall"]
+      .every((tn) => classifyToolResult({ toolName: tn, text: "ok" }) === TOOL_CLASS.HIGH_SIGNAL),
+    "跨插件/交互确认/文件发现/记忆召回类工具（ask_user_question/glob/workitem/board_*/recall 等）归类为 HIGH_SIGNAL"
+  );
   ok(classifyToolResult({ toolName: "bash", text: "INFO build ok\n".repeat(40) }) === TOOL_CLASS.BULK,
     "普通 bash 构建日志归类为 BULK");
 
