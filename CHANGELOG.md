@@ -8,7 +8,28 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ---
 
-## [Unreleased]
+## [0.4.0] - 2026-12-16
+
+### Added
+- **First-Class Execution-Control State (`@resido/core/execution`, `@resido/dsh`, `@resido/mcp`)**:
+  - Added [`@resido/core/execution`](./packages/core/src/execution.js) with Channel A structured tool recognition (`todo_write`, `TodoWrite`, `update_plan`, `update_steps`, `task_write`, etc.), conservative Channel B checklist fallback, transitive multi-fold continuity, 1-cycle auto-retirement after all tasks complete, and a bounded **Tier 0.5 `〔当前执行计划〕`** renderer (`≤600 tok`).
+  - Wired the materialize-before-shadow invariant across `workset.js`, `llm_distill.js` (including `tool-call`-aware input summaries), and `distill.js` (zero duplication when the latest plan lives in the unshadowed tail).
+  - Exposed live/cold `executionState` in `/api/resido/v2/workspace` and rendered a read-only Tier 0.5 active-plan card inside the Workbench Tier 0/0.5 guardrail strip across all 5 locales.
+  - Extended `@resido/mcp` (`resido_snr_check`, `resido_fold`, `resido_workset`) with first-class `execution_plan` / `executionState` support.
+- **Tool-Semantic Language-Aware Pruner & Two-Factor Hysteresis Waterline (`@resido/dsh`)**:
+  - Upgraded [`pruner.js`](./packages/dsh/lib/pruner.js) to 4 semantic classes (`EXECUTION_STATE`, `PLAN_ARTIFACT`, `HIGH_SIGNAL`, `BULK`), replacing rigid 3,000-char limits with language-aware `thresholdTokens` (default `1,500 tok`, dual-field backward-compatible with legacy `pruner.json` `thresholdChars`).
+  - Added hard protection for latest `EXECUTION_STATE` snapshots, safe reclamation for `superseded` older snapshots, structural outline compression (`≤800 tok`) for `PLAN_ARTIFACT` docs (`plan.md` / `spec.md` / `TASKS.md`), fast-path skip for non-todo mega-sessions, and two-factor retention utility ranking ($W_{\mathrm{sem}} \times W_{\mathrm{age}}$) with dual-tier hysteresis waterlines (`0.35` bulk / `0.55` high-value).
+  - Synchronized Settings UI (`07-settings.js`) with token-unit slider/presets, `executionPlanProtect` toggle, and a truthful semantic interactive simulator.
+- **Window-Elastic SNR, Bounded Low-Pressure Quiet Zone, Early Sub-Turn & KV Break-Even Gate (`@resido/core/snr`, `@resido/dsh`, `@resido/mcp`)**:
+  - Added 200k-anchored window-elastic scaling ($\mathrm{clamp}(\sqrt{W/200\text{k}}, 1.0, 2.2)$), bounded `<18%` low-pressure quiet zone (`low-pressure-deadzone`) on `>200k` windows with `≥24k` absolute-noise bypass, soft KV Cache break-even deferral (`kv-roi-deferred`), and composite `(step≥6 ∧ span≥35k)` early sub-turn storm protection (`subturn-early-storm`).
+  - Aligned Cockpit (`04-cockpit.js`, `/v2/cockpit`) and Workbench (`05-workspace.js`) alert semantics so quiet/KV-deferred live sessions show calm status pills instead of false-positive warnings.
+- **Reproducible v0.7 Benchmark & Empirical Validation (`eval/replay_bench.mjs`, `smoke_v69`–`smoke_v72`)**:
+  - Added `--synthetic` and `--calibrate-snrw` arms with `PCR`, `DTR`, `LP-FTR`, and `tailUnpaid` metrics.
+  - Verified on both 3 synthetic scenarios and 5 real DSH multi-turn sessions (`2,230` tool calls): real-session `PCR` jumped **`19.6% → 100.0%`** (`droppedPlanFolds 4 → 0`), 1M-window folds dropped **`-35.4%`** with **`LP-FTR 17 → 0`**, and CI expanded to **31/31 passing suites**.
+
+---
+
+## [0.3.0] - 2026-12-10
 
 ### Added
 - **Cross-LLM Multimodal Image Governance (`@resido/core/media`, `@resido/dsh`, `@resido/mcp`)**:

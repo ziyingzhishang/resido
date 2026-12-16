@@ -8,7 +8,27 @@
 
 ---
 
-## [Unreleased]
+## [0.4.0] - 2026-12-16
+
+### 新增（Added）
+- **执行状态一等公民与 Tier 0.5（`@resido/core/execution`、`@resido/dsh`、`@resido/mcp`）**：
+  - 新增 [`@resido/core/execution`](./packages/core/src/execution.js)，支持 Channel A 多宿主规划工具协议（`todo_write` / `TodoWrite` / `update_plan` / `update_steps` / `task_write` 等）与 Channel B 高置信度 checklist 兜底、跨折叠传递、全完成 1 周期自动退役及硬预算 `≤600 tok` 的 **Tier 0.5 `〔当前执行计划〕`** 渲染器。
+  - 在 `workset.js`、`llm_distill.js`（补齐 `tool-call` 蒸馏可见性）与 `distill.js` 落地“先物化、后清理”硬不变量（最新计划位于尾窗时零重复）。
+  - `/api/resido/v2/workspace` 透出活/冷会话 `executionState`，工作台 Tier 0/0.5 折叠护栏新增只读活跃计划卡片（全 5 语言同步）。
+  - `@resido/mcp` 的 `resido_snr_check`、`resido_fold` 与 `resido_workset` 全面支持 `execution_plan` / `executionState`。
+- **工具语义 4 分级、分语言 Token 化与双档滞回水线瘦身（`@resido/dsh`）**：
+  - 升级 [`pruner.js`](./packages/dsh/lib/pruner.js) 实现 `EXECUTION_STATE` / `PLAN_ARTIFACT` / `HIGH_SIGNAL` / `BULK` 4 级语义分类；以分语言 `thresholdTokens`（默认 `1,500 tok`，无损兼容老磁盘 `thresholdChars`）替代 `3,000` 字符硬切。
+  - 最新执行计划快照硬保护、已被覆盖的 `superseded` 旧快照安全回收、`PLAN_ARTIFACT`（`plan.md`/`spec.md`/`TASKS.md`）按章节与未完成项纲要压缩（`≤800 tok`）、非 todo 巨型会话快路径跳过，并升级为 $W_{\mathrm{sem}} \times W_{\mathrm{age}}$ 二因子效用排序与双档滞回水线止损（`0.35` 普通日志 / `0.55` 高价值项）。
+  - 策略设置页（`07-settings.js`）同步切换 Token 单位滑块/预设，新增 `executionPlanProtect` 开关并升级语义交互模拟器。
+- **200k 锚点窗口弹性 SNR、低水位静默、复合 `sub-turn` 与 KV 回本门控（`@resido/core/snr`、`@resido/dsh`、`@resido/mcp`）**：
+  - 新增 200k 锚点零回归窗口弹性缩放（$\mathrm{clamp}(\sqrt{W/200\text{k}}, 1.0, 2.2)$）、超大窗（`>200k`）`<18%` 有界低水位静默（`low-pressure-deadzone`，`≥24k` 噪声硬穿透）、软性 KV Cache 回本延迟（`kv-roi-deferred`）与 `(step≥6 ∧ span≥35k)` 复合早期 `sub-turn` 止暴（`subturn-early-storm`）。
+  - 收敛全局/单会话驾驶舱（`04-cockpit.js`、`/v2/cockpit`）与工作台（`05-workspace.js`）告警口径，静默/KV 延迟会话显示中性状态胶囊，彻底消除假告警。
+- **离线可复现评测与回归套件扩展（`eval/replay_bench.mjs`、`smoke_v69`–`smoke_v72`）**：
+  - 扩展 `--synthetic` 与 `--calibrate-snrw` 对照臂及 `PCR`、`DTR`、`LP-FTR`、`tailUnpaid` 指标；在真实 5 条 DSH 长会话（2,230 次工具调用）实测中，真实长规划会话 `PCR` 从 **`19.6% → 100.0%`**（丢计划 `4 → 0`），1M 窗口换页压降 **`-35.4%`** 且 `LP-FTR` 由 **`17 → 0`**；全仓回归扩展至 **31/31 套件全绿**。
+
+---
+
+## [0.3.0] - 2026-12-10
 
 ### 新增（Added）
 - **跨 LLM 多模态图片治理（`@resido/core/media`、`@resido/dsh`、`@resido/mcp`）**：

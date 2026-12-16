@@ -1,6 +1,6 @@
 {
   "name": "resido",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "private": true,
   "description": "Attention-budget context governance for long-running AI agents (formerly ContextLedger).",
   "type": "module",
