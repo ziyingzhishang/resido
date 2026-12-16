@@ -2040,6 +2040,23 @@ export function registerV2Routes(ctx, opts) {
         pulse.seedFromStore(store, nowMs);
         if (sinceTs === 0) pulse.sampleLiveSessions(ctx);
         const res = pulse.query({ sinceTs, sessionId: sid, limit, windowMs });
+        if (sid && store && typeof store.listGateEvents === "function") {
+          try {
+            const latestG = store.listGateEvents({ sessionId: sid, limit: 1 })[0] || null;
+            if (latestG) {
+              const critObj = (latestG.criteria && typeof latestG.criteria === "object") ? latestG.criteria : {};
+              const failedCriteria = Object.entries(critObj)
+                .filter(([, okFlag]) => okFlag === false)
+                .map(([k]) => k);
+              res.sessionGate = {
+                id: Number(latestG.id) || 0,
+                ts: Number(latestG.createdAt) || 0,
+                verdict: String(latestG.verdict || "optimal"),
+                failedCriteria,
+              };
+            }
+          } catch { /* fail-soft */ }
+        }
         if (wantBuckets24h) {
           res.buckets24h = buildFine24hBuckets(nowMs);
         }

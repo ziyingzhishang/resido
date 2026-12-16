@@ -1608,54 +1608,125 @@
       }
       .clv2 .ck2-op-sess:hover { text-decoration: underline; }
 
-      /* 单会话驾驶舱（统一大卡 + 4 横排状态卡 + 7:5 双卡 + 下划线 Tab 容器） */
-      .clv2 .sc-wrap { flex: 1; min-height: 0; overflow-y: auto; padding: 14px 16px 28px; display: flex; flex-direction: column; gap: 14px; container-type: inline-size; container-name: ck2main; }
-      .clv2 .sc-wrap.sidebar { padding: 8px 10px 16px; gap: 9px; }
-      .clv2 .sc-hero-card {
-        border: 1px solid var(--cl-line); border-radius: 10px; background: var(--cl-card);
-        padding: 15px 16px; display: flex; flex-direction: column; gap: 13px;
+      /* 单会话驾驶舱（双态自适应高度：图表展开态回归原型单一顺滑流滚动；图表折叠态锁屏 100% 吃满剩余高度） */
+      .clv2 .sc-wrap {
+        flex: 1 1 0; min-height: 0; padding: 14px 16px 26px;
+        display: flex; flex-direction: column; gap: 13px;
+        container-type: inline-size; container-name: ck2main;
       }
-      .clv2 .sc-kpi-row { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; }
-      @container ck2main (max-width: 820px) { .clv2 .sc-kpi-row { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
-      @container ck2main (max-width: 480px) { .clv2 .sc-kpi-row { grid-template-columns: 1fr; } }
+      .clv2 .sc-wrap.charts-expanded { overflow-y: auto; overflow-x: hidden; }
+      .clv2 .sc-wrap.charts-collapsed { overflow: hidden; padding-bottom: 12px; }
+      .clv2 .sc-wrap.sidebar { padding: 8px 10px 14px; gap: 9px; }
+      .clv2 .sc-wrap.sidebar.charts-collapsed { padding-bottom: 8px; }
+      .clv2 .sc-hero-card {
+        flex: none; border: 1px solid var(--cl-line); border-radius: 10px; background: var(--cl-card);
+        padding: 13px 15px; display: flex; flex-direction: column; gap: 11px;
+      }
+      .clv2 .sc-wrap.sidebar .sc-hero-card { padding: 9px 11px; gap: 9px; }
+      .clv2 .sc-wrap.charts-collapsed .sc-hero-card { padding: 9px 13px; gap: 0; }
+      .clv2 .sc-wrap.sidebar.charts-collapsed .sc-hero-card { padding: 8px 10px; }
+
+      /* 4 横排状态卡（仅在 <680px 折 2×2，<360px 才单列；标准 380~560px 右侧栏稳定保持 2×2 不拉长） */
+      .clv2 .sc-kpi-row { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 9px; }
+      @container ck2main (max-width: 680px) { .clv2 .sc-kpi-row { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 7px; } }
+      @container ck2main (max-width: 360px) { .clv2 .sc-kpi-row { grid-template-columns: 1fr; } }
       .clv2 .sc-mini-kpi {
         border: 1px solid var(--cl-line); border-radius: 8px;
         background: color-mix(in srgb, var(--cl-card) 58%, var(--cl-bg));
-        padding: 9px 11px; display: flex; align-items: center; justify-content: space-between; gap: 8px; min-width: 0;
+        padding: 9px 11px; display: flex; flex-direction: column; justify-content: space-between; gap: 4px; min-width: 0;
       }
-      .clv2 .sc-dual-75 { display: grid; grid-template-columns: minmax(0, 7fr) minmax(0, 5fr); gap: 12px; align-items: stretch; }
-      @container ck2main (max-width: 860px) { .clv2 .sc-dual-75 { grid-template-columns: 1fr; } }
+      .clv2 .sc-wrap.sidebar .sc-mini-kpi { padding: 8px 10px; gap: 3px; }
+      .clv2 .sc-kpi-hd {
+        display: flex; align-items: center; justify-content: space-between; gap: 6px; min-width: 0;
+      }
+      .clv2 .sc-kpi-lbl {
+        font-size: 11px; color: var(--cl-ink3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+      }
+      .clv2 .sc-kpi-val {
+        font-size: 20px; font-weight: 700; line-height: 1.15; letter-spacing: -.02em;
+        font-variant-numeric: tabular-nums; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+      }
+      .clv2 .sc-kpi-sub {
+        font-size: 11px; color: var(--cl-ink3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+      }
+      .clv2 .sc-kpi-tag {
+        flex: none; font-size: 10px; line-height: 1.3; white-space: nowrap;
+        display: inline-flex; align-items: center; gap: 4px; color: var(--cl-ink3);
+      }
+      .clv2 .sc-kpi-tag.warn {
+        padding: 1px 6px; border-radius: 999px; font-weight: 600;
+        color: var(--cl-warn); border: 1px solid color-mix(in srgb, var(--cl-warn) 45%, transparent);
+        background: color-mix(in srgb, var(--cl-warn) 10%, transparent);
+      }
+      .clv2 .sc-kpi-tag.crit {
+        padding: 1px 6px; border-radius: 999px; font-weight: 600;
+        color: var(--cl-crit); border: 1px solid color-mix(in srgb, var(--cl-crit) 45%, transparent);
+        background: color-mix(in srgb, var(--cl-crit) 10%, transparent);
+      }
+      .clv2 .sc-kpi-sw {
+        flex: none; border: 1px solid var(--cl-line); border-radius: 999px;
+        background: transparent; color: var(--cl-ink3); font-size: 10px; line-height: 1.3;
+        padding: 1px 6px; cursor: pointer; white-space: nowrap; font-family: inherit;
+        transition: border-color .12s, color .12s, background .12s;
+      }
+      .clv2 .sc-kpi-sw:hover { border-color: var(--cl-acc); color: var(--cl-acc); background: color-mix(in srgb, var(--cl-acc) 8%, transparent); }
+
+      /* 非对称主图区：左锯齿图吃满主宽，右运行追踪固定紧凑列（248~310px），640px 以上保持并排不换行 */
+      .clv2 .sc-dual-75 { display: grid; grid-template-columns: minmax(0, 1fr) minmax(248px, 310px); gap: 11px; align-items: stretch; }
+      @container ck2main (max-width: 640px) { .clv2 .sc-dual-75 { grid-template-columns: 1fr; } }
       .clv2 .sc-subcard {
         border: 1px solid var(--cl-line); border-radius: 9px;
         background: color-mix(in srgb, var(--cl-card) 58%, var(--cl-bg));
-        padding: 12px 13px; display: flex; flex-direction: column; justify-content: space-between; gap: 9px; min-width: 0;
+        padding: 11px 12px; display: flex; flex-direction: column; justify-content: space-between; gap: 8px; min-width: 0;
       }
-      .clv2 .sc-anatomy { display: flex; flex-direction: column; gap: 5px; padding-top: 8px; border-top: 1px solid var(--cl-line); }
+      .clv2 .sc-anatomy { display: flex; flex-direction: column; gap: 5px; padding-top: 7px; border-top: 1px solid var(--cl-line); }
       .clv2 .sc-anatomy-bar {
-        position: relative; height: 12px; border-radius: 5px; overflow: hidden;
+        position: relative; height: 11px; border-radius: 5px; overflow: hidden;
         display: flex; background: var(--cl-card2); border: 1px solid var(--cl-line);
       }
       .clv2 .sc-anatomy-mark { position: absolute; top: 0; bottom: 0; border-left: 2px dashed; pointer-events: none; }
-      .clv2 .sc-stage-list { display: flex; flex-direction: column; gap: 7px; flex: 1; justify-content: space-between; }
+      .clv2 .sc-stage-list { display: flex; flex-direction: column; gap: 6px; flex: 1; justify-content: space-between; }
       .clv2 .sc-stage {
         border: 1px solid var(--cl-line); border-radius: 8px; background: var(--cl-card);
-        padding: 8px 10px; display: flex; flex-direction: column; gap: 4px;
+        padding: 7px 9px; display: flex; flex-direction: column; gap: 4px;
       }
       .clv2 .sc-stage.warn {
         border-color: color-mix(in srgb, var(--cl-warn) 55%, var(--cl-line));
         background: color-mix(in srgb, var(--cl-warn) 7%, var(--cl-card));
       }
-      .clv2 .sc-stage-top { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 12px; font-weight: 600; color: var(--cl-ink); }
+      .clv2 .sc-stage.flashing {
+        border-color: color-mix(in srgb, var(--cl-warn) 78%, var(--cl-line));
+        box-shadow: 0 0 0 2px color-mix(in srgb, var(--cl-warn) 22%, transparent);
+      }
+      .clv2 .sc-stage-top { display: flex; align-items: center; justify-content: space-between; gap: 6px; font-size: 12px; font-weight: 600; color: var(--cl-ink); min-width: 0; }
+      .clv2 .sc-stage-gate-hd { cursor: pointer; user-select: none; }
+      .clv2 .sc-stage-gate-hd:hover { opacity: .88; }
       .clv2 .sc-stage-sub { font-size: 11px; color: var(--cl-ink3); display: flex; align-items: center; justify-content: space-between; gap: 6px; }
-      .clv2 .sc-deck { border: 1px solid var(--cl-line); border-radius: 10px; background: var(--cl-card); display: flex; flex-direction: column; }
+      @keyframes clv2GateFlash {
+        0%, 100% { box-shadow: 0 0 0 0 color-mix(in srgb, var(--cl-warn) 0%, transparent); transform: scale(1); }
+        25%, 75% { box-shadow: 0 0 0 3px color-mix(in srgb, var(--cl-warn) 45%, transparent); transform: scale(1.04); }
+        50% { box-shadow: 0 0 0 1px color-mix(in srgb, var(--cl-warn) 18%, transparent); transform: scale(1); }
+      }
+      .clv2 .clv2-gate-flash {
+        animation: clv2GateFlash 0.9s ease-in-out 3;
+        font-weight: 700;
+      }
+
+      /* 下半部分面板容器：展开态随内容自然延展（无 68vh 矮框）；折叠态 100% 吃满剩余高度 */
+      .clv2 .sc-deck {
+        border: 1px solid var(--cl-line); border-radius: 10px; background: var(--cl-card);
+        display: flex; flex-direction: column;
+      }
+      .clv2 .sc-wrap.charts-expanded .sc-deck { flex: 0 0 auto; overflow: visible; }
+      .clv2 .sc-wrap.charts-collapsed .sc-deck { flex: 1 1 0; min-height: 0; overflow: hidden; }
       .clv2 .sc-tabs {
-        display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap;
-        padding: 0 14px; border-bottom: 1px solid var(--cl-line); background: var(--cl-card);
+        flex: none; display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap;
+        padding: 0 12px; border-bottom: 1px solid var(--cl-line); background: var(--cl-card);
         border-radius: 10px 10px 0 0;
       }
       .clv2 .sc-tab-list { display: inline-flex; gap: 2px; }
       .clv2 .sc-tab {
-        display: inline-flex; align-items: center; gap: 6px; padding: 9px 13px; font-size: 12.5px; font-weight: 500;
+        display: inline-flex; align-items: center; gap: 6px; padding: 9px 11px; font-size: 12.5px; font-weight: 500;
         color: var(--cl-ink2); border: 0; border-bottom: 2px solid transparent;
         background: transparent; cursor: pointer; white-space: nowrap;
       }
@@ -1675,25 +1746,40 @@
         color: var(--cl-acc); font-weight: 600;
       }
       .clv2 .sc-deck-bd { padding: 14px; }
+      .clv2 .sc-wrap.charts-collapsed .sc-deck-bd { flex: 1 1 0; min-height: 0; overflow-y: auto; }
 
-      /* 单会话工作记忆主体 + 可折叠右侧「运作记录」侧边栏（高度适配容器内容并允许各自独立滚动） */
+      /* 工作记忆主体 + 可折叠右侧「运作记录」侧边栏（零固定 vh 锁死 + 窄屏零堆叠） */
       .clv2 .sc-mem-shell {
         position: relative; display: flex; align-items: stretch;
-        min-height: 360px; max-height: clamp(460px, 68vh, 820px);
-        overflow: hidden; border-radius: 0 0 10px 10px;
+        border-radius: 0 0 10px 10px;
       }
-      .clv2 .sc-wrap.sidebar .sc-mem-shell {
-        min-height: 300px; max-height: clamp(380px, 60vh, 660px);
+      .clv2 .sc-wrap.charts-collapsed .sc-mem-shell {
+        flex: 1 1 0; min-height: 0; overflow: hidden;
+      }
+      .clv2 .sc-wrap.charts-expanded .sc-mem-shell {
+        flex: 0 0 auto; min-height: 400px; overflow: visible;
       }
       .clv2 .sc-mem-main {
-        flex: 1 1 auto; min-width: 0; min-height: 0;
-        display: flex; flex-direction: column; overflow: hidden;
+        flex: 1 1 auto; min-width: 0;
+        display: flex; flex-direction: column;
         padding: 12px 14px;
       }
+      .clv2 .sc-wrap.sidebar .sc-mem-main { padding: 9px 10px; }
+      .clv2 .sc-wrap.charts-collapsed .sc-mem-main { min-height: 0; overflow: hidden; }
+      .clv2 .sc-wrap.charts-expanded .sc-mem-main { overflow: visible; }
+
       .clv2 .sc-ops-aside {
-        flex: none; width: 348px; max-width: 46%; min-height: 0;
+        flex: none; width: 340px; max-width: 44%; min-height: 0;
         border-left: 1px solid var(--cl-line); background: var(--cl-card);
-        display: flex; flex-direction: column; overflow: hidden;
+        display: flex; flex-direction: column;
+      }
+      .clv2 .sc-ops-aside-inner {
+        display: flex; flex-direction: column; width: 100%; overflow: hidden; background: var(--cl-card);
+      }
+      .clv2 .sc-wrap.charts-collapsed .sc-ops-aside { overflow: hidden; }
+      .clv2 .sc-wrap.charts-collapsed .sc-ops-aside-inner { flex: 1 1 0; min-height: 0; height: 100%; }
+      .clv2 .sc-wrap.charts-expanded .sc-ops-aside-inner {
+        position: sticky; top: 0; max-height: calc(100vh - 110px); height: min(100%, calc(100vh - 110px));
       }
       .clv2 .sc-ops-aside-hd {
         flex: none; display: flex; align-items: center; justify-content: space-between; gap: 8px;
@@ -1703,43 +1789,82 @@
         flex: 1 1 0; min-height: 0; overflow-y: auto; padding: 10px 12px;
       }
       @container ck2main (max-width: 960px) {
-        .clv2 .sc-ops-aside {
+        .clv2 .sc-wrap.charts-collapsed .sc-ops-aside {
           position: absolute; top: 0; right: 0; bottom: 0; z-index: 25;
-          width: min(360px, 92%); max-width: none;
+          width: min(360px, 94%); max-width: none;
           box-shadow: -10px 0 28px rgba(0, 0, 0, .24);
+        }
+        .clv2 .sc-wrap.charts-expanded .sc-ops-aside {
+          position: absolute; top: 0; right: 0; bottom: 0; z-index: 25;
+          width: min(360px, 94%); max-width: none;
+          background: transparent; border-left: 0; pointer-events: none;
+        }
+        .clv2 .sc-wrap.charts-expanded .sc-ops-aside-inner {
+          pointer-events: auto; position: sticky; top: 6px;
+          height: min(100%, calc(100vh - 120px)); max-height: calc(100vh - 120px);
+          border-left: 1px solid var(--cl-line); border-bottom: 1px solid var(--cl-line);
+          border-radius: 0 0 0 10px; box-shadow: -10px 4px 28px rgba(0, 0, 0, .24);
         }
       }
 
-      /* 清晰版工作记忆（单块控制面板 + 3px 左侧语义色条卡片 + 7:5 独立可滚动双栏） */
+      /* 清晰版工作记忆（空间够用保持 1.35:1 并排，740px 以下才切单列且显式 flex: 0 0 auto 零堆叠） */
       .clv2 .wm2-scroll-root {
-        flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; gap: 10px; overflow: hidden;
+        display: flex; flex-direction: column; gap: 10px;
+      }
+      .clv2 .sc-wrap.charts-collapsed .wm2-scroll-root {
+        flex: 1 1 0; min-height: 0; overflow: hidden;
+      }
+      .clv2 .sc-wrap.charts-expanded .wm2-scroll-root {
+        flex: 0 0 auto; overflow: visible;
       }
       .clv2 .wm2-budget {
         flex: none; border: 1px solid var(--cl-line); border-radius: 9px;
         background: color-mix(in srgb, var(--cl-card) 58%, var(--cl-bg));
-        padding: 10px 12px; display: flex; flex-direction: column; gap: 8px;
+        padding: 9px 11px; display: flex; flex-direction: column; gap: 7px;
+      }
+      @container ck2main (max-width: 540px) {
+        .clv2 .wm2-budget { padding: 8px 9px; gap: 6px; }
+        .clv2 .wm2-budget .clv2-input { flex: 1 1 110px; width: auto !important; min-width: 96px; }
       }
       .clv2 .wm2-tier0 {
         border: 1px solid var(--cl-line); border-radius: 8px;
         background: color-mix(in srgb, var(--cl-card) 58%, var(--cl-bg));
         padding: 8px 11px; font-size: 12px; color: var(--cl-ink2);
       }
-      .clv2 .wm2-layout { display: grid; grid-template-columns: minmax(0, 7fr) minmax(0, 5fr); gap: 14px; align-items: start; }
-      .clv2 .wm2-layout.wm2-scroll-split {
-        flex: 1 1 auto; min-height: 0; overflow: hidden;
+      .clv2 .wm2-layout { display: grid; grid-template-columns: minmax(0, 1.35fr) minmax(250px, 1fr); gap: 13px; align-items: start; }
+      .clv2 .sc-wrap.charts-collapsed .wm2-layout.wm2-scroll-split {
+        flex: 1 1 0; min-height: 0; overflow: hidden;
         grid-template-rows: minmax(0, 1fr); align-items: stretch;
       }
-      .clv2 .wm2-col-scroll {
+      .clv2 .sc-wrap.charts-collapsed .wm2-col-scroll {
         min-height: 0; max-height: 100%; overflow-y: auto; padding-right: 4px;
       }
-      .clv2 .wm2-inspector.wm2-col-scroll {
+      .clv2 .sc-wrap.charts-collapsed .wm2-inspector.wm2-col-scroll {
         position: static; max-height: 100%; height: auto; align-self: stretch;
       }
-      @container ck2main (max-width: 820px) {
+      .clv2 .sc-wrap.charts-expanded .wm2-layout.wm2-scroll-split {
+        flex: 0 0 auto; overflow: visible; align-items: start;
+      }
+      .clv2 .sc-wrap.charts-expanded .wm2-col-scroll {
+        min-height: auto; max-height: none; overflow-y: visible; padding-right: 0;
+      }
+      .clv2 .sc-wrap.charts-expanded .wm2-inspector.wm2-col-scroll {
+        position: sticky; top: 10px; max-height: calc(100vh - 110px); overflow-y: auto;
+      }
+      @container ck2main (max-width: 740px) {
         .clv2 .wm2-layout { grid-template-columns: 1fr; }
-        .clv2 .wm2-layout.wm2-scroll-split { display: flex; flex-direction: column; overflow-y: auto; }
-        .clv2 .wm2-col-scroll { max-height: none; overflow-y: visible; padding-right: 0; }
-        .clv2 .wm2-inspector.wm2-col-scroll { max-height: none; overflow-y: visible; }
+        .clv2 .sc-wrap.charts-collapsed .sc-mem-main { overflow-y: auto; }
+        .clv2 .sc-wrap.charts-collapsed .wm2-scroll-root { flex: 0 0 auto; min-height: auto; overflow: visible; }
+        .clv2 .sc-wrap.charts-collapsed .wm2-layout.wm2-scroll-split,
+        .clv2 .sc-wrap.charts-expanded .wm2-layout.wm2-scroll-split {
+          display: flex; flex-direction: column; gap: 12px; overflow: visible;
+        }
+        .clv2 .sc-wrap.charts-collapsed .wm2-col-scroll,
+        .clv2 .sc-wrap.charts-expanded .wm2-col-scroll,
+        .clv2 .sc-wrap.charts-collapsed .wm2-inspector.wm2-col-scroll,
+        .clv2 .sc-wrap.charts-expanded .wm2-inspector.wm2-col-scroll {
+          flex: 0 0 auto; min-height: auto; max-height: none; position: static; overflow-y: visible; padding-right: 0;
+        }
       }
       .clv2 .wm2-group { display: flex; flex-direction: column; gap: 7px; margin-bottom: 12px; }
       .clv2 .wm2-group-hd {

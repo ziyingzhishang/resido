@@ -232,11 +232,20 @@ console.log("\n[3] 轻量实时脉搏 RingBuffer 与 /api/resido/v2/live-pulse �
     ok(routes.has("/api/resido/v2/live-pulse") && routes.has("/api/contextledger/v2/live-pulse"),
       "同时精确注册 /api/resido/v2/live-pulse 与 /api/contextledger/v2/live-pulse 别名");
 
+    store.recordGateEvent({
+      sessionId: "ses-main-live",
+      verdict: "suboptimal",
+      criteria: { constitution: true, mustKeep: true, budget: true, focus: false, redundancy: true, recent: true },
+      checkMs: 1.4,
+      createdAt: Date.now(),
+    });
     const r1 = await routes.get("/api/resido/v2/live-pulse")({ url: "http://local/api/resido/v2/live-pulse?windowHours=8&sessionId=ses-main-live" });
     const j1 = JSON.parse(await r1.text());
     ok(j1.ok === true && j1.liveMeta.activeCount === 1, `仅采集 1 个主活会话，自动剔除子代理（activeCount=${j1.liveMeta.activeCount}）`);
     ok(j1.windowMs === 8 * 3600 * 1000, `live-pulse 默认/显式 8H 滚动窗口精确返回 windowMs=8H（got=${j1.windowMs}）`);
     ok(Array.isArray(j1.sessionPoints) && j1.sessionPoints.length >= 1, "单会话实时锯齿点位已就绪");
+    ok(j1.sessionGate && j1.sessionGate.verdict === "suboptimal" && Array.isArray(j1.sessionGate.failedCriteria) && j1.sessionGate.failedCriteria.includes("focus"),
+      `单会话 live-pulse 精确附带最新守门触发状态 sessionGate（failed=${JSON.stringify(j1.sessionGate && j1.sessionGate.failedCriteria)}）`);
 
     const r24 = await routes.get("/api/resido/v2/live-pulse")({ url: "http://local/api/resido/v2/live-pulse?windowHours=24&buckets=24h" });
     const j24 = JSON.parse(await r24.text());
@@ -447,8 +456,8 @@ console.log("\n[4] client.js VM 无头渲染：全局驾驶舱 + 单会话驾驶
     "点击顶栏「需关注」打开全局右侧栏展示需关注会话列表，而非直接跳转进入单个会话");
 
   const convTxt = await hydrate(convSlot.comp, convSlot.spec.inject("ses-vm-1"));
-  ok(convTxt.includes("● 实时") && convTxt.includes("实时上下文锯齿削峰") && convTxt.includes("4 阶段动态运行追踪") && convTxt.includes("核心护栏") && convTxt.includes("任务推进") && convTxt.includes("Tier 0 固定护栏") && convTxt.includes("运作记录") && !convTxt.includes("仅看异常"),
-    "单会话驾驶舱 (conv) VM 水合渲染：保留顶部[实时|24H|7天|全部]分段器，融合实时锯齿、4 段追踪、语义分组工作记忆，且「运作记录」侧边栏默认收起");
+  ok(convTxt.includes("● 实时") && convTxt.includes("实时上下文锯齿削峰") && convTxt.includes("4 阶段动态运行追踪") && convTxt.includes("✓ 6/6 纯净") && !convTxt.includes("✓ 锁定约束完整") && convTxt.includes("核心护栏") && convTxt.includes("任务推进") && convTxt.includes("Tier 0 固定护栏") && convTxt.includes("运作记录") && !convTxt.includes("仅看异常"),
+    "单会话驾驶舱 (conv) VM 水合渲染：保留顶部[实时|24H|7天|全部]分段器、守门 6 判据纯净态默认折叠单行、融合语义分组工作记忆，且「运作记录」侧边栏默认收起");
 
   const convOpsOpenTxt = await hydrate(convSlot.comp, convSlot.spec.inject("ses-vm-1"), "运作记录");
   ok(convOpsOpenTxt.includes("核心护栏") && convOpsOpenTxt.includes("仅看异常"),

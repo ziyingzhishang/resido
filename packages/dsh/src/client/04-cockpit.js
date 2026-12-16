@@ -1342,7 +1342,10 @@
 
     // ==================== 单会话驾驶舱（1:1 对齐 v5 原型：顶部统一大卡 + 4 横排状态卡 + 7:5 锯齿/追踪 + 下划线 Tab 容器） ====================
     function SessionSawtoothCard(props) {
-      const { sessionId, range, sessionRow, sessionDetail, timeline, softCeiling = 0.42, refreshNonce = 0 } = props;
+      const {
+        sessionId, range, sessionRow, sessionDetail, timeline,
+        softCeiling = 0.42, refreshNonce = 0, compactHeight = false, onGatePulse = null,
+      } = props;
       const plotRef = useRef(null);
       const canvasRef = useRef(null);
       const plotW = useContainerWidth(plotRef, 480);
@@ -1352,7 +1355,10 @@
       const hoverXRef = useRef(null);
       const ptsRef = useRef([]);
       const latestTsRef = useRef(0);
+      const onGatePulseRef = useRef(onGatePulse);
+      onGatePulseRef.current = onGatePulse;
       const isLive = range === "live";
+      const chartH = compactHeight ? 156 : 186;
 
       const redraw = useCallback(() => {
         const cv = canvasRef.current;
@@ -1373,7 +1379,7 @@
             isLive: !!(sessionRow && sessionRow.stateKind === "live"),
             hoverX: hoverXRef.current,
             width: plotW,
-            height: 186,
+            height: chartH,
             emptyLabel: t("ck2.trendNoData"),
           });
         } else {
@@ -1383,11 +1389,14 @@
             granularity: timeline && timeline.granularity,
             hoverX: hoverXRef.current,
             width: plotW,
-            height: 186,
+            height: chartH,
             emptyLabel: t("ck2.trendNoData"),
           });
         }
-      }, [isLive, plotW, softCeiling, showSnr, sessionRow, sessionDetail, timeline, range]);
+      }, [isLive, plotW, chartH, softCeiling, showSnr, sessionRow, sessionDetail, timeline, range]);
+
+      const redrawRef = useRef(redraw);
+      redrawRef.current = redraw;
 
       useEffect(() => {
         ptsRef.current = [];
@@ -1414,7 +1423,10 @@
             if (initial) ptsRef.current = inc.slice(-120);
             else if (inc.length) ptsRef.current = [...ptsRef.current, ...inc].slice(-120);
             if (Number(j.latestTs) > latestTsRef.current) latestTsRef.current = Number(j.latestTs);
-            redraw();
+            if (j.sessionGate && typeof onGatePulseRef.current === "function") {
+              onGatePulseRef.current(j.sessionGate);
+            }
+            redrawRef.current();
           } catch { /* fail-soft */ }
         };
         pull(true);
@@ -1424,7 +1436,7 @@
           clearInterval(iv);
           if (ac) { try { ac.abort(); } catch {} }
         };
-      }, [isLive, sessionId, paused, docVisible, refreshNonce, redraw]);
+      }, [isLive, sessionId, paused, docVisible, refreshNonce]);
 
       useEffect(() => { redraw(); }, [redraw]);
 
@@ -1460,12 +1472,12 @@
               onClick: () => setPaused((v) => !v),
             }) : null)),
         h("div", {
-          style: { width: "100%", height: 186, position: "relative" },
+          style: { width: "100%", height: chartH, position: "relative" },
           ref: plotRef,
           onMouseMove: (e) => { try { hoverXRef.current = e.clientX - e.currentTarget.getBoundingClientRect().left; redraw(); } catch {} },
           onMouseLeave: () => { hoverXRef.current = null; redraw(); },
         },
-          h("canvas", { ref: canvasRef, style: { width: "100%", height: "186px", display: "block", cursor: "crosshair" } })),
+          h("canvas", { ref: canvasRef, style: { width: "100%", height: chartH + "px", display: "block", cursor: "crosshair" } })),
         h("div", { className: "sc-anatomy" },
           h("div", { style: { display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8, flexWrap: "wrap", fontSize: 11.5 } },
             h("span", { style: { fontWeight: 500, color: "var(--cl-ink)" } }, t("sc.anatomyLabel")),
@@ -1496,11 +1508,43 @@
       const [opsAsideOpen, setOpsAsideOpen] = useState(() => initialSubTab === "timeline" || initialSubTab === "log");
       const [opsCount, setOpsCount] = useState(0);
       const [chartsOpen, setChartsOpen] = useState(() => mode !== "sidebar");
+      const [gateManualOpen, setGateManualOpen] = useState(false);
+      const [gateFlashKeys, setGateFlashKeys] = useState([]);
       const [data, setData] = useState(null);
       const [loading, setLoading] = useState(true);
       const [distilling, setDistilling] = useState(false);
       const abortRef = useRef(null);
       const prevInitSubRef = useRef(initialSubTab);
+      const lastGateIdRef = useRef(null);
+      const flashTimerRef = useRef(null);
+
+      useEffect(() => {
+        lastGateIdRef.current = null;
+        setGateFlashKeys([]);
+        setGateManualOpen(false);
+        return () => {
+          if (flashTimerRef.current) { clearTimeout(flashTimerRef.current); flashTimerRef.current = null; }
+        };
+      }, [sessionId]);
+
+      const onGatePulse = useCallback((g) => {
+        if (!g || !g.id) return;
+        const prevId = lastGateIdRef.current;
+        lastGateIdRef.current = g.id;
+        if (prevId === null || g.id === prevId) return;
+        const failed = Array.isArray(g.failedCriteria) ? g.failedCriteria.filter(Boolean) : [];
+        if (failed.length > 0) {
+          if (flashTimerRef.current) clearTimeout(flashTimerRef.current);
+          setGateFlashKeys(failed);
+          flashTimerRef.current = setTimeout(() => {
+            setGateFlashKeys([]);
+            flashTimerRef.current = null;
+          }, 2800);
+        } else if (g.verdict === "optimal" || g.verdict === "optimal_agg") {
+          if (flashTimerRef.current) { clearTimeout(flashTimerRef.current); flashTimerRef.current = null; }
+          setGateFlashKeys([]);
+        }
+      }, []);
 
       useEffect(() => {
         if (prevInitSubRef.current === initialSubTab) return;
@@ -1591,8 +1635,8 @@
         return h("div", { className: "clv2-muted", style: { padding: 24, textAlign: "center" } }, t("nav.noSessionBound"));
       }
 
-      return h("div", { className: "sc-wrap" + (isSidebar ? " sidebar" : "") },
-        // 顶部统一大卡（会话头 + 4 横排紧凑状态卡 + 7:5 实时锯齿与 4 阶段运行追踪）
+      return h("div", { className: "sc-wrap" + (isSidebar ? " sidebar" : "") + (chartsOpen ? " charts-expanded" : " charts-collapsed") },
+        // 顶部统一大卡（会话头 + 可折叠 4 横排状态卡 + 非对称锯齿/4阶段运行追踪）
         h("section", { className: "sc-hero-card" },
           h("div", { style: { display: "flex", alignItems: "center", justifyContent: "space-between", gap: 10, flexWrap: "wrap" } },
             h("div", { style: { display: "flex", flexDirection: "column", gap: 3, minWidth: 0 } },
@@ -1605,7 +1649,7 @@
               h("div", { className: "ck-mono clv2-muted", style: { fontSize: 11.5 } },
                 `${shortSid(sessionId)} · ${(sessRow && sessRow.model) || "—"} · ${sessRow && sessRow.turns ? `${sessRow.turns} 轮` : "—"} · ${fmtAgo(sessRow && (sessRow.lastActivityAt || sessRow.sampledAt))}`)),
             h("div", { style: { display: "inline-flex", alignItems: "center", gap: 7, flexWrap: "wrap" } },
-              !isSidebar || chartsOpen ? h("div", { className: "ck2-seg", role: "tablist" },
+              chartsOpen ? h("div", { className: "ck2-seg", role: "tablist" },
                 [["live", "● " + t("sc.rangeLive")], ["24h", t("sc.range24h")], ["7d", t("sc.range7d")], ["all", t("sc.rangeAll")]].map(([k, lbl]) =>
                   h("button", {
                     key: k, type: "button", role: "tab", "aria-selected": range === k ? "true" : "false",
@@ -1618,47 +1662,72 @@
                 disabled: distilling,
                 onClick: doDistillNow,
               }, h(Icon, { name: "zap", size: 13 }), " " + (distilling ? t("common.processing") : t("sc.distillNowBtn"))) : null,
-              isSidebar ? h("button", { type: "button", className: "clv2-btn sm", onClick: () => setChartsOpen((v) => !v) },
-                chartsOpen ? t("sc.sidebarCollapse") : t("sc.sidebarExpand")) : null)),
+              h("button", { type: "button", className: "clv2-btn sm", onClick: () => setChartsOpen((v) => !v) },
+                chartsOpen ? t("sc.sidebarCollapse") : t("sc.sidebarExpand")))),
 
           chartsOpen ? [
-            // 4 张紧凑横排状态卡（左文右胶囊）
+            // 4 张极简三段式状态卡（顶行短标签+右上角边缘化微标 / 中行 20px C 位主数 / 底行精炼单行附注）
             h("div", { key: "sc-kpis", className: "sc-kpi-row" },
+              // 卡 1：窗口占用
               h("div", { className: "sc-mini-kpi" },
-                h("div", { style: { minWidth: 0 } },
-                  h("div", { className: "clv2-muted", style: { fontSize: 11 } }, range === "live" ? "实时窗口占用" : `${rangeLabelText(range)} 窗口占用`),
-                  h("div", { className: "ck-mono", style: { fontSize: 17, fontWeight: 700, color: pCol, marginTop: 2 } },
-                    curP != null ? `${Math.round(curP * 100)}% · ${fmtTok(sessRow.pressureTokens || 0)}` : "—")),
-                h("span", { className: "clv2-pill " + ((curP || 0) >= softCeil ? "warn" : "ok") }, (curP || 0) >= softCeil ? "触兜底" : "健康")),
+                h("div", { className: "sc-kpi-hd" },
+                  h("span", { className: "sc-kpi-lbl" }, "窗口占用"),
+                  (curP || 0) >= softCeil
+                    ? h("span", { className: "sc-kpi-tag " + ((curP || 0) >= 0.50 ? "crit" : "warn") }, (curP || 0) >= 0.50 ? "超 50% 墙" : "触兜底")
+                    : h("span", { className: "sc-kpi-tag" },
+                        h("span", { className: "clv2-dot", style: { width: 5, height: 5, background: "var(--cl-ok)" } }),
+                        "健康")),
+                h("div", { className: "sc-kpi-val ck-mono", style: { color: pCol } },
+                  curP != null ? `${Math.round(curP * 100)}%` : "—"),
+                h("div", { className: "sc-kpi-sub ck-mono" },
+                  curP != null
+                    ? `${fmtTok(sessRow.pressureTokens || 0)} / ${fmtTok(sessRow.contextWindow || 128000)}`
+                    : "未采样")),
 
+              // 卡 2：信噪比
               h("div", { className: "sc-mini-kpi" },
-                h("div", { style: { minWidth: 0 } },
-                  h("div", { className: "clv2-muted", style: { fontSize: 11 } }, range === "live" ? "实时有效信息比" : `${rangeLabelText(range)} 有效信息比`),
-                  h("div", { className: "ck-mono", style: { fontSize: 17, fontWeight: 700, color: snrCol, marginTop: 2 } },
-                    curSnr != null ? `${Math.round(curSnr * 100)}%` : "—",
-                    h("span", { className: "clv2-muted", style: { fontSize: 11, fontWeight: 400, marginLeft: 5 } }, `阈 ${Math.round(snrThresh * 100)}%`))),
-                h("span", { className: "clv2-pill " + (curSnr != null && curSnr < snrThresh ? "warn" : "ok") }, curSnr != null && curSnr < snrThresh ? "待换页" : "清爽")),
+                h("div", { className: "sc-kpi-hd" },
+                  h("span", { className: "sc-kpi-lbl" }, "信噪比"),
+                  curSnr != null && curSnr < snrThresh
+                    ? h("span", { className: "sc-kpi-tag warn" }, "待换页")
+                    : h("span", { className: "sc-kpi-tag" },
+                        h("span", { className: "clv2-dot", style: { width: 5, height: 5, background: "var(--cl-ok)" } }),
+                        "正常")),
+                h("div", { className: "sc-kpi-val ck-mono", style: { color: snrCol } },
+                  curSnr != null ? `${Math.round(curSnr * 100)}%` : "—"),
+                h("div", { className: "sc-kpi-sub ck-mono" }, `阈值 ${Math.round(snrThresh * 100)}%`)),
 
+              // 卡 3：真实净省
               h("div", { className: "sc-mini-kpi" },
-                h("div", { style: { minWidth: 0 } },
-                  h("div", { style: { display: "inline-flex", alignItems: "center", gap: 5, fontSize: 11, color: "var(--cl-ink3)" } },
-                    h("span", null, `真实净省（均 ${mt.observedAvgSteps != null ? mt.observedAvgSteps : 0} 步）`),
-                    h("button", { type: "button", className: "clv2-btn sm", style: { padding: "0 5px", fontSize: 10 }, onClick: () => setRoiMode(roiMode === "prompt" ? "kv" : "prompt") },
-                      roiMode === "prompt" ? t("ck2.heroSavedPrompt") : t("ck2.heroSavedKv"))),
-                  h("div", { className: "ck-mono", style: { fontSize: 17, fontWeight: 700, color: netSaved < 0 ? "var(--cl-crit)" : "var(--cl-ok)", marginTop: 2 } },
-                    fmtSignedTok(netSaved),
-                    h("span", { className: "clv2-muted", style: { fontSize: 11, fontWeight: 400, marginLeft: 5 } }, `释 ${fmtTok(mt.rawReleasedTokens || 0)}`))),
-                h("span", { className: "clv2-pill " + (netSaved >= 0 ? "ok" : "warn") }, netSaved >= 0 ? "已回本" : "未回本")),
+                h("div", { className: "sc-kpi-hd" },
+                  h("span", { className: "sc-kpi-lbl" }, "真实净省"),
+                  h("button", {
+                    type: "button",
+                    className: "sc-kpi-sw",
+                    title: "切换少发 / KV 折算口径",
+                    onClick: () => setRoiMode(roiMode === "prompt" ? "kv" : "prompt"),
+                  }, (roiMode === "prompt" ? t("ck2.heroSavedPrompt") : t("ck2.heroSavedKv")) + " ⇄")),
+                h("div", { className: "sc-kpi-val ck-mono", style: { color: netSaved < 0 ? "var(--cl-crit)" : "var(--cl-ok)" } },
+                  fmtSignedTok(netSaved)),
+                h("div", { className: "sc-kpi-sub ck-mono", style: netSaved < 0 ? { color: "var(--cl-warn)" } : undefined },
+                  netSaved < 0
+                    ? `释 ${fmtTok(mt.rawReleasedTokens || 0)} · 未回本`
+                    : `释 ${fmtTok(mt.rawReleasedTokens || 0)} · 均 ${mt.observedAvgSteps != null ? mt.observedAvgSteps : 0} 步`)),
 
+              // 卡 4：守门放行
               h("div", { className: "sc-mini-kpi" },
-                h("div", { style: { minWidth: 0 } },
-                  h("div", { className: "clv2-muted", style: { fontSize: 11 } }, "守门与自动召回"),
-                  h("div", { className: "ck-mono", style: { fontSize: 17, fontWeight: 700, color: "var(--cl-ok)", marginTop: 2 } },
-                    stages.gate && stages.gate.passRate != null ? fmtPct(stages.gate.passRate, 1) : "—",
-                    h("span", { className: "clv2-muted", style: { fontSize: 11, fontWeight: 400, marginLeft: 5 } }, `${(stages.gate && stages.gate.checks) || 0}检 · 采${(stages.recall && stages.recall.cited) || 0}/${(stages.recall && stages.recall.injected) || 0}`))),
-                h("span", { className: "ck-mono", style: { fontSize: 11.5, color: "var(--cl-ok)" } }, `${(stages.gate && stages.gate.avgMs) || 0}ms`))),
+                h("div", { className: "sc-kpi-hd" },
+                  h("span", { className: "sc-kpi-lbl" }, "守门放行"),
+                  h("span", { className: "sc-kpi-tag ck-mono", style: { color: "var(--cl-ok)" } },
+                    `${(stages.gate && stages.gate.avgMs) || 0}ms`)),
+                h("div", { className: "sc-kpi-val ck-mono", style: { color: "var(--cl-ok)" } },
+                  stages.gate && stages.gate.passRate != null
+                    ? (stages.gate.passRate >= 1 ? "100%" : fmtPct(stages.gate.passRate, 1))
+                    : "—"),
+                h("div", { className: "sc-kpi-sub ck-mono" },
+                  `${(stages.gate && stages.gate.checks) || 0} 检 · 召回 ${(stages.recall && stages.recall.cited) || 0}/${(stages.recall && stages.recall.injected) || 0}`))),
 
-            // 7:5 实时锯齿削峰图 + 4 阶段运行追踪卡
+            // 非对称主图区：左实时锯齿削峰图 + 右紧凑 4 阶段运行追踪卡
             h("div", { key: "sc-dual", className: "sc-dual-75" },
               h(SessionSawtoothCard, {
                 sessionId,
@@ -1668,26 +1737,49 @@
                 timeline: data && data.timeline,
                 softCeiling: softCeil,
                 refreshNonce,
+                compactHeight: isSidebar,
+                onGatePulse,
               }),
               h("div", { className: "sc-subcard" },
                 h("div", { style: { display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8 } },
-                  h("div", { style: { display: "inline-flex", alignItems: "center", gap: 7 } },
+                  h("div", { style: { display: "inline-flex", alignItems: "center", gap: 7, minWidth: 0 } },
                     h("span", { className: "ck2-pdot", style: { background: pagingReady ? "var(--cl-warn)" : "var(--cl-ok)", color: pagingReady ? "var(--cl-warn)" : "var(--cl-ok)" } }),
                     h("span", { className: "ck2-chart-t" }, range === "live" ? t("sc.trackerTitleLive") : t("sc.trackerTitleHist"))),
-                  h("span", { className: "ck-mono clv2-muted", style: { fontSize: 11.5 } }, range === "live" ? fmtAgo(sessRow && sessRow.sampledAt) : rangeLabelText(range))),
+                  h("span", { className: "ck-mono clv2-muted", style: { fontSize: 11, flex: "none" } }, range === "live" ? fmtAgo(sessRow && sessRow.sampledAt) : rangeLabelText(range))),
                 h("div", { className: "sc-stage-list" },
-                  // ① 守门 6 判据（展开 6 判据状态胶囊）
-                  h("div", { className: "sc-stage" + ((stages.gate && stages.gate.suboptimal) > 0 ? " warn" : "") },
-                    h("div", { className: "sc-stage-top" },
-                      h("span", null, t("sc.stageGate")),
-                      h("span", { className: "ck-mono", style: { fontSize: 11.5, color: (stages.gate && stages.gate.suboptimal) > 0 ? "var(--cl-warn)" : "var(--cl-ok)" } },
-                        `${(stages.gate && stages.gate.checks) || 0} 检 · ${(stages.gate && stages.gate.avgMs) || 0}ms`)),
-                    h("div", { style: { display: "flex", flexWrap: "wrap", gap: 4, marginTop: 2 } },
-                      criteriaKeys.map((k) => {
-                        const bad = (Number(criteriaFail[k]) || 0) > 0;
-                        return h("span", { key: k, className: "clv2-pill " + (bad ? "warn" : "ok"), style: { padding: "0 6px", fontSize: 10.5 } },
-                          `${bad ? "⚠" : "✓"} ${criteriaHumanName(k)}`);
-                      }))),
+                  // ① 守门 6 判据（纯净态默认折叠单行，触发时自动弹开闪烁 2.8s 后回折；支持随时点击展开）
+                  (() => {
+                    const isFlashing = gateFlashKeys.length > 0;
+                    const hardFails = (Number(criteriaFail.constitution) || 0) + (Number(criteriaFail.mustKeep) || 0);
+                    const totalFails = criteriaKeys.reduce((acc, k) => acc + (Number(criteriaFail[k]) || 0), 0);
+                    const showCriteria = gateManualOpen || isFlashing;
+                    return h("div", { className: "sc-stage" + (isFlashing ? " warn flashing" : (hardFails > 0 ? " warn" : "")) },
+                      h("div", {
+                        className: "sc-stage-top sc-stage-gate-hd",
+                        title: showCriteria ? t("common.collapse") : t("common.expandView"),
+                        onClick: () => setGateManualOpen((v) => !v),
+                      },
+                        h("span", { style: { display: "inline-flex", alignItems: "center", gap: 5, minWidth: 0 } },
+                          h("span", { style: { whiteSpace: "nowrap" } }, t("sc.stageGate")),
+                          isFlashing
+                            ? h("span", { className: "clv2-pill warn clv2-gate-flash", style: { padding: "0 5px", fontSize: 10 } },
+                                `⚡ ${gateFlashKeys.map(criteriaHumanName).join("·")}`)
+                            : hardFails > 0
+                              ? h("span", { className: "clv2-pill crit", style: { padding: "0 5px", fontSize: 10 } }, `⚠ 红线 ${hardFails}`)
+                              : h("span", { className: "clv2-pill ok", style: { padding: "0 5px", fontSize: 10 } },
+                                  totalFails > 0 ? `✓ 纯净 · ${totalFails}提示` : "✓ 6/6 纯净")),
+                        h("span", { className: "ck-mono", style: { fontSize: 11, color: (stages.gate && stages.gate.suboptimal) > 0 ? "var(--cl-warn)" : "var(--cl-ok)", flex: "none" } },
+                          `${(stages.gate && stages.gate.checks) || 0}检 · ${(stages.gate && stages.gate.avgMs) || 0}ms ${showCriteria ? "▴" : "▾"}`)),
+                      showCriteria ? h("div", { style: { display: "flex", flexWrap: "wrap", gap: 4, marginTop: 3 } },
+                        criteriaKeys.map((k) => {
+                          const hitLive = gateFlashKeys.includes(k);
+                          const bad = hitLive || (Number(criteriaFail[k]) || 0) > 0;
+                          const isHard = k === "constitution" || k === "mustKeep";
+                          const cls = hitLive ? (isHard ? "crit clv2-gate-flash" : "warn clv2-gate-flash") : (bad ? (isHard ? "crit" : "warn") : "ok");
+                          return h("span", { key: k, className: "clv2-pill " + cls, style: { padding: "0 6px", fontSize: 10.5 } },
+                            `${hitLive ? "⚡" : (bad ? "⚠" : "✓")} ${criteriaHumanName(k)}`);
+                        })) : null);
+                  })(),
                   // ② Push 自动召回
                   h("div", { className: "sc-stage" },
                     h("div", { className: "sc-stage-top" },
@@ -1748,22 +1840,23 @@
                 h("div", { className: "sc-mem-main" },
                   h(WorkspaceView, { sessionId, embedded: true, scrollable: true, onNotify, openSession: mode === "workbench" ? openSession : null })),
                 opsAsideOpen ? h("aside", { className: "sc-ops-aside" },
-                  h("div", { className: "sc-ops-aside-hd" },
-                    h("div", { style: { display: "inline-flex", alignItems: "center", gap: 6, fontSize: 12.5, fontWeight: 600, color: "var(--cl-ink)" } },
-                      h(Icon, { name: "list", size: 13 }),
-                      h("span", null, t("sc.tabLog")),
-                      opsCount > 0 ? h("span", { className: "clv2-pill ck-mono", style: { padding: "0 5px", fontSize: 10.5 } }, String(opsCount)) : null),
-                    h(IconBtn, { icon: "close", sm: true, title: t("common.close"), onClick: () => setOpsAsideOpen(false) })),
-                  h("div", { className: "sc-ops-aside-bd" },
-                    h(TimelineView, {
-                      compact: true,
-                      sessionId,
-                      lockSession: true,
-                      externalRange: range,
-                      onNotify,
-                      onCountChange: setOpsCount,
-                      onOpenWorkspace: () => setOpsAsideOpen(false),
-                    }))) : null)
+                  h("div", { className: "sc-ops-aside-inner" },
+                    h("div", { className: "sc-ops-aside-hd" },
+                      h("div", { style: { display: "inline-flex", alignItems: "center", gap: 6, fontSize: 12.5, fontWeight: 600, color: "var(--cl-ink)" } },
+                        h(Icon, { name: "list", size: 13 }),
+                        h("span", null, t("sc.tabLog")),
+                        opsCount > 0 ? h("span", { className: "clv2-pill ck-mono", style: { padding: "0 5px", fontSize: 10.5 } }, String(opsCount)) : null),
+                      h(IconBtn, { icon: "close", sm: true, title: t("common.close"), onClick: () => setOpsAsideOpen(false) })),
+                    h("div", { className: "sc-ops-aside-bd" },
+                      h(TimelineView, {
+                        compact: true,
+                        sessionId,
+                        lockSession: true,
+                        externalRange: range,
+                        onNotify,
+                        onCountChange: setOpsCount,
+                        onOpenWorkspace: () => setOpsAsideOpen(false),
+                      })))) : null)
             : h("div", { className: "sc-deck-bd" },
                 events.length === 0
                   ? h("div", { className: "clv2-muted", style: { textAlign: "center", padding: 24 } }, t("sc.billEmpty"))
