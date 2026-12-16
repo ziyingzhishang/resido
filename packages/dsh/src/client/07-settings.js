@@ -25,7 +25,8 @@
       pruneEnabled: true,
       pruneKeep: 4,
       pruneNoise: 12000,
-      pruneThresh: 3000,
+      pruneThresh: 1500,
+      executionPlanProtect: true,
       imgOffloadEnabled: true,
       imgKeepRecent: 2,
       imgMinTokens: 3000,
@@ -46,7 +47,7 @@
         ...SETTINGS_DEFAULTS,
         snrPct: 42, minNoise: 3500, coldNoise: 2500, maxFold: 12000, capPct: 35, stormNoise: 10000, minGapSec: 40,
         maxShadowImages: 3,
-        pruneKeep: 3, pruneNoise: 8000, pruneThresh: 2000,
+        pruneKeep: 3, pruneNoise: 8000, pruneThresh: 1000,
         imgKeepRecent: 1, imgMinTokens: 1500, imgMinCount: 2,
         recMaxItems: 5, recMaxTok: 650, recMinScore: 28,
       },
@@ -54,7 +55,7 @@
         ...SETTINGS_DEFAULTS,
         snrPct: 25, minNoise: 8000, coldNoise: 5000, maxFold: 28000, capPct: 46, stormNoise: 22000, minGapSec: 120,
         maxShadowImages: 8,
-        pruneKeep: 6, pruneNoise: 20000, pruneThresh: 5000,
+        pruneKeep: 6, pruneNoise: 20000, pruneThresh: 2500,
         imgKeepRecent: 4, imgMinTokens: 6000, imgMinCount: 4,
         recMaxItems: 3, recMaxTok: 400, recMinScore: 42,
       },
@@ -140,8 +141,8 @@
           ticks: [{ v: 2000, l: "2k" }, { v: 12000, l: rec("12k"), rec: true }, { v: 24000, l: "24k" }, { v: 40000, l: "40k" }],
         },
         pruneThresh: {
-          vMin: 1200, vMax: 15000, cMin: 1200, cMax: 30000, step: 300,
-          ticks: [{ v: 1200, l: "1.2k" }, { v: 3000, l: "3k", rec: true }, { v: 7000, l: "7k" }, { v: 11000, l: "11k" }, { v: 15000, l: "15k" }],
+          vMin: 600, vMax: 6000, cMin: 400, cMax: 15000, step: 150,
+          ticks: [{ v: 600, l: "0.6k" }, { v: 1500, l: rec("1.5k"), rec: true }, { v: 3000, l: "3k" }, { v: 4500, l: "4.5k" }, { v: 6000, l: "6k" }],
         },
         recMinScore: {
           vMin: 10, vMax: 90, cMin: 10, cMax: 90, step: 1,
@@ -219,7 +220,8 @@
         pruneEnabled: { label: t("st.field.pruneEnabled"), pane: "pruner", fmt: onOff },
         pruneKeep: { label: t("st.field.pruneKeep"), pane: "pruner", fmt: (v) => v + " " + t("common.unitItemShort") },
         pruneNoise: { label: t("st.field.pruneNoise"), pane: "pruner", fmt: (v) => fmtNum(v) + " tok" },
-        pruneThresh: { label: t("st.field.pruneThresh"), pane: "pruner", fmt: (v) => fmtNum(v) + " " + t("common.unitChars") },
+        pruneThresh: { label: t("st.field.pruneThresh"), pane: "pruner", fmt: (v) => fmtNum(v) + " tok" },
+        executionPlanProtect: { label: t("st.field.executionPlanProtect"), pane: "pruner", fmt: onOff },
         imgOffloadEnabled: { label: t("st.field.imgOffloadEnabled"), pane: "pruner", fmt: onOff },
         imgKeepRecent: { label: t("st.field.imgKeepRecent"), pane: "pruner", fmt: (v) => String(v) },
         imgMinTokens: { label: t("st.field.imgMinTokens"), pane: "pruner", fmt: (v) => fmtNum(v) + " tok" },
@@ -236,8 +238,14 @@
     }
 
     const PRUNER_SAMPLE_TOOLS = [
-      { id: "T1", chars: 8400 }, { id: "T2", chars: 1800 }, { id: "T3", chars: 12600 }, { id: "T4", chars: 5200 },
-      { id: "T5", chars: 9100 }, { id: "T6", chars: 4400 }, { id: "T7", chars: 6800 }, { id: "T8", chars: 2100 },
+      { id: "T1", tokens: 3200, kind: "bulk" },
+      { id: "T2", tokens: 900, kind: "superseded" },
+      { id: "T3", tokens: 4200, kind: "plan" },
+      { id: "T4", tokens: 2400, kind: "bulk" },
+      { id: "T5", tokens: 3800, kind: "bulk" },
+      { id: "T6", tokens: 1200, kind: "exec" },
+      { id: "T7", tokens: 2800, kind: "bulk" },
+      { id: "T8", tokens: 950, kind: "bulk" },
     ];
 
     function settingsFmtK(n) {
@@ -282,7 +290,12 @@
         pruneEnabled: pr.enabled !== false,
         pruneKeep: Math.max(1, Math.min(16, Math.round(Number(pr.keepRecentToolResults) || 4))),
         pruneNoise: Math.max(2000, Math.min(80000, Math.round(Number(pr.triggerNoiseTokens) || 12000))),
-        pruneThresh: Math.max(1200, Math.min(30000, Math.round(Number(pr.thresholdChars) || 3000))),
+        pruneThresh: Math.max(400, Math.min(15000, Math.round(
+          pr.thresholdTokens !== undefined && Number.isFinite(Number(pr.thresholdTokens))
+            ? Number(pr.thresholdTokens)
+            : ((Number(pr.thresholdChars) || 3000) / 2)
+        ))),
+        executionPlanProtect: pr.executionPlanProtect !== false,
         imgOffloadEnabled: pr.imageOffloadEnabled !== false,
         imgKeepRecent: Math.max(1, Math.min(12, Math.round(Number(pr.keepRecentToolImages) || 2))),
         imgMinTokens: Math.max(500, Math.min(50000, Math.round(Number(pr.imageOffloadMinTokens) || 3000))),
@@ -555,7 +568,8 @@
                 enabled: form.pruneEnabled,
                 keepRecentToolResults: Math.max(1, Math.min(16, Number(form.pruneKeep) || 4)),
                 triggerNoiseTokens: Math.max(2000, Math.min(80000, Number(form.pruneNoise) || 12000)),
-                thresholdChars: Math.max(1200, Math.min(30000, Number(form.pruneThresh) || 3000)),
+                thresholdTokens: Math.max(400, Math.min(15000, Number(form.pruneThresh) || 1500)),
+                executionPlanProtect: !!form.executionPlanProtect,
                 imageOffloadEnabled: form.imgOffloadEnabled,
                 keepRecentToolImages: Math.max(1, Math.min(12, Number(form.imgKeepRecent) || 2)),
                 imageOffloadMinTokens: Math.max(500, Math.min(50000, Number(form.imgMinTokens) || 3000)),
@@ -940,7 +954,17 @@
 
         if (activePane === "pruner") {
           const protectStart = Math.max(0, PRUNER_SAMPLE_TOOLS.length - form.pruneKeep);
-          const prunedCnt = PRUNER_SAMPLE_TOOLS.filter((it, i) => i < protectStart && it.chars >= form.pruneThresh).length;
+          const classifySampleSlot = (it, idx) => {
+            if (idx >= protectStart) return { cls: "kept", stLbl: t("st.prune.slotKept") };
+            if (form.executionPlanProtect) {
+              if (it.kind === "exec") return { cls: "kept", stLbl: t("st.prune.slotPlanProtected") };
+              if (it.kind === "superseded") return { cls: "pruned", stLbl: t("st.prune.slotSuperseded") };
+              if (it.kind === "plan" && it.tokens >= form.pruneThresh) return { cls: "pruned", stLbl: t("st.prune.slotOutline") };
+            }
+            if (it.tokens >= form.pruneThresh) return { cls: "pruned", stLbl: t("st.prune.slotPruned") };
+            return { cls: "small", stLbl: t("st.prune.slotShort") };
+          };
+          const prunedCnt = PRUNER_SAMPLE_TOOLS.filter((it, i) => classifySampleSlot(it, i).cls === "pruned").length;
 
           return h("section", { className: "clst-pane", role: "tabpanel" },
             h("div", { className: "clst-pane-hd" },
@@ -972,11 +996,12 @@
                   thumbTone: "ok",
                   extraBody: h("div", { className: "clst-pstrip" },
                     PRUNER_SAMPLE_TOOLS.map((it, idx) => {
-                      let cls = "small";
-                      let stLbl = t("st.prune.slotShort");
-                      if (idx >= protectStart) { cls = "kept"; stLbl = t("st.prune.slotKept"); }
-                      else if (it.chars >= form.pruneThresh) { cls = "pruned"; stLbl = t("st.prune.slotPruned"); }
+                      const { cls, stLbl } = classifySampleSlot(it, idx);
                       const keepIfClick = PRUNER_SAMPLE_TOOLS.length - idx;
+                      const slotTag = it.kind === "exec" ? "todo*"
+                        : it.kind === "superseded" ? "todo(旧)"
+                          : it.kind === "plan" ? "plan.md"
+                            : it.id;
                       return h("button", {
                         key: it.id,
                         type: "button",
@@ -984,15 +1009,24 @@
                         title: t("st.prune.slotTip", { n: keepIfClick }),
                         onClick: () => setField("pruneKeep", keepIfClick),
                       },
-                        h("span", { className: "clst-pslot-id" }, it.id),
-                        h("span", { className: "clst-pslot-sz" }, t("st.prune.slotChars", { k: (it.chars / 1000).toFixed(1) })),
+                        h("span", { className: "clst-pslot-id" }, slotTag),
+                        h("span", { className: "clst-pslot-sz" }, t("st.prune.slotTokens", { k: (it.tokens / 1000).toFixed(1) })),
                         h("span", { className: "clst-pslot-st" }, stLbl));
                     })),
                 }),
 
                 h("div", { className: "clst-grid" },
                   h(SliderCard, { specKey: "pruneNoise", title: t("st.prune.noiseTitle"), hint: t("st.prune.noiseHint"), unit: "tok", value: form.pruneNoise, changed: changedKeys.has("pruneNoise"), onChange: (v) => setField("pruneNoise", v) }),
-                  h(SliderCard, { specKey: "pruneThresh", title: t("st.prune.threshTitle"), hint: t("st.prune.threshHint", { k: settingsFmtK(Math.round(form.pruneThresh / 2)) }), unit: t("common.unitChars"), value: form.pruneThresh, changed: changedKeys.has("pruneThresh"), onChange: (v) => setField("pruneThresh", v) })),
+                  h(SliderCard, { specKey: "pruneThresh", title: t("st.prune.threshTitle"), hint: t("st.prune.threshHint", { k: settingsFmtK(form.pruneThresh) }), unit: "tok", value: form.pruneThresh, changed: changedKeys.has("pruneThresh"), onChange: (v) => setField("pruneThresh", v) })),
+
+                h("div", { className: "clst-feat-row", style: { marginTop: 4 } },
+                  h("div", null,
+                    h("div", { className: "clst-feat-t" },
+                      t("st.prune.execTitle"),
+                      h("span", { className: "clv2-pill", style: form.executionPlanProtect ? { color: "var(--cl-ok)" } : undefined },
+                        form.executionPlanProtect ? t("st.prune.execPillOn") : t("common.disabled"))),
+                    h("div", { className: "clst-feat-d" }, t("st.prune.execDesc"))),
+                  h(ToggleSwitch, { checked: form.executionPlanProtect, onChange: (v) => setField("executionPlanProtect", v), tone: "ok", title: t("st.prune.execSwitchTip") })),
 
                 h("div", { style: { display: "flex", gap: 6, flexWrap: "wrap" } },
                   h("span", { className: "clv2-pill ok" }, t("st.prune.guard1")),

@@ -1,4 +1,4 @@
-/** lib/pruner.js — ContextLedger v2.3 轮内已消费大工具结果安全瘦身器（零 LLM 成本，<2ms）。
+/** lib/pruner.js — Resido v0.7 轮内已消费大工具结果语义感知安全瘦身器（零 LLM 成本，<2ms）。
  *
  * 解决离线真实轨迹回放实证的首要瓶颈：
  *   单真人轮平均包含 35~122 个工具步，在进入下一轮前即可将上下文推至 190k~700k tok。
@@ -9,12 +9,15 @@
  *     2. session.append('tool/result', { ...event.data, message: { ...orig, content: pruned } },
  *          { surfaceOp:{op:'replace', startSeq:seq, endSeq:seq}, sourceEventSeqs:[seq] })
  *
- * 四重安全不变量：
+ * 五重安全不变量（v0.7 升级）：
  *   1. 已消费保护：仅瘦身「其后已有至少 1 条 assistant/message」的 tool/result（证明模型已阅读并消化）；
  *   2. 活跃尾窗保护：最近 keepRecentToolResults（默认 4）条 tool/result 永不瘦身；
- *   3. 批量噪声闸（保 KV Cache）：仅当本批可回收净 token >= triggerNoiseTokens（默认 12,000 tok）时才批量执行一次，
- *      避免每步都改前缀击穿 KV Cache；
- *   4. 幂等与 Unicode 安全：已含瘦身标记的节点绝不二次处理；按码点切片绝不截断代理对。
+ *   3. 工具语义分级保护（executionPlanProtect=true）：
+ *      - EXECUTION_STATE（todo_write/update_plan 等）：最新权威快照硬保护，已被同源新快照覆盖的旧快照安全回收；
+ *      - PLAN_ARTIFACT（plan.md/spec.md/TASKS.md 等）：按章节标题 + 未完成 checklist 纲要压缩（<=800 tok），不做盲目头尾截断；
+ *      - HIGH_SIGNAL / BULK：按分语言 Token 阈值（thresholdTokens）精准判定候选；
+ *   4. 批量噪声闸（保 KV Cache）：仅当本批可回收净 token >= triggerNoiseTokens（默认 12,000 tok）时才批量执行一次；
+ *   5. 幂等与 Unicode 安全：已含瘦身标记的节点绝不二次处理；按码点切片绝不截断代理对。
  */
 import fs from "node:fs";
 import path from "node:path";
@@ -24,17 +27,32 @@ import { defaultSessionFile } from "./distill.js";
 import { isInternalSystemSession } from "./compact.js";
 import { estimateTokens } from "./tokens.js";
 import { selectOffloadableToolImagesFromEvents, DEFAULT_MEDIA_OFFLOAD_CONFIG } from "./media.js";
+import {
+  isExecutionToolName,
+  extractToolCallsFromEvent,
+  reduceExecutionState,
+} from "./execution.js";
 
 export const CL_PRUNE_MARKER_PREFIX = "[Resido 轮内瘦身";
 export const RESIDO_PRUNE_MARKER_PREFIX = CL_PRUNE_MARKER_PREFIX;
 export const LEGACY_PRUNE_MARKER_PREFIX = "[ContextLedger 轮内瘦身";
 const DSH_PRUNE_MARKER = "[... tool result middle pruned ...]";
 
+export const TOOL_CLASS = Object.freeze({
+  EXECUTION_STATE: "EXECUTION_STATE",
+  PLAN_ARTIFACT: "PLAN_ARTIFACT",
+  HIGH_SIGNAL: "HIGH_SIGNAL",
+  BULK: "BULK",
+});
+
 export const DEFAULT_PRUNER_CONFIG = Object.freeze({
   enabled: true,
   minStep: 4,                      // 至少到本轮第 4 步才检查，绝不打扰前 3 步
   keepRecentToolResults: 4,        // 永远完整保留最近 4 条 tool/result 原文
-  thresholdChars: 3000,            // 单条 tool/result 超过 3,000 字符（~1,500 tok）才纳入候选
+  thresholdTokens: 1500,           // v0.7：分语言 Token 门槛（默认 1,500 tok，消除中英字符密度偏差）
+  thresholdChars: 3000,            // 向后兼容镜像字段（≈ thresholdTokens * 2）
+  executionPlanProtect: true,      // v0.7：保护最新执行计划快照 + 计划文档纲要压缩 + 旧快照安全回收
+  planArtifactMaxTokens: 800,      // v0.7：PLAN_ARTIFACT 章节纲要压缩硬上限
   headChars: 600,                  // 瘦身后保留头部 600 码点
   tailChars: 400,                  // 瘦身后保留尾部 400 码点
   triggerNoiseTokens: 12000,       // 批量门槛：累计可回收净 token >= 12,000 才动手（保 KV Cache）
@@ -51,17 +69,35 @@ function clampInt(v, fallback, lo, hi) {
   return Math.max(lo, Math.min(hi, Math.round(n)));
 }
 
+function resolveThresholdTokensFromObj(obj, fallbackTok = DEFAULT_PRUNER_CONFIG.thresholdTokens) {
+  if (!obj || typeof obj !== "object") return fallbackTok;
+  if (obj.thresholdTokens !== undefined && Number.isFinite(Number(obj.thresholdTokens))) {
+    return clampInt(obj.thresholdTokens, fallbackTok, 400, 15000);
+  }
+  if (obj.thresholdChars !== undefined && Number.isFinite(Number(obj.thresholdChars))) {
+    return clampInt(Math.round(Number(obj.thresholdChars) / 2), fallbackTok, 400, 15000);
+  }
+  return fallbackTok;
+}
+
 export function readPrunerConfig(bridgeDir) {
   const root = resolveDataRoot(bridgeDir);
   let j = {};
   try {
     j = JSON.parse(fs.readFileSync(path.join(root, "pruner.json"), "utf8")) || {};
   } catch { j = {}; }
+  const thresholdTokens = resolveThresholdTokensFromObj(j, DEFAULT_PRUNER_CONFIG.thresholdTokens);
+  const thresholdChars = (j.thresholdChars !== undefined && j.thresholdTokens === undefined)
+    ? clampInt(j.thresholdChars, DEFAULT_PRUNER_CONFIG.thresholdChars, 800, 30000)
+    : clampInt(thresholdTokens * 2, DEFAULT_PRUNER_CONFIG.thresholdChars, 800, 30000);
   return {
     enabled: j.enabled !== false,
     minStep: clampInt(j.minStep, DEFAULT_PRUNER_CONFIG.minStep, 2, 30),
     keepRecentToolResults: clampInt(j.keepRecentToolResults, DEFAULT_PRUNER_CONFIG.keepRecentToolResults, 1, 16),
-    thresholdChars: clampInt(j.thresholdChars, DEFAULT_PRUNER_CONFIG.thresholdChars, 1200, 30000),
+    thresholdTokens,
+    thresholdChars,
+    executionPlanProtect: j.executionPlanProtect !== false,
+    planArtifactMaxTokens: clampInt(j.planArtifactMaxTokens, DEFAULT_PRUNER_CONFIG.planArtifactMaxTokens, 200, 2000),
     headChars: clampInt(j.headChars, DEFAULT_PRUNER_CONFIG.headChars, 100, 4000),
     tailChars: clampInt(j.tailChars, DEFAULT_PRUNER_CONFIG.tailChars, 100, 4000),
     triggerNoiseTokens: clampInt(j.triggerNoiseTokens, DEFAULT_PRUNER_CONFIG.triggerNoiseTokens, 2000, 80000),
@@ -76,11 +112,23 @@ export function readPrunerConfig(bridgeDir) {
 export function writePrunerConfig(bridgeDir, patch) {
   const cur = readPrunerConfig(bridgeDir);
   const p = (patch && typeof patch === "object") ? patch : {};
+  let thresholdTokens = cur.thresholdTokens;
+  let thresholdChars = cur.thresholdChars;
+  if (p.thresholdTokens !== undefined && Number.isFinite(Number(p.thresholdTokens))) {
+    thresholdTokens = clampInt(p.thresholdTokens, cur.thresholdTokens, 400, 15000);
+    thresholdChars = clampInt(thresholdTokens * 2, cur.thresholdChars, 800, 30000);
+  } else if (p.thresholdChars !== undefined && Number.isFinite(Number(p.thresholdChars))) {
+    thresholdChars = clampInt(p.thresholdChars, cur.thresholdChars, 800, 30000);
+    thresholdTokens = clampInt(Math.round(thresholdChars / 2), cur.thresholdTokens, 400, 15000);
+  }
   const next = {
     enabled: p.enabled !== undefined ? !!p.enabled : cur.enabled,
     minStep: clampInt(p.minStep !== undefined ? p.minStep : cur.minStep, cur.minStep, 2, 30),
     keepRecentToolResults: clampInt(p.keepRecentToolResults !== undefined ? p.keepRecentToolResults : cur.keepRecentToolResults, cur.keepRecentToolResults, 1, 16),
-    thresholdChars: clampInt(p.thresholdChars !== undefined ? p.thresholdChars : cur.thresholdChars, cur.thresholdChars, 1200, 30000),
+    thresholdTokens,
+    thresholdChars,
+    executionPlanProtect: p.executionPlanProtect !== undefined ? !!p.executionPlanProtect : cur.executionPlanProtect,
+    planArtifactMaxTokens: clampInt(p.planArtifactMaxTokens !== undefined ? p.planArtifactMaxTokens : cur.planArtifactMaxTokens, cur.planArtifactMaxTokens, 200, 2000),
     headChars: clampInt(p.headChars !== undefined ? p.headChars : cur.headChars, cur.headChars, 100, 4000),
     tailChars: clampInt(p.tailChars !== undefined ? p.tailChars : cur.tailChars, cur.tailChars, 100, 4000),
     triggerNoiseTokens: clampInt(p.triggerNoiseTokens !== undefined ? p.triggerNoiseTokens : cur.triggerNoiseTokens, cur.triggerNoiseTokens, 2000, 80000),
@@ -120,6 +168,16 @@ function measureBlocksTokens(blocks) {
   return tok;
 }
 
+function blocksToPlainText(blocks) {
+  if (typeof blocks === "string") return blocks;
+  if (!Array.isArray(blocks)) return "";
+  const parts = [];
+  for (const b of blocks) {
+    if (b && b.type === "text" && typeof b.text === "string") parts.push(b.text);
+  }
+  return parts.join("\n");
+}
+
 function blocksContainMarker(blocks) {
   const hasAny = (s) => s.includes(CL_PRUNE_MARKER_PREFIX)
     || s.includes(LEGACY_PRUNE_MARKER_PREFIX)
@@ -136,17 +194,193 @@ function blocksContainMarker(blocks) {
   return false;
 }
 
-/** 按 Unicode 码点安全切分头尾并插入带原始 seq 指针的瘦身标记。 */
+function replaceTextInBlocks(blocks, nextText) {
+  if (typeof blocks === "string") return nextText;
+  if (!Array.isArray(blocks)) return [{ type: "text", text: nextText }];
+  const out = [];
+  let replaced = false;
+  for (const b of blocks) {
+    if (b && b.type === "text" && typeof b.text === "string") {
+      if (!replaced) {
+        out.push({ ...b, text: nextText });
+        replaced = true;
+      }
+      continue;
+    }
+    out.push(b);
+  }
+  if (!replaced) out.unshift({ type: "text", text: nextText });
+  return out;
+}
+
+const PLAN_ARTIFACT_BASENAME_RE = /^(?:plan|spec|tasks?|todo|roadmap|design|checklist|implementation[_-]?plan|milestone|architecture|prd|rfc)(?:[._-][a-z0-9_-]+)?\.(?:md|mdx|txt|org|rst)$/i;
+const PLAN_ARTIFACT_DIR_RE = /(?:^|\/)(?:\.?plans?|specs?|rfcs?|roadmaps?)\/[^/]+\.(?:md|mdx|txt)$/i;
+const HIGH_SIGNAL_TOOL_RE = /(?:grep|ripgrep|\brg\b|find|search|diff|edit|write|patch|test|lint|typecheck|check|diag)/i;
+const HIGH_SIGNAL_TEXT_RE = /(?:TypeError:|ReferenceError:|SyntaxError:|AssertionError|ERR_[A-Z_]+|Traceback \(most recent|^\s*FAIL\s+|FAILED|panic:|Exception:)/m;
+
+function extractFilePathFromCallInput(input) {
+  if (!input || typeof input !== "object") return "";
+  const cand = input.Path ?? input.path ?? input.file_path ?? input.filePath ?? input.TargetFile ?? input.filename ?? input.file ?? input.uri ?? "";
+  return typeof cand === "string" ? cand.trim() : "";
+}
+
+function looksLikePlanDocumentText(text) {
+  const s = String(text || "");
+  if (s.length < 300) return false;
+  const sample = s.slice(0, 12000);
+  const headings = sample.match(/^#{1,3}\s+\S+/gm) || [];
+  if (headings.length < 2) return false;
+  const checkboxes = sample.match(/^\s*(?:[-*]|\d+\.)\s*\[[ xX/\-~]\]\s+\S+/gm) || [];
+  return checkboxes.length >= 3;
+}
+
+/**
+ * Classify a consumed `tool/result` event into one of 4 semantic tiers:
+ *   EXECUTION_STATE | PLAN_ARTIFACT | HIGH_SIGNAL | BULK
+ */
+export function classifyToolResult({ toolName = "", filePath = "", text = "" } = {}) {
+  const name = String(toolName || "").trim();
+  const fp = String(filePath || "").trim().replace(/\\/g, "/");
+  if (isExecutionToolName(name)) {
+    return TOOL_CLASS.EXECUTION_STATE;
+  }
+  if (fp) {
+    const base = fp.split("/").pop() || "";
+    if (PLAN_ARTIFACT_BASENAME_RE.test(base) || PLAN_ARTIFACT_DIR_RE.test(fp)) {
+      return TOOL_CLASS.PLAN_ARTIFACT;
+    }
+  }
+  if (looksLikePlanDocumentText(text)) {
+    return TOOL_CLASS.PLAN_ARTIFACT;
+  }
+  if (HIGH_SIGNAL_TOOL_RE.test(name) || HIGH_SIGNAL_TEXT_RE.test(String(text || "").slice(0, 6000))) {
+    return TOOL_CLASS.HIGH_SIGNAL;
+  }
+  return TOOL_CLASS.BULK;
+}
+
+/**
+ * Compact 1-line replacement for a superseded `EXECUTION_STATE` snapshot (`tool/result`),
+ * reclaiming redundant full-plan JSON while preserving callId and provenance seq pointer.
+ */
+export function pruneSupersededExecutionContent(blocks, seq, opts = {}) {
+  if (blocksContainMarker(blocks)) return null;
+  const origTok = measureBlocksTokens(blocks);
+  const minTok = Math.max(40, Number(opts.minTokens) || 120);
+  if (origTok < minTok) return null;
+  const totalChars = measureBlocksChars(blocks);
+  const latestHint = Number.isFinite(Number(opts.latestSeq)) ? ` → 最新 seq=${opts.latestSeq}` : "";
+  const toolHint = opts.toolName ? ` (${opts.toolName})` : "";
+  const estSaved = Math.max(1, origTok - 28);
+  const marker = `${CL_PRUNE_MARKER_PREFIX} · 已覆盖旧计划快照${toolHint} · 原始 seq=${seq}${latestHint} · 省 ~${estSaved} tok]`;
+  const content = replaceTextInBlocks(blocks, marker);
+  const afterTok = measureBlocksTokens(content);
+  if (afterTok >= origTok) return null;
+  return {
+    content,
+    charsBefore: totalChars,
+    charsAfter: measureBlocksChars(content),
+    origTok,
+    afterTok,
+    strategy: "superseded-execution",
+  };
+}
+
+/**
+ * Structure-preserving outline compression for `PLAN_ARTIFACT` documents (`plan.md`, `spec.md`, etc.):
+ * preserves `#..###` headings + unchecked `- [ ]`/`- [/]` items + compact header context under `maxTokens` (default 800 tok).
+ */
+export function summarizePlanArtifactContent(blocks, seq, cfg = DEFAULT_PRUNER_CONFIG, meta = {}) {
+  if (blocksContainMarker(blocks)) return null;
+  const thresholdTok = resolveThresholdTokensFromObj(cfg, DEFAULT_PRUNER_CONFIG.thresholdTokens);
+  const origTok = measureBlocksTokens(blocks);
+  if (origTok <= thresholdTok) return null;
+
+  const maxTokens = Math.max(200, Number(cfg.planArtifactMaxTokens) || DEFAULT_PRUNER_CONFIG.planArtifactMaxTokens);
+  const totalChars = measureBlocksChars(blocks);
+  const plain = blocksToPlainText(blocks);
+  const rawLines = plain.split("\n");
+
+  const headings = [];
+  const openChecks = [];
+  let doneCheckCount = 0;
+  for (const ln of rawLines) {
+    const trimmed = ln.trim();
+    if (!trimmed) continue;
+    if (/^#{1,3}\s+\S+/.test(trimmed)) {
+      headings.push(trimmed.length > 120 ? trimmed.slice(0, 119) + "…" : trimmed);
+      continue;
+    }
+    const chk = trimmed.match(/^(?:[-*]|\d+\.)\s*\[([ xX/\-~])\]\s+(.+)$/);
+    if (chk) {
+      if (chk[1] === "x" || chk[1] === "X" || chk[1] === "-" || chk[1] === "~") {
+        doneCheckCount += 1;
+      } else {
+        const item = `- [${chk[1]}] ${chk[2]}`;
+        openChecks.push(item.length > 140 ? item.slice(0, 139) + "…" : item);
+      }
+    }
+  }
+
+  const label = meta && meta.filePath ? ` (${meta.filePath.split("/").pop()})` : "";
+  const outlineLines = [];
+  // Keep opening summary lines (first 2 non-empty lines if not already in headings)
+  const leadLines = rawLines.map((l) => l.trim()).filter(Boolean).slice(0, 2);
+  if (headings.length) {
+    outlineLines.push("【章节结构】");
+    for (const h of headings.slice(0, 24)) outlineLines.push("  " + h);
+  } else if (leadLines.length) {
+    outlineLines.push("【文档首部】");
+    for (const l of leadLines) outlineLines.push("  " + (l.length > 140 ? l.slice(0, 139) + "…" : l));
+  }
+  if (openChecks.length || doneCheckCount > 0) {
+    outlineLines.push(`【未完成任务项】（已完成 ${doneCheckCount} 项，待完成 ${openChecks.length} 项）`);
+    for (const c of openChecks.slice(0, 24)) outlineLines.push("  " + c);
+  }
+
+  // Enforce maxTokens budget strictly
+  const headerStub = `${CL_PRUNE_MARKER_PREFIX} · 计划文档纲要${label} · 原始 seq=${seq} · 省 ~${Math.max(1, origTok - maxTokens)} tok · 完整文档可按需重读]`;
+  const kept = [headerStub];
+  const bodyBudget = Math.max(120, maxTokens);
+  for (const ln of outlineLines) {
+    const candidate = kept.concat(ln).join("\n");
+    if (estimateTokens(candidate) <= bodyBudget) {
+      kept.push(ln);
+    } else {
+      break;
+    }
+  }
+  const preliminary = kept.join("\n");
+  const afterTokEst = estimateTokens(preliminary);
+  if (afterTokEst >= Math.floor(origTok * 0.78)) return null;
+
+  const actualSaved = Math.max(1, origTok - afterTokEst);
+  kept[0] = `${CL_PRUNE_MARKER_PREFIX} · 计划文档纲要${label} · 原始 seq=${seq} · 省 ~${actualSaved} tok · 完整文档可按需重读]`;
+  const outText = kept.join("\n");
+  const content = replaceTextInBlocks(blocks, outText);
+  const afterTok = measureBlocksTokens(content);
+  if (afterTok >= origTok) return null;
+  return {
+    content,
+    charsBefore: totalChars,
+    charsAfter: measureBlocksChars(content),
+    origTok,
+    afterTok,
+    strategy: "plan-outline",
+  };
+}
+
+/** 按分语言 Token 门槛判定 + Unicode 码点安全切分头尾并插入带原始 seq 指针的瘦身标记。 */
 export function pruneToolContent(blocks, seq, cfg = DEFAULT_PRUNER_CONFIG) {
-  const threshold = Number(cfg.thresholdChars) || DEFAULT_PRUNER_CONFIG.thresholdChars;
+  const thresholdTok = resolveThresholdTokensFromObj(cfg, DEFAULT_PRUNER_CONFIG.thresholdTokens);
   const headChars = Number(cfg.headChars) || DEFAULT_PRUNER_CONFIG.headChars;
   const tailChars = Number(cfg.tailChars) || DEFAULT_PRUNER_CONFIG.tailChars;
   if (blocksContainMarker(blocks)) return null;
 
   const totalChars = measureBlocksChars(blocks);
-  if (totalChars <= threshold) return null;
-
   const origTok = measureBlocksTokens(blocks);
+  if (origTok <= thresholdTok) return null;
+
   const estAfterChars = headChars + tailChars + 64;
   if (estAfterChars >= totalChars * 0.85) return null;
   const estAfterTok = Math.max(1, Math.round(origTok * (estAfterChars / Math.max(1, totalChars))));
@@ -158,7 +392,7 @@ export function pruneToolContent(blocks, seq, cfg = DEFAULT_PRUNER_CONFIG) {
     const out = pts.slice(0, headChars).join("") + marker + pts.slice(Math.max(headChars, pts.length - tailChars)).join("");
     const afterChars = Array.from(out).length;
     if (afterChars >= totalChars) return null;
-    return { content: out, charsBefore: totalChars, charsAfter: afterChars, origTok, afterTok: estimateTokens(out) };
+    return { content: out, charsBefore: totalChars, charsAfter: afterChars, origTok, afterTok: estimateTokens(out), strategy: "head-tail" };
   }
 
   if (!Array.isArray(blocks)) return null;
@@ -195,6 +429,7 @@ export function pruneToolContent(blocks, seq, cfg = DEFAULT_PRUNER_CONFIG) {
     charsAfter: afterChars,
     origTok,
     afterTok: measureBlocksTokens(pruned),
+    strategy: "head-tail",
   };
 }
 
@@ -215,52 +450,139 @@ function extractToolContent(session, ev) {
   return null;
 }
 
+function getToolResultSourceMeta(ev, extracted) {
+  const msg = (extracted && extracted.message) || (ev && ev.data && ev.data.message) || {};
+  const src = msg.source || (ev && ev.data && ev.data.source) || {};
+  const toolName = String(src.toolName ?? src.name ?? (ev && ev.data && ev.data.toolName) ?? msg.toolName ?? "").trim();
+  const callId = String(src.callId ?? src.toolCallId ?? (ev && ev.data && ev.data.callId) ?? msg.callId ?? "").trim();
+  return { toolName, callId };
+}
+
 /**
- * 扫描活会话表面，找出所有满足 4 重安全不变量的候选 tool/result（纯只读探测）。
+ * 扫描活会话表面，找出所有满足 5 重安全不变量的候选 tool/result（纯只读探测）。
  */
 export function selectPrunableToolResults(session, cfg = DEFAULT_PRUNER_CONFIG) {
   const c = { ...DEFAULT_PRUNER_CONFIG, ...(cfg || {}) };
+  const empty = {
+    candidates: [],
+    reclaimableTokens: 0,
+    protectedPlanCount: 0,
+    supersededCount: 0,
+    planArtifactCount: 0,
+  };
   let nodes = [];
-  try { nodes = Array.from((session && session.surface && session.surface.nodes) || []); } catch { return { candidates: [], reclaimableTokens: 0 }; }
-  if (!nodes.length) return { candidates: [], reclaimableTokens: 0 };
+  try { nodes = Array.from((session && session.surface && session.surface.nodes) || []); } catch { return empty; }
+  if (!nodes.length) return empty;
 
   const eventAt = (seq) => { try { return session.eventAt(seq); } catch { return undefined; } };
+  const deriveMessage = (session && typeof session.deriveEventMessage === "function")
+    ? (e) => session.deriveEventMessage(e) : null;
   const evs = nodes.map(eventAt);
 
-  // 定位最后一条 assistant/message 的索引：只有索引严格小于它的 tool/result 才算「已被模型消费」
+  // 定位最后一条 assistant/message 的索引，并构建 callId -> tool-call 索引供语义分类使用
   let lastAsstIdx = -1;
   const toolIndices = [];
+  const callById = new Map();
   for (let i = 0; i < evs.length; i++) {
     const e = evs[i];
     if (!e) continue;
-    if (e.type === "assistant/message") lastAsstIdx = i;
-    else if (e.type === "tool/result") toolIndices.push(i);
+    if (e.type === "assistant/message") {
+      lastAsstIdx = i;
+      const calls = extractToolCallsFromEvent(e);
+      for (const call of calls) {
+        if (call.id) callById.set(call.id, { ...call, seq: nodes[i] });
+      }
+    } else if (e.type === "tool/result") {
+      toolIndices.push(i);
+    }
   }
   if (lastAsstIdx < 0 || toolIndices.length <= c.keepRecentToolResults) {
-    return { candidates: [], reclaimableTokens: 0 };
+    return empty;
+  }
+
+  const protectPlans = c.executionPlanProtect !== false;
+  const emergencyPressure = Number.isFinite(Number(c.pressureRatio)) && Number(c.pressureRatio) >= 0.78;
+  const execState = protectPlans ? reduceExecutionState(nodes, eventAt, { deriveMessage }) : null;
+  const supersededSeqSet = new Set((execState && Array.isArray(execState.supersededSeqs)) ? execState.supersededSeqs : []);
+  const supersededCallIds = new Set();
+  if (protectPlans && supersededSeqSet.size > 0) {
+    for (const [cid, info] of callById.entries()) {
+      if (supersededSeqSet.has(info.seq)) supersededCallIds.add(cid);
+    }
   }
 
   // 保护最近 keepRecentToolResults 条 tool/result
   const protectedCutoffIdx = toolIndices[toolIndices.length - c.keepRecentToolResults];
   const candidates = [];
   let reclaimableTokens = 0;
+  let protectedPlanCount = 0;
+  let supersededCount = 0;
+  let planArtifactCount = 0;
 
-  for (const idx of toolIndices) {
+  for (let pos = 0; pos < toolIndices.length; pos++) {
+    const idx = toolIndices[pos];
     if (idx >= protectedCutoffIdx) break;
     if (idx >= lastAsstIdx) break; // 未被后续 assistant 消费，严禁瘦身
     const seq = nodes[idx];
     const ev = evs[idx];
     const extracted = extractToolContent(session, ev);
     if (!extracted) continue;
-    const pruned = pruneToolContent(extracted.content, seq, c);
-    if (!pruned) continue;
+
+    const srcMeta = getToolResultSourceMeta(ev, extracted);
+    const callInfo = srcMeta.callId ? callById.get(srcMeta.callId) : null;
+    const toolName = srcMeta.toolName || (callInfo && callInfo.name) || "";
+    const filePath = callInfo ? extractFilePathFromCallInput(callInfo.input) : "";
+    const plainText = blocksToPlainText(extracted.content);
+    const toolClass = classifyToolResult({ toolName, filePath, text: plainText });
+
+    let pruned = null;
+    if (protectPlans && toolClass === TOOL_CLASS.EXECUTION_STATE) {
+      const isSuperseded = supersededSeqSet.has(seq)
+        || (srcMeta.callId && supersededCallIds.has(srcMeta.callId));
+      if (!isSuperseded) {
+        // 最新权威执行计划快照：硬保护永不截断
+        protectedPlanCount += 1;
+        continue;
+      }
+      // 已被同源新快照完整覆盖的旧计划快照：安全回收
+      pruned = pruneSupersededExecutionContent(extracted.content, seq, {
+        toolName,
+        latestSeq: execState && execState.latestSeq,
+      });
+      if (!pruned) continue;
+      supersededCount += 1;
+    } else if (protectPlans && !emergencyPressure && toolClass === TOOL_CLASS.PLAN_ARTIFACT) {
+      pruned = summarizePlanArtifactContent(extracted.content, seq, c, { filePath });
+      if (!pruned) continue;
+      planArtifactCount += 1;
+    } else {
+      pruned = pruneToolContent(extracted.content, seq, c);
+      if (!pruned) continue;
+    }
+
     const savedTok = Math.max(0, pruned.origTok - pruned.afterTok);
     if (savedTok <= 0) continue;
     reclaimableTokens += savedTok;
-    candidates.push({ seq, ev, extracted, pruned, savedTok });
+    candidates.push({
+      seq,
+      ev,
+      extracted,
+      pruned,
+      savedTok,
+      toolClass,
+      toolName,
+      filePath,
+      stepAge: toolIndices.length - 1 - pos,
+    });
   }
 
-  return { candidates, reclaimableTokens };
+  return {
+    candidates,
+    reclaimableTokens,
+    protectedPlanCount,
+    supersededCount,
+    planArtifactCount,
+  };
 }
 
 /**
@@ -274,9 +596,21 @@ export function pruneConsumedToolResults(session, cfg = DEFAULT_PRUNER_CONFIG) {
     return { pruned: false, reason: "no-session-append", count: 0, savedTokens: 0, beforeTokens: 0, afterTokens: 0, durationMs: 0 };
   }
 
-  const { candidates, reclaimableTokens } = selectPrunableToolResults(session, c);
+  const sel = selectPrunableToolResults(session, c);
+  const { candidates, reclaimableTokens, protectedPlanCount, supersededCount, planArtifactCount } = sel;
   if (!candidates.length) {
-    return { pruned: false, reason: "no-candidates", count: 0, savedTokens: 0, beforeTokens: 0, afterTokens: 0, durationMs: Number((performance.now() - t0).toFixed(2)) };
+    return {
+      pruned: false,
+      reason: "no-candidates",
+      count: 0,
+      savedTokens: 0,
+      beforeTokens: 0,
+      afterTokens: 0,
+      protectedPlanCount,
+      supersededCount,
+      planArtifactCount,
+      durationMs: Number((performance.now() - t0).toFixed(2)),
+    };
   }
   if (reclaimableTokens < c.triggerNoiseTokens) {
     return {
@@ -285,6 +619,9 @@ export function pruneConsumedToolResults(session, cfg = DEFAULT_PRUNER_CONFIG) {
       count: 0,
       candidateCount: candidates.length,
       reclaimableTokens,
+      protectedPlanCount,
+      supersededCount,
+      planArtifactCount,
       savedTokens: 0,
       beforeTokens: 0,
       afterTokens: 0,
@@ -334,6 +671,9 @@ export function pruneConsumedToolResults(session, cfg = DEFAULT_PRUNER_CONFIG) {
     beforeTokens,
     afterTokens,
     savedTokens,
+    protectedPlanCount,
+    supersededCount,
+    planArtifactCount,
     durationMs: Number((performance.now() - t0).toFixed(2)),
   };
 }
@@ -457,11 +797,17 @@ export function createIntraTurnPruner(opts) {
           lastPruneAtBySid.set(sid, tNow);
           if (store && typeof store.recordCheckpoint === "function") {
             try {
+              const semParts = [];
+              if (res.protectedPlanCount > 0) semParts.push(`keptPlan=${res.protectedPlanCount}`);
+              if (res.planArtifactCount > 0) semParts.push(`outlined=${res.planArtifactCount}`);
+              if (res.supersededCount > 0) semParts.push(`superseded=${res.supersededCount}`);
+              const semSuffix = semParts.length ? `,${semParts.join(",")}` : "";
+              const wsSuffix = semParts.length ? `（${semParts.join(" · ")}）` : "";
               store.recordCheckpoint({
                 id: "prune-" + tNow + "-" + Math.random().toString(36).slice(2, 6),
                 sessionId: sid,
                 triggerSource: "intra-turn-prune",
-                triggerBasis: `step=${step || "?"}:pruned=${res.count},saved=${res.savedTokens}`,
+                triggerBasis: `step=${step || "?"}:pruned=${res.count},saved=${res.savedTokens}${semSuffix}`,
                 distillMode: "tool-prune",
                 status: "applied",
                 shadowStartSeq: res.prunedSeqs[0] ?? null,
@@ -469,7 +815,7 @@ export function createIntraTurnPruner(opts) {
                 shadowedCount: res.count,
                 beforeTokens: res.beforeTokens,
                 afterTokens: res.afterTokens,
-                workingSet: `轮内批量瘦身 ${res.count} 条已消费工具输出（seq: ${res.prunedSeqs.slice(0, 12).join(", ")}${res.prunedSeqs.length > 12 ? "…" : ""}），净释放 ${res.savedTokens} tok`,
+                workingSet: `轮内批量瘦身 ${res.count} 条已消费工具输出（seq: ${res.prunedSeqs.slice(0, 12).join(", ")}${res.prunedSeqs.length > 12 ? "…" : ""}），净释放 ${res.savedTokens} tok${wsSuffix}`,
                 durationMs: Math.round(res.durationMs),
               });
             } catch { /* 留痕失败不阻断 */ }
@@ -519,9 +865,13 @@ export function createIntraTurnPruner(opts) {
 
 export default {
   CL_PRUNE_MARKER_PREFIX,
+  TOOL_CLASS,
   DEFAULT_PRUNER_CONFIG,
   readPrunerConfig,
   writePrunerConfig,
+  classifyToolResult,
+  pruneSupersededExecutionContent,
+  summarizePlanArtifactContent,
   pruneToolContent,
   selectPrunableToolResults,
   pruneConsumedToolResults,

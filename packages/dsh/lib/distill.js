@@ -54,6 +54,15 @@ function clampInt(val, def, min, max) {
   return Math.max(min, Math.min(max, n));
 }
 
+function isExecutionPlanProtectEnabled(bridgeDir, config) {
+  if (config && config.executionPlanProtect === false) return false;
+  try {
+    const j = JSON.parse(fs.readFileSync(path.join(resolveDataRoot(bridgeDir), "pruner.json"), "utf8"));
+    if (j && j.executionPlanProtect === false) return false;
+  } catch { /* 默认开启 */ }
+  return true;
+}
+
 function normalizeStorageConfig(raw = {}) {
   const mode = raw && raw.rollbackMode === "cow-snapshot" ? "cow-snapshot" : "zero-copy";
   const auditMaxBytes = clampInt(raw && raw.auditMaxBytes, DEFAULT_STORAGE_CONFIG.auditMaxBytes, 256 * 1024, 20 * 1024 * 1024);
@@ -1124,7 +1133,7 @@ export function createDistiller(opts) {
       const llmCfg = readLlmDistillConfig(bridgeDir, config);
       const deriveMsg = (session && typeof session.deriveEventMessage === "function")
         ? (e) => session.deriveEventMessage(e) : null;
-      const execState = (config && config.executionPlanProtect === false)
+      const execState = !isExecutionPlanProtectEnabled(bridgeDir, config)
         ? null
         : reduceExecutionState(nodes, eventAt, { shadowedSeqs: shadow.shadowedSeqs, deriveMessage: deriveMsg });
       const checkpointExecState = (execState && execState.shouldRender && !execState.inTail) ? execState : null;
@@ -1337,7 +1346,7 @@ export function createDistiller(opts) {
       const price = shadowPriceTokens(eventAt, shadow.shadowedSeqs);
       const deriveMsg = (session && typeof session.deriveEventMessage === "function")
         ? (e) => session.deriveEventMessage(e) : null;
-      const execState = (config && config.executionPlanProtect === false)
+      const execState = !isExecutionPlanProtectEnabled(bridgeDir, config)
         ? null
         : reduceExecutionState(nodes, eventAt, { shadowedSeqs: shadow.shadowedSeqs, deriveMessage: deriveMsg });
       // Tier 0.5 物化原则：仅当最新执行状态位于待折叠区间（!inTail）时物化进 Checkpoint；若在未折叠尾窗则留原文零重复
@@ -1923,7 +1932,7 @@ export function createDistiller(opts) {
           } catch { /* fail-soft */ }
           const preDeriveMsg = (session && typeof session.deriveEventMessage === "function")
             ? (e) => session.deriveEventMessage(e) : null;
-          const preExecState = (config && config.executionPlanProtect === false)
+          const preExecState = !isExecutionPlanProtectEnabled(bridgeDir, config)
             ? null
             : reduceExecutionState(nodes, eventAt, { shadowedSeqs: shadow.shadowedSeqs, deriveMessage: preDeriveMsg });
           const preCheckpointExecState = (preExecState && preExecState.shouldRender && !preExecState.inTail) ? preExecState : null;
