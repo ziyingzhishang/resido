@@ -3,13 +3,13 @@
 # Resido: Attention-Budget-Aware Session Context Governance — Architecture and Core Algorithms
 
 **Resido：注意力预算视角下的长会话上下文治理架构与核心算法**  
-*(Formerly **ContextLedger** · Current Revision: **v0.6 / Resido v0.2–v0.3** · Includes 4 high-resolution vector SVG architecture and benchmark figures.)*
+*(Formerly **ContextLedger** · Shipped Implementation: **v0.6 / Resido v0.2–v0.3** · Theoretical Revision: **v0.7** · Includes 4 high-resolution vector SVG architecture and benchmark figures.)*
 
 ---
 
-**Abstract**: Large Language Model (LLM) agents suffer from *context bloat* in long-running sessions: as conversations progress, process-heavy artifacts (raw tool outputs, high-resolution transient screenshots, failed debugging attempts, superseded plans) accumulate indefinitely inside the prompt window. This paper adopts an **attention-budget perspective**—treating the context window as a scarce attention budget rather than passive storage. The fundamental problem is not "running out of space", but irrelevant tokens diluting attention and contaminating reasoning. Guided by this first principle, we design **Resido** *(formerly ContextLedger, originally incubated as a native DeepSeek Harness plugin and now evolved into a host-agnostic three-package open-source architecture: `@resido/core` + `@resido/mcp` + `@resido/dsh`)*: an engine that performs real-time "attention accounting" during active sessions, distilling salient conclusions into a compact Resident Working Set while archiving raw traces behind verifiable provenance pointers, and paging archived evidence back in on cue in a controlled manner. We formalize online session governance as *online weighted variable-size paging with lossy compression and lossless pointers*, present seven core algorithms (incremental segmentation & semantic typing, salience scoring with source trust and forgetting–rehearsal dynamics, budget paging, incremental consolidation with conflict resolution and "dreaming" verification, four-tier storage & provenance protocol, cue-ordered multi-channel recall, and online utility-feedback learning), and provide complexity, drift-control, and evaluation analyses. Subsequent empirical revisions extend the engine through: **v0.3** runtime-form engineering (push/pull recall, OTel GenAI observability, subagent governance, policy-as-code); **v0.4** topic switching, three-layer hybrid graphs, and confidence-gated cascade recall; **v0.5** a zero-LLM (`<1 ms`) **Foldable-Span Signal-to-Noise Ratio (SNR)** three-arm trigger with three-regime cold-start governance, pure Node.js 24 + built-in `node:sqlite` (`WAL + FTS5`) single-database unification, and incremental Delta distillation; and **v0.6 / Resido v0.2–v0.3**, which adds **Delta v2 explicit supersession chains (`supersedes_id`)**, **script-aware token metering & KV-Cache-aware ROI accounting** (Schema v9–v11 persisting real LLM `usage` and `cachedInputTokens`), **cross-LLM lifecycle-split multimodal image governance** (`@resido/core/media` + batched native `image/offload` + active-turn user-image protection), **cross-platform zero-copy Zstd frame-level reversible rollback** (0-byte hot-path copy + tiny `.tail.zstd` delta + atomic SQLite memory restoration), **Bayesian-smoothed citation-feedback recall with automatic secret redaction**, a zero-dependency universal Stdio MCP server (**`@resido/mcp`**), and a fully spec-compliant DeepSeek Harness plugin (**`@resido/dsh`** with Format-1 market indexing, automatic tool registration, and 5-language UI).
+**Abstract**: Large Language Model (LLM) agents suffer from *context bloat* in long-running sessions: as conversations progress, process-heavy artifacts (raw tool outputs, high-resolution transient screenshots, failed debugging attempts, superseded plans) accumulate indefinitely inside the prompt window. This paper adopts an **attention-budget perspective**—treating the context window as a scarce attention budget rather than passive storage. The fundamental problem is not "running out of space", but irrelevant tokens diluting attention and contaminating reasoning. Guided by this first principle, we design **Resido** *(formerly ContextLedger, originally incubated as a native DeepSeek Harness plugin and now evolved into a host-agnostic three-package open-source architecture: `@resido/core` + `@resido/mcp` + `@resido/dsh`)*: an engine that performs real-time "attention accounting" during active sessions, distilling salient conclusions into a compact Resident Working Set while archiving raw traces behind verifiable provenance pointers, and paging archived evidence back in on cue in a controlled manner. We formalize online session governance as *online weighted variable-size paging with lossy compression and lossless pointers*, present seven core algorithms (incremental segmentation & semantic typing, salience scoring with source trust and forgetting–rehearsal dynamics, budget paging, incremental consolidation with conflict resolution and "dreaming" verification, four-tier storage & provenance protocol, cue-ordered multi-channel recall, and online utility-feedback learning), and provide complexity, drift-control, and evaluation analyses. Subsequent empirical revisions extend the engine through: **v0.3** runtime-form engineering (push/pull recall, OTel GenAI observability, subagent governance, policy-as-code); **v0.4** topic switching, three-layer hybrid graphs, and confidence-gated cascade recall; **v0.5** a zero-LLM (`<1 ms`) **Foldable-Span Signal-to-Noise Ratio (SNR)** three-arm trigger with three-regime cold-start governance, pure Node.js 24 + built-in `node:sqlite` (`WAL + FTS5`) single-database unification, and incremental Delta distillation; and **v0.6 / Resido v0.2–v0.3**, which adds **Delta v2 explicit supersession chains (`supersedes_id`)**, **script-aware token metering & KV-Cache-aware ROI accounting** (Schema v9–v11 persisting real LLM `usage` and `cachedInputTokens`), **cross-LLM lifecycle-split multimodal image governance** (`@resido/core/media` + batched native `image/offload` + active-turn user-image protection), **cross-platform zero-copy Zstd frame-level reversible rollback** (0-byte hot-path copy + tiny `.tail.zstd` delta + atomic SQLite memory restoration), **Bayesian-smoothed citation-feedback recall with automatic secret redaction**, a zero-dependency universal Stdio MCP server (**`@resido/mcp`**), and a fully spec-compliant DeepSeek Harness plugin (**`@resido/dsh`** with Format-1 market indexing, automatic tool registration, and 5-language UI). Finally, grounded in a post-v0.3 code-level audit, the **v0.7 theoretical revision** addresses two structural failure modes of static heuristic governance: (i) **execution-control amnesia**, formalized via a four-class tool-lifecycle taxonomy (`OBSERVATION`, `STATE_MUTATION`, `PLAN_ARTIFACT`, `CONTROL_GATE`) and a **log-vs.-state reduction model** that replaces blind tool-result pruning and `tool-call`-blind compaction with deterministic latest-state projection (`Tier 0-Ledger` / `Tier 0.5`) and `superseded` mutation cleanup; and (ii) **static character/step threshold distortion**, replaced by a **window-elastic, multi-factor utility paging and KV-Cache-amortized triggering model** combining normalized token density, window occupancy $r$, dual-timescale turn/step decay, active-anchor liveness, waterline-bounded graduated degradation, and KV break-even gating while preserving hard safety ceiling fuses.
 
-**Keywords**: Agent Memory; Context Engineering; Attention Budget; SNR-Driven Triggering; Multimodal Governance; Zero-Copy Rollback; Delta v2 Memory Evolution; KV-Cache ROI; MCP; Session Context Governance
+**Keywords**: Agent Memory; Context Engineering; Attention Budget; Execution-Control State Projection; Elastic Multi-Factor Paging; SNR-Driven Triggering; Multimodal Governance; Zero-Copy Rollback; Delta v2 Memory Evolution; KV-Cache ROI; MCP; Session Context Governance
 
 ---
 
@@ -21,7 +21,7 @@ As LLM agents become standard for multi-turn engineering and research workflows,
 
 Crucially, this problem **cannot** be solved simply by enlarging context windows. Larger windows expand *capacity*, whereas the genuinely scarce resource is **attention**:
 
-1. **Attention dilution**: Irrelevant tokens do not sit "for free"—they participate in every attention layer, and the "lost in the middle" phenomenon [21] demonstrates that fuller prompts degrade effective utilization of critical facts.
+1. **Attention dilution**: Irrelevant tokens do not sit "for free"—they participate in every attention layer, and the "lost in the middle" phenomenon [21] demonstrates that fuller prompts degrade effective utilization of critical facts (commonly termed *context rot* [5]).
 2. **Economic and latency tax**: Every lingering token adds ongoing compute cost and time-to-first-token latency on every subsequent turn.
 3. **Interference**: Superseded plans and stale errors actively contaminate reasoning—models periodically resurrect discarded hypotheses as live evidence.
 
@@ -31,17 +31,18 @@ Accordingly, we reframe session context management as an **attention-budget allo
 
 ### 1.2 Contributions
 
-1. **Perspective & Formalization**: Introduces the *attention-budget* first principle, formalizes resident context maintenance as **online weighted variable-size paging with lossy compression and lossless pointers**, and defines an asymmetric objective together with six design principles (including constitutional append-only invariants).
+1. **Perspective & Formalization**: Introduces the *attention-budget* first principle, formalizes resident context maintenance as **online weighted variable-size paging with lossy compression and lossless pointers**, and defines an asymmetric objective together with eight design principles (including constitutional append-only invariants, log-vs.-state reduction, and elastic multi-factor paging).
 2. **System Architecture**: Presents a three-plane architecture (Working-Set Plane / Consolidation Plane / Storage Plane) and four-tier storage protocol (`TL0`–`TL3`) where every distilled memory links back to verbatim transcript spans via cryptographic provenance pointers.
 3. **Algorithm Suite**: Defines seven core algorithms spanning segmentation, salience scoring (trust priors + forgetting–rehearsal dynamics), budget paging, incremental consolidation with temporal supersession and *dreaming* verification, four-tier graph/episodic storage, three-channel cue-ordered recall (`BM25 + Dense + RWR`) with knapsack budget packing, and online bandit weight adaptation.
 4. **Evaluation Framework**: Introduces Attention Utilization Rate (AUR), Constraint Survival Rate (CSR) via *constraint canary* probes, Drift Rate (DR), Token Savings Rate (TSR), trigger precision metrics, and multi-arm baseline protocols.
 5. **Runtime-Form Engineering (v0.3)**: Establishes the *"mechanism exists ≠ mechanism works"* and *"live-evidence acceptance"* principles; introduces push-first automatic recall, four-level calibration triggers, OpenTelemetry GenAI-aligned observability traces, subagent context governance, and policy-as-code rule management.
 6. **Topic Switching & Gated Cascade Recall (v0.4)**: Introduces the two-layer resident split (*immutable constitutional kernel + paged focal view*) and three-layer hybrid graph (taxonomy tree for indexing, semantic graph for ground truth, emergent communities for summaries), hybrid topic switching (explicit user override + conservative multi-signal self-detection), and confidence-gated cascade recall guaranteeing worst-case parity with flat retrieval.
 7. **Foldable-Span SNR, Multimodal Governance & Production v2/v0.6 Evolution (v0.5–v0.6)**: Refutes fixed turn-cadence triggering and identifies the dual blind spots of naive raw SNR; proposes a zero-LLM (`<1 ms`), stateless three-arm trigger over the foldable span `shadow` paired with three-regime cold-start governance; unifies storage onto pure Node.js 24 + `node:sqlite` (`WAL + FTS5`, Schema v11); and delivers **Delta v2 explicit supersession (`supersedes_id`)**, **script-aware token metering & KV-Cache ROI**, **cross-LLM multimodal image governance**, **cross-platform zero-copy Zstd frame rollback**, and the host-agnostic three-package ecosystem (`@resido/core`, `@resido/mcp`, `@resido/dsh`).
+8. **Execution-Control State Separation & Elastic Multi-Factor Paging Theory (v0.7 Theoretical Revision)**: Diagnoses from production code audits why uniform tool truncation and `tool-call`-blind compaction fracture multi-step planning/todo control loops and why static character/step cliffs misallocate KV-Cache overhead; formalizes a four-class tool-lifecycle taxonomy (`OBSERVATION`, `STATE_MUTATION`, `PLAN_ARTIFACT`, `CONTROL_GATE`), log-vs.-state reduction for latest-state projection, and a window-elastic, dual-timescale multi-factor paging and KV-amortized triggering model (§8.8).
 
 ### 1.3 Paper Organization
 
-Section 2 formalizes the problem and design principles. Section 3 reviews related work. Section 4 details the system architecture. Section 5 presents the seven core algorithms. Section 6 covers runtime-form engineering (v0.3). Section 7 presents topic switching, hybrid graphs, and gated cascade recall (v0.4). Section 8 details Foldable-Span SNR triggering, cold-start governance, the pure Node/SQLite v2 runtime (v0.5), and the v0.6 / Resido v0.2 evolution (Delta v2, KV-ROI, dual-state rollback, and universal MCP/DSH packaging). Section 9 provides theoretical and complexity analysis. Section 10 presents the evaluation methodology and multi-stage empirical results. Section 11 discusses risks and limitations. Section 12 concludes.
+Section 2 formalizes the problem and design principles. Section 3 reviews related work. Section 4 details the system architecture. Section 5 presents the seven core algorithms. Section 6 covers runtime-form engineering (v0.3). Section 7 presents topic switching, hybrid graphs, and gated cascade recall (v0.4). Section 8 details Foldable-Span SNR triggering, cold-start governance, the pure Node/SQLite v2 runtime (v0.5), the v0.6 / Resido v0.2–v0.3 production evolution (Delta v2, KV-ROI, multimodal governance, zero-copy rollback, Schema v2 working set, and bounded persistence), and the v0.7 post-audit theoretical extensions on execution-control state projection and elastic multi-factor paging (§8.8). Section 9 provides theoretical and complexity analysis. Section 10 presents the evaluation methodology and multi-stage empirical results. Section 11 discusses risks and limitations. Section 12 concludes.
 
 ---
 
@@ -65,6 +66,15 @@ Section 2 formalizes the problem and design principles. Section 3 reviews relate
 
 **Core Maxim (Process Is Disposable; Conclusions Must Survive).** `PROCESS` atoms do not reside in the active window, but may leave the working set only after being distilled into conclusive atoms (typically `FACT`, `LESSON`, or `DECISION`) accompanied by a lossless source pointer.
 
+**Tool Context Lifecycle Partition (v0.7 Theoretical Refinement).** Auditing agent execution trajectories reveals that treating every `tool call` / `tool result` uniformly as disposable `PROCESS` text conflates *ephemeral observations* with *execution-control mutations*. Formally, tool events partition into four orthogonal lifecycle classes $\mathcal{C}_{\mathrm{tool}}$:
+
+| Class | Semantics | Typical Examples | Context Governance Policy |
+|---|---|---|---|
+| `OBSERVATION` | Ephemeral bulk environment outputs | `bash` logs, full `read_file` dumps, `grep` hits, transient screenshots | Compressible via masking / head-tail / `image/offload` + `seq` pointer |
+| `STATE_MUTATION` | Execution-control state transitions | `todo_write` / `TodoWrite`, `update_plan`, `TaskCreate/Update`, task-board syncs | Log is foldable once superseded; latest state reduced into a single projection $\mathcal{S}_t$ |
+| `PLAN_ARTIFACT` | Structured design / checklist specifications | `plan/mode` deliverables, `*plan*.md`, `*todo*.md` specs | Retain structural outline (headings, checkboxes, locators) instead of blind middle slicing |
+| `CONTROL_GATE` | Blocking approvals & verified workitems | `workitem`, `attention`, `ask_question`, permission gates | `Tier 0 / Tier 0-Ledger` resident invariant until resolved/settled, then retired immediately |
+
 ### 2.2 Resident Context and Attention Budget
 
 **Definition 3 (Resident Context).** Let $R_t \subseteq \mathrm{Atoms}(E_t)$ denote the set of atoms injected into the prompt at step $t$ under a strict token budget $B$, i.e., $\sum_{a \in R_t} \mathrm{tok}(a) \le B$. A curation policy $\pi$ updates $R_t = \pi(R_{t-1}, e_t)$.
@@ -78,16 +88,19 @@ W(R_t) = \sum_{a \in R_t} \mathrm{tok}(a) \cdot P(a \text{ has no decision impac
 The governance objective is to minimize cumulative loss without degrading task quality:
 
 ```math
-L(\pi) = \sum_t \Big[ \lambda_1 \cdot W(R_t) + \lambda_2 \cdot \mathbb{1}(\text{constraint violated}) + \lambda_3 \cdot \mathbb{1}(\text{decision deviates from full-context optimum}) \Big]
+\begin{aligned}
+L(\pi) = \sum_t \Big[ &\lambda_1 \cdot W(R_t) + \lambda_2 \cdot \mathbf{1}(\text{constraint violated}) + \lambda_3 \cdot \mathbf{1}(\text{decision deviates from full-context optimum}) \\
+&+ \lambda_4 \cdot \mathbf{1}(\text{active execution state lost}) + C_{\mathrm{kv}}(\pi_t) \Big]
+\end{aligned}
 ```
 
-where **λ₂ ≫ λ₁**: violating a single hard constraint carries a far higher penalty than retaining a few extra tokens. Consequently, constraints must never participate in ordinary eviction.
+where **loss weights satisfy** $\lambda_2, \lambda_4 \gg \lambda_1$: violating a hard constraint or truncating an active multi-step execution state carries a far higher penalty than retaining compact state tokens (causing premature termination and dangling incomplete tasks), while $C_{\mathrm{kv}}(\pi_t)$ captures the prompt-cache prefix rebuild penalty of mutating history prefixes. Consequently, neither hard constraints nor active execution-control state may participate in ordinary observation eviction, and compaction triggers must amortize $C_{\mathrm{kv}}(\pi_t)$ rather than firing on arbitrary local character counts.
 
 ### 2.3 Online Nature and Computational Properties
 
 Because future information needs are unknown a priori, maintaining $R_t$ is an **online optimization problem**. Without compression, it reduces to classical *weighted variable-size paging*: atoms are pages, $\mathrm{tok}(a)$ is page size, salience is weight, and eviction cost is the future recall cost if needed again. Classical density-greedy eviction ($d(a) = \mathrm{value}(a)/\mathrm{tok}(a)$) achieves classical $H_k$-order competitive bounds ($k$ = page capacity). Introducing lossy distillation plus lossless archival pointers extends the problem to paging with a verifiable bypass cache: **as long as any evicted page can be recovered via its pointer at bounded cost, eviction degrades from "permanent information loss" to "bounded recall latency"**. This provides the formal justification for keeping *pointers instead of raw text*.
 
-### 2.4 Six Design Principles
+### 2.4 Eight Design Principles
 
 - **P1 — Process Is Disposable; Conclusions Must Survive**: Before tool outputs or intermediate reasoning leave the window, their conclusive atoms are extracted.
 - **P2 — Constraints Are Append-Only**: The `CONSTRAINT` block is never overwritten or evicted during summarization and is re-injected every turn, preventing summary drift from erasing hard rules.
@@ -95,6 +108,8 @@ Because future information needs are unknown a priori, maintaining $R_t$ is an *
 - **P4 — End-to-End Provenance**: Every resident or recalled item resolves back to its original transcript span; hash checks detect drift or tampering.
 - **P5 — Refreshable Resident State Without Privilege Escalation**: Recalled items merge into the resident set via three-way reconciliation (existing working set, recalled evidence, task invariants), while the P2 constitutional block remains strictly append-only.
 - **P6 — Mutable Focus, Immutable Constitution** *(added in v0.4)*: The resident context is physically partitioned into a **Constitutional Kernel** (`GOAL`, hard `CONSTRAINT`, user rulings, kill-switch invariants—never evicted on topic switches and guarded by fail-closed outbound checks) and a **Focal Working Set** (paged dynamically as attention shifts). P2 is the historical precursor of P6.
+- **P7 — Log Is Foldable; Latest Execution State Is Projected** *(added in v0.7)*: For `STATE_MUTATION` tools, the authoritative unit is the reduced latest state projection $\mathcal{S}_t$, not the historical sequence of invocation logs or short acknowledgement receipts. Superseded calls become immediately foldable noise, whereas $\mathcal{S}_t$ is preserved deterministically across folds whenever the latest mutation leaves the retained tail window (via `Tier 0-Ledger` for host-verified ledgers or soft-anchored `Tier 0.5` for model-authored drafts).
+- **P8 — Elastic Multi-Factor Paging and KV-Amortized Triggering Over Static Cliffs** *(added in v0.7)*: Eviction and compaction decisions must operate on script-normalized token density and window occupancy $r$, weighted jointly by semantic class, dual-timescale turn/step age, and active liveness, and gated by KV-Cache break-even amortization—using hard capacity ceilings strictly as fail-safe fuses rather than primary triggers.
 
 ---
 
@@ -102,7 +117,7 @@ Because future information needs are unknown a priori, maintaining $R_t$ is an *
 
 ### 3.1 Operating-System-Style Context Paging
 
-MemGPT [4] pioneered the "LLM as Operating System" analogy—treating the prompt window as RAM and external storage as disk with model-invoked paging tools. Letta (MemGPT's successor) introduced **sleep-time compute** [3], where an offline "sleep agent" consolidates and rewrites memory asynchronously off the critical path. Meanwhile, production agent harnesses predominantly rely on **threshold compaction** (summarizing the full history once a token wall is crossed). CTXAgent [9] surveys this lineage, noting the limitations of byte-threshold triggers and emerging *compaction-on-demand* primitives (alongside practitioner patterns like Amp's handoff notes and Cline's `new_task` summaries), while observing that most systems **do not measure the cost or fidelity loss of compression**. By contrast, Resido triggers by salience and foldable-span SNR rather than raw byte thresholds, and explicitly measures both compression overhead and fidelity.
+MemGPT [4] pioneered the "LLM as Operating System" analogy—treating the prompt window as RAM and external storage as disk with model-invoked paging tools. Letta (MemGPT's successor) introduced **sleep-time compute** [3], where an offline "sleep agent" consolidates and rewrites memory asynchronously off the critical path. Meanwhile, production agent harnesses predominantly rely on **threshold compaction** (summarizing the full history once a token wall is crossed). CTXAgent [9] surveys this lineage (alongside parallel long-context reading approaches such as PARSER [8]), noting the limitations of byte-threshold triggers and emerging *compaction-on-demand* primitives (as well as practitioner patterns like Amp's handoff notes and Cline's `new_task` summaries), while observing that most systems **do not measure the cost or fidelity loss of compression**. Empirical evaluations such as CLEO [19] further confirm the wide variance of session distillation compression ratios when unguided by salience structure. By contrast, Resido triggers by salience and foldable-span SNR rather than raw byte thresholds, and explicitly measures both compression overhead and fidelity.
 
 ### 3.2 Platform-Native Context Management
 
@@ -139,6 +154,14 @@ Our topic-switching design draws on three cognitive mechanisms: **task-set recon
 
 LLM observability has converged around OpenTelemetry GenAI semantic conventions [26] (`gen_ai.*`) and span-level retrieval tracing (e.g., Langfuse [27]). Policy-as-code paradigms (OPA/Rego [28]) establish rules as versioned declarative assets with dry-run sandboxes and explicit failure modes. Section 6 aligns Resido's telemetry stream and rule center directly with these two standards.
 
+### 3.9 Execution-Control Recitation, Observation Masking, and KV-Aware Elastic Paging (v0.7)
+
+Recent practitioner and empirical studies clarify why context compression frequently breaks long-horizon agent execution loops:
+
+1. **Observation Masking vs. Indiscriminate Summarization**: Lindenbauer et al. (*The Complexity Trap*, 2025) [34] demonstrate on SWE-bench Verified that simple environment observation masking—eliding stale verbose tool observations while preserving recent steps and action skeletons—halves cost relative to raw trajectories while matching or slightly exceeding LLM summarization. This reinforces Resido's lightweight `pruner` path, provided masking targets `OBSERVATION` payloads rather than erasing `STATE_MUTATION` plans.
+2. **Brevity Bias and Context Collapse**: Zhang et al. (*Agentic Context Engineering / ACE*, 2025–2026) [35] identify two structural pathologies of iterative context rewriting: *brevity bias* (compressors sacrificing essential procedural constraints for terse summaries) and *context collapse* (repeated compaction passes eroding structured detail). In coding agents, collapsing a 10-step checklist into a single-item `next_action` slot is an acute instance of brevity bias.
+3. **KV-Cache Stability and Context-End Recitation**: Ji / Manus (2025) [33] establish *KV-cache hit rate* as a primary production metric (noting ~10× cost divergence between cached and uncached prefill and ~100:1 input/output ratios) and introduce **context-end recitation** (continually rewriting `todo.md` to push global objectives into recent attention, mitigating *lost in the middle* [21]). Similarly, Anthropic [32] warns that overly aggressive compaction discards subtle clues that become critical steps later, advocating structured externalized note-taking combined with tool-result clearing. Section 8.8 synthesizes these insights into a unified model for Resido that protects execution state *only at fold boundaries* (preserving intra-turn prefix cache) while replacing static character cliffs with elastic multi-factor utility paging.
+
 ---
 
 ## 4. System Architecture
@@ -161,7 +184,7 @@ Each pointer $p = \langle \text{prov}, \text{hash}, \text{digest} \rangle$ carri
 
 1. **Event Hooks**: Subscribe to turn boundaries and tool-result writes; tool outputs—the primary driver of bloat—are pruned/distilled and archived per P1.
 2. **Context Provider**: Injects $R_t$ (constitutional kernel + focal working set + push recall block) into outbound prompt batches and consumes host token telemetry.
-3. **Agent Tools (Pull Channel, Supplementary)**: Exposes `resido_*` tools (`resido_recall`, `resido_report`, `resido_status`, etc., with legacy `ledger_*` compatibility aliases) so models can inspect or curate memory explicitly. Crucially, **the primary channel is Push** (v0.3 revision): automatic recall executes during pre-step context assembly from the active user prompt and focal seeds—relying on the model to "remember to call recall" contradicts the attention-budget first principle.
+3. **Agent Tools (Pull Channel, Supplementary)**: Exposes 7 pure-SQLite `resido_*` tools (`resido_status`, `resido_report`, `resido_recall`, `resido_live`, `resido_ingest`, `resido_workset`, `resido_result`) so models can inspect or curate memory explicitly. Crucially, **the primary channel is Push** (v0.3 revision): automatic recall executes during pre-step context assembly from the active user prompt and focal seeds—relying on the model to "remember to call recall" contradicts the attention-budget first principle.
 4. **Observability Stream**: Structured events (`events.jsonl` and SQLite telemetry tables) aligned with OTel GenAI conventions [26], recording atom-level decisions, trigger reasons, and recall citation loops.
 5. **Background Jobs**: Sleep-time consolidation, pre-distillation during user reading windows, and canary audits execute asynchronously.
 
@@ -178,33 +201,33 @@ Boundary with adjacent capabilities: cross-session search finds historical trans
 **Definition 5 (Segmentation and Atom Emission).** A segmentation operator $\mathrm{seg}(\cdot)$ splits $e_t$ into semantic spans $(s_1, \dots, s_k)$, and a tagging function $\phi$ maps each span to an atom:
 
 ```math
-\phi(s) = \langle \mathrm{type}(s),\; \mathrm{text}(s),\; \mathrm{span}(s),\; \mathrm{prov}(s),\; \mathrm{ts} \rangle, \qquad \mathrm{type}(s) \in T \tag{1}
+\phi(s) = \langle \mathrm{type}(s),\; \mathrm{text}(s),\; \mathrm{span}(s),\; \mathrm{prov}(s),\; \mathrm{ts} \rangle, \qquad \mathrm{type}(s) \in T \qquad \text{(1)}
 ```
 
 where $T = \{\mathrm{GOAL}, \mathrm{CONSTRAINT}, \mathrm{DECISION}, \mathrm{FACT}, \mathrm{LESSON}, \mathrm{OPEN}, \mathrm{PROCESS}\}$. Whenever $\mathrm{type}(s) = \mathrm{PROCESS}$, $\mathrm{text}(s) = \mathrm{distill}(s)$ explicitly preserves numeric constants, negations, and failure causes, and attaches $\mathrm{pointer}(s) = \langle \mathrm{prov}(s), \mathrm{hash}(s), \mathrm{digest}(s) \rangle$ (P1/P3). Output is $A_t = \{\phi(s) : s \in \mathrm{seg}(e_t)\}$, executed in batch with a lightweight model at $O(1)$ LLM calls per fold.
 
 ### 5.2 Algorithm 2: Salience Scoring and Forgetting–Rehearsal Dynamics
 
-For each atom $a$, base salience is computed as:
+For each atom $a$, non-negative base encoding salience is computed as:
 
 ```math
-S(a) = w_1 \cdot \mathrm{Novelty}(a) + w_2 \cdot \mathrm{GoalRel}(a) + w_3 \cdot \mathrm{Impact}(a) + w_4 \cdot \mathrm{Reuse}(a) + w_5 \cdot \mathrm{Trust}(a) - w_6 \cdot \mathrm{Redundancy}(a)
+S(a) = \max\Big(0,\; w_1 \cdot \mathrm{Novelty}(a) + w_2 \cdot \mathrm{GoalRel}(a) + w_3 \cdot \mathrm{Impact}(a) + w_5 \cdot \mathrm{Trust}(a) - w_6 \cdot \mathrm{Redundancy}(a)\Big)
 ```
 
-- $\mathrm{Novelty}(a) = 1 - \max_{b \in M} \cos(\phi(a), \phi(b))$ against existing memory $M$;
-- $\mathrm{GoalRel}(a) = \cos(\phi(a), \phi(g_t))$ against current goal $g_t$;
+where weights satisfy $w_i \ge 0$, feature terms lie in $[0, 1]$ (`Impact` $\in \{0, 1\}$), and:
+- $\mathrm{Novelty}(a) = 1 - \max_{b \in M} \cos(v_a(a), v_a(b))$ against existing memory $M$ (via atom embedding $v_a(\cdot)$);
+- $\mathrm{GoalRel}(a) = \cos(v_a(a), v_q(g_t))$ against current goal $g_t$;
 - $\mathrm{Impact}(a) \in \{0, 1\}$: whether $a$ modifies `GOAL` / `DECISION` / `CONSTRAINT`;
-- $\mathrm{Reuse}(a) = 1 + \log(1 + \mathrm{access}(a))$ (rehearsal gain);
 - $\mathrm{Trust}(a)$: source reliability prior — user statement `1.0` > tool output `0.8` > model inference `0.6` (adaptable via Algorithm 7);
 - $\mathrm{Redundancy}(a)$: overlap with already-resident state.
 
-Temporal decay with rehearsal refresh (Ebbinghaus + spacing effect):
+Rehearsal operates exclusively inside temporal vitality (Ebbinghaus decay + spacing effect, with $\tau > 0$, $\alpha_{\mathrm{reuse}} \ge 0$, $\Delta t \ge 0$, $\mathrm{access}(a) \in \mathbb{Z}_{\ge 0}$):
 
 ```math
-S_{\Delta t}(a) = S(a) \cdot \exp(-\Delta t / \tau) \cdot \big(1 + \log(1 + \mathrm{access}(a))\big)
+S_{\Delta t}(a) = S(a) \cdot \exp(-\Delta t / \tau) \cdot \big(1 + \alpha_{\mathrm{reuse}} \log(1 + \mathrm{access}(a))\big)
 ```
 
-Unaccessed atoms decay over time; every recall or citation refreshes their vitality. `CONSTRAINT` atoms are exempt from decay under P2.
+Unaccessed atoms decay monotonically over time (with $S(a) \ge 0$ preventing sign-inversion artifacts); every recall or citation refreshes their vitality via $\mathrm{Reuse}(a) = 1 + \alpha_{\mathrm{reuse}} \log(1 + \mathrm{access}(a))$. `CONSTRAINT` atoms are exempt from decay under P2.
 
 ### 5.3 Algorithm 3: Routing and Budget Paging
 
@@ -217,13 +240,13 @@ Unaccessed atoms decay over time; every recall or citation refreshes their vital
 \mathrm{TL0}, & S(a) \ge \theta_{\mathrm{resident}} \\
 \mathrm{TL1} \cup \mathrm{TL2} \text{ (keep pointer)}, & \theta_{\mathrm{keep}} \le S(a) < \theta_{\mathrm{resident}} \\
 \mathrm{TL3}, & S(a) < \theta_{\mathrm{keep}}
-\end{cases} \tag{2}
+\end{cases} \qquad \text{(2)}
 ```
 
 **Definition 7 (Density-Greedy Budget Paging).** Whenever $\sum_{a \in R_t} \mathrm{tok}(a) > B$, repeatedly evict the lowest value-density non-constitutional atom until within budget:
 
 ```math
-a^* = \arg\min_{a \in R_t \setminus C} \frac{S_{\Delta t}(a)}{\mathrm{tok}(a)}, \qquad R_t \leftarrow R_t \setminus \{a^*\}, \quad \text{retain } \mathrm{pointer}(a^*) \tag{3}
+a^* = \arg\min_{a \in R_t \setminus C} \frac{S_{\Delta t}(a)}{\mathrm{tok}(a)}, \qquad R_t \leftarrow R_t \setminus \{a^*\}, \quad \text{retain } \mathrm{pointer}(a^*) \qquad \text{(3)}
 ```
 
 Invariant: eviction never touches constitutional block $C$ (P2), and every evicted item retains its pointer.
@@ -253,31 +276,33 @@ Writes obey a strict *delta-only* policy: artifacts reconstructible from disk or
 **Definition 8 (Cue Expansion and Three-Channel Retrieval).** Expand cue entities $E = \mathrm{ent}(q)$, $Q = \{q\} \cup \mathrm{gen}(E)$, and execute three parallel retrievers:
 
 ```math
-C_{\mathrm{sparse}} = \mathrm{BM25}(Q, \mathrm{TL1}) \tag{4}
+C_{\mathrm{sparse}} = \mathrm{BM25}(Q, \mathrm{TL1}) \qquad \text{(4)}
 ```
 
 ```math
-C_{\mathrm{dense}} = \operatorname{top-}k \big\{ \cos(\phi(Q), v(a)) : a \in \mathrm{idx}(\mathrm{TL1} \cup \mathrm{TL2}) \big\} \tag{5}
+C_{\mathrm{dense}} = \operatorname{arg\,top-}k_{a \in \mathrm{idx}(\mathrm{TL1} \cup \mathrm{TL2})} \cos\!\big(v_q(Q), v_a(a)\big) \qquad \text{(5)}
 ```
 
 ```math
-C_{\mathrm{graph}} = \mathrm{RWR}(E, \mathrm{TL2}), \qquad r = c \cdot W r + (1 - c) p_0, \quad \text{select top-}m \text{ nodes} \tag{6}
+C_{\mathrm{graph}} = \mathrm{RWR}(E, \mathrm{TL2}), \qquad \mathbf{r}_{\mathrm{rw}} = c \cdot W \mathbf{r}_{\mathrm{rw}} + (1 - c) \mathbf{p}_0, \quad \text{select top-}m_{\mathrm{rw}} \text{ nodes} \qquad \text{(6)}
 ```
+
+where $v_q(Q)$ and $v_a(a)$ denote query and indexed-atom embedding vectors.
 
 **Definition 9 (Fusion Reranking and Budget Packing).** Score candidates over $C_{\mathrm{sparse}} \cup C_{\mathrm{dense}} \cup C_{\mathrm{graph}}$ and pack under recall budget $B_{\mathrm{recall}}$ with Maximal Marginal Relevance (MMR):
 
 ```math
-\mathrm{score}(a) = \alpha \cdot \mathrm{rel}(a) + \beta \cdot \mathrm{prox}_{\mathrm{graph}}(a) + \gamma \cdot \mathrm{recency}(a) + \delta \cdot \mathrm{trust}(a) - \varepsilon \cdot \mathrm{superseded}(a) \tag{7}
+\mathrm{score}(a) = \alpha \cdot \mathrm{rel}(a) + \beta \cdot \mathrm{prox}_{\mathrm{graph}}(a) + \gamma \cdot \mathrm{recency}(a) + \delta \cdot \mathrm{trust}(a) - \varepsilon \cdot \mathrm{superseded}(a) \qquad \text{(7)}
 ```
 
 ```math
-C^* = \arg\max_{C} \sum_{a \in C} \mathrm{score}(a) \quad \text{s.t.} \quad \sum_{a \in C} \mathrm{tok}(a) \le B_{\mathrm{recall}} \text{ (MMR-deduplicated)} \tag{8}
+C^* = \arg\max_{C} \sum_{a \in C} \mathrm{score}(a) \quad \text{s.t.} \quad \sum_{a \in C} \mathrm{tok}(a) \le B_{\mathrm{recall}} \text{ (MMR-deduplicated)} \qquad \text{(8)}
 ```
 
 **Definition 10 (Ordered Injection and Three-Way Refresh).** Inject in priority order `CONSTRAINT ≻ GOAL ≻ DECISION ≻ FACT/LESSON ≻ PROCESS`, refreshing $R$ via invariant-preserving merge:
 
 ```math
-R' = \mathrm{MERGE}\big(R,\; C^*,\; \text{invariant} = \text{constitutional block append-only}\big) \tag{9}
+R' = \mathrm{MERGE}\big(R,\; C^*,\; \text{invariant} = \text{constitutional block append-only}\big) \qquad \text{(9)}
 ```
 
 Why three channels: BM25 anchors exact identifiers and negations (a classic dense-embedding blind spot); dense search covers paraphrases; RWR recovers multi-hop relational chains [15].
@@ -368,13 +393,13 @@ Because **false-positive switches are far costlier than delayed switches** (a wr
 
 Driven by a weighted **focal seed** $S$ (constitution + active focus + current prompt; on large-jump switches, old focal weights decay exponentially to zero while retaining constitution):
 
-**Definition 11 (Confidence-Gated Cascade Recall).** Route $(r, m) = \mathrm{ClusterRoute}(S, \text{top-}m=3)$ and compute calibrated confidence $\mathrm{conf} = \mathrm{Calibrate}(m)$. Retrieval is gated rather than funneled:
+**Definition 11 (Confidence-Gated Cascade Recall).** Route $(r_c, m_c) = \mathrm{ClusterRoute}(S, \text{top-}k_{\mathrm{cluster}}=3)$ and compute calibrated confidence $\mathrm{conf} = \mathrm{Calibrate}(m_c)$. Retrieval is gated rather than funneled:
 
 ```math
 C = \begin{cases}
 \mathrm{Parallel}\big(\text{In-Cluster 3-Channel},\; \text{Constrained RWR}_{\le 2\text{-hop}}\big), & \text{if } \mathrm{conf} \ge \tau \text{ and not first post-switch turn} \\
-\mathrm{Parallel}\big(\text{Flat 3-Channel Fallback},\; \text{Top-}m \text{ Mixed Quota}\big), & \text{otherwise}
-\end{cases} \tag{10}
+\mathrm{Parallel}\big(\text{Flat 3-Channel Fallback},\; \text{Top-}k_{\mathrm{cluster}} \text{ Mixed Quota}\big), & \text{otherwise}
+\end{cases} \qquad \text{(10)}
 ```
 
 Final candidates undergo Reciprocal Rank Fusion (RRF) and budget-constrained MMR (biasing $\lambda \to 0.8$ toward relevance on the first post-switch turn). **Cascade is a gate, not a funnel**: high confidence narrows the search space, while low confidence or first-turn switches fall back to flat retrieval—guaranteeing **worst-case parity with the flat baseline**. RAPTOR-style cluster summary nodes [31] provide coarse context; RWR uses restart probability `0.3–0.5` (`0.5–0.7` on large jumps), ≤2 hops, and top-5% hub-edge annealing to prevent cross-topic bleed.
@@ -400,7 +425,7 @@ End-to-end retrieval totals ~110–175 ms (`p95 < 200 ms`). Because **large-jump
 
 ## 8. Foldable-Span SNR, Cold-Start Governance, and Production v2 / v0.6 Architecture (v0.5–v0.6)
 
-Extended real-world production runs (single-session transcripts reaching 70 MB and host data directories accumulating 15,700+ fragmented files totaling 346 MB) exposed three systemic root causes hidden in synthetic benchmarks: (1) **trigger mismatch** from fixed turn counts (`turns=6`), (2) **dual-runtime & fragmented-storage bottlenecks** from spawning Python (`cl.py`) subprocesses and scanning thousands of files, and (3) **missing human-in-the-loop correction and rollback**. Sections 8.1–8.4 present the v0.5 (engine v2) overhaul; Section 8.5 details the v0.6 / Resido v0.2 production hardening and three-package open-source architecture.
+Extended real-world production runs (single-session transcripts reaching 70 MB and host data directories accumulating 15,700+ fragmented files totaling 346 MB) exposed three systemic root causes hidden in synthetic benchmarks: (1) **trigger mismatch** from fixed turn counts (`turns=6`), (2) **dual-runtime & fragmented-storage bottlenecks** from spawning Python (`cl.py`) subprocesses and scanning thousands of files, and (3) **missing human-in-the-loop correction and rollback**. Sections 8.1–8.4 present the v0.5 (engine v2) overhaul; Sections 8.5–8.7 detail the v0.6 / Resido v0.2–v0.3 hardening (Delta v2, KV-ROI, multimodal governance, zero-copy Zstd rollback, Schema v2, bounded persistence, and the three-package open-source ecosystem); and Section 8.8 presents the post-audit v0.7 theoretical extensions.
 
 ### 8.1 Failure of Turn-Count Triggers and Dual Blind Spots of Naive SNR
 
@@ -429,22 +454,26 @@ Hence the v0.5 triggering principle: **drive paging by Foldable-Span SNR, guard 
   2. **Consumed tool payloads** $T_{\mathrm{tool}}$: oversized old-turn `tool/result` bodies, long `tool-call` arguments, and old-turn thinking traces;
   3. **Duplicate payloads** $T_{\mathrm{dup}}$: repeated file reads or stack traces caught via $O(1)$ head/tail fingerprints (first 140 chars + last 80 chars + length bucket, avoiding full-string hashing over multi-MB dumps).
 
-Foldable-span SNR and net newly foldable volume are defined as:
+Let gross span volume be $T_{\mathrm{fold}} \equiv T_{\mathrm{sig}} + T_{\mathrm{noise}}$. Foldable-span SNR and net newly foldable volume $`T_{\mathrm{new\_fold}}`$ are defined as:
 
 ```math
-\mathrm{SNR}(\mathrm{shadow}) = \frac{T_{\mathrm{sig}}}{\max(1,\; T_{\mathrm{sig}} + T_{\mathrm{noise}})} \tag{11}
+\mathrm{SNR}(\mathrm{shadow}) = \frac{T_{\mathrm{sig}}}{\max(1,\; T_{\mathrm{sig}} + T_{\mathrm{noise}})} \qquad \text{(11)}
 ```
 
 ```math
-T_{\mathrm{new\_fold}} = \max\big(0,\; T_{\mathrm{sig}} + T_{\mathrm{noise}} - T_{\mathrm{checkpoint}}\big) \tag{12}
+T_{\mathrm{new\_fold}} = \max\big(0,\; T_{\mathrm{fold}} - T_{\mathrm{checkpoint}}\big) \qquad \text{(12)}
 ```
 
-**Stateless Hysteresis Property**: Because a fold replaces the old `shadow` with a single structured `compact-checkpoint` counted as $T_{\mathrm{checkpoint}}$ inside signal rather than noise, $T_{\mathrm{noise}}$ and $T_{\mathrm{new\_fold}}$ in any post-fold span **mathematically equal the net delta since the previous fold**. No volatile in-memory counters exist, yielding zero drift across arbitrary host restarts.
+**Stateless Hysteresis Property**: Because a fold replaces the old `shadow` with a single structured `compact-checkpoint` counted as $T_{\mathrm{checkpoint}}$ inside signal rather than noise, $T_{\mathrm{noise}}$ and $`T_{\mathrm{new\_fold}}`$ in any post-fold span **mathematically equal the net delta since the previous fold** (while $`T_{\mathrm{fold}} = T_{\mathrm{new\_fold}}`$ identically on cold starts where $T_{\mathrm{checkpoint}} = 0$). No volatile in-memory counters exist, yielding zero drift across arbitrary host restarts.
 
-**Definition 13 (Three-Arm Trigger with Debounce).** Let `coldStart = (priorCheckpoints == 0 ∧ checkpointsOnSurface == 0)` and `capRatio = pressureTokens / contextWindow`. Subject to cooldown $\Delta t \ge \tau_{\min}$ (default `60 s`, waived on cold start) and delta debounce ($T_{\mathrm{noise}} \ge \Delta_{\mathrm{noise}} \lor T_{\mathrm{new\_fold}} \ge \Delta_{\mathrm{fold}} \lor \mathrm{capRatio} \ge \theta_{\mathrm{cap}}$, defaults `3,000` / `6,000` tok), triggering evaluates a three-arm disjunction:
+**Definition 13 (Three-Arm Trigger with Debounce).** Let `coldStart = (priorCheckpoints == 0 ∧ checkpointsOnSurface == 0)` and `capRatio = pressureTokens / contextWindow`. Subject to cooldown $\Delta t \ge \tau_{\min}$ (default `60 s`, waived on cold start) and delta debounce ($`T_{\mathrm{noise}} \ge \Delta_{\mathrm{noise}} \lor T_{\mathrm{new\_fold}} \ge \Delta_{\mathrm{fold}} \lor \mathrm{capRatio} \ge \theta_{\mathrm{cap}}`$, defaults `3,000` / `6,000` tok), triggering evaluates a three-arm disjunction:
 
 ```math
-\mathrm{Trigger}(\mathrm{shadow}) = \big(\neg\mathrm{coldStart} \land \mathrm{SNR} < \theta_{\mathrm{snr}} \land T_{\mathrm{noise}} \ge N_{\min}\big) \;\lor\; \big(\mathrm{coldStart} \land (T_{\mathrm{noise}} \ge N_{\mathrm{cold}} \lor T_{\mathrm{fold}} \ge F_{\mathrm{cold}})\big) \;\lor\; \big(T_{\mathrm{new\_fold}} \ge F_{\max} \lor \mathrm{capRatio} \ge \theta_{\mathrm{cap}}\big) \tag{13}
+\begin{aligned}
+\mathrm{Trigger}(\mathrm{shadow}) &= \big(\neg\mathrm{coldStart} \land \mathrm{SNR} < \theta_{\mathrm{snr}} \land T_{\mathrm{noise}} \ge N_{\min}\big) \\
+&\quad \lor\; \big(\mathrm{coldStart} \land (T_{\mathrm{noise}} \ge N_{\mathrm{cold}} \lor T_{\mathrm{fold}} \ge F_{\mathrm{cold}})\big) \\
+&\quad \lor\; \big(T_{\mathrm{new\_fold}} \ge F_{\max} \lor \mathrm{capRatio} \ge \theta_{\mathrm{cap}}\big) \qquad \text{(13)}
+\end{aligned}
 ```
 
 Production defaults: $\theta_{\mathrm{snr}} = 0.35$ (>65% noise), $N_{\min} = 5{,}000$ tok, $N_{\mathrm{cold}} = 3{,}500$ tok, $F_{\mathrm{cold}} = 8{,}000$ tok, $F_{\max} = 18{,}000$ tok, $\theta_{\mathrm{cap}} = 0.42$ (acting proactively ahead of typical 50% host walls). The three arms log distinctly as `snr-degraded`, `snr-coldstart`, and `capacity-ceiling`.
@@ -459,7 +488,7 @@ Production defaults: $\theta_{\mathrm{snr}} = 0.35$ (>65% noise), $N_{\min} = 5{
 |---|---|---|---|
 | **Regime A: Fresh short session** | 0 memories, Turns 1–3 read one ~2.5k-tok file | Small-denominator SNR drop causes premature folding | `keepRecentTurns=2` leaves empty `shadow` in Turns 1–2; Turn 3 shielded by `N_cold=3,500` / `F_cold=8,000` floors |
 | **Regime B: Restarted long session** | Reopened legacy session: `checkpoints=0` in DB but tens of thousands of tokens live on surface | Volatile counter resets; silent for 6 turns | Scans live surface directly; triggers `snr-coldstart` baseline on the very first turn (zero wait) |
-| **Regime C: Early-turn tool storm** | Turn 1 alone injects ≥15,000 tok of tool noise | `keepRecentTurns=2` blocks folding, yet folding an in-flight Turn 1 truncates live evidence | **Once Turn 2 starts (`realTurns ≥ 2`)**: dynamically shrinks `keepRecentTurns` to `1` (folds completed Turn 1, protects live Turn 2); **inside Turn 1 (`realTurns ≤ 1`)**: never interrupts in-flight turn—delegates to intra-turn `tool-result-pruner` |
+| **Regime C: Early-turn tool storm** | Turn 1 alone injects ≥15,000 tok of tool noise | `keepRecentTurns=2` blocks folding, yet folding an in-flight Turn 1 truncates live evidence | **Once Turn 2 starts (`realTurns ≥ 2` and Turn-1 noise `≥ 15,000` tok)**: dynamically shrinks `keepRecentTurns` to `1` (folds completed Turn 1, protects live Turn 2); **inside Turn 1 (`realTurns ≤ 1`)**: never interrupts in-flight turn—delegates to intra-turn `tool-result-pruner` (complemented from Iter 6 onward by `selectSubTurnShadowSpan`, which engages intra-turn compaction only past `subTurnMinStep=12` under extreme noise/ceiling pressure) |
 
 ### 8.4 Production v2 Core: Single-File SQLite, Structured Distillation & Human-in-the-Loop
 
@@ -467,19 +496,19 @@ Production defaults: $\theta_{\mathrm{snr}} = 0.35$ (>65% noise), $N_{\min} = 5{
 
 *Figure 3: Shipped v0.6 / v0.3 runtime pipeline (left: exact `agent/pre-step` and `session/event` hook order in `packages/dsh/index.js`, native `image/offload`, Delta v2 `supersedes_id` evolution, and cross-OS zero-copy Zstd frame rollback) and host-agnostic three-package open-source topology (right: `@resido/core` 10 subpaths, `@resido/mcp`, `@resido/dsh`, and strictly decoupled `eval/`).*
 
-1. **In-Process Single-File SQLite (Zero Python)**: Powered by Node.js 24 built-in `node:sqlite` (`WAL + FTS5 + CJK LIKE fallback`), collapsing 15,700+ fragmented v1 files into one database (`meta`, `memories`+`memories_fts`, `checkpoints`, `gate_events`, `recall_events`, `curation_log`). Legacy migration applies a *minimal-hygiene rule*—importing only manually pinned/locked items while discarding thousands of noisy regex-extracted v1 atoms.
+1. **In-Process Single-File SQLite (Zero Python)**: Powered by Node.js 24 built-in `node:sqlite` (`WAL + FTS5 + CJK LIKE fallback`), collapsing 15,700+ fragmented v1 files into one database `resido.db` (compatible with legacy `ledger.db`, comprising 7 core tables: `meta`, `memories`+`memories_fts`, `checkpoints`, `gate_events`, `curation_log`, `recall_events`, `session_snapshots`). Legacy migration applies a *minimal-hygiene rule*—importing only manually pinned/locked items while discarding thousands of noisy regex-extracted v1 atoms.
 2. **Structured LLM Distillation with Five Guardrails**: (i) disables implicit chain-of-thought (`reasoningEffort: "off"`) or raises `maxTokens ≥ 4096` if reasoning is forced; (ii) validates per-memory source `{text, seqs}` against transcript whitelists with deterministic lexical fallback; (iii) rejects `finish.reason="max-tokens"` truncations and falls back cleanly; (iv) decouples SQLite persistence from surface replacement so concurrent `surface-changed` races never waste distillation tokens; (v) unifies `shadowPriceTokens` and `resolveContextWindow`.
 3. **Zero-LLM Push Auto-Recall & Citation Loop (`1–2 ms`)**: Executes on `agent/pre-step` (`step===1`), querying out-of-window session archives and cross-session `project`/`global` memories via FTS5 + CJK 2-gram + semantic `tags`, capped at ≤500 tokens and injected natively (`runtime-context / recall`), then auditing `assistant/message` responses to record `recall_events.cited`.
 4. **4-View Human-in-the-Loop Workbench & Eval Decoupling**: Consolidates the UI into `Cockpit`, `Workbench` (inline CRUD, `user_locked` / `auto_protected` badges, fold Diff, O(1) verbatim provenance, live SNR health bar), `Timeline` (fold/recall/gate/curation history with one-click atomic rollback, upgraded to cross-OS zero-copy Zstd frame rollback in v0.3; see §8.6), and `Settings` (policy + multimodal/storage controls + on-demand cold-session import). All evaluation harnesses are strictly decoupled into `eval/`.
 5. **Day-0 Adoption & Head-Tail Anchoring**: Preserves opening-turn quotas (`buildDistillInput`) so 60×3 KB tool floods cannot erase Turn-1 constraints; read-only Day-0 adoption (`adoptExistingSession`) distinguishes generic host compactions from Resido checkpoints without touching `session.surface`; sub-turn timeouts (`35 s`) skip safely rather than overwriting fresh work with stale snapshots.
-6. **Zero-Touch Auto-Protection & `project_key` Isolation (Schema v7)**: Automatically protects hard constraints on Turn 1 (`auto_protected=1`), promotes items surviving ≥3 folds to `scope='project'` bound strictly to canonical workspace `project_key` (`0.0%` cross-project leakage), and supports 3 ms zero-decompression discovery of cold `.jsonl.zstd` sessions.
+6. **Zero-Touch Auto-Protection & `project_key` Isolation (Schema v7)**: Distinguishes **`Tier-0a`** (`user_locked=1`) from **`Tier-0b`** (`auto_protected=1`), automatically shielding hard constraints on Turn 1, promoting items surviving ≥3 folds to `scope='project'` bound strictly to canonical workspace `project_key` (`0.0%` cross-project leakage), and supporting 3 ms zero-decompression discovery of cold `.jsonl.zstd` sessions.
 7. **Incremental Delta Distillation, 3-Channel Push Recall & Honest Accounting**: Once ≥3 active memories exist, switches from full rewrite (`O(|M|)`) to compact `M1..Mn` delta operations (`keep/update/add/drop`, `O(|Δ|)`), cutting production `sub-turn` latency from **17.8 s to 7.8 s (-56%, zero failures)**; expands Push recall with `focus-augmented` (strictly filtering small talk, `0.0% FPR`) and mid-turn `tool-discovery` channels; and reports **net savings after deducting Resido's own distillation tokens (`netAfterDistillTokens`)**.
 
 ### 8.5 v0.6 / Resido v0.2 Evolution: Delta v2 Supersession, KV-ROI, Dual-State Rollback & 3-Package Architecture
 
 To serve the broader open-source ecosystem beyond a single host, **v0.6 (npm `v0.2.0`)** completes four architectural upgrades:
 
-1. **Delta v2 Explicit Supersession Chain (Schema v8, `supersedes_id`)**: Previously, non-user-locked but auto-protected (`auto_protected=1`) decisions were difficult to retire cleanly when plans changed, risking coexisting old/new rules. Delta v2 adds an explicit `replace` operation targeting `M_k`: on write, the engine atomically archives the superseded row, links `supersedes_id` (inheriting protection while still blocking unauthorized overwrites of `user_locked` invariants), and filters superseded ancestors out of `searchRecallPool`.
+1. **Delta v2 Explicit Supersession Chain (Schema v8, `supersedes_id`)**: Previously, non-user-locked but auto-protected (`auto_protected=1`) decisions were difficult to retire cleanly when plans changed, risking coexisting old/new rules. Delta v2 adds an explicit `replace` operation targeting `M_k`: on write, the engine atomically archives the superseded row, links `supersedes_id` (inheriting protection while still blocking unauthorized overwrites of `user_locked` invariants), and filters superseded ancestors out of `searchRecallPool` (upgrading Eq. (7)'s soft penalty $-\varepsilon \cdot \mathrm{superseded}(a)$ to deterministic candidate-pool exclusion in production recall).
 2. **Script-Aware Token Metering & KV-Cache-Aware ROI (Schema v9/v10)**: Replaces coarse `chars/4` estimates with an $O(N)$ script-weighted estimator (`@resido/core/tokens`: CJK `0.68`, ASCII alphanumeric `0.25`, code punctuation `0.35`, emoji surrogate pairs) and persists real streamed LLM `usage` (including `cachedInputTokens`) in `checkpoints`. The cockpit and eval ledger compute **KV prefix rebuild overhead**, **3-step net savings**, and **average break-even step count** from real telemetry rather than heuristics.
 3. **Atomic Dual-State Reversible Rollback & Security Guardrails**: Before folding, v0.2 captured both a synchronous SQLite memory snapshot (`memories_snapshot_json`) and an async APFS `clonefile` COW transcript snapshot (upgraded in v0.3 to cross-platform zero-copy Zstd frame rollback; see §8.6). One-click rollback atomically restores both disk transcript and SQLite memory while preserving post-fold manual locks; `apply-failed` triggers automatic compensation so surface and ledger never diverge. Built-in security hardening adds automatic secret redaction (`[REDACTED]`), cross-origin CSRF guards on all HTTP endpoints, and path-confinement fences for cold-session imports.
 4. **Host-Agnostic Three-Package Architecture (`@resido/core` + `@resido/mcp` + `@resido/dsh`)**:
@@ -508,13 +537,90 @@ A deeper 10-day production database and live working-set audit (`2026-12-04 → 
    - **Working-set SNR erosion**: Inspecting an active multi-turn working set (`3,037 chars / 1,336 tok`) exposed four recurring defects: (i) the `goal` slot could silently vanish across incremental folds; (ii) obsolete milestone status (e.g., earlier-version test failures) lingered in `decisions` as "zombie entries" once auto-protected; (iii) one-off research findings leaked into `constraints` and promoted to project scope; and (iv) `progress` accumulated 9–10 verbose bullets while `open_issue` and `next_step` shared a single mixed block—and host B-path official compaction (`officialMode="preserve-official"`) reverted structured working sets back into free-form prose.
    - **Unbounded persistence growth**: Over 10 active days the single SQLite store grew to **`11.74 MB`** (`8,832 KB` main DB + `3,191 KB` WAL, peak `+1.87 MB/day`): `checkpoints` (`827` rows) accounted for **84% of all payload (`6,195 KB`)**—dominated by `memories_snapshot_json` (`3,458 KB`), `working_set` (`1,356 KB`), `diff_json` (`1,242 KB`), and `331` `skipped` rows with no global cap; `active` memories of closed sessions never archived; and SQLite's default `PRAGMA auto_vacuum = 0` (NONE) prevented deleted pages from returning to disk.
 2. **Strict 6-Slot Working-Set Contract (Schema v2)**:
-   - Enforces six deterministic slots with **per-slot hard cardinality caps (`DEFAULT_SLOT_CAPS`)**: `goal` (`1`), `constraints` (`≤6`, with `user_locked` and `auto_protected` exempt from eviction), `decisions` (`≤5`), `verified_state` (`≤5`, mapped to `progress` for verified file paths, metrics, and artifacts), `open_questions` (`≤5`, mapped to `open_issue`), and `next_action` (`1`, mapped to `next_step`), targeting crisp ≤70-char bullets instead of prose.
+   - Enforces six deterministic slots with **per-slot hard cardinality caps (`DEFAULT_SLOT_CAPS`)**: `goal` (`1`), `constraints` (`≤6`, where all `Tier-0a` `user_locked` and `Tier-0b` `auto_protected` invariants are strictly P2-exempt from eviction and lower-priority excess candidates retire/condense non-lossily), `decisions` (`≤5`), `verified_state` (`≤5`, mapped to `progress` for verified file paths, metrics, and artifacts), `open_questions` (`≤5`, mapped to `open_issue`), and `next_action` (`1`, mapped to `next_step`), targeting crisp ≤70-char bullets instead of prose.
    - **Four companion mechanisms**: (i) **dual-friendly rendering + structured `schema` JSON**: keeps existing bracket anchors while exposing canonical Schema v2 keys (`〔当前目标〕 goal:`, `〔生效约束〕 constraints:`, `〔关键决策〕 decisions:`, `〔已验证进展〕 verified_state:`, `〔待确认事项〕 open_questions:`, `〔下一步〕 next_action:`), and returns a machine-readable `schema` object from `renderWorkingSet()`; (ii) **anti-zombie evolution (`retire` + `goal` continuity)**: extends Delta v2 with `retire: [{ id, reason }]` so models can cleanly retire obsolete non-`user_locked`, non-`constraint` items (audited in `curation_log`) while preserving the active `goal` if a Delta omits it; (iii) **structured B-path default (`officialMode="structured-schema"`)**: replaces host prose compaction with the structured 6-slot working set whenever structured memories exist (keeping `"preserve-official"` opt-in); and (iv) **online agent alignment**: zero-downtime cutover in DSH plus tightened per-slot caps and structured `schema` in subagent inheritance, and canonical slot aliases (`verified_state` / `open_questions` / `next_action`) plus structured `schema` JSON in `@resido/mcp`.
 3. **Four-Layer Bounded SQLite Persistence (Steady-State Ceiling `~5–15 MB`)**:
    - **Tiered `checkpoints` payload pruning & global cap**: deletes `skipped` rows `>3 d`; caps rows at `50 / session` and `1,500` globally; nulls `memories_snapshot_json` beyond newest `3 / session` or `>7 d`; nulls `working_set` and `diff_json` beyond newest `10 / session` or `>14 d` while keeping lightweight telemetry columns intact for KPIs;
    - **Stale-session archival & per-project active cap**: transitions non-locked `active` session memories inactive for `>30 d` to `status='archived'` (preserving cold recall and lookup-by-ID), caps archived rows at `1,500` (`>30 d` overflow pruned), and caps non-locked `scope='project'` active rows at `30 / project_key` (`user_locked = 1` remains 100% exempt);
    - **`curation_log` TTL**: enforces a `30 d` / `1,500`-row ceiling while always preserving the newest `200` entries for undo;
    - **Incremental disk reclamation**: enables `PRAGMA auto_vacuum = INCREMENTAL` on newly created databases, executes non-blocking `PRAGMA incremental_vacuum(128)` during retention passes, and exposes `compactDatabase()` to migrate legacy `auto_vacuum = 0` databases safely.
+
+### 8.8 Post-v0.3 Audit & v0.7 Theoretical Model: Execution-Control State Projection and Elastic Multi-Factor Paging *(Theoretical Extension, Pending Shadow Evaluation)*
+
+> **Implementation Status Note**: While Sections 8.1–8.7 describe the shipped v0.2–v0.3 runtime, a subsequent code-level audit of `@resido/core` and `@resido/dsh` uncovered two systemic limitations that remain unaddressed in v0.3. This section formalizes the root-cause analysis and the **v0.7 theoretical architecture** prior to code rollout and offline replay validation.
+
+#### 8.8.1 Code-Level Root-Cause Audit: Why Planning Loops Stall and Hard Cliffs Mis-Trigger
+
+1. **Four-Layer Loss of Execution-Control State (`todo_write` / Planning Tools)**:
+   - **Layer 1 — Tool-semantic blindness in intra-turn pruning (`pruner.js`)**: `selectPrunableToolResults` filters `tool/result` nodes purely by position (`idx < protectedCutoffIdx`, `keepRecentToolResults=4`) and raw character length (`thresholdChars=3000`), without resolving the paired `tool-call` name or semantic role. Multi-kilobyte planning payloads or `plan.md` reads are middle-sliced to `600 + 400` code points after 4 steps. Conversely, for tools like DSH `todo_write` whose task list resides in `assistant/message` `tool-call` arguments while `tool/result` holds a short receipt (e.g., `"Updated todo list: ..."`), `pruner.js` never touches the call—leading operators to misattribute the failure solely to pruning while the decisive loss occurs downstream.
+   - **Layer 2 — `tool-call` invisibility and host-event deafness in compaction (`media.js`, `llm_distill.js`, `snr.js`, `compact.js`, `distill.js`)**: Both cross-turn `selectShadowSpan` (`keepRecentTurns=2`) and intra-turn `selectSubTurnShadowSpan` (`subTurnMinStep=12` in `snr.js`/`distill.js`, retaining `retainTailSteps=6` up to `8` steps under `retainTailTokens=16,000` in `compact.js`) fold early steps where multi-step plans originate. Crucially, `formatEventTextWithMedia` (`media.js`) extracts only `b.text` and image blocks—**completely dropping `tool-call` / `tool_use` blocks and their arguments**—while `buildDistillInput` clips `tool/result` to `320` characters in lowest-priority Tier C and ignores host control events (`todo/write`, `team/task`, `plan/mode`). Moreover, `distill.js` hardcodes `preserveSeqs=[]`, and `selectSubTurnShadowSpan` protects `activeTurnUserText` and active user images (`protectUserTurnImages`) yet lacks any analogous anchor for in-flight execution checklists.
+   - **Layer 3 — SNR penalization and 6-slot state-machine mismatch (`snr.js`, `workset.js`, `llm_distill.js`)**: `measureSpanSnr` caps `tool-call` arguments at `200` chars (`TOOL_CALL_ARGS_CAP_CHARS`) and `tool/result` at `240` chars (`TOOL_SIGNAL_CAP_CHARS`), scoring an 8–15-item `todo_write` call as ~85%+ `toolNoiseTokens` and accelerating its eviction. Simultaneously, Strict 6-Slot Schema v2 (`next_step`/`next_action` cap `1`, `open_issue`/`open_questions` cap `5` in `workset.js`, paired with `≤70`-char item prompts in `llm_distill.js`) excels at declarative conclusions but cannot represent an ordered, status-bearing execution queue (`pending` / `in_progress` / `completed`), exhibiting ACE-style *brevity bias* [35].
+   - **Layer 4 — Single-ledger Tier-0 coverage (`mustkeep.js`)**: `mustkeep.js` deterministically shields only `superagent-mode` (`workitems.json` / `attention.json`). Standard sessions using `todo_write`, `team/task`, `TodoWrite`, or `update_plan` fall back to `"no-source"`, `"no-open-items"`, or `"out-of-scope"`, stripping execution control from the prompt and leaving models to terminate early with a backlog of unfinished `pending`/`in_progress` tasks (amplified further when native `todo_write` acts as an unverified, ID-less draft).
+   - **Why a naive "exempt planning tools" whitelist is an anti-pattern**: Preserving all historical `todo_write` calls verbatim accumulates contradictory obsolete snapshots, wastes tokens, and fractures `selectShadowSpan` into non-contiguous runs (`preserve-crosses-shadow`), deadlocking multi-turn compaction.
+
+2. **Distortion from Static Character, Step, and Window-Agnostic Thresholds**:
+   - **Script-density skew & size cliffs**: `pruner.js` (`thresholdChars=3000`), `snr.js` (`240`/`200` chars), and `llm_distill.js` (`1800`/`1400`/`320` chars) gate on raw UTF-16 lengths despite `tokens.js` proving a ~2.7× token-density gap between ASCII (`0.25–0.35`) and CJK (`0.68`). Forty `2,800`-char dumps bypass `pruner.js` completely, whereas a `3,100`-char config read—once cumulative tool output triggers `triggerNoiseTokens=12,000`—is truncated even at 8% window occupancy.
+   - **Window-agnostic triggering & KV-ROI mismatch**: `snr.js` triggers cold-start folds at `3,500` noise / `8,000` fold tokens regardless of whether `contextWindow` is 128k or 1M—triggering expensive LLM folds (`kvPenalty = 0.75 * afterTokens`) at <10% occupancy that fail to amortize (`tailUnpaid` in `tokens.js`).
+   - **Zero surface-level age decay & rigid step counts**: While Algorithm 2 (§5.2) models exponential age decay $S_{\Delta t}(a)$ for distilled memory items in storage, `snr.js`'s live foldable-span scanner applies zero turn/step age decay—scoring 20-turn-old assistant prose at 100% signal while scoring 2-turn-old tool outputs as 85% noise. Meanwhile, fixed `subTurnMinStep=12` fails to engage during acute `<12`-step early storms (e.g., 5–6 steps dumping 100k+ tokens), yet once step 12 is crossed under noise/ceiling pressure, fixed `retainTailSteps=6` (`6–8` steps capped at `retainTailTokens=16,000` in `compact.js`) slices strictly by step index regardless of whether active planning state lies just behind that cutoff.
+
+#### 8.8.2 Execution-Control State Projection (`Tier 0-Ledger / Tier 0.5`) and `tool-call` Visibility
+
+Under Tool Context Lifecycle Partitioning (§2.1), `STATE_MUTATION` streams are governed by a deterministic **State Reduction Operator** over order-preserved mutations:
+
+```math
+\mathcal{S}_t = \mathrm{Reduce}\!\big(E_t,\; \mathcal{C}_{\mathrm{tool}}\big) = \mathrm{foldl}\!\left(\oplus,\; \varnothing,\; \big[e_i \in E_t \mid \mathrm{cls}(e_i) = \mathrm{STATE\_MUTATION}\big]\right) \qquad \text{(14)}
+```
+
+which sequentially folds three read-only sources—host state events (`todo/write`, `team/task`), `tool-call` argument payloads (`todo_write`, `TodoWrite`, `update_plan`, `TaskCreate/Update`), and structured `tool/result` echoes—into a single latest state projection:
+
+1. **Compact Canonical Rendering & Auto-Retirement**: $\mathcal{S}_t$ omits individual `completed` entries behind a summary progress counter (e.g., `4/9 completed`) while preserving every active `in_progress` and `pending` item in order. Once all items reach terminal states (`pending = 0 ∧ in_progress = 0`), $\mathcal{S}_t = \varnothing$ retires automatically, preventing zombie task carry-over.
+2. **Tier Authority Separation (`Tier 0 / Tier 0-Ledger` vs. `Tier 0.5`)**: Preserving shipped `Tier 0a` (`user_locked`) and `Tier 0b` (`auto_protected`) semantics intact, host-verified ledgers (`workitem`, `team/task`) enter **`Tier 0-Ledger`** under strict `gate.js` Criterion ⑥ enforcement until settled, whereas model-authored drafts (`todo_write`, `TodoWrite`, `update_plan`) enter **`Tier 0.5` soft-anchored projection**—deterministically preserved across folds, yet explicitly rewritable or discardable by user redirection or subsequent model updates so stale drafts never lock execution.
+3. **KV-Cache-Preserving Conditional Materialization**: If the latest state-mutation event already lies inside the unshadowed tail window (`nodes \ shadow`), **zero extra prefix block is injected** (zero KV churn). Only when cross-turn or `sub-turn` folding shadows the latest mutation does Resido materialize $\mathcal{S}_t$ deterministically into the new checkpoint.
+4. **Superseded-Aware Reverse Pruning & Distillation Signatures**: Superseding follows tool update semantics: for full-snapshot overwrite tools (`todo_write`, `TodoWrite`, `update_plan`), every later emission $m_k$ supersedes all earlier calls $m_i$ ($i < k$); for incremental per-item tools (`TaskCreate` / `TaskUpdate`), superseding scopes strictly to matching `taskId` records so orthogonal tasks remain active. Every superseded call $m_i$ downgrades to `superseded` (weight `0.05`) and becomes eligible for aggressive intra-turn collapse into a 1-line pointer (`[seq=X todo superseded by seq=Y]`) regardless of the 4-step tail guard. Simultaneously, `buildDistillInput` augments `formatEventTextWithMedia` with compact `[call toolName(args_digest)]` signatures (and injects only the latest active plan snapshot rather than obsolete revisions), eliminating distillation blindness to `tool-call` edits and plans.
+
+#### 8.8.3 Window-Elastic Multi-Factor Utility Model and KV-Amortized Triggering
+
+To replace static character/step cliffs without breaking KV-Cache prefix stability, v0.7 decouples **Hard Ceiling Fuses** (`capRatio ≥ θ_cap` and `activeImages ≥ maxShadowImages`) from a **window-elastic multi-factor paging model** operating in normalized token space (`estimateTokens`):
+
+1. **Window-Elastic Threshold Scaling & Bounded Low-Pressure Deadzone**: Let $r \equiv \mathrm{capRatio} = \mathrm{pressureTokens} / \mathrm{contextWindow} \in [0, 1]$ (defaulting to a `128k` reference window if unreported). Any pruning or folding floor $T_{\mathrm{base}} > 0$ scales continuously with occupancy $r$:
+
+   ```math
+   T_{\mathrm{eff}}(r) = T_{\mathrm{base}} \cdot \mathrm{clamp}\!\left(1 - k \cdot \frac{r - r_{\mathrm{low}}}{r_{\mathrm{high}} - r_{\mathrm{low}}},\; s_{\min},\; s_{\max}\right) \qquad \text{(15)}
+   ```
+
+   subject to $0 \le r_{\mathrm{low}} < r_{\mathrm{high}} \le 1$, $k > 0$, and $0 < s_{\min} \le 1 \le s_{\max}$ (illustrative values: $r_{\mathrm{low}} = 0.18$, $r_{\mathrm{high}} = 0.42$, $k = 0.8$, $s_{\min} = 0.25$, $s_{\max} = 1.5$). In the **Bounded Low-Pressure Deadzone** ($`r < r_{\mathrm{low}} \land T_{\mathrm{new\_fold}} < F_{\mathrm{deadzone\_max}}`$, e.g., $r < 18\%$ and newly foldable volume `< 60k` tok so multi-million-token windows cannot accumulate unbounded noise without summarization), heavy LLM compaction is suppressed unless hit by duplicate/image storms; bloat is handled strictly by zero-LLM intra-turn pruning of `superseded` and oversized `OBSERVATION` nodes (`0.25` KV penalty vs. `0.75`).
+
+2. **Orthogonal Three-Factor Node Retention Value & Waterline-Bounded Eviction**: For each candidate node $e$ outside the minimal safety lag (e.g., last `2` consumed steps), compute a deterministic `<1 ms` retention value $V(e)$ from three orthogonal node factors, paired with reclaimable token mass to form the eviction priority (coupled with global occupancy $r$ from Eq. (15)):
+
+   ```math
+   V(e) = W_{\mathrm{sem}}(e) \cdot W_{\mathrm{age}}(\Delta T, \Delta S) \cdot W_{\mathrm{live}}(e), \qquad \mathrm{EvictPriority}(e) = \frac{\mathrm{ReclaimableTokens}(e)}{\max(\epsilon,\; V(e))} \qquad \text{(16)}
+   ```
+
+   with $\epsilon > 0$ (e.g., $\epsilon = 10^{-3}$), elapsed completed user turns $\Delta T \in \mathbb{Z}_{\ge 0}$, and elapsed intra-turn tool steps $\Delta S \in \mathbb{Z}_{\ge 0}$:
+   - **Semantic Weight** $W_{\mathrm{sem}}(e)$: Differentiates `superseded` mutations/re-reads (`0.05`) < bulk logs/scans (`0.4`) < code reads (`0.8`) < errors/test failures/diffs (`1.3`) < `PLAN_ARTIFACT` / active state (`1.8–2.0`).
+   - **Dual-Timescale Decay** $W_{\mathrm{age}}(\Delta T, \Delta S) \in [0.10, 1.0]$: Defined strictly monotonically as $W_{\mathrm{age}}(\Delta T, \Delta S) = W_{\mathrm{turn}}(\Delta T) \cdot W_{\mathrm{step}}(\Delta S)$, where $W_{\mathrm{turn}}(0) = 1.0$, $W_{\mathrm{turn}}(1) = 0.75$, and $W_{\mathrm{turn}}(\Delta T) = \max(0.25,\; 0.65 - 0.10 \cdot \Delta T)$ for $\Delta T \ge 2$ (applied symmetrically to aging assistant prose so old chatter cannot inflate SNR), while $W_{\mathrm{step}}(\Delta S) = 1.0$ ($\Delta S \le 2$), $0.95 - 0.10 \cdot (\Delta S - 3)$ ($3 \le \Delta S \le 6$), and $0.40$ ($\Delta S > 6$), eliminating the step-4 cliff.
+   - **Active-Anchor Liveness** $W_{\mathrm{live}}(e)$: Intersects node text/paths against code anchors (`extractCodeAnchors`) from the active user prompt and latest `3` assistant steps: live working-set hits receive a `1.4×` boost; files subsequently re-read or overwritten drop to `0.1×`.
+   - **Waterline-Bounded Graduated Degradation**: Candidates sort descending by $\mathrm{EvictPriority}(e)$ and degrade by level—**Level 0** verbatim; **Level 1** structural outline (preserving headings/checkboxes/error lines) or proportional head/tail; **Level 2** 1-line locator for `superseded` or aged dumps—**halting immediately once batch noise/pressure targets are satisfied**, leaving moderately sized active nodes untouched.
+
+3. **Age- & Semantic-Weighted SNR and Token-Budgeted Tail Windows**:
+
+   ```math
+   \mathrm{SNR}_w(\mathrm{shadow}) = \frac{\sum_{e \in \mathrm{shadow}} T_{\mathrm{sig}}(e) \cdot W_{\mathrm{age}}(e) \cdot W_{\mathrm{sem}}^{\mathrm{sig}}(e)}{\max\big(1,\; \sum_{e \in \mathrm{shadow}} T_{\mathrm{total}}(e)\big)} \qquad \text{(17)}
+   ```
+
+   For each node $e \in \mathrm{shadow}$, $T_{\mathrm{sig}}(e) \ge 0$ and $T_{\mathrm{total}}(e) = T_{\mathrm{sig}}(e) + T_{\mathrm{noise}}(e) \ge T_{\mathrm{sig}}(e)$, $W_{\mathrm{age}}(e) \equiv W_{\mathrm{age}}(\Delta T(e), \Delta S(e)) \in (0, 1]$, and normalized semantic weight $W_{\mathrm{sem}}^{\mathrm{sig}}(e) = \min\!\big(1,\; W_{\mathrm{sem}}(e) / W_{\max}\big) \in [0, 1]$ (normalized against ceiling $W_{\max}$, clamping signal weights in $[0, 1]$ so $\mathrm{SNR}_w(\mathrm{shadow}) \in [0, 1]$ substitutes directly into Eq. (13)). Fixed `keepRecentTurns=2` and `subTurnMinStep=12 / retainTailSteps=6` generalize to **token-budgeted minimum-span retention**: cross-turn selection guarantees `≥ 1` latest real user turn and retains up to $K_{\max}$ full turns (e.g., $K_{\max} = 6$) fitting within $\min(24\text{k},\; 0.10 \cdot \mathrm{contextWindow})$ tokens; sub-turn compaction triggers on a joint `(step × volume)` envelope (`(step ≥ 6 ∧ spanTokens ≥ 35k) ∨ (step ≥ 12 ∧ weightedNoise ≥ T_sub(r)) ∨ capRatio ≥ θ_cap`, where `spanTokens` is total active-span tokens, `weightedNoise` $= \sum_{e \in \mathrm{shadow}} \big(T_{\mathrm{total}}(e) - T_{\mathrm{sig}}(e) W_{\mathrm{age}}(e) W_{\mathrm{sem}}^{\mathrm{sig}}(e)\big)$, and $T_{\mathrm{sub}}(r)$ scales elastically from `40k` via Eq. (15)) while guaranteeing `≥ 3` balanced tail steps plus `Tier 0.5` active-plan preservation.
+
+4. **KV-Cache Amortization Gate**: Leveraging `computeKvAwareRoi` (§8.5), firing an LLM compaction on a non-ceiling span requires positive expected savings ($\Delta_{\mathrm{save}} = T_{\mathrm{fold}} - \hat{T}_{\mathrm{after}} > 0$) and bounded break-even horizon:
+
+   ```math
+   \hat{S}_{\mathrm{break\_even}} = \begin{cases}
+   \dfrac{\hat{C}_{\mathrm{distill}} + 0.75 \cdot \hat{T}_{\mathrm{after}}}{\Delta_{\mathrm{save}}} \le H_{\max}, & \Delta_{\mathrm{save}} > 0 \\[8pt]
+   +\infty \text{ (defer)}, & \Delta_{\mathrm{save}} \le 0
+   \end{cases}
+   \quad \text{whenever } r < \theta_{\mathrm{warn}} \qquad \text{(18)}
+   ```
+
+   where $\hat{C}_{\mathrm{distill}} \ge 0$ is expected LLM distillation cost, $\hat{T}_{\mathrm{after}} \ge 0$ is expected compacted summary tokens, `0.75` is the prefix miss penalty factor matching `computeKvAwareRoi` (e.g., $H_{\max} \in [6, 8]$, $\theta_{\mathrm{warn}} \in [0.32, 0.35]$). If a full fold yields non-positive savings ($\Delta_{\mathrm{save}} \le 0$) or cannot amortize within $H_{\max}$ steps at moderate pressure, the scheduler defers LLM compaction and routes relief to intra-turn pruning (`0.25` KV penalty), eliminating `tailUnpaid` churn without compromising safety ceiling fuses.
 
 ---
 
@@ -525,6 +631,8 @@ A deeper 10-day production database and live working-set audit (`2026-12-04 → 
 3. **Drift Control**: Lossy compression drift is bounded by four complementary layers: (i) Tier-0a/0b constitutional invariants and Delta v2 `O(|Δ|)` edits preventing rewrite erosion, (ii) inline workbench Diff + O(1) verbatim provenance + atomic dual-state rollback for immediate human correction, (iii) cryptographic pointer hashes converting silent drift into explicit mismatch alerts, and (iv) background dreaming sampling driving per-error survival down exponentially as $(1 - p)^n$.
 4. **Worst-Case Paging Cost**: Because evicted items remain recoverable via pointers in $O(1)$ retrieval, the worst-case cost of Algorithm 3 is bounded recall latency rather than permanent information loss. Structural exemption of Tier-0 constraints plus fail-closed outbound gating drives the $\lambda_2$ constraint-violation term structurally toward zero.
 5. **Attention Savings**: If resident context shrinks to fraction $\rho$ of raw history (empirically `0.02–0.25` in tool-heavy workflows, `0.2–0.4` in prose workflows), raw attention waste drops by $\approx (1 - \rho)$ while SNR triggering eliminates both *late-compaction dilution* and *premature-fold precision loss*.
+6. **Execution-State Space Bound & Complexity (v0.7)**: Reducing `STATE_MUTATION` events via Eq. (14) runs in a single $O(|\text{surface}|)$ scan with zero LLM calls and compresses $k$ sequential plan mutations of size $O(m)$ each from $O(k \cdot m)$ transcript bloat down to an $O(m_{\mathrm{active}})$ latest snapshot (and $0$ extra tokens whenever the latest mutation remains in the active tail window), keeping process-continuity loss $\lambda_4$ structurally near zero without inducing `preserve-crosses-shadow` deadlocks.
+7. **Elastic Multi-Factor Scoring & KV Stability (v0.7)**: Evaluating $V(e)$ and $\mathrm{EvictPriority}(e)$ across $N = |\text{surface}|$ nodes takes $O(N \log N)$ time with bounded anchor intersection (<1–2 ms in-process on typical surfaces). Because waterline eviction and KV-amortized gating (Eqs. (15)–(18)) execute solely in batched, cooldown-guarded passes rather than per-step scattered mutations, prefix KV-Cache invariance inside active intervals is preserved while hard safety ceiling fuses guarantee bounded worst-case window occupancy.
 
 ---
 
@@ -539,6 +647,7 @@ A deeper 10-day production database and live working-set audit (`2026-12-04 → 
   - **DR (Drift Rate)**: Fraction of early-stage canary facts corrupted or dropped across consecutive distillation stages.
   - **TSR (Net Token Savings Rate)**: Net token reduction **after deducting Resido's own distillation input and output tokens**.
   - **Trigger Precision (v0.5)**: Cold-Start A false-fold rate (target `0%`), Cold-Start B Turn-1 wakeup rate (target `100%`), high-SNR short-dialogue false-fold rate (target `0%`), and single-turn tool-storm response latency (target `≤1` turn).
+  - **Plan-Continuity & Elastic-Trigger Metrics (v0.7 Proposed Protocol, Pending Benchmark Execution)**: **Plan-Continuity Rate (PCR)** and **Dangling-Todo Rate (DTR)** measuring whether multi-step `todo_write`/planning loops finish without orphaned `pending`/`in_progress` items after `sub-turn` or cross-turn folds; **Low-Pressure False-Trigger Rate (LP-FTR)** for folds fired at $r < 18\%$; and **KV-Amortized `tailUnpaid` Ratio** computed via `computeMultiTurnEventRoi` over offline shadow-replay logs (covering short dense turns, heavy single-turn code-reading storms, and long `todo`-driven engineering runs).
   - **End-to-End Task Quality**: Rubric pass rate matched against raw full context.
 - **Baselines**: (1) `raw-full`; (2) threshold sliding window + generic rolling summary; (3) MemGPT-style model-invoked paging; (4) hybrid history stack [18]; (5) fixed turn cadence (`cadence=6`); (6) component ablations (no Delta / no anchoring / no Tier-0b protection).
 - **Benchmarks**: Long-session subsets of LoCoMo [10], MemBench [11], MemoryAgentBench [12], a 50+ labeled topic-switch benchmark (v0.4), and decoupled real engineering traces + live LLM suites in [`eval/`](../../eval/).
@@ -567,10 +676,10 @@ A deeper 10-day production database and live working-set audit (`2026-12-04 → 
 | Zero-Touch Protection & `project_key` Isolation | Under `user_locked=0`, auto-protected existing hard constraints and auto-promoted **3 core rules** to `scope='project'` after ≥3 folds; same-project inheritance **100%**, cross-project leakage **`0.0%` (0 items)**; cold-session scanner discovered 20 `.jsonl.zstd` archives in **`3 ms`** | `smoke_v54`, `smoke_v55` |
 | Background Pre-Distillation & Sub-Turn Compaction | Pre-distill during reading window achieves **`<30 ms` zero-wait hit** on next user turn with in-flight promise coalescing; sub-turn compaction pins the original turn request with 35 s anti-amnesia timeout | `smoke_v51`, `smoke_v53` |
 | Push Recall & Subagent Governance | `recall.js`: **`1.03–2.01 ms`**, live first hit (`2.62 ms`, 108 tok) closed-loop `cited=1`; `subagent.js` pushes ≤900 tok same-project parent workset and deduplicates `subagent-settled` write-backs | `smoke_v48`, `smoke_v52`, `smoke_v53` |
-| **5-Arm Real-Trace Replay** *(4 long sessions, 118 turns, 4,995 steps)* | Cross-turn SNR + pruner saved `91.9%`; adding **sub-turn compaction** achieved **`98.4%` net savings** vs. `raw-full` (`220.7M` vs. `13.41B` cumulative tokens, incl. distill); 50%-wall hits dropped **`4,938 → 532 (-89.2%)`**; worst single-turn peak dropped `867,733 → 110,775 tok (-87.2%)`; **CSR `100.0%`** (vs. `51.2%` `cadence=6`), zero premature folds; Push recall **`Recall@4 = 91.7%` / `FPR = 0.0%`** | [`eval/replay_bench.mjs`](../../eval/replay_bench.mjs) |
+| **5-Arm Real-Trace Replay** *(4 long sessions, 118 turns, 4,995 steps)* | Cross-turn SNR + pruner saved `91.9%`; adding **sub-turn compaction** achieved **`98.4%` net savings** vs. `raw-full` (`220.7M` vs. `13.41B` cumulative tokens, incl. distill; `-79.7%` vs. Iter 4); 50%-wall hits dropped **`4,938 → 532 (-89.2% vs. raw-full; 4,172 → 532, -87.2% vs. Iter 4)`**; worst single-turn peak dropped `867,733 [Iter 4] → 110,775 tok (-87.2%; vs. 3,538,190 raw-full)`; **CSR `100.0%`** (vs. `51.2%` `cadence=6`), zero premature folds; Push recall **`Recall@4 = 91.7%` / `FPR = 0.0%`** | [`eval/replay_bench.mjs`](../../eval/replay_bench.mjs) |
 | **Live 14-Q 3-Arm QA & Stress Ablations** *(`deepseek-v4-flash`, 42 live calls)* | **`resido`** matched `raw-full` at **`12/14` auto (`85.7%`, Rubric `91.1%`; `13/14` human-audited + 1 truncated at 600-tok cap)** while cutting mean prompt tokens **`12,606 → 2,942 (-76.7%)`** and p50 latency **`3,289 → 2,607 ms (-20.7%)`**; generic `official-compaction` scored **`4/14` (`28.6%`, Rubric `33.3%`; `0/13` on engineering Qs after auditing abstentions)**. Ablations: Day-0 60×3 KB flood head-tail anchoring **`3/3` vs. `0/3`**; 140-tok extreme cap zero-touch Tier-0b **`2/2` vs. `0/2`**; cross-project leakage **`0.0%`** | [`eval/live_llm_eval.mjs`](../../eval/live_llm_eval.mjs) (`live_llm_eval_2026-12-04T15-06-59.json`) |
 | **Live 4-Arm E2E Multi-Stage Drift & Net Ledger** *(`deepseek-v4-flash`, zero pre-seeded memory)* | 3 consecutive live distillation stages + 6 canary DR checks + 10 E2E QA: **`resido-delta`** achieved **`10/10` (`100.0%`, Rubric `100.0%`)**, **`DR = 0.0%`**, **net total savings `83.8%` after deducting all `5,749` distill tokens** (`15,217` vs. `94,027` total tokens), cumulative distill time `8,972 ms` (Stage 3: `2,759 ms` / 672 chars, 3 live Push recalls); **`resido-full-rewrite`** dropped to `7/10` (`70.0%`), **`DR = 16.7%`**, Stage 3 bloated to `8,816 ms` (**3.2× slower**); **`official-live-summary`** scored `9/10` (`86.1%` net savings) but lost the rationale for dropping Redis and missed external `mustKeep`; **`raw-full`** scored `9/10` (`94,027` tok) | [`eval/e2e_drift_eval.mjs`](../../eval/e2e_drift_eval.mjs) (`e2e_drift_eval_2026-12-05T01-28-30.json`) |
-| **v0.6 / Resido v0.2–v0.3 Hardening, Schema v2, Multimodal, Zero-Copy & Bounded Persistence** | Schema v11 (`supersedes_id`, real `usage`/KV-ROI, `pre_fold_seq`/`rollback_kind`), Strict 6-Slot Working-Set Schema v2 (per-slot caps + `retire` anti-zombie + `officialMode="structured-schema"` + MCP canonical aliases & `schema` JSON), 4-layer bounded SQLite persistence (tiered checkpoint payload pruning, stale-session archival, `auto_vacuum = INCREMENTAL`); cross-LLM `@resido/core/media` + batched native `image/offload` + active-turn user image protection; zero-copy Zstd frame rollback verified on a 75.54 MB live log copy at **`23.2 ms`** / **`303.2 KB` (-99.61%)**; CI **`26/26` suites green** + **`3/3` isolated `/tmp` npm tarball installs passing** | `scripts/run-tests.mjs`, `scripts/verify-tarballs.mjs`, `smoke_v61`–`smoke_v67`, `smoke_mcp` |
+| **v0.6 / Resido v0.2–v0.3 Hardening, Schema v2, Multimodal, Zero-Copy & Bounded Persistence** | Schema v11 (`supersedes_id`, real `usage`/KV-ROI, `pre_fold_seq`/`rollback_kind`), Strict 6-Slot Working-Set Schema v2 (per-slot caps + `retire` anti-zombie + `officialMode="structured-schema"` + MCP canonical aliases & `schema` JSON), 4-layer bounded SQLite persistence (tiered checkpoint payload pruning, stale-session archival, `auto_vacuum = INCREMENTAL`); cross-LLM `@resido/core/media` + batched native `image/offload` + active-turn user image protection; zero-copy Zstd frame rollback verified on a 75.54 MB live log copy at **`23.2 ms`** / **`303.2 KB` (-99.61%)**; CI **`27/27` suites green** + **`3/3` isolated `/tmp` npm tarball installs passing** | `scripts/run-tests.mjs`, `scripts/verify-tarballs.mjs`, `smoke_v44`–`smoke_v68`, `smoke_mcp` |
 
 ![Figure 4. Multi-Stage Empirical Results](./figures/fig4-empirical-benchmarks.en.svg)
 
@@ -581,6 +690,7 @@ A deeper 10-day production database and live working-set audit (`2026-12-04 → 
 1. **Cross-Family & Ultra-Long Horizons**: Live E2E benchmarks are currently verified on `deepseek-v4-flash` (3-stage continuous distillation + 14-question QA). While 3-stage rolling summaries still reach `9/10`, extending blind coding evaluations to 10–30 stages across Claude, GPT, and open-weight long-context families remains future work.
 2. **Proportional Complexity Thresholds**: At hundreds of memory entries per workspace, Delta v2 + Tier-0 auto-protection already attains **`DR = 0.0%`**, demonstrating that heavyweight graph RWR/Leiden and offline LLM dreaming are unnecessary bottlenecks on small-to-medium local stores and should remain scale-gated until multi-thousand-entry cross-project stores demand them.
 3. **Sub-Turn Cooldown vs. KV-Cache Calibration**: Offline 5-arm replay modeled sub-turn cooldown at 6 steps; calibrating the production 90 s cooldown against provider prompt-cache hit rates across multi-week workloads is now instrumented via Schema v9/v10 real `usage` telemetry and remains an active empirical track.
+4. **Unvalidated v0.7 Theoretical Extensions**: Section 8.8's execution-control state reduction (`Tier 0-Ledger` / `Tier 0.5`) and window-elastic multi-factor paging (`Eqs. (14)–(18)`) are derived from v0.3 source-code audits and literature synthesis; they have **not yet been implemented or measured** in production replays and require shadow A/B validation under the §10.1 v0.7 protocol before parameter tuning.
 
 ---
 
@@ -598,12 +708,14 @@ A deeper 10-day production database and live working-set audit (`2026-12-04 → 
 10. **SNR Heuristic Edge Cases (v0.5)**: Occasionally a just-finished tool output holds exact line numbers needed on the very next turn; shrinking `keepRecentTurns` to `1` during an extreme Turn-1 storm (`≥15,000 tok`) risks rework if distillation omits a line number. Mitigated by keeping `keepRecentTurns=2` as default, triggering shrinkage only under ≥15k-tok storms, and backing every fold with O(1) provenance lookup and one-click reversible rollback.
 11. **Multimodal Blindness vs. KV-Cache Trade-Off (Implemented in v0.3)**: Ignoring vision tokens leaves high-res tool screenshots accumulating indefinitely, whereas offloading one image per step thrashes prompt-cache prefixes. Mitigated by batched step-level offloading for tool screenshots (retaining latest 2 frames, triggering at ≥3,000 vision tokens or ≥3 stale images) while hard-protecting active-turn user reference images and preserving `ref` pointers across folds, all user-tunable in the 5-language Settings UI (§8.6).
 12. **Cross-Platform Snapshot Copying & Truncation Boundaries (Implemented in v0.3)**: Relying on APFS `clonefile` degrades to expensive physical deep copies on Linux/Windows; moving to Zstd frame-level tail truncation must guard against `200 ms` coalesced frames and rolling back past newer turns. Mitigated by single-frame surgical trimming, `.tail.zstd` delta backups, fail-closed magic/decode verification, and exposing both `memoriesOnly` and full rollback paths (§8.6).
+13. **Draft-State Zombie Persistence vs. Ledger Authority (v0.7 Theoretical Analysis)**: Model-authored planning tools (`todo_write`, `update_plan`) lack independent verification and stable IDs; hard-pinning them like verified `workitem` ledgers risks locking the agent onto obsolete or abandoned steps when user intent shifts. Mitigated in §8.8.2 by separating `Tier 0 / Tier 0-Ledger` (externally verified invariants) from `Tier 0.5` (soft-anchored latest snapshot, auto-retired upon completion and explicitly overridable on task redirection) rather than blocking exit gates on unverified draft items.
+14. **Multi-Factor Hyperparameter Overfitting & KV-Prefix Churn (v0.7 Theoretical Analysis)**: Replacing crisp static limits with arbitrary weighted formulas risks opaque eviction bugs or per-step prompt-cache invalidation. Mitigated in §8.8.3 by restricting node retention scoring to three orthogonal, human-auditable factors (`W_sem`, `W_age`, `W_live`) coupled with reclaimable volume and global occupancy `r` while persisting `scoreBreakdown` audit logs, executing eviction strictly in waterline-bounded batches under hysteresis/cooldown, and retaining `capRatio ≥ θ_cap` as an unconditional safety ceiling.
 
 ---
 
 ## 12. Conclusion
 
-Grounded in the **attention-budget** first principle, this paper argued that long-session context governance is not about "fitting more tokens", but ensuring every token earns its attention rent. We presented **Resido** *(formerly ContextLedger)*: replacing reactive byte-threshold summarization with Foldable-Span SNR accounting, replacing raw history accumulation with a constitutionally protected resident working set plus lossless provenance pointers, and replacing passive loss with push-first cue-ordered recall and Delta v2 incremental evolution. Across six architectural milestones—from v0.1 formalization and seven core algorithms, v0.3 runtime-form engineering, v0.4 topic switching and gated cascade recall, v0.5 Foldable-Span SNR and zero-Python `node:sqlite` unification, to **v0.6 / Resido v0.2–v0.3** (`supersedes_id` evolution chains, script-aware token & KV-ROI telemetry, **cross-LLM two-stage multimodal image governance**, **cross-platform zero-copy Zstd frame-level rollback** in Schema v11 verified at `23.2 ms` / `-99.61%` backup size on a 75.54 MB live log copy, and the three-package `@resido/{core,mcp,dsh}` open-source ecosystem)—Resido delivers **98.4% net token savings**, **-89.2% fewer 50%-wall hits**, and **100.0% Constraint Survival Rate** on real-trace 5-arm replay; achieves **10/10 (`100.0%`), `0.0%` cumulative drift, and `83.8%` net total savings (after distillation cost)** on live 3-stage `deepseek-v4-flash` distillation; and passes **26/26 CI regression suites** plus **3/3 isolated npm tarball installs**. Future work focuses on cross-family (Claude / GPT / open-weight) ultra-long blind coding benchmarks and adaptive KV-cache cooldown calibration.
+Grounded in the **attention-budget** first principle, this paper argued that long-session context governance is not about "fitting more tokens", but ensuring every token earns its attention rent. We presented **Resido** *(formerly ContextLedger)*: replacing reactive byte-threshold summarization with Foldable-Span SNR accounting, replacing raw history accumulation with a constitutionally protected resident working set plus lossless provenance pointers, and replacing passive loss with push-first cue-ordered recall and Delta v2 incremental evolution. Across six shipped architectural milestones—from v0.1 formalization and seven core algorithms, v0.3 runtime-form engineering, v0.4 topic switching and gated cascade recall, v0.5 Foldable-Span SNR and zero-Python `node:sqlite` unification, to **v0.6 / Resido v0.2–v0.3** (`supersedes_id` evolution chains, script-aware token & KV-ROI telemetry, **cross-LLM two-stage multimodal image governance**, **cross-platform zero-copy Zstd frame-level rollback** in Schema v11 verified at `23.2 ms` / `-99.61%` backup size on a 75.54 MB live log copy, Strict 6-Slot Schema v2, bounded SQLite persistence, and the three-package `@resido/{core,mcp,dsh}` open-source ecosystem)—Resido delivers **98.4% net token savings**, **-89.2% fewer 50%-wall hits**, and **100.0% Constraint Survival Rate** on real-trace 5-arm replay; achieves **10/10 (`100.0%`), `0.0%` cumulative drift, and `83.8%` net total savings (after distillation cost)** on live 3-stage `deepseek-v4-flash` distillation; and passes **27/27 CI regression suites** plus **3/3 isolated npm tarball installs**. Building on a post-v0.3 code audit, the **v0.7 theoretical extension** further closes two foundational gaps: elevating execution-control tool streams from disposable prose into log-vs.-state reduced projections (`Tier 0-Ledger` / `Tier 0.5`) with `tool-call`-aware distillation, and generalizing rigid character/step limits into a window-elastic, multi-factor utility and KV-amortized paging model. Future work focuses on shadow-evaluating the v0.7 model over real `todo`-driven trajectories, cross-family (Claude / GPT / open-weight) ultra-long blind coding benchmarks, and adaptive KV-cache cooldown calibration.
 
 ---
 
@@ -663,10 +775,18 @@ Grounded in the **attention-budget** first principle, this paper argued that lon
 
 [27] Langfuse. *LLM engineering platform: traces, sessions, retrieval spans*. https://langfuse.com/docs
 
-[28] Open Policy Agent & policy visualization UIs (*policy-as-code* governance). https://www.openpolicyagent.org/; https://hoop.dev/blog/opa-ui
+[28] Open Policy Agent & policy visualization UIs (*policy-as-code* governance). <https://www.openpolicyagent.org/>; <https://hoop.dev/blog/opa-ui>
 
 [29] Traag V A, Waltman L, van Eck N J. *From Louvain to Leiden: guaranteeing well-connected communities*. Scientific Reports, 2019, 9: 5233.
 
 [30] Edge D, et al. *From local to global: A graph RAG approach to query-focused summarization*. arXiv:2404.16130, 2024.
 
 [31] Sarthi P, et al. *RAPTOR: Recursive abstractive processing for tree-organized retrieval*. ICLR 2024.
+
+[32] Anthropic Engineering. *Effective context engineering for AI agents*. September 2025.
+
+[33] Ji Y ('Peak' Ji), Manus. *Context engineering for AI agents: Lessons from building Manus*. July 2025.
+
+[34] Lindenbauer T, Slinko I, Felder L, Bogomolov E, Zharov Y. *The Complexity Trap: Simple Observation Masking Is as Efficient as LLM Summarization for Agent Context Management*. arXiv:2508.21433 (NeurIPS DL4C Workshop), 2025.
+
+[35] Zhang Q, Hu C, Upasani S, et al. *Agentic Context Engineering: Evolving Contexts for Self-Improving Language Models (ACE)*. arXiv:2510.04618 (ICLR 2026), 2025–2026.
