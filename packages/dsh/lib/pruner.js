@@ -45,6 +45,27 @@ export const TOOL_CLASS = Object.freeze({
   BULK: "BULK",
 });
 
+/** v0.7 Iter 4：候选保留效用语义权重 W_sem（数值越低越优先淘汰）。 */
+export const PRUNER_SEMANTIC_WEIGHTS = Object.freeze({
+  SUPERSEDED_EXECUTION: 0.05,
+  BULK: 0.25,
+  HIGH_SIGNAL: 0.65,
+  PLAN_ARTIFACT: 0.85,
+  EXECUTION_STATE: 1.0,
+});
+
+/** 计算候选工具结果的二因子保留效用 U(e) = W_sem × W_age(ΔS)，越低越优先瘦身。 */
+export function computeCandidateUtility({ toolClass = TOOL_CLASS.BULK, strategy = "", stepAge = 0 } = {}) {
+  const isSuperseded = strategy === "superseded-execution";
+  const wSem = isSuperseded
+    ? PRUNER_SEMANTIC_WEIGHTS.SUPERSEDED_EXECUTION
+    : (PRUNER_SEMANTIC_WEIGHTS[toolClass] ?? PRUNER_SEMANTIC_WEIGHTS.BULK);
+  const age = Math.max(0, Number(stepAge) || 0);
+  const wAge = Math.max(0.15, Math.min(1, Math.exp(-age / 10)));
+  const utility = Number((wSem * wAge).toFixed(4));
+  return { utility, wSem, wAge: Number(wAge.toFixed(4)) };
+}
+
 export const DEFAULT_PRUNER_CONFIG = Object.freeze({
   enabled: true,
   minStep: 4,                      // 至少到本轮第 4 步才检查，绝不打扰前 3 步
@@ -56,6 +77,8 @@ export const DEFAULT_PRUNER_CONFIG = Object.freeze({
   headChars: 600,                  // 瘦身后保留头部 600 码点
   tailChars: 400,                  // 瘦身后保留尾部 400 码点
   triggerNoiseTokens: 12000,       // 批量门槛：累计可回收净 token >= 12,000 才动手（保 KV Cache）
+  waterlineBulkRatio: 0.35,        // v0.7 Iter 4：普通 BULK 日志滞回水线比例（释放至 <= 35% 触发门槛即止，留 65% 防抖缓冲）
+  waterlineHighValueRatio: 0.55,   // v0.7 Iter 4：HIGH_SIGNAL / PLAN_ARTIFACT 保护水线比例（剩余可回收 <= 55% 时停手保高价值项）
   minIntervalMs: 15000,            // 同会话两次轮内批量瘦身最小间隔 15s
   imageOffloadEnabled: DEFAULT_MEDIA_OFFLOAD_CONFIG.imageOffloadEnabled,     // v0.3：轮内旧工具截图批量像素卸载
   keepRecentToolImages: DEFAULT_MEDIA_OFFLOAD_CONFIG.keepRecentToolImages,   // v0.3：工具截图保留最近 2 张活跃帧
@@ -562,6 +585,8 @@ export function selectPrunableToolResults(session, cfg = DEFAULT_PRUNER_CONFIG) 
 
     const savedTok = Math.max(0, pruned.origTok - pruned.afterTok);
     if (savedTok <= 0) continue;
+    const stepAge = toolIndices.length - 1 - pos;
+    const score = computeCandidateUtility({ toolClass, strategy: pruned.strategy, stepAge });
     reclaimableTokens += savedTok;
     candidates.push({
       seq,
@@ -572,9 +597,15 @@ export function selectPrunableToolResults(session, cfg = DEFAULT_PRUNER_CONFIG) 
       toolClass,
       toolName,
       filePath,
-      stepAge: toolIndices.length - 1 - pos,
+      stepAge,
+      utility: score.utility,
+      wSem: score.wSem,
+      wAge: score.wAge,
     });
   }
+
+  // v0.7 Iter 4：按二因子保留效用 U(e) = W_sem × W_age(ΔS) 升序排列（低效用先瘦身，同分按最老 seq 优先）
+  candidates.sort((a, b) => (a.utility - b.utility) || (a.seq - b.seq));
 
   return {
     candidates,
@@ -587,6 +618,7 @@ export function selectPrunableToolResults(session, cfg = DEFAULT_PRUNER_CONFIG) 
 
 /**
  * 执行一次批量轮内 tool/result 瘦身（完全遵循 DSH compaction/prune + tool/result replace 契约）。
+ * v0.7 Iter 4：按二因子保留效用升序淘汰，并在触及双档滞回水线时精准止损（保住高价值检索/计划文档）。
  */
 export function pruneConsumedToolResults(session, cfg = DEFAULT_PRUNER_CONFIG) {
   const t0 = performance.now();
@@ -597,7 +629,7 @@ export function pruneConsumedToolResults(session, cfg = DEFAULT_PRUNER_CONFIG) {
   }
 
   const sel = selectPrunableToolResults(session, c);
-  const { candidates, reclaimableTokens, protectedPlanCount, supersededCount, planArtifactCount } = sel;
+  const { candidates, reclaimableTokens, protectedPlanCount } = sel;
   if (!candidates.length) {
     return {
       pruned: false,
@@ -607,8 +639,8 @@ export function pruneConsumedToolResults(session, cfg = DEFAULT_PRUNER_CONFIG) {
       beforeTokens: 0,
       afterTokens: 0,
       protectedPlanCount,
-      supersededCount,
-      planArtifactCount,
+      supersededCount: sel.supersededCount,
+      planArtifactCount: sel.planArtifactCount,
       durationMs: Number((performance.now() - t0).toFixed(2)),
     };
   }
@@ -620,8 +652,8 @@ export function pruneConsumedToolResults(session, cfg = DEFAULT_PRUNER_CONFIG) {
       candidateCount: candidates.length,
       reclaimableTokens,
       protectedPlanCount,
-      supersededCount,
-      planArtifactCount,
+      supersededCount: sel.supersededCount,
+      planArtifactCount: sel.planArtifactCount,
       savedTokens: 0,
       beforeTokens: 0,
       afterTokens: 0,
@@ -629,12 +661,41 @@ export function pruneConsumedToolResults(session, cfg = DEFAULT_PRUNER_CONFIG) {
     };
   }
 
+  // 双档滞回水线选择：优先清完 superseded 与低效用 BULK；剩余噪声落入保护水线后停止动用 HIGH_SIGNAL / PLAN_ARTIFACT
+  const bulkRatio = Math.max(0, Math.min(0.8, Number(c.waterlineBulkRatio ?? DEFAULT_PRUNER_CONFIG.waterlineBulkRatio)));
+  const hvRatio = Math.max(bulkRatio, Math.min(0.9, Number(c.waterlineHighValueRatio ?? DEFAULT_PRUNER_CONFIG.waterlineHighValueRatio)));
+  const bulkWaterline = Math.round(c.triggerNoiseTokens * bulkRatio);
+  const hvWaterline = Math.round(c.triggerNoiseTokens * hvRatio);
+  const selected = [];
+  let remainingNoise = reclaimableTokens;
+  let stoppedAtWaterline = false;
+  let activeWaterlineTarget = bulkWaterline;
+
+  for (const item of candidates) {
+    const isSuperseded = item.pruned && item.pruned.strategy === "superseded-execution";
+    const isHighValue = item.toolClass === TOOL_CLASS.HIGH_SIGNAL || item.toolClass === TOOL_CLASS.PLAN_ARTIFACT;
+    const targetLine = isHighValue ? hvWaterline : bulkWaterline;
+    if (!isSuperseded && selected.length > 0 && remainingNoise <= targetLine) {
+      stoppedAtWaterline = true;
+      activeWaterlineTarget = targetLine;
+      break;
+    }
+    selected.push(item);
+    remainingNoise = Math.max(0, remainingNoise - item.savedTok);
+  }
+  const deferredCount = Math.max(0, candidates.length - selected.length);
+  const deferredHighValueCount = candidates.slice(selected.length).filter(
+    (it) => it.toolClass === TOOL_CLASS.HIGH_SIGNAL || it.toolClass === TOOL_CLASS.PLAN_ARTIFACT
+  ).length;
+
   let count = 0;
   let beforeTokens = 0;
   let afterTokens = 0;
+  let appliedSupersededCount = 0;
+  let appliedPlanArtifactCount = 0;
   const prunedSeqs = [];
 
-  for (const item of candidates) {
+  for (const item of selected) {
     const { seq, ev, extracted, pruned } = item;
     let nextData;
     if (extracted.kind === "derived" || extracted.kind === "data-message") {
@@ -656,6 +717,8 @@ export function pruneConsumedToolResults(session, cfg = DEFAULT_PRUNER_CONFIG) {
       count += 1;
       beforeTokens += pruned.origTok;
       afterTokens += pruned.afterTok;
+      if (pruned.strategy === "superseded-execution") appliedSupersededCount += 1;
+      if (pruned.strategy === "plan-outline") appliedPlanArtifactCount += 1;
       prunedSeqs.push(seq);
     } catch {
       /* 单节点被宿主拒绝时 fail-soft 跳过，已提交节点仍合法一致 */
@@ -663,17 +726,27 @@ export function pruneConsumedToolResults(session, cfg = DEFAULT_PRUNER_CONFIG) {
   }
 
   const savedTokens = Math.max(0, beforeTokens - afterTokens);
+  const utilityRange = selected.length
+    ? [selected[0].utility, selected[selected.length - 1].utility]
+    : null;
   return {
     pruned: count > 0,
     reason: count > 0 ? "applied" : "append-rejected",
     count,
+    candidateCount: candidates.length,
     prunedSeqs,
     beforeTokens,
     afterTokens,
     savedTokens,
     protectedPlanCount,
-    supersededCount,
-    planArtifactCount,
+    supersededCount: appliedSupersededCount,
+    planArtifactCount: appliedPlanArtifactCount,
+    stoppedAtWaterline,
+    waterlineTargetTokens: activeWaterlineTarget,
+    remainingNoiseAfter: remainingNoise,
+    deferredCount,
+    deferredHighValueCount,
+    utilityRange,
     durationMs: Number((performance.now() - t0).toFixed(2)),
   };
 }
@@ -801,6 +874,8 @@ export function createIntraTurnPruner(opts) {
               if (res.protectedPlanCount > 0) semParts.push(`keptPlan=${res.protectedPlanCount}`);
               if (res.planArtifactCount > 0) semParts.push(`outlined=${res.planArtifactCount}`);
               if (res.supersededCount > 0) semParts.push(`superseded=${res.supersededCount}`);
+              if (res.stoppedAtWaterline) semParts.push(`waterline=${res.remainingNoiseAfter}/${res.waterlineTargetTokens}`);
+              if (res.deferredHighValueCount > 0) semParts.push(`sparedHV=${res.deferredHighValueCount}`);
               const semSuffix = semParts.length ? `,${semParts.join(",")}` : "";
               const wsSuffix = semParts.length ? `（${semParts.join(" · ")}）` : "";
               store.recordCheckpoint({
@@ -866,7 +941,9 @@ export function createIntraTurnPruner(opts) {
 export default {
   CL_PRUNE_MARKER_PREFIX,
   TOOL_CLASS,
+  PRUNER_SEMANTIC_WEIGHTS,
   DEFAULT_PRUNER_CONFIG,
+  computeCandidateUtility,
   readPrunerConfig,
   writePrunerConfig,
   classifyToolResult,

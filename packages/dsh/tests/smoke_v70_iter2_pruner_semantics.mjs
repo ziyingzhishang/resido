@@ -125,7 +125,7 @@ console.log("3. 轮内语义瘦身：硬保最新 todo、回收 superseded 旧 t
     "- [ ] 接入核心路由",
     "## 阶段 B",
     "- [ ] 补充回归测试",
-    ...Array.from({ length: 180 }, (_, i) => `详细说明段落 ${i + 1}：分析上下文治理与多工具协作边界条件与历史背景说明文案。`),
+    ...Array.from({ length: 260 }, (_, i) => `详细说明段落 ${i + 1}：分析上下文治理与多工具协作边界条件与历史背景说明文案。`),
   ].join("\n");
   pushEv({ type: "assistant/message", data: { message: { role: "assistant", content: [{ type: "tool-call", id: "tc-plan-doc", name: "read_file", input: { Path: "/repo/PLAN.md" } }] } } });
   const planDocRes = pushEv({
