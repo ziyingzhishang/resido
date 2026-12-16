@@ -302,6 +302,7 @@
     }
     const TRIGGER_COLOR = {
       "snr-degraded": "var(--cl-acc)",
+      "sub-turn": "var(--cl-cyan)",
       "intra-turn-prune": "var(--cl-cyan)",
       "image-offload": "var(--cl-cyan)",
       "snr-coldstart": "var(--cl-purple)",

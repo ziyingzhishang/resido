@@ -1124,6 +1124,11 @@ export function registerV2Routes(ctx, opts) {
               triggerBasis: ev.triggerBasis,
               reason: ev.reason,
               pressureRatio: ev.pressureRatio,
+              elasticScale: ev.elasticScale ?? 1,
+              deadzoneSuppressed: !!ev.deadzoneSuppressed,
+              kvDeferred: !!ev.kvDeferred,
+              kvBreakEvenSteps: ev.kvBreakEvenSteps ?? null,
+              effectiveThresholds: ev.effectiveThresholds || null,
               metrics: ev.metrics,
               thresholds: ev.thresholds,
             };
@@ -1865,10 +1870,11 @@ export function registerV2Routes(ctx, opts) {
         const unsampledScoped = scopedSessions.filter((s) => s.stateKind === "unsampled");
         const observedScoped = scopedSessions.filter((s) => s.stateKind === "live" || s.stateKind === "snapshot");
         const maxPressureRatio = observedScoped.reduce((m, s) => Math.max(m, Number(s.pressureRatio) || 0), 0);
+        const isDeferredQuiet = (r) => r === "low-pressure-deadzone" || r === "kv-roi-deferred";
         const warnCount = observedScoped.filter((s) =>
           (Number(s.pressureRatio) || 0) >= (trigCfg.pressureRatioCeiling || 0.42)
-          || (s.snr != null && s.snr < (trigCfg.snrThreshold || 0.35))
-          || s.shouldTrigger
+          || !!s.shouldTrigger
+          || (s.stateKind !== "live" && s.snr != null && s.snr < (trigCfg.snrThreshold || 0.35) && !isDeferredQuiet(s.snrReason))
         ).length;
 
         const apiLatencyMs = Math.round((performance.now() - t0) * 100) / 100;

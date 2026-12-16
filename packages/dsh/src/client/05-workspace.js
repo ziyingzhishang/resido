@@ -262,9 +262,11 @@
       const li = ws.liveInfo;
       const snr = ws.snr;
       const snrPct = (snr && snr.metrics) ? Math.round((Number(snr.metrics.snr) || 0) * 100) : null;
+      const snrDeferred = !!(snr && !snr.shouldTrigger && (snr.reason === "low-pressure-deadzone" || snr.reason === "kv-roi-deferred"));
       const snrCls = !snr ? ""
         : snr.shouldTrigger ? "warn"
-        : (snrPct !== null && snr.thresholds && snr.metrics.snr < snr.thresholds.snrThreshold) ? "warn" : "ok";
+        : snrDeferred ? "acc"
+        : (snrPct !== null && snr.thresholds && snr.metrics.snr < snr.thresholds.snrThreshold && snr.hasFoldableSpan) ? "warn" : "ok";
       const snrTip = (snr && snr.metrics)
         ? t("ws.snrTip", {
             scope: snr.metrics.scope === "shadow" ? t("ws.snrScopeShadow") : t("ws.snrScopeSurface"),

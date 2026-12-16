@@ -43,9 +43,28 @@ export const DEFAULT_SNR_CONFIG = Object.freeze({
   subTurnHardFoldTokens: 55000,       // 单轮分段换页硬折叠体积门槛（即使高 SNR 也防撞墙）
   subTurnRetainSteps: 6,              // 单轮分段换页尾部原样保留步数
   subTurnCooldownSec: 90,             // 同会话两次单轮分段换页最小间隔（秒，保 KV Cache）
+  subTurnEarlyStep: 6,                // v0.7：复合 (step × volume) 提前分段步数下限
+  subTurnEarlySpanTokens: 35000,      // v0.7：step >= 6 且单轮可折叠区 >= 35k tok 提前止暴
   maxShadowImages: 4,                 // v0.3：可折叠区间内活跃未卸载图片数软帽（达到即触发治理防撞厂商图数上限）
   protectUserTurnImages: true,        // v0.3：超长单轮 sub-turn 换页硬保护当轮含参考图的用户消息
+  elasticWindowEnabled: true,         // v0.7：窗口弹性缩放（200k 锚点零回归）+ 超大窗低水位静默 + 软性 KV 回本保护
+  elasticAnchorWindow: 200000,        // v0.7：基准锚点窗口（<=200k 保持 scale=1.0 零回归）
+  lowPressureDeadzoneRatio: 0.18,     // v0.7：超大窗（>200k）低水位静默区（r < 18% 且噪声 < deadzoneNoiseCapTokens）
+  deadzoneNoiseCapTokens: 24000,      // v0.7：低水位静默与 KV 延迟的绝对噪声豁免上限
+  kvRoiGateEnabled: true,             // v0.7：大前缀小噪声换页的软性 KV 回本门控
+  kvPrefixMinTokens: 24000,           // v0.7：仅当现有前缀 >= 24k tok 时才评估 KV 重建回本
+  kvBreakEvenMaxTurns: 4,             // v0.7：预计回本轮数 > 4 轮时延后换页（受绝对噪声与 55% 占用软帽穿透）
 });
+
+/** 计算窗口弹性缩放系数（200k 及以下严格为 1.0，超大窗按 sqrt(W/W0) 缓升并封顶 2.2）。 */
+export function computeWindowElasticScale(contextWindow, cfg = DEFAULT_SNR_CONFIG) {
+  if (cfg && cfg.elasticWindowEnabled === false) return 1;
+  const anchor = Math.max(64000, Number(cfg && cfg.elasticAnchorWindow) || DEFAULT_SNR_CONFIG.elasticAnchorWindow);
+  const w = Number(contextWindow);
+  if (!Number.isFinite(w) || w <= anchor) return 1;
+  const raw = Math.sqrt(w / anchor);
+  return Number(Math.max(1, Math.min(2.2, raw)).toFixed(3));
+}
 
 function clampNum(val, fallback, min, max) {
   const n = Number(val);
@@ -128,8 +147,17 @@ export function readTriggerConfig(bridgeDir, opts = {}) {
     subTurnHardFoldTokens: Math.round(clampNum(j.subTurnHardFoldTokens, DEFAULT_SNR_CONFIG.subTurnHardFoldTokens, 12000, 250000)),
     subTurnRetainSteps: Math.round(clampNum(j.subTurnRetainSteps, DEFAULT_SNR_CONFIG.subTurnRetainSteps, 2, 16)),
     subTurnCooldownSec: Math.round(clampNum(j.subTurnCooldownSec, DEFAULT_SNR_CONFIG.subTurnCooldownSec, 0, 600)),
+    subTurnEarlyStep: Math.round(clampNum(j.subTurnEarlyStep, DEFAULT_SNR_CONFIG.subTurnEarlyStep, 3, 20)),
+    subTurnEarlySpanTokens: Math.round(clampNum(j.subTurnEarlySpanTokens, DEFAULT_SNR_CONFIG.subTurnEarlySpanTokens, 10000, 150000)),
     maxShadowImages: Math.round(clampNum(j.maxShadowImages, DEFAULT_SNR_CONFIG.maxShadowImages, 1, 32)),
     protectUserTurnImages: j.protectUserTurnImages !== false,
+    elasticWindowEnabled: j.elasticWindowEnabled !== false,
+    elasticAnchorWindow: Math.round(clampNum(j.elasticAnchorWindow, DEFAULT_SNR_CONFIG.elasticAnchorWindow, 64000, 500000)),
+    lowPressureDeadzoneRatio: clampNum(j.lowPressureDeadzoneRatio, DEFAULT_SNR_CONFIG.lowPressureDeadzoneRatio, 0, 0.35),
+    deadzoneNoiseCapTokens: Math.round(clampNum(j.deadzoneNoiseCapTokens, DEFAULT_SNR_CONFIG.deadzoneNoiseCapTokens, 6000, 120000)),
+    kvRoiGateEnabled: j.kvRoiGateEnabled !== false,
+    kvPrefixMinTokens: Math.round(clampNum(j.kvPrefixMinTokens, DEFAULT_SNR_CONFIG.kvPrefixMinTokens, 8000, 200000)),
+    kvBreakEvenMaxTurns: clampNum(j.kvBreakEvenMaxTurns, DEFAULT_SNR_CONFIG.kvBreakEvenMaxTurns, 1, 20),
   };
 }
 
@@ -159,8 +187,17 @@ export function writeTriggerConfig(bridgeDir, patch) {
     subTurnHardFoldTokens: Math.round(clampNum(p.subTurnHardFoldTokens !== undefined ? p.subTurnHardFoldTokens : cur.subTurnHardFoldTokens, cur.subTurnHardFoldTokens, 12000, 250000)),
     subTurnRetainSteps: Math.round(clampNum(p.subTurnRetainSteps !== undefined ? p.subTurnRetainSteps : cur.subTurnRetainSteps, cur.subTurnRetainSteps, 2, 16)),
     subTurnCooldownSec: Math.round(clampNum(p.subTurnCooldownSec !== undefined ? p.subTurnCooldownSec : cur.subTurnCooldownSec, cur.subTurnCooldownSec, 0, 600)),
+    subTurnEarlyStep: Math.round(clampNum(p.subTurnEarlyStep !== undefined ? p.subTurnEarlyStep : cur.subTurnEarlyStep, cur.subTurnEarlyStep, 3, 20)),
+    subTurnEarlySpanTokens: Math.round(clampNum(p.subTurnEarlySpanTokens !== undefined ? p.subTurnEarlySpanTokens : cur.subTurnEarlySpanTokens, cur.subTurnEarlySpanTokens, 10000, 150000)),
     maxShadowImages: Math.round(clampNum(p.maxShadowImages !== undefined ? p.maxShadowImages : cur.maxShadowImages, cur.maxShadowImages, 1, 32)),
     protectUserTurnImages: p.protectUserTurnImages !== undefined ? !!p.protectUserTurnImages : cur.protectUserTurnImages,
+    elasticWindowEnabled: p.elasticWindowEnabled !== undefined ? !!p.elasticWindowEnabled : cur.elasticWindowEnabled,
+    elasticAnchorWindow: Math.round(clampNum(p.elasticAnchorWindow !== undefined ? p.elasticAnchorWindow : cur.elasticAnchorWindow, cur.elasticAnchorWindow, 64000, 500000)),
+    lowPressureDeadzoneRatio: clampNum(p.lowPressureDeadzoneRatio !== undefined ? p.lowPressureDeadzoneRatio : cur.lowPressureDeadzoneRatio, cur.lowPressureDeadzoneRatio, 0, 0.35),
+    deadzoneNoiseCapTokens: Math.round(clampNum(p.deadzoneNoiseCapTokens !== undefined ? p.deadzoneNoiseCapTokens : cur.deadzoneNoiseCapTokens, cur.deadzoneNoiseCapTokens, 6000, 120000)),
+    kvRoiGateEnabled: p.kvRoiGateEnabled !== undefined ? !!p.kvRoiGateEnabled : cur.kvRoiGateEnabled,
+    kvPrefixMinTokens: Math.round(clampNum(p.kvPrefixMinTokens !== undefined ? p.kvPrefixMinTokens : cur.kvPrefixMinTokens, cur.kvPrefixMinTokens, 8000, 200000)),
+    kvBreakEvenMaxTurns: clampNum(p.kvBreakEvenMaxTurns !== undefined ? p.kvBreakEvenMaxTurns : cur.kvBreakEvenMaxTurns, cur.kvBreakEvenMaxTurns, 1, 20),
   };
   const root = resolveDataRoot(bridgeDir);
   fs.mkdirSync(root, { recursive: true });
@@ -378,18 +415,32 @@ export function evaluateSnrTrigger(opts) {
   const pressureRatio = (Number(contextWindow) > 0 && Number(pressureTokens) > 0)
     ? Number((Number(pressureTokens) / Number(contextWindow)).toFixed(4))
     : null;
+  const elasticScale = computeWindowElasticScale(contextWindow, cfg);
+  const isLargeWindow = cfg.elasticWindowEnabled !== false
+    && Number(contextWindow) > Math.max(64000, Number(cfg.elasticAnchorWindow) || DEFAULT_SNR_CONFIG.elasticAnchorWindow);
+  const effectiveThresholds = {
+    minNoiseTokens: Math.round(cfg.minNoiseTokens * elasticScale),
+    coldStartNoiseTokens: Math.round(cfg.coldStartNoiseTokens * elasticScale),
+    coldStartFoldTokens: Math.round(cfg.coldStartFoldTokens * elasticScale),
+    maxFoldTokens: Math.round(cfg.maxFoldTokens * elasticScale),
+    minDeltaNoiseTokens: Math.round(cfg.minDeltaNoiseTokens * elasticScale),
+    minDeltaFoldTokens: Math.round(cfg.minDeltaFoldTokens * elasticScale),
+    earlyTurnStormNoiseTokens: Math.round(cfg.earlyTurnStormNoiseTokens * elasticScale),
+    lowPressureDeadzoneRatio: isLargeWindow ? cfg.lowPressureDeadzoneRatio : 0,
+    deadzoneNoiseCapTokens: cfg.deadzoneNoiseCapTokens,
+  };
 
   let effectiveKeepTurns = cfg.keepRecentTurns;
   let contractedEarlyTurn = false;
   let shadow = selectShadowSpan(arr, eventAt, { keepRecentTurns: effectiveKeepTurns, preserveSeqs });
 
   // 冷启 C 动态保底收缩：仅当 keepRecentTurns>1 无可折叠区、且已进入第 2 轮（realTurns >= 2，绝不切在途第 1 轮），
-  // 且已结束的第 1 轮噪声 >= earlyTurnStormNoiseTokens 时，允许临时收缩到 keepRecentTurns=1 折叠第 1 轮。
+  // 且已结束的第 1 轮噪声 >= effectiveThresholds.earlyTurnStormNoiseTokens 时，允许临时收缩到 keepRecentTurns=1 折叠第 1 轮。
   if ((!shadow || shadow.skipped) && effectiveKeepTurns > 1 && realTurns >= 2) {
     const probe = selectShadowSpan(arr, eventAt, { keepRecentTurns: 1, preserveSeqs });
     if (probe && !probe.skipped) {
       const m1 = measureSpanSnr(probe.shadowedSeqs, eventAt);
-      if (m1.noiseTokens >= cfg.earlyTurnStormNoiseTokens) {
+      if (m1.noiseTokens >= effectiveThresholds.earlyTurnStormNoiseTokens) {
         shadow = probe;
         effectiveKeepTurns = 1;
         contractedEarlyTurn = true;
@@ -409,6 +460,11 @@ export function evaluateSnrTrigger(opts) {
     pressureTokens: Number(pressureTokens) || null,
     contextWindow: Number(contextWindow) || null,
     pressureRatio,
+    elasticScale,
+    deadzoneSuppressed: false,
+    kvDeferred: false,
+    kvBreakEvenSteps: null,
+    effectiveThresholds,
     hasFoldableSpan: !!(shadow && !shadow.skipped),
     shadow: (shadow && !shadow.skipped) ? shadow : null,
     thresholds: {
@@ -425,6 +481,9 @@ export function evaluateSnrTrigger(opts) {
       keepRecentTurns: cfg.keepRecentTurns,
       maxShadowImages: cfg.maxShadowImages,
       protectUserTurnImages: cfg.protectUserTurnImages,
+      elasticWindowEnabled: cfg.elasticWindowEnabled !== false,
+      lowPressureDeadzoneRatio: effectiveThresholds.lowPressureDeadzoneRatio,
+      deadzoneNoiseCapTokens: cfg.deadzoneNoiseCapTokens,
     },
   };
 
@@ -448,8 +507,10 @@ export function evaluateSnrTrigger(opts) {
   const basisTag = `snr=${metrics.snr.toFixed(2)},noise=${metrics.noiseTokens},fold=${metrics.totalFoldTokens}`
     + (metrics.activeImageCount > 0 ? `,imgs=${metrics.activeImageCount}` : "")
     + (contractedEarlyTurn ? ",keep=1" : "")
+    + (elasticScale > 1 ? `,scale=${elasticScale}x` : "")
     + (pressureRatio !== null ? `,cap=${Math.round(pressureRatio * 100)}%` : "");
   const hitImageCap = cfg.maxShadowImages > 0 && metrics.activeImageCount >= cfg.maxShadowImages;
+  const hitCeilingCap = pressureRatio !== null && pressureRatio >= cfg.pressureRatioCeiling;
 
   if (!cfg.enabled) {
     return { ...base, metrics, shouldTrigger: false, triggerSource: null, triggerBasis: basisTag, reason: "trigger-disabled" };
@@ -463,11 +524,55 @@ export function evaluateSnrTrigger(opts) {
     }
   }
 
+  // v0.7 有界低水位静默区（仅对超大窗 W > 200k 启用；绝对噪声 >= deadzoneNoiseCapTokens、高体量、图数软帽、容量红线均穿透）
+  const hitDeadzone = isLargeWindow
+    && effectiveThresholds.lowPressureDeadzoneRatio > 0
+    && pressureRatio !== null
+    && pressureRatio < effectiveThresholds.lowPressureDeadzoneRatio
+    && !hitCeilingCap
+    && !hitImageCap
+    && metrics.noiseTokens < effectiveThresholds.deadzoneNoiseCapTokens
+    && metrics.newFoldTokens < effectiveThresholds.maxFoldTokens;
+
+  // 软性 KV Cache 回本门控：仅在大前缀（>= kvPrefixMinTokens）且非绝对噪声/高水位急态时评估是否划算
+  const evalKvDeferral = () => {
+    if (cfg.elasticWindowEnabled === false || cfg.kvRoiGateEnabled === false) return null;
+    if (coldStart || hitCeilingCap || hitImageCap) return null;
+    const prefixTok = Number(pressureTokens) || 0;
+    const minPrefix = Math.max(8000, Number(cfg.kvPrefixMinTokens) || DEFAULT_SNR_CONFIG.kvPrefixMinTokens);
+    if (prefixTok < minPrefix) return null;
+    if (pressureRatio !== null && pressureRatio >= 0.55) return null;
+    const hardNoiseBypass = Math.max(effectiveThresholds.minNoiseTokens * 2, effectiveThresholds.deadzoneNoiseCapTokens);
+    if (metrics.noiseTokens >= hardNoiseBypass) return null;
+
+    const cpEst = Math.min(2000, Math.max(400, Math.round(metrics.signalTokens * 0.6)));
+    const retainedTailTok = Math.max(0, prefixTok - metrics.totalFoldTokens);
+    const rebuildPenalty = Math.round(0.35 * (retainedTailTok + cpEst) + 1200);
+    const perTurnSavings = Math.max(1, metrics.totalFoldTokens - cpEst);
+    const breakEvenSteps = Number((rebuildPenalty / perTurnSavings).toFixed(2));
+    const maxH = Math.max(1, Number(cfg.kvBreakEvenMaxTurns) || DEFAULT_SNR_CONFIG.kvBreakEvenMaxTurns);
+    if (breakEvenSteps > maxH) {
+      return { breakEvenSteps, rebuildPenalty, perTurnSavings };
+    }
+    return { breakEvenSteps, defer: false };
+  };
+
   // 臂 2（冷启 B 引导）：无 SQLite 换页基线且无表面 checkpoint，基于 live surface 实际噪声/体量/多图软帽立即建基
   if (coldStart) {
-    if (metrics.noiseTokens >= cfg.coldStartNoiseTokens || metrics.totalFoldTokens >= cfg.coldStartFoldTokens
+    if (metrics.noiseTokens >= effectiveThresholds.coldStartNoiseTokens || metrics.totalFoldTokens >= effectiveThresholds.coldStartFoldTokens
         || hitImageCap
-        || (pressureRatio !== null && pressureRatio >= cfg.pressureRatioCeiling)) {
+        || hitCeilingCap) {
+      if (hitDeadzone) {
+        return {
+          ...base,
+          deadzoneSuppressed: true,
+          metrics,
+          shouldTrigger: false,
+          triggerSource: null,
+          triggerBasis: "deadzone:" + basisTag,
+          reason: "low-pressure-deadzone",
+        };
+      }
       return {
         ...base, metrics,
         shouldTrigger: true,
@@ -480,15 +585,41 @@ export function evaluateSnrTrigger(opts) {
   }
 
   // 已有换页基线：防抖增量闸（避免刚换完页又因微弱新增重复震荡；但窗口占用逼近天花板或活跃图片越上限时允许穿透）
-  const hitCeilingCap = pressureRatio !== null && pressureRatio >= cfg.pressureRatioCeiling;
-  if (!hitCeilingCap && !hitImageCap && metrics.noiseTokens < cfg.minDeltaNoiseTokens && metrics.newFoldTokens < cfg.minDeltaFoldTokens) {
+  if (!hitCeilingCap && !hitImageCap && metrics.noiseTokens < effectiveThresholds.minDeltaNoiseTokens && metrics.newFoldTokens < effectiveThresholds.minDeltaFoldTokens) {
     return { ...base, metrics, shouldTrigger: false, triggerSource: null, triggerBasis: basisTag, reason: "below-delta-floor" };
   }
 
-  // 臂 1（主力）：可折叠区间信噪比劣化 + 达到最小可回收噪声底线，或活跃图片张数达软帽
-  if ((metrics.snr < cfg.snrThreshold && metrics.noiseTokens >= cfg.minNoiseTokens) || hitImageCap) {
+  // 臂 1（主力）：可折叠区间信噪比劣化 + 达到弹性可回收噪声底线，或活跃图片张数达软帽
+  const hitPrimarySnr = (metrics.snr < cfg.snrThreshold && metrics.noiseTokens >= effectiveThresholds.minNoiseTokens) || hitImageCap;
+  if (hitPrimarySnr) {
+    if (hitDeadzone) {
+      return {
+        ...base,
+        deadzoneSuppressed: true,
+        metrics,
+        shouldTrigger: false,
+        triggerSource: null,
+        triggerBasis: "deadzone:" + basisTag,
+        reason: "low-pressure-deadzone",
+      };
+    }
+    const kvCheck = evalKvDeferral();
+    if (kvCheck && kvCheck.defer !== false) {
+      return {
+        ...base,
+        kvDeferred: true,
+        kvBreakEvenSteps: kvCheck.breakEvenSteps,
+        metrics,
+        shouldTrigger: false,
+        triggerSource: null,
+        triggerBasis: `kv-defer(H=${kvCheck.breakEvenSteps}):` + basisTag,
+        reason: "kv-roi-deferred",
+      };
+    }
     return {
-      ...base, metrics,
+      ...base,
+      kvBreakEvenSteps: kvCheck ? kvCheck.breakEvenSteps : null,
+      metrics,
       shouldTrigger: true,
       triggerSource: "snr-degraded",
       triggerBasis: (hitImageCap ? "media:" : "snr:") + basisTag,
@@ -497,7 +628,7 @@ export function evaluateSnrTrigger(opts) {
   }
 
   // 臂 3（高信噪比容量兜底）：纯高质量长对话或窗口占用逼近官方 50% 压缩线
-  if (metrics.newFoldTokens >= cfg.maxFoldTokens || hitCeilingCap) {
+  if (metrics.newFoldTokens >= effectiveThresholds.maxFoldTokens || hitCeilingCap) {
     return {
       ...base, metrics,
       shouldTrigger: true,
@@ -511,9 +642,10 @@ export function evaluateSnrTrigger(opts) {
 }
 
 /**
- * Iter 6：超长单轮分段换页（Sub-Turn Compaction）触发评估器。
- * 仅在单一活跃轮次推进到高步数（step >= subTurnMinStep）且前半段可回收噪声/总折叠量越线
- * 或窗口占用逼近官方 50% 强压墙时触发，严格保护最近 subTurnRetainSteps 步与 tool-call 配对完整性。
+ * Iter 6 + v0.7 Iter 3：超长单轮分段换页（Sub-Turn Compaction）触发评估器。
+ * - 常规路径：step >= subTurnMinStep (12) 且前半段噪声/折叠量/占用越线；
+ * - v0.7 复合路径：step >= subTurnEarlyStep (6) 且单轮可折叠区已爆发至 >= subTurnEarlySpanTokens (35k) 或逼近占用红线时提前止暴；
+ * 严格保护尾部活跃步与 tool-call 配对完整性。
  */
 export function evaluateSubTurnTrigger(opts) {
   const {
@@ -531,30 +663,63 @@ export function evaluateSubTurnTrigger(opts) {
     return { shouldTrigger: false, reason: "subturn-disabled", shadow: null, metrics: null };
   }
   const curStep = Number(step);
-  if (!Number.isFinite(curStep) || curStep < cfg.subTurnMinStep) {
+  const earlyStep = Math.max(3, Math.min(cfg.subTurnMinStep, Number(cfg.subTurnEarlyStep) || DEFAULT_SNR_CONFIG.subTurnEarlyStep));
+  if (!Number.isFinite(curStep) || curStep < earlyStep) {
     return { shouldTrigger: false, reason: "below-min-step", shadow: null, metrics: null };
   }
+  const isEarlyProbe = curStep < cfg.subTurnMinStep;
   if (cfg.subTurnCooldownSec > 0 && lastSubTurnAt > 0 && ((now - lastSubTurnAt) / 1000) < cfg.subTurnCooldownSec) {
     return { shouldTrigger: false, reason: "subturn-cooldown", shadow: null, metrics: null };
   }
   const arr = Array.isArray(nodes) ? nodes : [];
+  const elasticScale = computeWindowElasticScale(contextWindow, cfg);
   const shadow = selectSubTurnShadowSpan(arr, eventAt, {
-    retainTailSteps: cfg.subTurnRetainSteps,
-    minFoldSteps: Math.max(4, Math.min(6, cfg.subTurnRetainSteps)),
+    retainTailSteps: isEarlyProbe ? Math.min(cfg.subTurnRetainSteps, 3) : cfg.subTurnRetainSteps,
+    minFoldSteps: isEarlyProbe ? 3 : Math.max(4, Math.min(6, cfg.subTurnRetainSteps)),
     protectUserTurnImages: cfg.protectUserTurnImages !== false,
   });
   if (!shadow) {
-    return { shouldTrigger: false, reason: "no-subturn-span", shadow: null, metrics: null };
+    return { shouldTrigger: false, reason: isEarlyProbe ? "below-min-step" : "no-subturn-span", shadow: null, metrics: null };
   }
   const metrics = { ...measureSpanSnr(shadow.shadowedSeqs, eventAt), scope: "subturn-shadow" };
   const pressureRatio = (Number(contextWindow) > 0 && Number(pressureTokens) > 0)
     ? (Number(pressureTokens) / Number(contextWindow)) : null;
   const hitCeiling = pressureRatio !== null && pressureRatio >= cfg.pressureRatioCeiling;
   const basisTag = `subturn:step=${curStep},foldSteps=${shadow.foldedSteps},snr=${metrics.snr.toFixed(2)},noise=${metrics.noiseTokens},fold=${metrics.newFoldTokens}`
+    + (elasticScale > 1 ? `,scale=${elasticScale}x` : "")
     + (pressureRatio !== null ? `,cap=${Math.round(pressureRatio * 100)}%` : "");
 
-  const noiseHit = metrics.snr < Math.max(cfg.snrThreshold, 0.45) && metrics.noiseTokens >= cfg.subTurnNoiseTokens;
-  const volumeHit = metrics.newFoldTokens >= cfg.subTurnHardFoldTokens;
+  if (isEarlyProbe) {
+    const effEarlySpan = Math.round((Number(cfg.subTurnEarlySpanTokens) || DEFAULT_SNR_CONFIG.subTurnEarlySpanTokens) * elasticScale);
+    const earlyStormHit = metrics.newFoldTokens >= effEarlySpan;
+    if (earlyStormHit || hitCeiling) {
+      return {
+        shouldTrigger: true,
+        triggerSource: "sub-turn",
+        triggerBasis: basisTag,
+        reason: hitCeiling ? "subturn-capacity-ceiling" : "subturn-early-storm",
+        shadow,
+        metrics,
+        pressureRatio,
+        elasticScale,
+      };
+    }
+    return {
+      shouldTrigger: false,
+      triggerSource: null,
+      triggerBasis: basisTag,
+      reason: "below-min-step",
+      shadow: null,
+      metrics,
+      pressureRatio,
+      elasticScale,
+    };
+  }
+
+  const effSubNoise = Math.round(cfg.subTurnNoiseTokens * elasticScale);
+  const effSubHardFold = Math.round(cfg.subTurnHardFoldTokens * elasticScale);
+  const noiseHit = metrics.snr < Math.max(cfg.snrThreshold, 0.45) && metrics.noiseTokens >= effSubNoise;
+  const volumeHit = metrics.newFoldTokens >= effSubHardFold;
   if (noiseHit || volumeHit || hitCeiling) {
     return {
       shouldTrigger: true,
@@ -564,6 +729,7 @@ export function evaluateSubTurnTrigger(opts) {
       shadow,
       metrics,
       pressureRatio,
+      elasticScale,
     };
   }
   return {
@@ -574,11 +740,13 @@ export function evaluateSubTurnTrigger(opts) {
     shadow,
     metrics,
     pressureRatio,
+    elasticScale,
   };
 }
 
 export default {
   DEFAULT_SNR_CONFIG,
+  computeWindowElasticScale,
   readTriggerConfig,
   writeTriggerConfig,
   measureSpanSnr,

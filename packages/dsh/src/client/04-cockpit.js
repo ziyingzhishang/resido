@@ -863,7 +863,12 @@
       const eng = (data && data.engineStatus) || {};
       const pressureCeiling = Number(eng.pressureCeiling) || 0.42;
       const snrThreshold = Number(eng.snrThreshold) || 0.35;
-      const isWarnSess = useCallback((s) => (Number(s.pressureRatio) || 0) >= pressureCeiling || (s.snr != null && s.snr < snrThreshold) || !!s.shouldTrigger, [pressureCeiling, snrThreshold]);
+      const isQuietDefer = (r) => r === "low-pressure-deadzone" || r === "kv-roi-deferred";
+      const isWarnSess = useCallback((s) => (
+        (Number(s.pressureRatio) || 0) >= pressureCeiling
+        || !!s.shouldTrigger
+        || (s.stateKind !== "live" && s.snr != null && s.snr < snrThreshold && !isQuietDefer(s.snrReason))
+      ), [pressureCeiling, snrThreshold]);
 
       const openInspectSession = useCallback((sid, backMetric = null) => {
         const hit = sessions.find((s) => s.sessionId === sid) || { sessionId: sid };
@@ -1619,15 +1624,21 @@
 
       const curP = sessRow && sessRow.pressureRatio != null ? Number(sessRow.pressureRatio) : null;
       const curSnr = sessRow && sessRow.snr != null ? Number(sessRow.snr) : null;
+      const isDeferredQuiet = !!(sessRow && !sessRow.shouldTrigger && (sessRow.snrReason === "low-pressure-deadzone" || sessRow.snrReason === "kv-roi-deferred"));
       const netSaved = roiMode === "kv" ? (mt.realKvNetSaved || 0) : (mt.realPromptNetSaved || 0);
       const readyPct = curP != null ? Math.min(100, Math.round((curP / Math.max(0.1, softCeil)) * 100)) : 0;
-      const pagingReady = (curP != null && curP >= softCeil) || (curSnr != null && curSnr < snrThresh);
+      const isLiveSess = !!(sessRow && sessRow.stateKind === "live");
+      const pagingReady = (curP != null && curP >= softCeil)
+        || !!(sessRow && sessRow.shouldTrigger)
+        || (!isLiveSess && curSnr != null && curSnr < snrThresh && !isDeferredQuiet);
       const memActive = Number((data && data.memories && data.memories.active) || (sessRow && sessRow.activeMemories) || 0);
       const memLocked = Number((data && data.memories && data.memories.locked) || (sessRow && sessRow.lockedMemories) || 0);
       const isSidebar = mode === "sidebar";
-      const isLiveSess = !!(sessRow && sessRow.stateKind === "live");
       const pCol = curP == null ? "var(--cl-ink)" : curP >= 0.50 ? "var(--cl-crit)" : curP >= softCeil ? "var(--cl-warn)" : "var(--cl-ok)";
-      const snrCol = curSnr == null ? "var(--cl-ink)" : curSnr < snrThresh ? "var(--cl-warn)" : "var(--cl-ok)";
+      const snrCol = curSnr == null ? "var(--cl-ink)"
+        : isDeferredQuiet ? "var(--cl-acc)"
+        : (pagingReady || (curSnr < snrThresh && !isLiveSess)) ? "var(--cl-warn)"
+        : "var(--cl-ok)";
 
       const criteriaKeys = ["constitution", "mustKeep", "budget", "focus", "redundancy", "recent"];
 
@@ -1688,11 +1699,13 @@
               h("div", { className: "sc-mini-kpi" },
                 h("div", { className: "sc-kpi-hd" },
                   h("span", { className: "sc-kpi-lbl" }, "信噪比"),
-                  curSnr != null && curSnr < snrThresh
-                    ? h("span", { className: "sc-kpi-tag warn" }, "待换页")
-                    : h("span", { className: "sc-kpi-tag" },
-                        h("span", { className: "clv2-dot", style: { width: 5, height: 5, background: "var(--cl-ok)" } }),
-                        "正常")),
+                  isDeferredQuiet
+                    ? h("span", { className: "sc-kpi-tag", style: { color: "var(--cl-acc)" } }, snrReasonLabel(sessRow.snrReason))
+                    : ((sessRow && sessRow.shouldTrigger) || (!isLiveSess && curSnr != null && curSnr < snrThresh))
+                      ? h("span", { className: "sc-kpi-tag warn" }, "待换页")
+                      : h("span", { className: "sc-kpi-tag" },
+                          h("span", { className: "clv2-dot", style: { width: 5, height: 5, background: "var(--cl-ok)" } }),
+                          "正常")),
                 h("div", { className: "sc-kpi-val ck-mono", style: { color: snrCol } },
                   curSnr != null ? `${Math.round(curSnr * 100)}%` : "—"),
                 h("div", { className: "sc-kpi-sub ck-mono" }, `阈值 ${Math.round(snrThresh * 100)}%`)),
