@@ -36,6 +36,13 @@ import {
   selectOffloadableToolImagesFromEvents,
   formatEventTextWithMedia,
 } from "@resido/core/media";
+import {
+  reduceExecutionState,
+  extractExecutionStateFromWorkingSet,
+  normalizeExecutionItems,
+  countExecutionItems,
+  ensureExecutionStateMaterialized,
+} from "@resido/core/execution";
 
 export const DEFAULT_DB_PATH = path.join(os.homedir(), ".resido", "resido.db");
 
@@ -53,6 +60,10 @@ export const TOOLS = Object.freeze([
         project_key: { type: "string", description: "Workspace path or project identifier for strict isolation." },
         max_tokens: { type: "integer", minimum: 100, maximum: 32000, description: "Attention budget cap in tokens (default: 2500)." },
         include_shared: { type: "boolean", description: "Include same-project and global shared memories (default: true)." },
+        execution_plan: {
+          description: "Optional live execution plan snapshot (array of {title|content|step, status} or {todos|steps|plan}) rendered as Tier 0.5 (<=600 tok); when omitted, inherits latest folded Tier 0.5 plan.",
+          oneOf: [{ type: "array" }, { type: "object" }],
+        },
       },
       additionalProperties: false,
     },
@@ -214,6 +225,10 @@ export const TOOLS = Object.freeze([
         next_action: { type: "string", description: "Canonical Schema v2 alias for next_step." },
         next_step: { type: "string" },
         notes: { type: "array", items: { type: "string" } },
+        execution_plan: {
+          description: "Optional Tier 0.5 execution plan snapshot (array of {id?, title|content|step, status} or {todos|steps|plan}) materialized deterministically (<=600 tok) before folding.",
+          oneOf: [{ type: "array" }, { type: "object" }],
+        },
         retirements: {
           type: "array",
           description: "Schema v2 explicit retirements archiving obsolete non-locked, non-constraint memories from finished milestones.",
@@ -336,7 +351,13 @@ function mapTranscriptToEvents(messages) {
         });
         openToolCalls += 1;
       }
-      pushEv({ type: "tool/result", data: { content: rawContent } });
+      pushEv({
+        type: "tool/result",
+        data: {
+          source: { kind: "tool", toolName: String(m.tool_name || ""), callId: String(m.call_id || "") },
+          content: rawContent,
+        },
+      });
       openToolCalls -= 1;
     } else if (role === "assistant") {
       const toolCalls = Array.isArray(m.tool_calls) ? m.tool_calls : [];
@@ -361,6 +382,29 @@ function mapTranscriptToEvents(messages) {
     }
   }
   return { nodes, eventAt: (s) => events.get(s) };
+}
+
+function buildExecutionStateFromPlanArg(rawPlan) {
+  if (!rawPlan) return null;
+  const items = normalizeExecutionItems(rawPlan);
+  if (!items.length) return null;
+  const redactedItems = items.map((it) => ({ ...it, title: redactSecrets(it.title) }));
+  const counts = countExecutionItems(redactedItems);
+  return {
+    hasPlan: counts.total > 0,
+    active: counts.remaining > 0,
+    allCompleted: counts.total > 0 && counts.remaining === 0,
+    staleCompleted: false,
+    shouldRender: counts.total > 0,
+    inTail: false,
+    materializedInCheckpoint: true,
+    source: { kind: "tool", toolName: "mcp-plan", seq: null, planKey: "default" },
+    items: redactedItems,
+    counts,
+    sourceSeqs: [],
+    supersededSeqs: [],
+    latestSeq: null,
+  };
 }
 
 function getSupersededIds(memories) {
@@ -424,7 +468,17 @@ export function createResidoMcpHandlers(opts = {}) {
       status: "active",
       limit: 200,
     });
-    const rendered = renderWorkingSet({ memories, maxTokens });
+    let executionState = null;
+    if (args.execution_plan !== undefined) {
+      executionState = buildExecutionStateFromPlanArg(args.execution_plan);
+    } else {
+      const latestCk = store.getLatestCheckpoint(sessionId, "applied");
+      if (latestCk && latestCk.workingSet) {
+        const extracted = extractExecutionStateFromWorkingSet(latestCk.workingSet);
+        if (extracted && extracted.shouldRender) executionState = extracted;
+      }
+    }
+    const rendered = renderWorkingSet({ memories, executionState, maxTokens });
     const text = (rendered && typeof rendered.text === "string") ? rendered.text : "";
     const lockedCount = memories.filter((m) => m.userLocked).length;
     const autoProtectedCount = memories.filter((m) => !m.userLocked && m.autoProtected).length;
@@ -440,6 +494,7 @@ export function createResidoMcpHandlers(opts = {}) {
       activeCount: memories.length,
       lockedCount,
       autoProtectedCount,
+      executionState,
       counts: (rendered && rendered.counts) || null,
       schema: (rendered && rendered.schema) || null,
       workingSet: text || "(empty working set — use resido_remember or resido_fold to populate)",
@@ -663,6 +718,9 @@ export function createResidoMcpHandlers(opts = {}) {
     const mediaOffload = selectOffloadableToolImagesFromEvents(nodes, eventAt, {
       keepRecentToolImages: args.keep_recent_tool_images != null ? Number(args.keep_recent_tool_images) : 2,
     });
+    const executionState = reduceExecutionState(nodes, eventAt, {
+      shadowedSeqs: res.shadow ? res.shadow.shadowedSeqs : null,
+    });
 
     return {
       shouldTrigger: res.shouldTrigger,
@@ -681,6 +739,7 @@ export function createResidoMcpHandlers(opts = {}) {
       kvDeferred: res.kvDeferred,
       kvBreakEvenSteps: res.kvBreakEvenSteps,
       effectiveThresholds: res.effectiveThresholds,
+      executionState,
       metrics: res.metrics,
       thresholds: res.thresholds,
       mediaOffload,
@@ -731,8 +790,22 @@ export function createResidoMcpHandlers(opts = {}) {
       applyReplacements: true,
     });
 
-    const rendered = renderWorkingSet({ memories: applied.memories, maxTokens });
-    const renderedText = (rendered && typeof rendered.text === "string") ? rendered.text : "";
+    let executionState = null;
+    if (args.execution_plan !== undefined) {
+      executionState = buildExecutionStateFromPlanArg(args.execution_plan);
+    } else {
+      const prevCk = store.getLatestCheckpoint(sessionId, "applied");
+      if (prevCk && prevCk.workingSet) {
+        const carried = extractExecutionStateFromWorkingSet(prevCk.workingSet);
+        if (carried && carried.shouldRender) executionState = carried;
+      }
+    }
+
+    const rendered = renderWorkingSet({ memories: applied.memories, executionState, maxTokens });
+    let renderedText = (rendered && typeof rendered.text === "string") ? rendered.text : "";
+    if (executionState && executionState.shouldRender) {
+      renderedText = ensureExecutionStateMaterialized(renderedText, executionState);
+    }
     const afterTokens = (rendered && Number.isFinite(rendered.tokens)) ? rendered.tokens : estimateTokens(renderedText);
     const beforeTokens = Math.max(afterTokens, Number(args.before_tokens) || afterTokens);
 
@@ -781,6 +854,7 @@ export function createResidoMcpHandlers(opts = {}) {
       netSavedTokens: Math.max(0, beforeTokens - afterTokens),
       roi,
       diff: applied.diff,
+      executionState,
       cappedBySlotCap: (rendered && rendered.cappedCount) || 0,
       schema: (rendered && rendered.schema) || null,
       workingSet: renderedText,

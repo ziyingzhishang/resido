@@ -396,6 +396,57 @@ try {
   ok(status.engine === "resido-mcp" && status.sessionActiveMemories >= 2 && status.stats.autoVacuum === 2,
     `resido_status reports Schema v11 telemetry & autoVacuum=INCREMENTAL (active=${status.sessionActiveMemories}, locked=${status.sessionLockedCount})`);
 
+  // ── 9. v0.7 Tier 0.5 execution_plan across resido_snr_check / resido_fold / resido_workset ──
+  console.log("\n[9] v0.7 Tier 0.5 execution_plan & elastic SNR telemetry");
+  const snrPlan = await client.callTool("resido_snr_check", {
+    context_window: 1000000,
+    messages: [
+      { role: "user", content: "Execute the multi-step migration plan" },
+      {
+        role: "assistant",
+        content: "Creating execution plan.",
+        tool_calls: [{
+          name: "todo_write",
+          input: {
+            todos: [
+              { id: "1", content: "Inspect legacy schema", status: "completed" },
+              { id: "2", content: "Apply Tier 0.5 MCP support", status: "in_progress" },
+              { id: "3", content: "Verify regression suite", status: "pending" },
+            ],
+          },
+        }],
+      },
+      { role: "tool", tool_name: "todo_write", content: "ok" },
+      { role: "assistant", content: "Step 1 done." },
+      { role: "user", content: "Continue step 2" },
+      { role: "assistant", content: "Working on step 2." },
+    ],
+  });
+  ok(snrPlan.elasticScale === 2.2
+    && snrPlan.executionState && snrPlan.executionState.hasPlan
+    && snrPlan.executionState.counts.inProgress === 1 && snrPlan.executionState.counts.pending === 1,
+  `resido_snr_check returns elasticScale=${snrPlan.elasticScale}x & Tier 0.5 executionState (active=${snrPlan.executionState.counts.inProgress}, pending=${snrPlan.executionState.counts.pending})`);
+
+  const foldPlan = await client.callTool("resido_fold", {
+    session_id: "ses_mcp_plan_v07",
+    goal: "Ship Resido v0.4.0 with Tier 0.5 MCP support",
+    execution_plan: [
+      { id: "1", title: "Inspect legacy schema", status: "completed" },
+      { id: "2", title: "Apply Tier 0.5 MCP support", status: "in_progress" },
+      { id: "3", title: "Verify regression suite", status: "pending" },
+    ],
+    before_tokens: 18000,
+  });
+  ok(foldPlan.workingSet.includes("〔当前执行计划〕")
+    && foldPlan.workingSet.includes("[进行中] Apply Tier 0.5 MCP support")
+    && foldPlan.executionState && foldPlan.executionState.counts.total === 3,
+  "resido_fold deterministically materializes Tier 0.5 〔当前执行计划〕");
+
+  const wsPlan = await client.callTool("resido_workset", { session_id: "ses_mcp_plan_v07" });
+  ok(wsPlan.workingSet.includes("〔当前执行计划〕")
+    && wsPlan.executionState && wsPlan.executionState.hasPlan && wsPlan.executionState.counts.inProgress === 1,
+  "resido_workset inherits persisted Tier 0.5 execution plan from latest checkpoint");
+
   const stderrOut = await client.close();
   ok(stderrOut.trim() === "", `MCP server kept stderr clean with zero unexpected errors`);
 } finally {

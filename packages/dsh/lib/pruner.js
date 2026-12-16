@@ -504,6 +504,7 @@ export function selectPrunableToolResults(session, cfg = DEFAULT_PRUNER_CONFIG) 
 
   // 定位最后一条 assistant/message 的索引，并构建 callId -> tool-call 索引供语义分类使用
   let lastAsstIdx = -1;
+  let hasExecTool = false;
   const toolIndices = [];
   const callById = new Map();
   for (let i = 0; i < evs.length; i++) {
@@ -514,9 +515,14 @@ export function selectPrunableToolResults(session, cfg = DEFAULT_PRUNER_CONFIG) 
       const calls = extractToolCallsFromEvent(e);
       for (const call of calls) {
         if (call.id) callById.set(call.id, { ...call, seq: nodes[i] });
+        if (!hasExecTool && isExecutionToolName(call.name)) hasExecTool = true;
       }
     } else if (e.type === "tool/result") {
       toolIndices.push(i);
+      if (!hasExecTool) {
+        const src = (e.data && ((e.data.message && e.data.message.source) || e.data.source)) || null;
+        if (src && isExecutionToolName(src.toolName || src.name)) hasExecTool = true;
+      }
     }
   }
   if (lastAsstIdx < 0 || toolIndices.length <= c.keepRecentToolResults) {
@@ -525,7 +531,8 @@ export function selectPrunableToolResults(session, cfg = DEFAULT_PRUNER_CONFIG) 
 
   const protectPlans = c.executionPlanProtect !== false;
   const emergencyPressure = Number.isFinite(Number(c.pressureRatio)) && Number(c.pressureRatio) >= 0.78;
-  const execState = protectPlans ? reduceExecutionState(nodes, eventAt, { deriveMessage }) : null;
+  // 快路径：仅当表面真实存在执行计划类工具调用时才执行 reduceExecutionState，避免非 todo 巨型会话做冗余全表扫描
+  const execState = (protectPlans && hasExecTool) ? reduceExecutionState(nodes, eventAt, { deriveMessage }) : null;
   const supersededSeqSet = new Set((execState && Array.isArray(execState.supersededSeqs)) ? execState.supersededSeqs : []);
   const supersededCallIds = new Set();
   if (protectPlans && supersededSeqSet.size > 0) {
