@@ -1168,5 +1168,19 @@
   "wm2.execStatus.blocked": "阻塞",
   "wm2.execStatus.pending": "待办",
   "wm2.execStatus.completed": "已完成",
-  "wm2.execStatus.cancelled": "已取消"
+  "wm2.execStatus.cancelled": "已取消",
+  "sc.bandSweet": "甜点区",
+  "sc.bandLight": "轻负载",
+  "sc.bandElevated": "爬升",
+  "sc.kvHitShort": "KV {pct}%",
+  "ck2.quadQuietZone": "静默甜点区",
+  "st.field.tailTokenBudget": "动态尾窗 Token 上限",
+  "st.trig.tailBudgetHint": "硬保最近 1 轮，在预算内自适应保留 1–3 轮；设为 0 退回固定轮数。",
+  "st.field.waterlineBulkPct": "BULK 滞回水线",
+  "st.field.waterlineHighPct": "高价值滞回水线",
+  "st.field.toolClassOverrides": "自定义工具语义覆盖",
+  "st.prune.wlBulkHint": "释放普通日志至触发门槛的该比例即停手，保留防抖缓冲。",
+  "st.prune.wlHighHint": "剩余噪声低于该比例时停止淘汰高信号与计划文档。",
+  "st.prune.overridesPlaceholder": "例：my_plan*=EXECUTION_STATE, big_dump=BULK",
+  "st.prune.overridesHint": "逗号分隔 tool=CLASS（支持 * 通配），优先于内置规则；设为 EXECUTION_STATE 自动受 Tier 0.5 保护。"
 }

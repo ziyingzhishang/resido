@@ -17,6 +17,7 @@
       maxShadowImages: 4,
       protectUserTurnImages: true,
       elasticWindowEnabled: true,
+      tailTokenBudget: 24000,
       llmEnabled: true,
       llmMode: "inherit",
       llmProv: "",
@@ -28,6 +29,9 @@
       pruneNoise: 12000,
       pruneThresh: 1500,
       executionPlanProtect: true,
+      waterlineBulkPct: 35,
+      waterlineHighPct: 55,
+      toolClassOverridesText: "",
       imgOffloadEnabled: true,
       imgKeepRecent: 2,
       imgMinTokens: 3000,
@@ -188,6 +192,18 @@
           vMin: 1, vMax: 10, cMin: 1, cMax: 20, step: 1,
           ticks: [{ v: 1, l: "1MB" }, { v: 2, l: rec("2MB"), rec: true }, { v: 5, l: "5MB" }, { v: 10, l: "10MB" }],
         },
+        tailTokenBudget: {
+          vMin: 0, vMax: 80000, cMin: 0, cMax: 150000, step: 2000,
+          ticks: [{ v: 0, l: "0" }, { v: 12000, l: "12k" }, { v: 24000, l: rec("24k"), rec: true }, { v: 48000, l: "48k" }, { v: 80000, l: "80k" }],
+        },
+        waterlineBulkPct: {
+          vMin: 15, vMax: 70, cMin: 15, cMax: 70, step: 5,
+          ticks: [{ v: 15, l: "15%" }, { v: 35, l: rec("35%"), rec: true }, { v: 50, l: "50%" }, { v: 70, l: "70%" }],
+        },
+        waterlineHighPct: {
+          vMin: 25, vMax: 85, cMin: 25, cMax: 85, step: 5,
+          ticks: [{ v: 25, l: "25%" }, { v: 55, l: rec("55%"), rec: true }, { v: 70, l: "70%" }, { v: 85, l: "85%" }],
+        },
       };
       return map[specKey];
     }
@@ -213,6 +229,7 @@
         maxShadowImages: { label: t("st.field.maxShadowImages"), pane: "trigger", fmt: (v) => String(v) },
         protectUserTurnImages: { label: t("st.field.protectUserTurnImages"), pane: "trigger", fmt: onOff },
         elasticWindowEnabled: { label: t("st.field.elasticWindowEnabled"), pane: "trigger", fmt: onOff },
+        tailTokenBudget: { label: t("st.field.tailTokenBudget"), pane: "trigger", fmt: (v) => (Number(v) > 0 ? fmtNum(v) + " tok" : t("common.disabled")) },
         llmEnabled: { label: t("st.field.llmEnabled"), pane: "llm", fmt: onOff },
         llmMode: { label: t("st.field.llmMode"), pane: "llm", fmt: (v) => (v === "custom" ? t("st.val.llmCustom") : t("st.val.llmInherit")) },
         llmProv: { label: t("st.field.llmProv"), pane: "llm", fmt: (v) => v || t("common.unfilled") },
@@ -224,6 +241,9 @@
         pruneNoise: { label: t("st.field.pruneNoise"), pane: "pruner", fmt: (v) => fmtNum(v) + " tok" },
         pruneThresh: { label: t("st.field.pruneThresh"), pane: "pruner", fmt: (v) => fmtNum(v) + " tok" },
         executionPlanProtect: { label: t("st.field.executionPlanProtect"), pane: "pruner", fmt: onOff },
+        waterlineBulkPct: { label: t("st.field.waterlineBulkPct"), pane: "pruner", fmt: (v) => v + "%" },
+        waterlineHighPct: { label: t("st.field.waterlineHighPct"), pane: "pruner", fmt: (v) => v + "%" },
+        toolClassOverridesText: { label: t("st.field.toolClassOverrides"), pane: "pruner", fmt: (v) => String(v || "").trim() || t("common.unfilled") },
         imgOffloadEnabled: { label: t("st.field.imgOffloadEnabled"), pane: "pruner", fmt: onOff },
         imgKeepRecent: { label: t("st.field.imgKeepRecent"), pane: "pruner", fmt: (v) => String(v) },
         imgMinTokens: { label: t("st.field.imgMinTokens"), pane: "pruner", fmt: (v) => fmtNum(v) + " tok" },
@@ -284,6 +304,7 @@
         maxShadowImages: Math.max(1, Math.min(24, Math.round(Number(tr.maxShadowImages) || 4))),
         protectUserTurnImages: tr.protectUserTurnImages !== false,
         elasticWindowEnabled: tr.elasticWindowEnabled !== false,
+        tailTokenBudget: Math.max(0, Math.min(150000, Math.round(tr.tailTokenBudget !== undefined ? Number(tr.tailTokenBudget) : 24000))),
         llmEnabled: ld.enabled !== false,
         llmMode: ld.mode === "custom" ? "custom" : "inherit",
         llmProv: String(ld.provider || ""),
@@ -299,6 +320,11 @@
             : ((Number(pr.thresholdChars) || 3000) / 2)
         ))),
         executionPlanProtect: pr.executionPlanProtect !== false,
+        waterlineBulkPct: Math.max(15, Math.min(70, Math.round((pr.waterlineBulkRatio !== undefined ? Number(pr.waterlineBulkRatio) : 0.35) * 100))),
+        waterlineHighPct: Math.max(25, Math.min(85, Math.round((pr.waterlineHighValueRatio !== undefined ? Number(pr.waterlineHighValueRatio) : 0.55) * 100))),
+        toolClassOverridesText: (pr.toolClassOverrides && typeof pr.toolClassOverrides === "object")
+          ? Object.entries(pr.toolClassOverrides).map(([k, v]) => `${k}=${v}`).join(", ")
+          : "",
         imgOffloadEnabled: pr.imageOffloadEnabled !== false,
         imgKeepRecent: Math.max(1, Math.min(12, Math.round(Number(pr.keepRecentToolImages) || 2))),
         imgMinTokens: Math.max(500, Math.min(50000, Math.round(Number(pr.imageOffloadMinTokens) || 3000))),
@@ -561,6 +587,7 @@
                 maxShadowImages: Math.max(1, Math.min(24, Number(form.maxShadowImages) || 4)),
                 protectUserTurnImages: form.protectUserTurnImages,
                 elasticWindowEnabled: !!form.elasticWindowEnabled,
+                tailTokenBudget: Math.max(0, Math.min(150000, Number(form.tailTokenBudget) || 0)),
               },
               recall: {
                 enabled: form.recEnabled,
@@ -574,6 +601,9 @@
                 triggerNoiseTokens: Math.max(2000, Math.min(80000, Number(form.pruneNoise) || 12000)),
                 thresholdTokens: Math.max(400, Math.min(15000, Number(form.pruneThresh) || 1500)),
                 executionPlanProtect: !!form.executionPlanProtect,
+                waterlineBulkRatio: Math.max(15, Math.min(70, Number(form.waterlineBulkPct) || 35)) / 100,
+                waterlineHighValueRatio: Math.max(25, Math.min(85, Number(form.waterlineHighPct) || 55)) / 100,
+                toolClassOverrides: String(form.toolClassOverridesText || "").trim(),
                 imageOffloadEnabled: form.imgOffloadEnabled,
                 keepRecentToolImages: Math.max(1, Math.min(12, Number(form.imgKeepRecent) || 2)),
                 imageOffloadMinTokens: Math.max(500, Math.min(50000, Number(form.imgMinTokens) || 3000)),
@@ -845,7 +875,8 @@
                             h(SliderCard, { specKey: "coldNoise", title: t("st.field.coldNoise"), hint: t("st.trig.coldNoiseHint"), unit: "tok", value: form.coldNoise, changed: changedKeys.has("coldNoise"), onChange: (v) => setField("coldNoise", v) }),
                             h(SliderCard, { specKey: "maxFold", title: t("st.field.maxFold"), hint: t("st.trig.maxFoldHint"), unit: "tok", value: form.maxFold, changed: changedKeys.has("maxFold"), onChange: (v) => setField("maxFold", v) }),
                             h(SliderCard, { specKey: "stormNoise", title: t("st.field.stormNoise"), hint: t("st.trig.stormNoiseHint"), unit: "tok", value: form.stormNoise, changed: changedKeys.has("stormNoise"), onChange: (v) => setField("stormNoise", v) }),
-                            h(SliderCard, { specKey: "maxShadowImages", title: t("st.field.maxShadowImages"), hint: t("st.trig.maxImgHint"), unit: t("common.unitItemShort"), value: form.maxShadowImages, changed: changedKeys.has("maxShadowImages"), onChange: (v) => setField("maxShadowImages", v) }))) : null),
+                            h(SliderCard, { specKey: "maxShadowImages", title: t("st.field.maxShadowImages"), hint: t("st.trig.maxImgHint"), unit: t("common.unitItemShort"), value: form.maxShadowImages, changed: changedKeys.has("maxShadowImages"), onChange: (v) => setField("maxShadowImages", v) }),
+                            h(SliderCard, { specKey: "tailTokenBudget", title: t("st.field.tailTokenBudget"), hint: t("st.trig.tailBudgetHint"), unit: "tok", value: form.tailTokenBudget, changed: changedKeys.has("tailTokenBudget"), onChange: (v) => setField("tailTokenBudget", v) }))) : null),
                     ]
                   : [
                       h(SliderCard, {
@@ -1042,6 +1073,23 @@
                   h("span", { className: "clv2-pill ok" }, t("st.prune.guard1")),
                   h("span", { className: "clv2-pill" }, t("st.prune.guard2")),
                   h("span", { className: "clv2-pill" }, t("st.prune.guard3"))),
+
+                h("div", { style: { borderTop: "1px solid var(--cl-line)", paddingTop: 10, marginTop: 4, display: "flex", flexDirection: "column", gap: 10 } },
+                  h("div", { className: "clst-grid" },
+                    h(SliderCard, { specKey: "waterlineBulkPct", title: t("st.field.waterlineBulkPct"), hint: t("st.prune.wlBulkHint"), unit: "%", value: form.waterlineBulkPct, changed: changedKeys.has("waterlineBulkPct"), onChange: (v) => setField("waterlineBulkPct", v) }),
+                    h(SliderCard, { specKey: "waterlineHighPct", title: t("st.field.waterlineHighPct"), hint: t("st.prune.wlHighHint"), unit: "%", value: form.waterlineHighPct, changed: changedKeys.has("waterlineHighPct"), onChange: (v) => setField("waterlineHighPct", v) })),
+                  h("div", { style: { display: "flex", flexDirection: "column", gap: 5 } },
+                    h("div", { style: { display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8 } },
+                      h("span", { style: { fontSize: 12, fontWeight: 600 } }, t("st.field.toolClassOverrides")),
+                      h("span", { className: "clv2-muted ck-mono", style: { fontSize: 11 } }, "EXECUTION_STATE / PLAN_ARTIFACT / HIGH_SIGNAL / BULK")),
+                    h("input", {
+                      type: "text",
+                      className: "clv2-inp ck-mono",
+                      value: form.toolClassOverridesText,
+                      placeholder: t("st.prune.overridesPlaceholder"),
+                      onChange: (e) => setField("toolClassOverridesText", e.target.value),
+                    }),
+                    h("div", { className: "clst-hint" }, t("st.prune.overridesHint")))),
 
                 h("div", { style: { borderTop: "1px solid var(--cl-line)", paddingTop: 12, marginTop: 6, display: "flex", flexDirection: "column", gap: 10 } },
                   h("div", { className: "clst-feat-row" },

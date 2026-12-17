@@ -16,7 +16,7 @@ import os from "node:os";
 import path from "node:path";
 import { execFile, execFileSync } from "node:child_process";
 import {
-  applyContextRefresh, selectShadowSpan, makeCompactionId,
+  applyContextRefresh, selectShadowSpan, selectSubTurnShadowSpan, makeCompactionId,
   isCheckpointEvent, isInternalSystemSession, eventDelta, DISTILL_PROVIDER,
 } from "./compact.js";
 import { gateState, sessionGateCheck } from "../core/tools.js";
@@ -31,9 +31,12 @@ import {
 import { openStore } from "./store.js";
 import { readMustKeep, readRecentSettledTasks } from "./mustkeep.js";
 import { renderWorkingSet, buildFallbackWorkingSet, prependDeterministicGuards } from "./workset.js";
-import { reduceExecutionState, ensureExecutionStateMaterialized } from "./execution.js";
+import { reduceExecutionState, ensureExecutionStateMaterialized, normalizeToolClassOverrides } from "./execution.js";
 import { SUMMARY_OPEN_TAG, SUMMARY_CLOSE_TAG } from "./compact.js";
-import { readTriggerConfig, writeTriggerConfig, evaluateSnrTrigger, evaluateSubTurnTrigger, measureSpanSnr } from "./snr.js";
+import {
+  readTriggerConfig, writeTriggerConfig, evaluateSnrTrigger, evaluateSubTurnTrigger,
+  measureSpanSnr, computeWindowElasticScale, measureSurfaceUsage,
+} from "./snr.js";
 import { estimateTokens as _estimateTokens } from "./tokens.js";
 import { ZSTD_MAGIC, rollbackZstdSessionToCompaction, restoreFromTailBackup } from "./zstd_rollback.js";
 
@@ -61,6 +64,16 @@ function isExecutionPlanProtectEnabled(bridgeDir, config) {
     if (j && j.executionPlanProtect === false) return false;
   } catch { /* 默认开启 */ }
   return true;
+}
+
+function readToolClassOverrides(bridgeDir) {
+  try {
+    const j = JSON.parse(fs.readFileSync(path.join(resolveDataRoot(bridgeDir), "pruner.json"), "utf8"));
+    const ov = normalizeToolClassOverrides(j && j.toolClassOverrides);
+    return Object.keys(ov).length ? ov : null;
+  } catch {
+    return null;
+  }
 }
 
 function normalizeStorageConfig(raw = {}) {
@@ -707,8 +720,11 @@ export function collectSnapshot(session, event, official, pressureFn) {
       return e && e.type === "user/message" && !isCheckpointEvent(e);
     }).length;
   } catch { /* 表面不可读 */ }
-  // 压力口径兜底链（P0-4：区分真实 contextWindow 与输出上限 maxTokens；拒绝采信宿主断网清零的 pressureTokens<=0）
+  // 压力口径三级兜底链（v0.5 Iter 2：tokenMeter → assistant/message.data.usage 厂商精确计量 → 表面估算）
   let pressureTokens = null, contextWindow = null, basis = "unavailable", note = null;
+  const usageSnap = nodesArr.length > 0 ? measureSurfaceUsage(nodesArr, eventAt) : { found: false };
+  const cacheHitRatio = usageSnap.found ? usageSnap.cacheHitRatio : null;
+  const cacheReadTokens = usageSnap.found ? usageSnap.cacheReadTokens : null;
   if (typeof pressureFn === "function") {
     try {
       const p = pressureFn(session) || {};
@@ -719,6 +735,10 @@ export function collectSnapshot(session, event, official, pressureFn) {
         if (tmPressure > 0) {
           pressureTokens = tmPressure;
           basis = "tokenMeter";
+        } else if (usageSnap.found && usageSnap.totalTokens > 0) {
+          pressureTokens = usageSnap.totalTokens;
+          basis = "session-usage";
+          note = `tokenMeter.pressureTokens<=0，已切用厂商精确 usage (${usageSnap.promptTokens}+${usageSnap.deltaTokens}增量)`;
         } else if (nodesArr.length > 0) {
           // 宿主 dsh-token-meter 在 LLM 断网失败（assistant/attempt 全零 usage）时会短暂将 pressureTokens 置 0；
           // 与 v2_api.js 对齐：拒绝采信 0，自动回退表面节点估算并保留 tokenMeter.contextWindow。
@@ -735,21 +755,31 @@ export function collectSnapshot(session, event, official, pressureFn) {
   if (basis === "unavailable") {
     const win = resolveContextWindow(session, null);
     contextWindow = win.contextWindow;
-    if (nodesArr.length > 0) {
-      pressureTokens = shadowPriceTokens(eventAt, nodesArr);   // 表面节点全量准确 token 估算
+    if (usageSnap.found && usageSnap.totalTokens > 0) {
+      pressureTokens = usageSnap.totalTokens;
+      basis = "session-usage";
+      const hitStr = cacheHitRatio !== null ? ` · cacheHit=${Math.round(cacheHitRatio * 100)}%` : "";
+      note = `厂商精确 usage (${usageSnap.promptTokens}+${usageSnap.deltaTokens}增量${hitStr})；contextWindow=${contextWindow !== null ? win.source : "unavailable"}`;
+    } else {
+      if (nodesArr.length > 0) {
+        pressureTokens = shadowPriceTokens(eventAt, nodesArr);   // 表面节点全量准确 token 估算
+      }
+      basis = contextWindow !== null ? win.source : "estimated-surface";
+      note = "ctx.tokenMeter 不可达；pressureTokens="
+        + (pressureTokens !== null ? "表面节点估算值" : "不可得（表面为空）")
+        + "；contextWindow=" + (contextWindow !== null ? win.source
+          : "不可得（会话无 contextWindow 容量字段，仅走绝对体量兜底）");
     }
-    basis = contextWindow !== null ? win.source : "estimated-surface";
-    note = "ctx.tokenMeter 不可达；pressureTokens="
-      + (pressureTokens !== null ? "表面节点估算值" : "不可得（表面为空）")
-      + "；contextWindow=" + (contextWindow !== null ? win.source
-        : "不可得（会话无 contextWindow 容量字段，仅走绝对体量兜底）");
   }
   if (contextWindow === null) {
     const win = resolveContextWindow(session, null);
     if (win.contextWindow !== null) contextWindow = win.contextWindow;
   }
-  const pressure = { surfaceNodes, surfaceTurns, pressureTokens, contextWindow,
-                     capacityBasis: basis, capacityNote: note };
+  const pressure = {
+    surfaceNodes, surfaceTurns, pressureTokens, contextWindow,
+    cacheHitRatio, cacheReadTokens,
+    capacityBasis: basis, capacityNote: note,
+  };
   return { triggerSource, triggerBasis, pressure };
 }
 
@@ -980,11 +1010,14 @@ export function createDistiller(opts) {
     map.set(key, val);
   };
   const activeSessions = new Set(); // 同会话在途换页互斥锁（防 25s LLM 蒸馏窗口内与 B 路/G2/pruner 撞车）
-  const preDistillCache = new Map();    // Iter 6：后台预蒸馏缓存 sid → { startSeq, endSeq, seqCount, memVersion, dr, createdAt }
-  const preDistillInflight = new Map(); // Iter 6：在途后台预蒸馏合并 sid → { startSeq, endSeq, seqCount, promise }
-  const lastSubTurnAtBySid = new Map(); // Iter 6：同会话单轮分段换页冷却时间戳
-  const adoptedSessions = new Set();    // Iter 8：已完成/在途只读建基的既有会话（防重复触发）
+  const preDistillCache = new Map();       // Iter 6：跨轮后台预蒸馏缓存 sid → { startSeq, endSeq, seqCount, memVersion, dr, createdAt }
+  const preDistillInflight = new Map();    // Iter 6：跨轮在途后台预蒸馏合并 sid → { startSeq, endSeq, seqCount, promise }
+  const subTurnPreCache = new Map();       // v0.5 Iter 1：超长单轮 sub-turn 精确前缀预蒸馏缓存
+  const subTurnPreInflight = new Map();    // v0.5 Iter 1：超长单轮 sub-turn 在途预蒸馏合并
+  const lastSubTurnAtBySid = new Map();    // Iter 6：同会话单轮分段换页冷却时间戳
+  const adoptedSessions = new Set();       // Iter 8：已完成/在途只读建基的既有会话（防重复触发）
   const PRE_DISTILL_TTL_MS = 30 * 60 * 1000;
+  const SUBTURN_PRE_TTL_MS = 5 * 60 * 1000;
   function spanMatchesPre(rec, shadow, curMemVersion = null) {
     if (!(rec && shadow && Array.isArray(shadow.shadowedSeqs)
       && rec.startSeq === shadow.startSeq
@@ -992,6 +1025,34 @@ export function createDistiller(opts) {
       && rec.seqCount === shadow.shadowedSeqs.length)) return false;
     if (curMemVersion != null && rec.memVersion != null && rec.memVersion !== curMemVersion) return false;
     return true;
+  }
+  /** v0.5 Iter 1：检验 sub-turn 预蒸馏前缀缓存是否仍是当前 targetShadow 的合法平衡前缀（零信息丢失、零破配对）。 */
+  function matchSubTurnPre(rec, targetShadow, eventAt, curMemVersion = null, targetNoiseTokens = 0) {
+    if (!rec || !targetShadow || !targetShadow.subTurn || !Array.isArray(targetShadow.shadowedSeqs)) return null;
+    if (rec.startSeq !== targetShadow.startSeq) return null;
+    if (curMemVersion != null && rec.memVersion != null && rec.memVersion !== curMemVersion) return null;
+    if (rec.createdAt && (Date.now() - rec.createdAt) >= SUBTURN_PRE_TTL_MS) return null;
+    const endPos = targetShadow.shadowedSeqs.indexOf(rec.endSeq);
+    if (endPos < 1) return null;
+    const snappedSeqs = targetShadow.shadowedSeqs.slice(0, endPos + 1);
+    // 严格核验切口 tool-call 配对余额 === 0（防止 pruner 替换节点后引入悬挂调用）
+    let bal = 0;
+    for (const sq of snappedSeqs) bal += eventDelta(eventAt(sq));
+    if (bal !== 0) return null;
+    // 覆盖率底线：至少覆盖当前可折叠区 50% 节点或 55% 噪声，避免复用过小陈旧前缀
+    const seqRatio = snappedSeqs.length / Math.max(1, targetShadow.shadowedSeqs.length);
+    const noiseRatio = (targetNoiseTokens > 0 && rec.noiseTokens > 0) ? (rec.noiseTokens / targetNoiseTokens) : 0;
+    if (seqRatio < 0.5 && noiseRatio < 0.55) return null;
+    return {
+      shadow: {
+        ...targetShadow,
+        startSeq: snappedSeqs[0],
+        endSeq: snappedSeqs[snappedSeqs.length - 1],
+        shadowedSeqs: snappedSeqs,
+        endIdx: Number.isInteger(targetShadow.startIdx) ? (targetShadow.startIdx + snappedSeqs.length - 1) : targetShadow.endIdx,
+      },
+      dr: rec.dr || null,
+    };
   }
   // 节奏自证（WI-150 断点定位）：双信号计数——轮起点(user/message)已实证送达；
   // turn/end 在真实环境未观测送达订阅面（零痕迹），仅计数观察不驱动触发。
@@ -1135,7 +1196,7 @@ export function createDistiller(opts) {
         ? (e) => session.deriveEventMessage(e) : null;
       const execState = !isExecutionPlanProtectEnabled(bridgeDir, config)
         ? null
-        : reduceExecutionState(nodes, eventAt, { shadowedSeqs: shadow.shadowedSeqs, deriveMessage: deriveMsg });
+        : reduceExecutionState(nodes, eventAt, { shadowedSeqs: shadow.shadowedSeqs, deriveMessage: deriveMsg, toolClassOverrides: readToolClassOverrides(bridgeDir) });
       const checkpointExecState = (execState && execState.shouldRender && !execState.inTail) ? execState : null;
       if (llmCfg.officialMode !== "preserve-official" && v2Mems.length > 0) {
         // Schema v2 默认 B 路护栏：已有结构化活跃记忆时优先渲染严格 6 槽工作集，避免被宿主自由文本散文摘要覆写
@@ -1341,6 +1402,29 @@ export function createDistiller(opts) {
       if (!shadow) return skip("no-foldable");
       if (shadow.skipped) return skip(shadow.reason);
       if (deadline && Date.now() > deadline) return skip("deadline");
+
+      const curMemVersion = (v2 && v2Store && typeof v2Store.getMemoryVersion === "function")
+        ? v2Store.getMemoryVersion(sid, { projectKey: sessCwd })
+        : null;
+      let preDistillHit = false;
+      let preSnappedDr = null;
+      // v0.5 Iter 1：sub-turn 精确前缀预蒸馏复用（先合流在途请求，再将 shadow 精确收敛至预热前缀，保证下游 price/execState/回滚 100% 对齐）
+      if (v2 && shadow.subTurn && !forceApplyMemories) {
+        const targetNoise = (snap && snap.snr && Number(snap.snr.noiseTokens)) || 0;
+        const inflightSub = subTurnPreInflight.get(sid);
+        if (inflightSub && matchSubTurnPre(inflightSub, shadow, eventAt, curMemVersion, targetNoise)) {
+          try { await inflightSub.promise; } catch { /* 预蒸馏异常回退现算 */ }
+        }
+        const cachedSub = subTurnPreCache.get(sid);
+        const matchedSub = cachedSub ? matchSubTurnPre(cachedSub, shadow, eventAt, curMemVersion, targetNoise) : null;
+        if (matchedSub && matchedSub.dr) {
+          subTurnPreCache.delete(sid);
+          shadow = matchedSub.shadow;
+          preSnappedDr = matchedSub.dr;
+          preDistillHit = true;
+        }
+      }
+
       const compactionId = makeCompactionId();
       boundSet(mine, compactionId, 512);
       const price = shadowPriceTokens(eventAt, shadow.shadowedSeqs);
@@ -1348,7 +1432,7 @@ export function createDistiller(opts) {
         ? (e) => session.deriveEventMessage(e) : null;
       const execState = !isExecutionPlanProtectEnabled(bridgeDir, config)
         ? null
-        : reduceExecutionState(nodes, eventAt, { shadowedSeqs: shadow.shadowedSeqs, deriveMessage: deriveMsg });
+        : reduceExecutionState(nodes, eventAt, { shadowedSeqs: shadow.shadowedSeqs, deriveMessage: deriveMsg, toolClassOverrides: readToolClassOverrides(bridgeDir) });
       // Tier 0.5 物化原则：仅当最新执行状态位于待折叠区间（!inTail）时物化进 Checkpoint；若在未折叠尾窗则留原文零重复
       const checkpointExecState = (execState && execState.shouldRender && !execState.inTail) ? execState : null;
 
@@ -1358,11 +1442,7 @@ export function createDistiller(opts) {
       let wmTag = "";
       let diffObj = null;
       let pendingLlmDr = null;
-      let preDistillHit = false;
       const runLlmDistill = llmDistillFn || distillWithLlm;
-      const curMemVersion = (v2 && v2Store && typeof v2Store.getMemoryVersion === "function")
-        ? v2Store.getMemoryVersion(sid, { projectKey: sessCwd })
-        : null;
 
       if (v2 && forceApplyMemories) {
         const rendered = renderWorkingSet({ mustKeep: v2Mk, memories: v2PrevMems, executionState: checkpointExecState });
@@ -1373,9 +1453,9 @@ export function createDistiller(opts) {
         const lockedMems = v2 ? v2PrevMems.filter((m) => m.userLocked) : null;
         const unlockedMems = v2 ? v2PrevMems.filter((m) => !m.userLocked) : null;
         try {
-          // Iter 6 + Phase 1：优先复用后台预蒸馏（校验记忆版本号，若空窗期间用户编辑过记忆则失效重算）
-          let dr = null;
-          if (v2 && !shadow.subTurn) {
+          // Iter 6 + Phase 1 + v0.5 Iter 1：优先复用后台预蒸馏（跨轮精确匹配 / sub-turn 精确前缀收敛）
+          let dr = preSnappedDr;
+          if (!dr && v2 && !shadow.subTurn) {
             const inflightPre = preDistillInflight.get(sid);
             if (inflightPre && spanMatchesPre(inflightPre, shadow, curMemVersion)) {
               try { await inflightPre.promise; } catch { /* 预蒸馏异常回退现算 */ }
@@ -1405,6 +1485,7 @@ export function createDistiller(opts) {
                 lastPreDistill: {
                   at: new Date().toISOString(),
                   session: sid,
+                  kind: shadow.subTurn ? "sub-turn" : "cross-turn",
                   status: "hit",
                   ms: Date.now() - t0,
                   span: [shadow.startSeq, shadow.endSeq],
@@ -1591,6 +1672,7 @@ export function createDistiller(opts) {
       }
 
       preDistillCache.delete(sid);
+      subTurnPreCache.delete(sid);
       if (shadow.subTurn) boundMap(lastSubTurnAtBySid, sid, Date.now(), 512);
 
       if (v2 && v2Store) {
@@ -1934,7 +2016,7 @@ export function createDistiller(opts) {
             ? (e) => session.deriveEventMessage(e) : null;
           const preExecState = !isExecutionPlanProtectEnabled(bridgeDir, config)
             ? null
-            : reduceExecutionState(nodes, eventAt, { shadowedSeqs: shadow.shadowedSeqs, deriveMessage: preDeriveMsg });
+            : reduceExecutionState(nodes, eventAt, { shadowedSeqs: shadow.shadowedSeqs, deriveMessage: preDeriveMsg, toolClassOverrides: readToolClassOverrides(bridgeDir) });
           const preCheckpointExecState = (preExecState && preExecState.shouldRender && !preExecState.inTail) ? preExecState : null;
           const dr = await runLlmDistill({
             llm, session, shadow, eventAt, ck: null, bridgeDir, config, deadline: null,
@@ -1993,7 +2075,145 @@ export function createDistiller(opts) {
     }
   }
 
-  /** Iter 6：超长单轮分段换页入口（挂在 agent/pre-step，在进入工具循环高步数且噪声越线时触发）。
+  /** v0.5 Iter 1：超长单轮 sub-turn 后台精确前缀预蒸馏（不加 activeSessions 锁、零阻塞工具执行与 pruner）。 */
+  function maybeSubTurnPreDistill(session, opts = {}) {
+    try {
+      if (!session || !isV2Mode()) return { started: false, reason: "not-v2" };
+      if (isInternalSystemSession(session)) return { started: false, reason: "internal-system-session" };
+      const sid = sessionIdOf(session);
+      if (!sid) return { started: false, reason: "no-sid" };
+      if (gateStateFn(bridgeDir) !== "on") return { started: false, reason: "gate-off" };
+      if (isDistillSwitchExplicitlyOff(bridgeDir)) return { started: false, reason: "distill-switch-off" };
+      if (activeSessions.has(sid) || isInComp(sid)) return { started: false, reason: "busy" };
+      const trigCfg = opts.trigCfg || readTriggerConfig(bridgeDir, { defaultMode: "snr" });
+      if (!trigCfg.enabled || !trigCfg.subTurnEnabled || !trigCfg.preDistillEnabled) {
+        return { started: false, reason: "predistill-disabled" };
+      }
+      const step = Number(opts && opts.step);
+      const earlyStep = Math.max(3, Math.min(trigCfg.subTurnMinStep, Number(trigCfg.subTurnEarlyStep) || 6));
+      if (!Number.isFinite(step) || step < earlyStep) return { started: false, reason: "below-min-step" };
+      const lastSubAt = lastSubTurnAtBySid.get(sid) || 0;
+      if (trigCfg.subTurnCooldownSec > 0 && lastSubAt > 0 && ((Date.now() - lastSubAt) / 1000) < trigCfg.subTurnCooldownSec) {
+        return { started: false, reason: "subturn-cooldown" };
+      }
+      const sp = sessionFileFn(sid);
+      if (sp) {
+        const g = sessionGateFn(bridgeDir, sp);
+        if (!g || !g.allowed) return { started: false, reason: "whitelist-miss" };
+      }
+      let nodes = opts.nodes;
+      if (!Array.isArray(nodes)) {
+        try { nodes = Array.from((session.surface && session.surface.nodes) || []); } catch { nodes = []; }
+      }
+      const eventAt = opts.eventAt || ((seq) => { try { return session.eventAt(seq); } catch { return undefined; } });
+      const snap0 = opts.snap0 || collectSnapshot(session, { seq: null, data: {} }, {}, pressureFn);
+      const retainSteps = Math.max(4, Math.min(6, Number(trigCfg.subTurnRetainSteps) || 6));
+      const preShadow = selectSubTurnShadowSpan(nodes, eventAt, {
+        retainTailSteps: retainSteps,
+        minFoldSteps: 4,
+        protectUserTurnImages: trigCfg.protectUserTurnImages !== false,
+      });
+      if (!preShadow || !Array.isArray(preShadow.shadowedSeqs) || preShadow.shadowedSeqs.length < 2) {
+        return { started: false, reason: "no-subturn-span" };
+      }
+      const preMetrics = measureSpanSnr(preShadow.shadowedSeqs, eventAt);
+      const elasticScale = computeWindowElasticScale(snap0.pressure && snap0.pressure.contextWindow, trigCfg);
+      const preNoiseMin = Math.round(trigCfg.subTurnNoiseTokens * elasticScale * 0.68);
+      const preVolMin = Math.round(trigCfg.subTurnHardFoldTokens * elasticScale * 0.72);
+      const noiseWarm = preMetrics.snr < Math.max(trigCfg.snrThreshold, 0.45) && preMetrics.noiseTokens >= preNoiseMin;
+      const volWarm = preMetrics.newFoldTokens >= preVolMin;
+      if (!noiseWarm && !volWarm) {
+        return { started: false, reason: "below-preheat-threshold", noiseTokens: preMetrics.noiseTokens, preNoiseMin };
+      }
+
+      const v2Store = getV2Store();
+      const preCwd = (session && session.header && session.header.cwd) || (session && session.cwd) || undefined;
+      const preMemVersion = typeof v2Store.getMemoryVersion === "function"
+        ? v2Store.getMemoryVersion(sid, { projectKey: preCwd })
+        : null;
+      const curCached = subTurnPreCache.get(sid);
+      if (curCached && curCached.startSeq === preShadow.startSeq
+          && (preMemVersion == null || curCached.memVersion == null || curCached.memVersion === preMemVersion)
+          && (Date.now() - curCached.createdAt) < SUBTURN_PRE_TTL_MS) {
+        return { started: false, reason: "already-cached" };
+      }
+      const curInflight = subTurnPreInflight.get(sid);
+      if (curInflight && curInflight.startSeq === preShadow.startSeq
+          && (preMemVersion == null || curInflight.memVersion == null || curInflight.memVersion === preMemVersion)) {
+        return { started: false, reason: "already-inflight" };
+      }
+
+      const prevMems = v2Store.listMemories({ sessionId: sid, projectKey: preCwd, status: "active", includeShared: true, limit: 200 });
+      const lockedMems = prevMems.filter((m) => m.userLocked);
+      const unlockedMems = prevMems.filter((m) => !m.userLocked);
+      const runLlmDistill = llmDistillFn || distillWithLlm;
+      const promise = (async () => {
+        try {
+          const preParentSid = (session && session.header && (session.header.parentSession || session.header.parentSessionId)) || undefined;
+          let settledTasksText = "";
+          try {
+            settledTasksText = readRecentSettledTasks({ sessionId: sid, parentSessionId: preParentSid }).text || "";
+          } catch { /* fail-soft */ }
+          const preDeriveMsg = (session && typeof session.deriveEventMessage === "function")
+            ? (e) => session.deriveEventMessage(e) : null;
+          const preExecState = !isExecutionPlanProtectEnabled(bridgeDir, config)
+            ? null
+            : reduceExecutionState(nodes, eventAt, { shadowedSeqs: preShadow.shadowedSeqs, deriveMessage: preDeriveMsg, toolClassOverrides: readToolClassOverrides(bridgeDir) });
+          const preCheckpointExecState = (preExecState && preExecState.shouldRender && !preExecState.inTail) ? preExecState : null;
+          const dr = await runLlmDistill({
+            llm, session, shadow: preShadow, eventAt, ck: null, bridgeDir, config, deadline: null,
+            existingMemories: unlockedMems, lockedMemories: lockedMems, settledTasksText,
+            executionState: preCheckpointExecState,
+            timeoutMsOverride: 35000,
+          });
+          if (dr && dr.used && (dr.parsed || dr.workingSet)) {
+            boundMap(subTurnPreCache, sid, {
+              startSeq: preShadow.startSeq,
+              endSeq: preShadow.endSeq,
+              seqCount: preShadow.shadowedSeqs.length,
+              noiseTokens: preMetrics.noiseTokens,
+              memVersion: preMemVersion,
+              dr,
+              createdAt: Date.now(),
+            }, 128);
+            writeStatus(bridgeDir, {
+              lastPreDistill: {
+                at: new Date().toISOString(),
+                session: sid,
+                kind: "sub-turn",
+                status: "ready",
+                ms: dr.ms || 0,
+                span: [preShadow.startSeq, preShadow.endSeq],
+              },
+            });
+            log(`sub-turn pre-distill ready: sid=${sid.slice(0, 12)} span=[${preShadow.startSeq}..${preShadow.endSeq}] (${dr.ms || 0}ms)`);
+            return { ok: true, cached: true };
+          }
+          return { ok: false, reason: (dr && dr.reason) || "llm-unused" };
+        } catch (e) {
+          return { ok: false, reason: "exception", error: String((e && e.message) || e).slice(0, 120) };
+        } finally {
+          const cur = subTurnPreInflight.get(sid);
+          if (cur && cur.promise === promise) subTurnPreInflight.delete(sid);
+        }
+      })();
+      subTurnPreInflight.set(sid, {
+        startSeq: preShadow.startSeq,
+        endSeq: preShadow.endSeq,
+        seqCount: preShadow.shadowedSeqs.length,
+        noiseTokens: preMetrics.noiseTokens,
+        memVersion: preMemVersion,
+        promise,
+      });
+      inflight.add(promise);
+      promise.finally(() => inflight.delete(promise));
+      return { started: true, startSeq: preShadow.startSeq, endSeq: preShadow.endSeq, noiseTokens: preMetrics.noiseTokens, promise };
+    } catch {
+      return { started: false, reason: "error" };
+    }
+  }
+
+  /** Iter 6 + v0.5 Iter 1：超长单轮分段换页入口（挂在 agent/pre-step，在进入工具循环高步数且噪声越线时触发；未越线但进入预热区时静默触发后台预蒸馏）。
    *  同步置位 activeSessions 锁（在首个 await 前），保证同步内的 pruner.js 自动避让零碰撞。 */
   function maybeSubTurnRefresh(session, opts = {}) {
     try {
@@ -2007,7 +2227,8 @@ export function createDistiller(opts) {
       const trigCfg = readTriggerConfig(bridgeDir, { defaultMode: "snr" });
       if (!trigCfg.enabled || !trigCfg.subTurnEnabled) return { triggered: false, reason: "subturn-disabled" };
       const step = Number(opts && opts.step);
-      if (!Number.isFinite(step) || step < trigCfg.subTurnMinStep) return { triggered: false, reason: "below-min-step" };
+      const earlyStep = Math.max(3, Math.min(trigCfg.subTurnMinStep, Number(trigCfg.subTurnEarlyStep) || 6));
+      if (!Number.isFinite(step) || step < earlyStep) return { triggered: false, reason: "below-min-step" };
       const sp = sessionFileFn(sid);
       if (sp) {
         const g = sessionGateFn(bridgeDir, sp);
@@ -2027,6 +2248,10 @@ export function createDistiller(opts) {
         lastSubTurnAt: lastSubTurnAtBySid.get(sid) || 0,
       });
       if (!ev.shouldTrigger || !ev.shadow) {
+        // v0.5 Iter 1：未达正式分段线时，顺手检查是否进入 70% 预热区，后台非阻塞启动 sub-turn 预蒸馏
+        if (trigCfg.preDistillEnabled && (ev.reason === "subturn-healthy" || ev.reason === "below-min-step")) {
+          maybeSubTurnPreDistill(session, { step, nodes, eventAt, trigCfg, snap0 });
+        }
         return { triggered: false, reason: ev.reason || "subturn-healthy" };
       }
       const snap = {
@@ -2420,7 +2645,7 @@ export function createDistiller(opts) {
 
   return {
     onSessionEvent, rewrite, drain, mine,
-    isSessionDistilling, maybePreDistill, maybeSubTurnRefresh, adoptExistingSession,
+    isSessionDistilling, maybePreDistill, maybeSubTurnPreDistill, maybeSubTurnRefresh, adoptExistingSession,
     triggerRefresh, manualRefresh, rollbackCheckpoint,
   };
 }

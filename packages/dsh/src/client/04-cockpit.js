@@ -108,7 +108,14 @@
         });
       }, [liveItems, plotW, innerW, maxP]);
 
-      const isWarnSess = (s) => (Number(s.pressureRatio) || 0) >= pressureCeiling || (s.snr != null && Number(s.snr) < snrThreshold) || !!s.shouldTrigger;
+      const hasLargeWin = useMemo(() => observed.some((s) => Number(s.contextWindow) > 200000), [observed]);
+      const quietX = hasLargeWin ? xOf(Math.min(maxP, 0.18)) : padL;
+      const isQuietDefer = (r) => r === "low-pressure-deadzone" || r === "kv-roi-deferred";
+      const isWarnSess = (s) => (
+        (Number(s.pressureRatio) || 0) >= pressureCeiling
+        || !!s.shouldTrigger
+        || (s.stateKind !== "live" && s.snr != null && Number(s.snr) < snrThreshold && !isQuietDefer(s.snrReason))
+      );
       const netOf = (s) => s.multiTurn ? (roiMode === "kv" ? s.multiTurn.kvNet : s.multiTurn.promptNet) : (Number(s.totalSavedTokens) || 0);
 
       return h("div", { className: "ck2-chart-card" },
@@ -121,9 +128,12 @@
           observed.length === 0
             ? h("div", { style: { height: "100%", display: "flex", alignItems: "center", justifyContent: "center", fontSize: 12, color: "var(--cl-ink3)" } }, t("ck2.quadEmpty"))
             : h("svg", { width: "100%", height: H, viewBox: `0 0 ${plotW} ${H}`, style: { display: "block" } },
-                // 三大语义分区底色（左上绿健康区 · 左下橙低 SNR 区 · 右侧红 50% 墙）
+                // 三大语义分区底色（左上绿健康区 · 左下橙低 SNR 区 · 右侧红 50% 墙 · 大窗 <18% 低水位静默带）
                 h("rect", { x: padL, y: padT, width: Math.max(0, softX - padL), height: Math.max(0, snrY - padT), fill: "var(--cl-ok)", fillOpacity: 0.06 }),
                 h("rect", { x: padL, y: snrY, width: Math.max(0, wallX - padL), height: Math.max(0, H - padB - snrY), fill: "var(--cl-warn)", fillOpacity: 0.07 }),
+                hasLargeWin && quietX > padL + 4
+                  ? h("rect", { x: padL, y: snrY, width: Math.max(0, quietX - padL), height: Math.max(0, H - padB - snrY), fill: "var(--cl-acc)", fillOpacity: 0.09 })
+                  : null,
                 h("rect", { x: wallX, y: padT, width: Math.max(0, plotW - padR - wallX), height: innerH, fill: "var(--cl-crit)", fillOpacity: 0.08 }),
 
                 // Y / X 网格与 11.5px 真实像素刻度
@@ -135,13 +145,21 @@
                   h("text", { x: xOf(p), y: H - 6, fontSize: 11.5, fill: "var(--cl-ink3)", textAnchor: "middle", fontFamily: "var(--cl-mono)" }, Math.round(p * 100) + "%"))),
 
                 // 动态阈值虚线
+                hasLargeWin && quietX > padL + 4
+                  ? h("line", { x1: quietX, x2: quietX, y1: snrY, y2: H - padB, stroke: "var(--cl-acc)", strokeDasharray: "3 3", strokeWidth: 1.1, opacity: 0.75 })
+                  : null,
                 h("line", { x1: softX, x2: softX, y1: padT, y2: H - padB, stroke: "var(--cl-warn)", strokeDasharray: "4 3", strokeWidth: 1.3 }),
                 wallX <= plotW - padR - 2 ? h("line", { x1: wallX, x2: wallX, y1: padT, y2: H - padB, stroke: "var(--cl-crit)", strokeDasharray: "4 3", strokeWidth: 1.3 }) : null,
                 h("line", { x1: padL, x2: plotW - padR, y1: snrY, y2: snrY, stroke: "var(--cl-warn)", strokeDasharray: "4 3", strokeWidth: 1.3 }),
 
                 // 分区清晰文字标注
                 h("text", { x: padL + 7, y: padT + 15, fontSize: 11.5, fontWeight: 600, fill: "var(--cl-ok)" }, "安全健康区"),
-                h("text", { x: padL + 7, y: H - padB - 7, fontSize: 11.5, fontWeight: 600, fill: "var(--cl-warn)" }, "低 SNR 待换页"),
+                hasLargeWin && quietX > padL + 58
+                  ? h("text", { x: padL + 7, y: H - padB - 7, fontSize: 10.5, fontWeight: 600, fill: "var(--cl-acc)" }, t("ck2.quadQuietZone"))
+                  : h("text", { x: padL + 7, y: H - padB - 7, fontSize: 11.5, fontWeight: 600, fill: "var(--cl-warn)" }, "低 SNR 待换页"),
+                hasLargeWin && quietX > padL + 58 && wallX > quietX + 68
+                  ? h("text", { x: quietX + 6, y: H - padB - 7, fontSize: 11, fontWeight: 600, fill: "var(--cl-warn)" }, "低 SNR 待换页")
+                  : null,
                 h("text", { x: plotW - padR - 4, y: padT + 15, fontSize: 11.5, fontWeight: 600, fill: "var(--cl-crit)", textAnchor: "end" }, "50% 墙"),
 
                 // 非活跃历史快照：极简淡点 + 11px 隐形热区
@@ -197,8 +215,16 @@
                 h("strong", { style: { overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" } }, hs.title || shortSid(hs.sessionId)),
                 h("span", { className: "clv2-pill " + (hs.stateKind === "live" ? "ok" : ""), style: { padding: "0 6px", fontSize: 10.5 } }, hs.stateKind === "live" ? "● 活跃" : "◐ 快照")),
               h("div", { style: { marginTop: 6, display: "flex", flexDirection: "column", gap: 4, fontSize: 11.5 } },
-                h("div", { className: "ck2-kpi-row" }, h("span", { className: "clv2-muted" }, t("sc.kpiPressure")), h("strong", { className: "ck-mono" }, fmtPct(hs.pressureRatio, 1))),
+                h("div", { className: "ck2-kpi-row" },
+                  h("span", { className: "clv2-muted" }, t("sc.kpiPressure")),
+                  h("strong", { className: "ck-mono" },
+                    fmtPct(hs.pressureRatio, 1) + (hs.pressureTokens ? ` (${fmtTok(hs.pressureTokens)})` : ""))),
                 h("div", { className: "ck2-kpi-row" }, h("span", { className: "clv2-muted" }, t("sc.kpiSnr")), h("strong", { className: "ck-mono" }, hs.snr != null ? fmtPct(hs.snr, 0) : "—")),
+                hs.cacheHitRatio != null
+                  ? h("div", { className: "ck2-kpi-row" },
+                      h("span", { className: "clv2-muted" }, "KV Cache"),
+                      h("strong", { className: "ck-mono", style: { color: "var(--cl-acc)" } }, t("sc.kvHitShort", { pct: Math.round(Number(hs.cacheHitRatio) * 100) })))
+                  : null,
                 h("div", { className: "ck2-kpi-row" }, h("span", { className: "clv2-muted" }, t("ck2.sessColSaved")), h("strong", { className: "ck-mono", style: { color: nv < 0 ? "var(--cl-warn)" : "var(--cl-ok)" } }, fmtSignedTok(nv) + " tok"))),
               h("div", { style: { marginTop: 6, paddingTop: 5, borderTop: "1px solid var(--cl-line)", fontSize: 10.5, color: "var(--cl-ink3)" } },
                 "单击右侧速览 · 双击进单会话驾驶舱"));
@@ -1679,21 +1705,37 @@
           chartsOpen ? [
             // 4 张极简三段式状态卡（顶行短标签+右上角边缘化微标 / 中行 20px C 位主数 / 底行精炼单行附注）
             h("div", { key: "sc-kpis", className: "sc-kpi-row" },
-              // 卡 1：窗口占用
-              h("div", { className: "sc-mini-kpi" },
-                h("div", { className: "sc-kpi-hd" },
-                  h("span", { className: "sc-kpi-lbl" }, "窗口占用"),
-                  (curP || 0) >= softCeil
-                    ? h("span", { className: "sc-kpi-tag " + ((curP || 0) >= 0.50 ? "crit" : "warn") }, (curP || 0) >= 0.50 ? "超 50% 墙" : "触兜底")
-                    : h("span", { className: "sc-kpi-tag" },
+              // 卡 1：窗口占用（v0.5 Iter 2：绝对 Token 甜点区健康带 + 实时 KV Cache 命中率）
+              (() => {
+                const band = (sessRow && sessRow.healthBand) || null;
+                const kvHit = (sessRow && sessRow.cacheHitRatio != null) ? Math.round(Number(sessRow.cacheHitRatio) * 100) : null;
+                const basisTip = (sessRow && sessRow.pressureBasis) ? `metering: ${sessRow.pressureBasis}` : "";
+                const bandTag = (curP || 0) >= softCeil
+                  ? h("span", { className: "sc-kpi-tag " + ((curP || 0) >= 0.50 ? "crit" : "warn") }, (curP || 0) >= 0.50 ? "超 50% 墙" : "触兜底")
+                  : band === "sweet-spot"
+                    ? h("span", { className: "sc-kpi-tag", style: { color: "var(--cl-ok)" } },
                         h("span", { className: "clv2-dot", style: { width: 5, height: 5, background: "var(--cl-ok)" } }),
-                        "健康")),
-                h("div", { className: "sc-kpi-val ck-mono", style: { color: pCol } },
-                  curP != null ? `${Math.round(curP * 100)}%` : "—"),
-                h("div", { className: "sc-kpi-sub ck-mono" },
-                  curP != null
-                    ? `${fmtTok(sessRow.pressureTokens || 0)} / ${fmtTok(sessRow.contextWindow || 128000)}`
-                    : "未采样")),
+                        t("sc.bandSweet"))
+                    : band === "light"
+                      ? h("span", { className: "sc-kpi-tag" },
+                          h("span", { className: "clv2-dot", style: { width: 5, height: 5, background: "var(--cl-ok)" } }),
+                          t("sc.bandLight"))
+                      : band === "elevated"
+                        ? h("span", { className: "sc-kpi-tag warn" }, t("sc.bandElevated"))
+                        : h("span", { className: "sc-kpi-tag" },
+                            h("span", { className: "clv2-dot", style: { width: 5, height: 5, background: "var(--cl-ok)" } }),
+                            "健康");
+                return h("div", { className: "sc-mini-kpi", title: basisTip },
+                  h("div", { className: "sc-kpi-hd" },
+                    h("span", { className: "sc-kpi-lbl" }, "窗口占用"),
+                    bandTag),
+                  h("div", { className: "sc-kpi-val ck-mono", style: { color: pCol } },
+                    curP != null ? `${Math.round(curP * 100)}%` : "—"),
+                  h("div", { className: "sc-kpi-sub ck-mono" },
+                    curP != null
+                      ? `${fmtTok(sessRow.pressureTokens || 0)} / ${fmtTok(sessRow.contextWindow || 128000)}${kvHit != null ? " · " + t("sc.kvHitShort", { pct: kvHit }) : ""}`
+                      : "未采样"));
+              })(),
 
               // 卡 2：信噪比
               h("div", { className: "sc-mini-kpi" },

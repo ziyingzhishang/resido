@@ -31,6 +31,8 @@ import {
   isExecutionToolName,
   extractToolCallsFromEvent,
   reduceExecutionState,
+  normalizeToolClassOverrides,
+  resolveToolClassOverride,
 } from "./execution.js";
 
 export const CL_PRUNE_MARKER_PREFIX = "[Resido 轮内瘦身";
@@ -79,6 +81,7 @@ export const DEFAULT_PRUNER_CONFIG = Object.freeze({
   triggerNoiseTokens: 12000,       // 批量门槛：累计可回收净 token >= 12,000 才动手（保 KV Cache）
   waterlineBulkRatio: 0.35,        // v0.7 Iter 4：普通 BULK 日志滞回水线比例（释放至 <= 35% 触发门槛即止，留 65% 防抖缓冲）
   waterlineHighValueRatio: 0.55,   // v0.7 Iter 4：HIGH_SIGNAL / PLAN_ARTIFACT 保护水线比例（剩余可回收 <= 55% 时停手保高价值项）
+  toolClassOverrides: Object.freeze({}), // v0.5 Iter 3：用户自定义工具语义覆盖表（精确名或 prefix* 通配 → EXECUTION_STATE/PLAN_ARTIFACT/HIGH_SIGNAL/BULK）
   minIntervalMs: 15000,            // 同会话两次轮内批量瘦身最小间隔 15s
   imageOffloadEnabled: DEFAULT_MEDIA_OFFLOAD_CONFIG.imageOffloadEnabled,     // v0.3：轮内旧工具截图批量像素卸载
   keepRecentToolImages: DEFAULT_MEDIA_OFFLOAD_CONFIG.keepRecentToolImages,   // v0.3：工具截图保留最近 2 张活跃帧
@@ -90,6 +93,12 @@ function clampInt(v, fallback, lo, hi) {
   const n = Number(v);
   if (!Number.isFinite(n)) return fallback;
   return Math.max(lo, Math.min(hi, Math.round(n)));
+}
+
+function clampRatio(v, fallback, lo, hi) {
+  const n = Number(v);
+  if (!Number.isFinite(n)) return fallback;
+  return Number(Math.max(lo, Math.min(hi, n)).toFixed(2));
 }
 
 function resolveThresholdTokensFromObj(obj, fallbackTok = DEFAULT_PRUNER_CONFIG.thresholdTokens) {
@@ -124,6 +133,9 @@ export function readPrunerConfig(bridgeDir) {
     headChars: clampInt(j.headChars, DEFAULT_PRUNER_CONFIG.headChars, 100, 4000),
     tailChars: clampInt(j.tailChars, DEFAULT_PRUNER_CONFIG.tailChars, 100, 4000),
     triggerNoiseTokens: clampInt(j.triggerNoiseTokens, DEFAULT_PRUNER_CONFIG.triggerNoiseTokens, 2000, 80000),
+    waterlineBulkRatio: clampRatio(j.waterlineBulkRatio, DEFAULT_PRUNER_CONFIG.waterlineBulkRatio, 0.15, 0.70),
+    waterlineHighValueRatio: clampRatio(j.waterlineHighValueRatio, DEFAULT_PRUNER_CONFIG.waterlineHighValueRatio, 0.25, 0.85),
+    toolClassOverrides: normalizeToolClassOverrides(j.toolClassOverrides),
     minIntervalMs: clampInt(j.minIntervalMs, DEFAULT_PRUNER_CONFIG.minIntervalMs, 0, 300000),
     imageOffloadEnabled: j.imageOffloadEnabled !== false,
     keepRecentToolImages: clampInt(j.keepRecentToolImages, DEFAULT_PRUNER_CONFIG.keepRecentToolImages, 0, 16),
@@ -155,6 +167,9 @@ export function writePrunerConfig(bridgeDir, patch) {
     headChars: clampInt(p.headChars !== undefined ? p.headChars : cur.headChars, cur.headChars, 100, 4000),
     tailChars: clampInt(p.tailChars !== undefined ? p.tailChars : cur.tailChars, cur.tailChars, 100, 4000),
     triggerNoiseTokens: clampInt(p.triggerNoiseTokens !== undefined ? p.triggerNoiseTokens : cur.triggerNoiseTokens, cur.triggerNoiseTokens, 2000, 80000),
+    waterlineBulkRatio: clampRatio(p.waterlineBulkRatio !== undefined ? p.waterlineBulkRatio : cur.waterlineBulkRatio, cur.waterlineBulkRatio, 0.15, 0.70),
+    waterlineHighValueRatio: clampRatio(p.waterlineHighValueRatio !== undefined ? p.waterlineHighValueRatio : cur.waterlineHighValueRatio, cur.waterlineHighValueRatio, 0.25, 0.85),
+    toolClassOverrides: p.toolClassOverrides !== undefined ? normalizeToolClassOverrides(p.toolClassOverrides) : cur.toolClassOverrides,
     minIntervalMs: clampInt(p.minIntervalMs !== undefined ? p.minIntervalMs : cur.minIntervalMs, cur.minIntervalMs, 0, 300000),
     imageOffloadEnabled: p.imageOffloadEnabled !== undefined ? !!p.imageOffloadEnabled : cur.imageOffloadEnabled,
     keepRecentToolImages: clampInt(p.keepRecentToolImages !== undefined ? p.keepRecentToolImages : cur.keepRecentToolImages, cur.keepRecentToolImages, 0, 16),
@@ -238,7 +253,7 @@ function replaceTextInBlocks(blocks, nextText) {
 
 const PLAN_ARTIFACT_BASENAME_RE = /^(?:plan|spec|tasks?|todo|roadmap|design|checklist|implementation[_-]?plan|milestone|architecture|prd|rfc)(?:[._-][a-z0-9_-]+)?\.(?:md|mdx|txt|org|rst)$/i;
 const PLAN_ARTIFACT_DIR_RE = /(?:^|\/)(?:\.?plans?|specs?|rfcs?|roadmaps?)\/[^/]+\.(?:md|mdx|txt)$/i;
-const HIGH_SIGNAL_TOOL_RE = /(?:grep|ripgrep|\brg\b|find|glob|search|diff|edit|write|patch|test|lint|typecheck|check|diag|ask[_-]?user|question|approve|workitem|attention|mode[_-]?status|board[_-]?plan|board[_-]?task|recall)/i;
+const HIGH_SIGNAL_TOOL_RE = /(?:grep|ripgrep|\brg\b|find|glob|search|diff|edit|write|patch|test|lint|typecheck|check|diag|ask[_-]?user|question|approve|workitem|attention|mode[_-]?status|board[_-]?plan|board[_-]?task|recall|(?:^|[._:/-])skills?(?:$|[._:/-]))/i;
 const HIGH_SIGNAL_TEXT_RE = /(?:TypeError:|ReferenceError:|SyntaxError:|AssertionError|ERR_[A-Z_]+|Traceback \(most recent|^\s*FAIL\s+|FAILED|panic:|Exception:)/m;
 
 function extractFilePathFromCallInput(input) {
@@ -261,9 +276,13 @@ function looksLikePlanDocumentText(text) {
  * Classify a consumed `tool/result` event into one of 4 semantic tiers:
  *   EXECUTION_STATE | PLAN_ARTIFACT | HIGH_SIGNAL | BULK
  */
-export function classifyToolResult({ toolName = "", filePath = "", text = "" } = {}) {
+export function classifyToolResult({ toolName = "", filePath = "", text = "", overrides = null } = {}) {
   const name = String(toolName || "").trim();
   const fp = String(filePath || "").trim().replace(/\\/g, "/");
+  const customClass = resolveToolClassOverride(name, overrides);
+  if (customClass) {
+    return TOOL_CLASS[customClass] || TOOL_CLASS.BULK;
+  }
   if (isExecutionToolName(name)) {
     return TOOL_CLASS.EXECUTION_STATE;
   }
@@ -502,6 +521,7 @@ export function selectPrunableToolResults(session, cfg = DEFAULT_PRUNER_CONFIG) 
     ? (e) => session.deriveEventMessage(e) : null;
   const evs = nodes.map(eventAt);
 
+  const overrides = (c.toolClassOverrides && typeof c.toolClassOverrides === "object") ? c.toolClassOverrides : null;
   // 定位最后一条 assistant/message 的索引，并构建 callId -> tool-call 索引供语义分类使用
   let lastAsstIdx = -1;
   let hasExecTool = false;
@@ -515,13 +535,13 @@ export function selectPrunableToolResults(session, cfg = DEFAULT_PRUNER_CONFIG) 
       const calls = extractToolCallsFromEvent(e);
       for (const call of calls) {
         if (call.id) callById.set(call.id, { ...call, seq: nodes[i] });
-        if (!hasExecTool && isExecutionToolName(call.name)) hasExecTool = true;
+        if (!hasExecTool && isExecutionToolName(call.name, overrides)) hasExecTool = true;
       }
     } else if (e.type === "tool/result") {
       toolIndices.push(i);
       if (!hasExecTool) {
         const src = (e.data && ((e.data.message && e.data.message.source) || e.data.source)) || null;
-        if (src && isExecutionToolName(src.toolName || src.name)) hasExecTool = true;
+        if (src && isExecutionToolName(src.toolName || src.name, overrides)) hasExecTool = true;
       }
     }
   }
@@ -532,7 +552,9 @@ export function selectPrunableToolResults(session, cfg = DEFAULT_PRUNER_CONFIG) 
   const protectPlans = c.executionPlanProtect !== false;
   const emergencyPressure = Number.isFinite(Number(c.pressureRatio)) && Number(c.pressureRatio) >= 0.78;
   // 快路径：仅当表面真实存在执行计划类工具调用时才执行 reduceExecutionState，避免非 todo 巨型会话做冗余全表扫描
-  const execState = (protectPlans && hasExecTool) ? reduceExecutionState(nodes, eventAt, { deriveMessage }) : null;
+  const execState = (protectPlans && hasExecTool)
+    ? reduceExecutionState(nodes, eventAt, { deriveMessage, toolClassOverrides: overrides })
+    : null;
   const supersededSeqSet = new Set((execState && Array.isArray(execState.supersededSeqs)) ? execState.supersededSeqs : []);
   const supersededCallIds = new Set();
   if (protectPlans && supersededSeqSet.size > 0) {
@@ -563,7 +585,7 @@ export function selectPrunableToolResults(session, cfg = DEFAULT_PRUNER_CONFIG) 
     const toolName = srcMeta.toolName || (callInfo && callInfo.name) || "";
     const filePath = callInfo ? extractFilePathFromCallInput(callInfo.input) : "";
     const plainText = blocksToPlainText(extracted.content);
-    const toolClass = classifyToolResult({ toolName, filePath, text: plainText });
+    const toolClass = classifyToolResult({ toolName, filePath, text: plainText, overrides });
 
     let pruned = null;
     if (protectPlans && toolClass === TOOL_CLASS.EXECUTION_STATE) {

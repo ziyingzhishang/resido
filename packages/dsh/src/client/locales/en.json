@@ -1168,5 +1168,19 @@
   "wm2.execStatus.blocked": "Blocked",
   "wm2.execStatus.pending": "Pending",
   "wm2.execStatus.completed": "Done",
-  "wm2.execStatus.cancelled": "Cancelled"
+  "wm2.execStatus.cancelled": "Cancelled",
+  "sc.bandSweet": "Sweet Spot",
+  "sc.bandLight": "Light",
+  "sc.bandElevated": "Elevated",
+  "sc.kvHitShort": "KV {pct}%",
+  "ck2.quadQuietZone": "Quiet Zone",
+  "st.field.tailTokenBudget": "Dynamic Tail Token Cap",
+  "st.trig.tailBudgetHint": "Always keeps the latest turn; adapts 1–3 turns within budget (0 = fixed turns).",
+  "st.field.waterlineBulkPct": "BULK Waterline",
+  "st.field.waterlineHighPct": "High-Value Waterline",
+  "st.field.toolClassOverrides": "Custom Tool Semantic Overrides",
+  "st.prune.wlBulkHint": "Stops evicting bulk logs once remaining noise falls below this ratio.",
+  "st.prune.wlHighHint": "Stops evicting high-signal and plan docs once remaining noise falls below this ratio.",
+  "st.prune.overridesPlaceholder": "e.g. my_plan*=EXECUTION_STATE, big_dump=BULK",
+  "st.prune.overridesHint": "Comma-separated tool=CLASS (supports * wildcards); overrides built-in rules and feeds Tier 0.5."
 }

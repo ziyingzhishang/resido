@@ -36,6 +36,7 @@ export const DEFAULT_SNR_CONFIG = Object.freeze({
   minIntervalSec: 60,                 // 同会话最小自动换页间隔（秒）
   earlyTurnStormNoiseTokens: 15000,   // 冷启 C：2 轮内第 1 轮噪声 >= 15,000 tok 允许动态收缩 keepRecentTurns 2→1
   keepRecentTurns: 2,                 // 默认硬保最近 2 个真人轮原文
+  tailTokenBudget: 24000,             // v0.5 Iter 3：跨轮动态尾窗 Token 上限（0=固定轮数；自动防止 80k 巨轮拖死折叠并保留短对话连续性）
   preDistillEnabled: true,            // Iter 6：助手答复结束后后台预蒸馏下轮可折叠区，消除 10-16s 换页滞后
   subTurnEnabled: true,               // Iter 6：超长单轮（step >= 12）分段换页，压平 234k-867k 单轮峰值
   subTurnMinStep: 12,                 // 单轮分段换页最小步数门槛
@@ -140,6 +141,7 @@ export function readTriggerConfig(bridgeDir, opts = {}) {
     minIntervalSec: Math.round(clampNum(j.minIntervalSec, DEFAULT_SNR_CONFIG.minIntervalSec, 0, 3600)),
     earlyTurnStormNoiseTokens: Math.round(clampNum(j.earlyTurnStormNoiseTokens, DEFAULT_SNR_CONFIG.earlyTurnStormNoiseTokens, 3000, 150000)),
     keepRecentTurns: Math.round(clampNum(j.keepRecentTurns, DEFAULT_SNR_CONFIG.keepRecentTurns, 1, 6)),
+    tailTokenBudget: Math.round(clampNum(j.tailTokenBudget, DEFAULT_SNR_CONFIG.tailTokenBudget, 0, 150000)),
     preDistillEnabled: j.preDistillEnabled !== false,
     subTurnEnabled: j.subTurnEnabled !== false,
     subTurnMinStep: Math.round(clampNum(j.subTurnMinStep, DEFAULT_SNR_CONFIG.subTurnMinStep, 4, 60)),
@@ -180,6 +182,7 @@ export function writeTriggerConfig(bridgeDir, patch) {
     minIntervalSec: Math.round(clampNum(p.minIntervalSec !== undefined ? p.minIntervalSec : cur.minIntervalSec, cur.minIntervalSec, 0, 3600)),
     earlyTurnStormNoiseTokens: Math.round(clampNum(p.earlyTurnStormNoiseTokens !== undefined ? p.earlyTurnStormNoiseTokens : cur.earlyTurnStormNoiseTokens, cur.earlyTurnStormNoiseTokens, 3000, 150000)),
     keepRecentTurns: Math.round(clampNum(p.keepRecentTurns !== undefined ? p.keepRecentTurns : cur.keepRecentTurns, cur.keepRecentTurns, 1, 6)),
+    tailTokenBudget: Math.round(clampNum(p.tailTokenBudget !== undefined ? p.tailTokenBudget : cur.tailTokenBudget, cur.tailTokenBudget, 0, 150000)),
     preDistillEnabled: p.preDistillEnabled !== undefined ? !!p.preDistillEnabled : cur.preDistillEnabled,
     subTurnEnabled: p.subTurnEnabled !== undefined ? !!p.subTurnEnabled : cur.subTurnEnabled,
     subTurnMinStep: Math.round(clampNum(p.subTurnMinStep !== undefined ? p.subTurnMinStep : cur.subTurnMinStep, cur.subTurnMinStep, 4, 60)),
@@ -374,6 +377,127 @@ export function measureSpanSnr(shadowedSeqs, eventAt) {
 }
 
 /**
+ * v0.5 Iter 2：从单条会话事件提取厂商精确返回的 usage（兼容 DSH / DeepSeek / OpenAI / Anthropic 字段形态）。
+ * 自动识别 additive（inputTokens=未命中 + cacheReadTokens=命中，如 DSH/Anthropic）与 inclusive（prompt_tokens 含 cached，如 OpenAI）。
+ */
+export function extractEventUsage(ev) {
+  if (!ev || typeof ev !== "object") return null;
+  const d = (ev.data && typeof ev.data === "object") ? ev.data : ev;
+  const u = d.usage || (d.message && d.message.usage) || (d.response && d.response.usage) || null;
+  if (!u || typeof u !== "object") return null;
+
+  const num = (v) => {
+    const n = Number(v);
+    return (Number.isFinite(n) && n >= 0) ? Math.round(n) : null;
+  };
+  const inputRaw = num(u.inputTokens ?? u.promptTokens ?? u.prompt_tokens ?? u.input_tokens);
+  const outputRaw = num(u.outputTokens ?? u.completionTokens ?? u.completion_tokens ?? u.output_tokens);
+  const totalRaw = num(u.totalTokens ?? u.total_tokens);
+  const cacheReadRaw = num(
+    u.cacheReadTokens ?? u.cachedInputTokens ?? u.cache_read_input_tokens
+    ?? (u.prompt_tokens_details && u.prompt_tokens_details.cached_tokens)
+  );
+  const cacheWriteRaw = num(u.cacheWriteTokens ?? u.cacheCreationTokens ?? u.cache_creation_input_tokens);
+
+  const inp = inputRaw || 0;
+  const out = outputRaw || 0;
+  const tot = totalRaw || 0;
+  const cRead = cacheReadRaw || 0;
+  const cWrite = cacheWriteRaw || 0;
+  const hasCacheField = cacheReadRaw !== null || cacheWriteRaw !== null;
+
+  let promptTokens = 0;
+  if (tot > 0 && tot >= out) {
+    const promptFromTotal = tot - out;
+    const additive = inp + cRead + cWrite;
+    const tol = Math.max(8, Math.round(promptFromTotal * 0.02));
+    if (additive > 0 && Math.abs(additive - promptFromTotal) <= tol) {
+      promptTokens = additive;
+    } else if (inp > 0 && inp >= cRead && Math.abs(inp - promptFromTotal) <= tol) {
+      promptTokens = inp;
+    } else {
+      promptTokens = Math.max(promptFromTotal, inp, cRead);
+    }
+  } else if (inp > 0 || cRead > 0 || cWrite > 0) {
+    if (cRead > 0 && inp < cRead) {
+      promptTokens = inp + cRead + cWrite;
+    } else {
+      promptTokens = inp + cWrite;
+    }
+  }
+  if (promptTokens <= 0) return null;
+  const cacheHitRatio = hasCacheField
+    ? Number(Math.min(1, Math.max(0, cRead / promptTokens)).toFixed(4))
+    : null;
+  return {
+    promptTokens,
+    outputTokens: out,
+    totalTokens: tot > 0 ? tot : (promptTokens + out),
+    cacheReadTokens: cRead,
+    cacheWriteTokens: cWrite,
+    cacheHitRatio,
+  };
+}
+
+/**
+ * v0.5 Iter 2：反向扫描活 surface 最新一条含厂商精确 usage 的 assistant/message，叠加其后新增事件估算，
+ * 输出零成本精确上下文占用（basis="session-usage"）与实时 KV Cache 命中率。
+ */
+export function measureSurfaceUsage(nodes, eventAt) {
+  if (!Array.isArray(nodes) || nodes.length === 0 || typeof eventAt !== "function") {
+    return { found: false, seq: null, promptTokens: 0, deltaTokens: 0, totalTokens: 0, cacheReadTokens: 0, cacheHitRatio: null };
+  }
+  for (let i = nodes.length - 1; i >= 0; i--) {
+    const seq = nodes[i];
+    const ev = eventAt(seq);
+    if (!ev || ev.type !== "assistant/message") continue;
+    const u = extractEventUsage(ev);
+    if (!u || u.promptTokens <= 0) continue;
+    const tailSeqs = nodes.slice(i + 1);
+    const deltaTokens = tailSeqs.length > 0 ? measureSpanSnr(tailSeqs, eventAt).totalFoldTokens : 0;
+    const totalTokens = u.promptTokens + u.outputTokens + deltaTokens;
+    return {
+      found: true,
+      seq,
+      promptTokens: u.promptTokens,
+      outputTokens: u.outputTokens,
+      deltaTokens,
+      totalTokens,
+      cacheReadTokens: u.cacheReadTokens,
+      cacheHitRatio: u.cacheHitRatio,
+    };
+  }
+  return { found: false, seq: null, promptTokens: 0, deltaTokens: 0, totalTokens: 0, cacheReadTokens: 0, cacheHitRatio: null };
+}
+
+/**
+ * v0.5 Iter 2：按「绝对 Token 甜点区（25k–160k）+ 相对占比红线」综合判定会话健康水位，
+ * 消除 1M 超大窗上 5%～15%（50k–150k tok）被误读为异常的百分比错觉。
+ */
+export function classifyContextHealthBand({
+  pressureTokens = null,
+  contextWindow = null,
+  pressureCeiling = DEFAULT_SNR_CONFIG.pressureRatioCeiling,
+  deadzoneSuppressed = false,
+  kvDeferred = false,
+  shouldTrigger = false,
+} = {}) {
+  const tok = Number(pressureTokens);
+  if (!Number.isFinite(tok) || tok <= 0) {
+    return { band: "unknown", ratio: null };
+  }
+  const cw = Number(contextWindow) > 0 ? Number(contextWindow) : 128000;
+  const ratio = Number((tok / cw).toFixed(4));
+  const ceil = Number(pressureCeiling) > 0 ? Number(pressureCeiling) : DEFAULT_SNR_CONFIG.pressureRatioCeiling;
+  if (ratio >= 0.50) return { band: "critical", ratio };
+  if (ratio >= ceil || shouldTrigger) return { band: "elevated", ratio };
+  if (deadzoneSuppressed || kvDeferred) return { band: "sweet-spot", ratio };
+  if (tok > 160000) return { band: "elevated", ratio };
+  if (tok >= 25000) return { band: "sweet-spot", ratio };
+  return { band: "light", ratio };
+}
+
+/**
  * 评估一个活会话当前是否应由 SNR + 冷启 + 容量兜底机制触发主动换页。
  * 纯读取、无副作用，同时供 distill.js（在线判定）与 v2_api.js（工作台实时遥测）复用。
  */
@@ -386,6 +510,7 @@ export function evaluateSnrTrigger(opts) {
     lastCheckpointAt = 0,
     pressureTokens = null,
     contextWindow = null,
+    cacheHitRatio = null,
     now = Date.now(),
     config = DEFAULT_SNR_CONFIG,
   } = opts || {};
@@ -428,11 +553,21 @@ export function evaluateSnrTrigger(opts) {
     earlyTurnStormNoiseTokens: Math.round(cfg.earlyTurnStormNoiseTokens * elasticScale),
     lowPressureDeadzoneRatio: isLargeWindow ? cfg.lowPressureDeadzoneRatio : 0,
     deadzoneNoiseCapTokens: cfg.deadzoneNoiseCapTokens,
+    tailTokenBudget: cfg.tailTokenBudget > 0 ? Math.round(cfg.tailTokenBudget * elasticScale) : 0,
   };
 
   let effectiveKeepTurns = cfg.keepRecentTurns;
   let contractedEarlyTurn = false;
-  let shadow = selectShadowSpan(arr, eventAt, { keepRecentTurns: effectiveKeepTurns, preserveSeqs });
+  let dynamicTailApplied = false;
+  let shadow = selectShadowSpan(arr, eventAt, {
+    keepRecentTurns: effectiveKeepTurns,
+    preserveSeqs,
+    tailTokenBudget: effectiveThresholds.tailTokenBudget,
+  });
+  if (shadow && !shadow.skipped && Number.isInteger(shadow.effectiveKeepTurns)) {
+    effectiveKeepTurns = shadow.effectiveKeepTurns;
+    dynamicTailApplied = !!shadow.dynamicTailApplied;
+  }
 
   // 冷启 C 动态保底收缩：仅当 keepRecentTurns>1 无可折叠区、且已进入第 2 轮（realTurns >= 2，绝不切在途第 1 轮），
   // 且已结束的第 1 轮噪声 >= effectiveThresholds.earlyTurnStormNoiseTokens 时，允许临时收缩到 keepRecentTurns=1 折叠第 1 轮。
@@ -448,6 +583,14 @@ export function evaluateSnrTrigger(opts) {
     }
   }
 
+  const explicitHit = (cacheHitRatio !== null && cacheHitRatio !== undefined && Number.isFinite(Number(cacheHitRatio)))
+    ? Math.min(1, Math.max(0, Number(cacheHitRatio)))
+    : null;
+  const detectedUsage = explicitHit === null ? measureSurfaceUsage(arr, eventAt) : null;
+  const effectiveCacheHitRatio = explicitHit !== null
+    ? explicitHit
+    : (detectedUsage && detectedUsage.found ? detectedUsage.cacheHitRatio : null);
+
   const base = {
     coldStart,
     hasOfficialCheckpointOnly,
@@ -456,10 +599,12 @@ export function evaluateSnrTrigger(opts) {
     clCheckpointsOnSurface,
     officialCheckpointsOnSurface,
     effectiveKeepTurns,
+    dynamicTailApplied,
     contractedEarlyTurn,
     pressureTokens: Number(pressureTokens) || null,
     contextWindow: Number(contextWindow) || null,
     pressureRatio,
+    cacheHitRatio: effectiveCacheHitRatio,
     elasticScale,
     deadzoneSuppressed: false,
     kvDeferred: false,
@@ -534,10 +679,14 @@ export function evaluateSnrTrigger(opts) {
     && metrics.noiseTokens < effectiveThresholds.deadzoneNoiseCapTokens
     && metrics.newFoldTokens < effectiveThresholds.maxFoldTokens;
 
-  // 软性 KV Cache 回本门控：仅在大前缀（>= kvPrefixMinTokens）且非绝对噪声/高水位急态时评估是否划算
+  // 软性 KV Cache 回本门控（v0.5 Iter 2 升级：接入实测 cacheHitRatio 自适应标定重建惩罚）
   const evalKvDeferral = () => {
     if (cfg.elasticWindowEnabled === false || cfg.kvRoiGateEnabled === false) return null;
     if (coldStart || hitCeilingCap || hitImageCap) return null;
+    // 若实测厂商明确未启用 Prompt Cache（cacheHitRatio < 5%），不存在缓存重建损失，不延后换页
+    if (effectiveCacheHitRatio !== null && effectiveCacheHitRatio < 0.05) {
+      return { breakEvenSteps: 0, defer: false, cacheHitRatio: effectiveCacheHitRatio };
+    }
     const prefixTok = Number(pressureTokens) || 0;
     const minPrefix = Math.max(8000, Number(cfg.kvPrefixMinTokens) || DEFAULT_SNR_CONFIG.kvPrefixMinTokens);
     if (prefixTok < minPrefix) return null;
@@ -547,14 +696,16 @@ export function evaluateSnrTrigger(opts) {
 
     const cpEst = Math.min(2000, Math.max(400, Math.round(metrics.signalTokens * 0.6)));
     const retainedTailTok = Math.max(0, prefixTok - metrics.totalFoldTokens);
-    const rebuildPenalty = Math.round(0.35 * (retainedTailTok + cpEst) + 1200);
+    // 实测命中率驱动重建惩罚系数：无实测回退 0.35；高命中（99%）≈ 0.447；低命中自动收敛
+    const rebuildCoef = effectiveCacheHitRatio !== null ? (0.10 + 0.35 * effectiveCacheHitRatio) : 0.35;
+    const rebuildPenalty = Math.round(rebuildCoef * (retainedTailTok + cpEst) + 1200);
     const perTurnSavings = Math.max(1, metrics.totalFoldTokens - cpEst);
     const breakEvenSteps = Number((rebuildPenalty / perTurnSavings).toFixed(2));
     const maxH = Math.max(1, Number(cfg.kvBreakEvenMaxTurns) || DEFAULT_SNR_CONFIG.kvBreakEvenMaxTurns);
     if (breakEvenSteps > maxH) {
-      return { breakEvenSteps, rebuildPenalty, perTurnSavings };
+      return { breakEvenSteps, rebuildPenalty, perTurnSavings, cacheHitRatio: effectiveCacheHitRatio };
     }
-    return { breakEvenSteps, defer: false };
+    return { breakEvenSteps, defer: false, cacheHitRatio: effectiveCacheHitRatio };
   };
 
   // 臂 2（冷启 B 引导）：无 SQLite 换页基线且无表面 checkpoint，基于 live surface 实际噪声/体量/多图软帽立即建基
@@ -750,6 +901,9 @@ export default {
   readTriggerConfig,
   writeTriggerConfig,
   measureSpanSnr,
+  extractEventUsage,
+  measureSurfaceUsage,
+  classifyContextHealthBand,
   evaluateSnrTrigger,
   evaluateSubTurnTrigger,
 };

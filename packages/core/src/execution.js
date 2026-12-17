@@ -57,12 +57,84 @@ const EXECUTION_TOOL_EXACT = new Set([
 
 const EXECUTION_TOOL_PATTERN = /(^|[._:/-])(todo[_-]?write|write[_-]?todos?|todo[_-]?update|update[_-]?todos?|manage[_-]?todo(?:[_-]?list)?|task[_-]?write|update[_-]?plan|write[_-]?plan|plan[_-]?write|set[_-]?plan|update[_-]?steps?|set[_-]?steps?|todowrite|todos[_-]?write|team[_-]?todos?)($|[._:/-])/i;
 
+export const VALID_TOOL_CLASSES = Object.freeze([
+  "EXECUTION_STATE",
+  "PLAN_ARTIFACT",
+  "HIGH_SIGNAL",
+  "BULK",
+]);
+const VALID_TOOL_CLASS_SET = new Set(VALID_TOOL_CLASSES);
+
+/**
+ * Normalize user-configured tool semantic overrides (`Record<string, ToolClass>` or `"tool=CLASS, prefix*=CLASS"`).
+ */
+export function normalizeToolClassOverrides(raw) {
+  const out = {};
+  if (!raw) return out;
+  const assign = (k, v) => {
+    const key = String(k || "").trim();
+    const val = String(v || "").trim().toUpperCase().replace(/[\s-]+/g, "_");
+    if (!key || key.length > 80 || !VALID_TOOL_CLASS_SET.has(val)) return;
+    if (Object.keys(out).length >= 64) return;
+    out[key] = val;
+  };
+  if (typeof raw === "string") {
+    for (const part of raw.split(/[,;\n]+/)) {
+      const seg = part.trim();
+      if (!seg) continue;
+      const eq = seg.indexOf("=");
+      const sep = eq >= 0 ? eq : seg.indexOf(":");
+      if (sep <= 0) continue;
+      assign(seg.slice(0, sep), seg.slice(sep + 1));
+    }
+    return out;
+  }
+  if (typeof raw === "object" && !Array.isArray(raw)) {
+    for (const [k, v] of Object.entries(raw)) assign(k, v);
+  }
+  return out;
+}
+
+export function matchToolPattern(toolName, pattern) {
+  const name = String(toolName || "").trim().toLowerCase();
+  const pat = String(pattern || "").trim().toLowerCase();
+  if (!name || !pat) return false;
+  if (!pat.includes("*")) return name === pat;
+  const escaped = pat.replace(/[.+?^${}()|[\]\\]/g, "\\$&").replace(/\*/g, ".*");
+  return new RegExp(`^${escaped}$`, "i").test(name);
+}
+
+/**
+ * Resolve a custom tool semantic class override (exact match first, then wildcard patterns).
+ */
+export function resolveToolClassOverride(rawName, overrides = null) {
+  const name = String(rawName || "").trim();
+  if (!name || !overrides || typeof overrides !== "object") return null;
+  const lower = name.toLowerCase();
+  let wildcardHit = null;
+  for (const [pat, clsRaw] of Object.entries(overrides)) {
+    const cls = String(clsRaw || "").trim().toUpperCase();
+    if (!VALID_TOOL_CLASS_SET.has(cls)) continue;
+    const pLower = String(pat || "").trim().toLowerCase();
+    if (!pLower) continue;
+    if (!pLower.includes("*")) {
+      if (pLower === lower) return cls;
+    } else if (!wildcardHit && matchToolPattern(lower, pLower)) {
+      wildcardHit = cls;
+    }
+  }
+  return wildcardHit;
+}
+
 /**
  * Returns true if the tool name corresponds to an agent execution-state / todo / step tracker.
+ * Supports optional user-configured `toolClassOverrides` (both promotion to and demotion from EXECUTION_STATE).
  */
-export function isExecutionToolName(rawName) {
+export function isExecutionToolName(rawName, toolClassOverrides = null) {
   const name = String(rawName || "").trim();
   if (!name) return false;
+  const overridden = resolveToolClassOverride(name, toolClassOverrides);
+  if (overridden) return overridden === "EXECUTION_STATE";
   const lower = name.toLowerCase();
   if (EXECUTION_TOOL_EXACT.has(lower)) return true;
   return EXECUTION_TOOL_PATTERN.test(lower);
@@ -422,7 +494,7 @@ export function extractExecutionUpdateFromEvent(ev, seq, opts = {}) {
     const calls = extractToolCallsFromEvent(ev, opts);
     let lastToolUpdate = null;
     for (const call of calls) {
-      if (!isExecutionToolName(call.name)) continue;
+      if (!isExecutionToolName(call.name, opts && opts.toolClassOverrides)) continue;
       const items = normalizeExecutionItems(call.input ?? call.rawInput);
       if (!items.length) continue;
       lastToolUpdate = {
@@ -464,7 +536,7 @@ export function extractExecutionUpdateFromEvent(ev, seq, opts = {}) {
   // 4) Channel A (tool/result): some harnesses echo full todo/plan JSON in tool/result
   if (ev.type === "tool/result") {
     const meta = getToolResultMeta(ev, opts);
-    if (!isExecutionToolName(meta.toolName)) return null;
+    if (!isExecutionToolName(meta.toolName, opts && opts.toolClassOverrides)) return null;
     const text = plainTextOfEvent(ev, opts);
     const items = normalizeExecutionItems(text);
     if (!items.length) return null;
@@ -517,6 +589,8 @@ export function reduceExecutionState(nodes, eventAt, opts = {}) {
   if (!Array.isArray(nodes) || !nodes.length || typeof eventAt !== "function") return empty;
 
   const deriveMessage = typeof opts.deriveMessage === "function" ? opts.deriveMessage : null;
+  const toolClassOverrides = (opts && opts.toolClassOverrides && typeof opts.toolClassOverrides === "object")
+    ? opts.toolClassOverrides : null;
   const shadowedSet = Array.isArray(opts.shadowedSeqs) && opts.shadowedSeqs.length
     ? new Set(opts.shadowedSeqs.map(Number))
     : null;
@@ -537,7 +611,7 @@ export function reduceExecutionState(nodes, eventAt, opts = {}) {
     if (deriveMessage) {
       try { derivedMessage = deriveMessage(ev); } catch { derivedMessage = null; }
     }
-    const upd = extractExecutionUpdateFromEvent(ev, seq, { derivedMessage });
+    const upd = extractExecutionUpdateFromEvent(ev, seq, { derivedMessage, toolClassOverrides });
     if (!upd) continue;
 
     if (upd.channel === "checkpoint") {

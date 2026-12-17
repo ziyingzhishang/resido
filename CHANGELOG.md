@@ -8,6 +8,23 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ---
 
+## [0.5.0] - 2026-12-17 (Staging / Pre-Publish)
+
+### Added
+- **Sub-Turn Async Pre-Distillation (`@resido/dsh`)**:
+  - Added non-blocking exact-prefix pre-distillation (`maybeSubTurnPreDistill` + `matchSubTurnPre`) triggered at `0.68×` noise / `0.72×` volume thresholds without holding the `activeSessions` lock, coalescing in-flight requests and snapping formal `sub-turn` folds to the verified balanced prefix for near-instant (`<50 ms`) handoff with zero information loss.
+  - Fixed `maybeSubTurnRefresh` pre-check so composite `subturn-early-storm` (`step 6..11`) is no longer short-circuited by `subTurnMinStep (12)`.
+- **Provider Usage Metering, Adaptive KV-ROI & Cockpit Health Bands (`@resido/core/snr`, `@resido/dsh`)**:
+  - Added `extractEventUsage` and `measureSurfaceUsage` supporting DSH/Anthropic additive and OpenAI inclusive usage schemas, upgrading `collectSnapshot` and live session probes to exact `session-usage` metering + live `cacheHitRatio` whenever `ctx.tokenMeter` is unavailable.
+  - Upgraded `evaluateSnrTrigger`'s KV-ROI gate to scale rebuild penalties by measured `cacheHitRatio` (skipping cache deferral on zero-cache endpoints).
+  - Added `classifyContextHealthBand` (`sweet-spot` / `light` / `elevated` / `critical`), calm `<18%` quiet-zone overlay on large windows in the Cockpit Risk Quadrant, and absolute-token + live KV-hit health pills in Single-Session Cockpit across all 5 locales.
+- **Dynamic Token Tail Window, `skill` Protection & Custom Tool Overrides (`@resido/core`, `@resido/dsh`)**:
+  - Added `resolveDynamicKeepTurns` (`tailTokenBudget`, default `24,000 × elasticScale`, `0` = fixed turns): contracts `2→1` when a heavy penultimate turn exceeds budget and expands `2→3` for lightweight conversational turns while leaving early cold-start sessions untouched.
+  - Added default `HIGH_SIGNAL` protection for `skill` tools, persisted `waterlineBulkRatio` / `waterlineHighValueRatio` / `toolClassOverrides` (exact + `*` wildcard, flowing into both `pruner.js` and Tier 0.5 `reduceExecutionState`), and exposed all controls in 5-language Settings UI.
+- **Regression Coverage (`smoke_v73`–`smoke_v75`)**: Expanded CI to **34/34 passing suites**.
+
+---
+
 ## [0.4.0] - 2026-12-16
 
 ### Added

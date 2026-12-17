@@ -178,8 +178,60 @@ export function isInternalSystemSession(sessionOrId) {
  * @returns {startSeq,endSeq,shadowedSeqs,startIdx,endIdx,preservedCount,preservedSeqs}
  *          或 null（无可安全折叠的历史）或 {skipped:true,...}（宪法段保护跳过）
  */
+/**
+ * v0.5 Iter 3：跨轮动态 Token 尾窗解析器（纯内存 O(N)，零 LLM）。
+ * 在「永远保留最新 minKeepTurns=1 轮」硬不变量下：
+ *   1. 若倒数第 2 轮起累加尾窗超过 tailTokenBudget → 自动收缩 keep（如 2→1），防止单轮 80k 巨轮拖死折叠；
+ *   2. 若存在 >= keepRecentTurns+2 轮且额外旧轮为轻量对话（<=3,000 tok 且总尾窗 <= tailTokenBudget）→ 适度扩展至 maxKeepTurns（默认 3），维持连续短对话丝滑语境；
+ *   3. tailTokenBudget <= 0 时严格退回固定 keepRecentTurns，100% 向后兼容。
+ */
+export function resolveDynamicKeepTurns(events, turnStarts, opts = {}) {
+  const baseKeep = Number.isInteger(opts.keepRecentTurns) && opts.keepRecentTurns > 0
+    ? opts.keepRecentTurns : 2;
+  const budget = Number(opts.tailTokenBudget) || 0;
+  // 少于或等于 baseKeep 轮的新会话交由冷启 A/C（earlyTurnStormNoiseTokens）专职判定，动态尾窗不越权收缩
+  if (!Array.isArray(turnStarts) || turnStarts.length <= baseKeep || budget <= 0) {
+    return { keepTurns: baseKeep, dynamicApplied: false, tailTokens: 0 };
+  }
+  const minKeep = Math.max(1, Number(opts.minKeepTurns) || 1);
+  const maxExpand = Math.max(baseKeep, Number(opts.maxKeepTurns) || Math.max(baseKeep, 3));
+  const turnTokensAt = (turnPos) => {
+    const from = turnStarts[turnPos];
+    const to = (turnPos + 1 < turnStarts.length) ? turnStarts[turnPos + 1] : events.length;
+    let tok = 0;
+    for (let i = from; i < to; i++) {
+      const ev = events[i];
+      if (!ev) continue;
+      const txt = formatEventTextWithMedia(ev);
+      if (txt) tok += estimateTokens(txt);
+    }
+    return tok;
+  };
+
+  let kept = Math.min(minKeep, turnStarts.length);
+  let accTok = 0;
+  for (let k = 1; k <= kept; k++) {
+    accTok += turnTokensAt(turnStarts.length - k);
+  }
+  const maxPossible = Math.max(kept, turnStarts.length - 1);
+  const upperCap = turnStarts.length >= (baseKeep + 2) ? Math.min(maxExpand, maxPossible) : Math.min(baseKeep, maxPossible);
+  while (kept < upperCap) {
+    const nextTurnIdx = turnStarts.length - (kept + 1);
+    const nextTok = turnTokensAt(nextTurnIdx);
+    if (kept >= baseKeep && nextTok > 3000) break;
+    if (accTok + nextTok > budget) break;
+    accTok += nextTok;
+    kept += 1;
+  }
+  return {
+    keepTurns: kept,
+    dynamicApplied: kept !== baseKeep,
+    tailTokens: accTok,
+  };
+}
+
 export function selectShadowSpan(nodes, eventAt, opts = {}) {
-  const keepRecentTurns = Number.isInteger(opts.keepRecentTurns) && opts.keepRecentTurns > 0
+  const baseKeep = Number.isInteger(opts.keepRecentTurns) && opts.keepRecentTurns > 0
     ? opts.keepRecentTurns : 2;
   const preserve = new Set(
     (Array.isArray(opts.preserveSeqs) ? opts.preserveSeqs : [])
@@ -199,6 +251,13 @@ export function selectShadowSpan(nodes, eventAt, opts = {}) {
   events.forEach((e, i) => {
     if (isRealUserEvent(e)) turnStarts.push(i);
   });
+  const dyn = resolveDynamicKeepTurns(events, turnStarts, {
+    keepRecentTurns: baseKeep,
+    tailTokenBudget: opts.tailTokenBudget,
+    minKeepTurns: opts.minKeepTurns,
+    maxKeepTurns: opts.maxKeepTurns,
+  });
+  const keepRecentTurns = dyn.keepTurns;
   if (turnStarts.length <= keepRecentTurns) return null; // 历史不足，无须折叠
 
   const recentStart = turnStarts[turnStarts.length - keepRecentTurns];
@@ -266,6 +325,8 @@ export function selectShadowSpan(nodes, eventAt, opts = {}) {
     endIdx,
     preservedCount,
     preservedSeqs,
+    effectiveKeepTurns: keepRecentTurns,
+    dynamicTailApplied: dyn.dynamicApplied,
   };
 }
 

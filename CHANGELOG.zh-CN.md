@@ -8,6 +8,23 @@
 
 ---
 
+## [0.5.0] - 2026-12-17（待真机验证后发公网）
+
+### 新增（Added）
+- **超长单轮 `sub-turn` 异步预蒸馏（`@resido/dsh`）**：
+  - 新增 `maybeSubTurnPreDistill` 与精确前缀复用（`matchSubTurnPre`）：单轮噪声达 `0.68×` 门槛时在后台非阻塞预热（不持有 `activeSessions` 锁、不阻塞 `pruner.js`），正式触发时自动合流在途请求并将折叠区间精确收敛至已平衡前缀，实现零信息丢失的 `<50 ms` 秒级换页。
+  - 修复 `maybeSubTurnRefresh` 前置步数门槛，恢复 `step 6..11` 复合 `subturn-early-storm` 提前止暴生效。
+- **厂商精确 `usage` 计量、自适应 KV-ROI 与驾驶舱健康水位带（`@resido/core/snr`、`@resido/dsh`）**：
+  - 新增 `extractEventUsage` 与 `measureSurfaceUsage`，兼容 DSH/Anthropic（additive）与 OpenAI（inclusive）字段形态，在 `ctx.tokenMeter` 不可达时自动升级为 `session-usage` 精确计量并提取实时 `cacheHitRatio`。
+  - 升级 `evaluateSnrTrigger` KV 回本门控：按实测 `cacheHitRatio` 动态标定重建惩罚（零缓存网关自动跳过虚假延迟）。
+  - 新增 `classifyContextHealthBand` 甜点区健康带（`sweet-spot` / `light` / `elevated` / `critical`），并在全局/单会话驾驶舱同步 `<18%` 低水位静默带与实时 `KV 命中率` 徽标（5 语言齐平）。
+- **跨轮动态 Token 尾窗、`skill` 保护与自定义工具语义覆盖（`@resido/core`、`@resido/dsh`）**：
+  - 新增 `resolveDynamicKeepTurns`（`tailTokenBudget` 默认 `24,000 × elasticScale`，设为 `0` 退回固定轮数）：倒数第 2 轮为巨轮时自动收缩 `2→1`、连续轻量短对话自动扩展 `2→3`，不越权干预冷启 A/C 边界。
+  - 将 `skill` 工具纳入默认 `HIGH_SIGNAL` 保护，持久化 `waterlineBulkRatio` / `waterlineHighValueRatio` 与支持 `*` 通配符的 `toolClassOverrides`（同步贯通 `pruner.js` 与 Tier 0.5 `reduceExecutionState`），并同步至 5 语言策略设置页。
+- **回归验收扩展（`smoke_v73`–`smoke_v75`）**：全仓回归扩展至 **34/34 套件全绿**。
+
+---
+
 ## [0.4.0] - 2026-12-16
 
 ### 新增（Added）

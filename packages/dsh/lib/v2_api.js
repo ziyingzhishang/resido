@@ -33,7 +33,10 @@ import {
 } from "./distill.js";
 import { formatEventTextWithMedia } from "./media.js";
 import { reduceExecutionState, extractExecutionStateFromWorkingSet } from "./execution.js";
-import { readTriggerConfig, writeTriggerConfig, evaluateSnrTrigger } from "./snr.js";
+import {
+  readTriggerConfig, writeTriggerConfig, evaluateSnrTrigger,
+  measureSurfaceUsage, classifyContextHealthBand,
+} from "./snr.js";
 import { readRecallConfig, writeRecallConfig } from "./recall.js";
 import { readPrunerConfig, writePrunerConfig } from "./pruner.js";
 import { discoverColdSessions, adoptColdSessionFile, defaultSessionsRoot } from "./cold_sessions.js";
@@ -90,7 +93,15 @@ function inspectLiveSession(session, pressureFn) {
     if (isCheckpointEvent(ev)) checkpointsOnSurface += 1;
     else if (isRealUserEvent(ev)) realUsers += 1;
   }
-  let pressureTokens = nodes.length > 0 ? shadowPriceTokens(eventAt, nodes) : 0;
+  const usageSnap = nodes.length > 0 ? measureSurfaceUsage(nodes, eventAt) : { found: false };
+  let pressureTokens = usageSnap.found && usageSnap.totalTokens > 0
+    ? usageSnap.totalTokens
+    : (nodes.length > 0 ? shadowPriceTokens(eventAt, nodes) : 0);
+  let pressureBasis = usageSnap.found && usageSnap.totalTokens > 0
+    ? "session-usage"
+    : (nodes.length > 0 ? "surface-est" : "empty");
+  const cacheHitRatio = usageSnap.found ? usageSnap.cacheHitRatio : null;
+  const cacheReadTokens = usageSnap.found ? usageSnap.cacheReadTokens : null;
   let contextWindow = resolveContextWindow(session, pressureFn).contextWindow;
   let provider = null, model = null;
   try {
@@ -111,7 +122,10 @@ function inspectLiveSession(session, pressureFn) {
   if (typeof pressureFn === "function") {
     try {
       const p = pressureFn(session) || {};
-      if (Number(p.pressureTokens) > 0) pressureTokens = Number(p.pressureTokens);
+      if (Number(p.pressureTokens) > 0) {
+        pressureTokens = Number(p.pressureTokens);
+        pressureBasis = "tokenMeter";
+      }
       if (Number(p.contextWindow) > 0) contextWindow = Number(p.contextWindow);
     } catch { /* ignore */ }
   }
@@ -122,6 +136,9 @@ function inspectLiveSession(session, pressureFn) {
     surfaceTurns: realUsers,
     checkpointsOnSurface,
     pressureTokens,
+    pressureBasis,
+    cacheHitRatio,
+    cacheReadTokens,
     contextWindow,
     provider,
     model,
@@ -274,6 +291,7 @@ export function captureSessionSnapshot(session, opts = {}) {
       lastCheckpointAt: latestCk ? latestCk.createdAt : 0,
       pressureTokens: info.pressureTokens,
       contextWindow: info.contextWindow,
+      cacheHitRatio: info.cacheHitRatio,
       config: cfg,
     });
   } catch { snrEval = null; }
@@ -281,6 +299,14 @@ export function captureSessionSnapshot(session, opts = {}) {
   const metrics = snrEval && snrEval.metrics;
   const cw = Number(info.contextWindow) > 0 ? Number(info.contextWindow) : 128000;
   const ratio = Number((info.pressureTokens / cw).toFixed(4));
+  const healthBand = classifyContextHealthBand({
+    pressureTokens: info.pressureTokens,
+    contextWindow: cw,
+    pressureCeiling: cfg.pressureRatioCeiling,
+    deadzoneSuppressed: !!(snrEval && snrEval.deadzoneSuppressed),
+    kvDeferred: !!(snrEval && snrEval.kvDeferred),
+    shouldTrigger: !!(snrEval && snrEval.shouldTrigger),
+  }).band;
   const now = Date.now();
   const snap = {
     sessionId: info.sessionId,
@@ -289,6 +315,9 @@ export function captureSessionSnapshot(session, opts = {}) {
     contextWindow: cw,
     pressureTokens: info.pressureTokens,
     pressureRatio: ratio,
+    pressureBasis: info.pressureBasis || null,
+    cacheHitRatio: info.cacheHitRatio ?? null,
+    healthBand,
     snr: metrics && Number.isFinite(Number(metrics.snr)) ? Number(Number(metrics.snr).toFixed(4)) : null,
     shouldTrigger: !!(snrEval && snrEval.shouldTrigger),
     snrReason: (snrEval && snrEval.reason) || null,
@@ -1059,7 +1088,11 @@ export function registerV2Routes(ctx, opts) {
             const liveEventAt = (seq) => { try { return liveSess.eventAt(seq); } catch { return undefined; } };
             const liveDerive = typeof liveSess.deriveEventMessage === "function"
               ? (e) => liveSess.deriveEventMessage(e) : null;
-            executionState = reduceExecutionState(liveNodes, liveEventAt, { deriveMessage: liveDerive });
+            const prunerCfg = readPrunerConfig(bridgeDir);
+            executionState = reduceExecutionState(liveNodes, liveEventAt, {
+              deriveMessage: liveDerive,
+              toolClassOverrides: prunerCfg && prunerCfg.toolClassOverrides,
+            });
           } else if (latestCheckpoint && latestCheckpoint.workingSet) {
             executionState = extractExecutionStateFromWorkingSet(latestCheckpoint.workingSet);
           }
@@ -1108,8 +1141,17 @@ export function registerV2Routes(ctx, opts) {
               lastCheckpointAt: lastCkAt,
               pressureTokens: liveInfo.pressureTokens,
               contextWindow: liveInfo.contextWindow,
+              cacheHitRatio: liveInfo.cacheHitRatio,
               config: trigCfg,
             });
+            const healthBand = classifyContextHealthBand({
+              pressureTokens: liveInfo.pressureTokens,
+              contextWindow: liveInfo.contextWindow,
+              pressureCeiling: trigCfg.pressureRatioCeiling,
+              deadzoneSuppressed: !!ev.deadzoneSuppressed,
+              kvDeferred: !!ev.kvDeferred,
+              shouldTrigger: !!ev.shouldTrigger,
+            }).band;
             snr = {
               mode: trigCfg.mode,
               enabled: trigCfg.enabled,
@@ -1124,6 +1166,9 @@ export function registerV2Routes(ctx, opts) {
               triggerBasis: ev.triggerBasis,
               reason: ev.reason,
               pressureRatio: ev.pressureRatio,
+              pressureBasis: liveInfo.pressureBasis || null,
+              cacheHitRatio: ev.cacheHitRatio ?? liveInfo.cacheHitRatio ?? null,
+              healthBand,
               elasticScale: ev.elasticScale ?? 1,
               deadzoneSuppressed: !!ev.deadzoneSuppressed,
               kvDeferred: !!ev.kvDeferred,
@@ -1811,6 +1856,14 @@ export function registerV2Routes(ctx, opts) {
           row.contextWindow = sn.contextWindow || 128000;
           row.pressureTokens = sn.pressureTokens;
           row.pressureRatio = sn.pressureRatio;
+          row.healthBand = classifyContextHealthBand({
+            pressureTokens: sn.pressureTokens,
+            contextWindow: sn.contextWindow || 128000,
+            pressureCeiling: trigCfg.pressureRatioCeiling,
+            deadzoneSuppressed: sn.snrReason === "low-pressure-deadzone",
+            kvDeferred: sn.snrReason === "kv-roi-deferred",
+            shouldTrigger: !!sn.shouldTrigger,
+          }).band;
           row.snr = sn.snr;
           row.shouldTrigger = !!sn.shouldTrigger;
           row.snrReason = sn.snrReason || null;
@@ -1837,6 +1890,9 @@ export function registerV2Routes(ctx, opts) {
             contextWindow: snap.contextWindow,
             pressureTokens: snap.pressureTokens,
             pressureRatio: snap.pressureRatio,
+            pressureBasis: snap.pressureBasis || null,
+            cacheHitRatio: snap.cacheHitRatio ?? null,
+            healthBand: snap.healthBand || null,
             snr: snap.snr,
             shouldTrigger: snap.shouldTrigger,
             snrReason: snap.snrReason,
