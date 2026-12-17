@@ -373,10 +373,23 @@
           h("span", { className: "clv2-pill " + (ws.live ? "ok" : "") },
             h("span", { className: "clv2-dot", style: { background: ws.live ? "var(--cl-ok)" : "var(--cl-ink3)" } }),
             ws.live ? t("ws.statusLive") : t("ws.statusHistory")),
-          li ? h("span", { style: { fontSize: 12, display: "inline-flex", alignItems: "center", gap: 6 } },
+          li ? h("span", { style: { fontSize: 12, display: "inline-flex", alignItems: "center", gap: 6, flexWrap: "wrap" }, title: (snr && snr.pressureBasis) ? `metering: ${snr.pressureBasis}` : undefined },
             t("ws.contextLabel"),
             h("strong", null, fmtNum(li.pressureTokens) + (li.contextWindow ? (" / " + fmtNum(li.contextWindow)) : "") + " tok"),
             li.contextWindow ? h("span", { className: "clv2-bar" }, h("i", { style: { width: pct + "%" } })) : null,
+            snr && snr.healthBand && snr.healthBand !== "unknown"
+              ? h("span", {
+                  className: "clv2-pill " + (snr.healthBand === "critical" ? "crit" : snr.healthBand === "elevated" ? "warn" : "ok"),
+                  style: { padding: "0 6px", fontSize: 11 },
+                }, snr.healthBand === "sweet-spot" ? t("sc.bandSweet")
+                  : snr.healthBand === "light" ? t("sc.bandLight")
+                  : snr.healthBand === "elevated" ? t("sc.bandElevated")
+                  : "50%+")
+              : null,
+            snr && snr.cacheHitRatio != null
+              ? h("span", { className: "clv2-pill acc ck-mono", style: { padding: "0 6px", fontSize: 11 } },
+                  t("sc.kvHitShort", { pct: Math.round(Number(snr.cacheHitRatio) * 100) }))
+              : null,
             h("span", { className: "clv2-muted" }, t("ws.surfaceMeta", { turns: li.surfaceTurns, nodes: li.surfaceNodes }))) : null,
           snr && snr.metrics
             ? h("span", { className: "clv2-pill " + snrCls, title: snrTip },

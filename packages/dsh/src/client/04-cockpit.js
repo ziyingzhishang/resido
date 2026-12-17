@@ -1262,7 +1262,11 @@
                         const pPct = s.pressureRatio != null ? Math.round(Number(s.pressureRatio) * 100) : null;
                         const pCol = pPct == null ? "var(--cl-ink3)" : pPct >= 50 ? "var(--cl-crit)" : pPct >= Math.round(pressureCeiling * 100) ? "var(--cl-warn)" : "var(--cl-ok)";
                         const snrPct = s.snr != null ? Math.round(Number(s.snr) * 100) : null;
-                        const snrCol = snrPct == null ? "var(--cl-ink3)" : snrPct < Math.round(snrThreshold * 100) ? "var(--cl-warn)" : "var(--cl-ok)";
+                        const quietDefer = !s.shouldTrigger && isQuietDefer(s.snrReason);
+                        const snrCol = snrPct == null ? "var(--cl-ink3)"
+                          : quietDefer ? "var(--cl-acc)"
+                          : snrPct < Math.round(snrThreshold * 100) ? "var(--cl-warn)"
+                          : "var(--cl-ok)";
                         const isSel = inspect && inspect.session && inspect.session.sessionId === s.sessionId;
                         const warn = isWarnSess(s);
                         return h("tr", {
@@ -1288,7 +1292,7 @@
                                 h("div", { className: "ck-mono clv2-muted", style: { fontSize: 11, marginTop: 2 } },
                                   `${s.model || "—"} · ${s.turns || 0} 轮 · ${fmtAgo(s.lastActivityAt || s.sampledAt)}`)))),
                           h("td", { className: "ck-mono", style: { fontWeight: 600, color: pCol } }, pPct == null ? "—" : pPct + "%"),
-                          h("td", { className: "ck-mono", style: { fontWeight: 600, color: snrCol } }, snrPct == null ? "—" : snrPct + "%"),
+                          h("td", { className: "ck-mono", style: { fontWeight: 600, color: snrCol }, title: quietDefer ? snrReasonLabel(s.snrReason) : undefined }, snrPct == null ? "—" : snrPct + "%"),
                           h("td", null,
                             (smt || netVal !== 0)
                               ? h("div", null,
