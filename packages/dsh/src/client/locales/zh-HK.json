@@ -1183,5 +1183,13 @@
   "st.prune.wlBulkHint": "釋放普通日誌至觸發門檻的該比例即停手，保留防抖緩衝。",
   "st.prune.wlHighHint": "剩餘噪聲低於該比例時停止淘汰高信號與計劃文件。",
   "st.prune.overridesPlaceholder": "例：my_plan*=EXECUTION_STATE, big_dump=BULK",
-  "st.prune.overridesHint": "逗號分隔 tool=CLASS（支援 * 萬用字元），優先於內置規則；設為 EXECUTION_STATE 自動受 Tier 0.5 保護。"
+  "st.prune.overridesHint": "逗號分隔 tool=CLASS（支援 * 萬用字元），優先於內置規則；設為 EXECUTION_STATE 自動受 Tier 0.5 保護。",
+  "sc.sawLegSignal": "信號",
+  "sc.sawLegNoise": "噪聲",
+  "sc.sawLegShave": "削峰",
+  "wm2.injectBudgetLabel": "記憶注入",
+  "wm2.injectBudgetWarn": "接近護欄",
+  "wm2.injectBudgetCrit": "低優裁剪中",
+  "wm2.injectBudgetDropped": "已折 {n} 條",
+  "wm2.injectBudgetTip": "換頁時固定注入對話頂部的精煉記憶體積（當前 ~{used} tok，內核護欄 {max} tok / {pct}%）；超限僅自動摺疊未鎖定低優條目，鎖定與核心護欄永不丟棄。當前分佈：{dist}"
 }

@@ -456,8 +456,8 @@ console.log("\n[4] client.js VM 无头渲染：全局驾驶舱 + 单会话驾驶
     "点击顶栏「需关注」打开全局右侧栏展示需关注会话列表，而非直接跳转进入单个会话");
 
   const convTxt = await hydrate(convSlot.comp, convSlot.spec.inject("ses-vm-1"));
-  ok(convTxt.includes("● 实时") && convTxt.includes("实时上下文锯齿削峰") && convTxt.includes("4 阶段动态运行追踪") && convTxt.includes("✓ 6/6 纯净") && !convTxt.includes("✓ 锁定约束完整") && convTxt.includes("核心护栏") && convTxt.includes("任务推进") && convTxt.includes("Tier 0 固定护栏") && convTxt.includes("运作记录") && !convTxt.includes("仅看异常"),
-    "单会话驾驶舱 (conv) VM 水合渲染：保留顶部[实时|24H|7天|全部]分段器、守门 6 判据纯净态默认折叠单行、融合语义分组工作记忆，且「运作记录」侧边栏默认收起");
+  ok(convTxt.includes("● 实时") && convTxt.includes("实时上下文锯齿削峰") && convTxt.includes("信号") && convTxt.includes("噪声") && convTxt.includes("削峰") && !convTxt.includes("噪声明火") && convTxt.includes("4 阶段动态运行追踪") && convTxt.includes("✓ 6/6 纯净") && !convTxt.includes("✓ 锁定约束完整") && convTxt.includes("核心护栏") && convTxt.includes("任务推进") && convTxt.includes("Tier 0 固定护栏") && convTxt.includes("记忆注入") && convTxt.includes("~640 tok") && !convTxt.includes("工作集预算占用") && convTxt.includes("运作记录") && !convTxt.includes("仅看异常"),
+    "单会话驾驶舱 (conv) VM 水合渲染：保留顶部[实时|24H|7天|全部]分段器、主副分轨脉搏柱图例(信号/噪声/削峰/SNR)、只读记忆注入体积标、守门 6 判据纯净态默认折叠单行、融合语义分组工作记忆，且「运作记录」侧边栏默认收起");
 
   const convOpsOpenTxt = await hydrate(convSlot.comp, convSlot.spec.inject("ses-vm-1"), "运作记录");
   ok(convOpsOpenTxt.includes("核心护栏") && convOpsOpenTxt.includes("仅看异常"),

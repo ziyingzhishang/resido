@@ -1183,5 +1183,13 @@
   "st.prune.wlBulkHint": "通常ログの残余ノイズがこの比率以下になると剪定を停止します。",
   "st.prune.wlHighHint": "残余ノイズがこの比率以下になると高信号・計画文書を保護します。",
   "st.prune.overridesPlaceholder": "例：my_plan*=EXECUTION_STATE, big_dump=BULK",
-  "st.prune.overridesHint": "カンマ区切りの tool=CLASS（* ワイルドカード対応）。組み込み判定より優先されます。"
+  "st.prune.overridesHint": "カンマ区切りの tool=CLASS（* ワイルドカード対応）。組み込み判定より優先されます。",
+  "sc.sawLegSignal": "信号",
+  "sc.sawLegNoise": "ノイズ",
+  "sc.sawLegShave": "削減",
+  "wm2.injectBudgetLabel": "記憶注入",
+  "wm2.injectBudgetWarn": "上限間近",
+  "wm2.injectBudgetCrit": "低優先剪定中",
+  "wm2.injectBudgetDropped": "{n} 件折畳",
+  "wm2.injectBudgetTip": "ページング後に会話先頭へ注入される精錬記憶の容量（現在 ~{used} tok、カーネル保護上限 {max} tok / {pct}%）。上限超過時は未ロックの低優先項目のみ折りたたみ、ロック済み・コアガードレールは保持されます。内訳：{dist}"
 }

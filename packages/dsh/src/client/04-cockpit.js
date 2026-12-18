@@ -653,12 +653,15 @@
           return sessions.filter((s) => s.pressureRatio != null)
             .sort((a, b) => (Number(b.pressureRatio) || 0) - (Number(a.pressureRatio) || 0))
             .slice(0, 12)
-            .map((s) => ({
-              s,
-              primary: Math.round((Number(s.pressureRatio) || 0) * 100) + "%",
-              col: (Number(s.pressureRatio) || 0) >= 0.42 ? "var(--cl-warn)" : "var(--cl-ok)",
-              hint: `SNR ${s.snr != null ? Math.round(s.snr * 100) + "%" : "—"} · ${s.turns || 0} 轮`,
-            }));
+            .map((s) => {
+              const p = Number(s.pressureRatio) || 0;
+              return {
+                s,
+                primary: Math.round(p * 100) + "%",
+                col: p >= 0.50 ? "var(--cl-crit)" : p >= ceilRatio ? "var(--cl-warn)" : "var(--cl-ok)",
+                hint: `SNR ${s.snr != null ? Math.round(s.snr * 100) + "%" : "—"} · ${s.turns || 0} 轮`,
+              };
+            });
         }
         if (mKind === "gate") {
           return sessions.filter((s) => (s.gateChecks || 0) > 0)
@@ -1379,7 +1382,7 @@
     function SessionSawtoothCard(props) {
       const {
         sessionId, range, sessionRow, sessionDetail, timeline,
-        softCeiling = 0.42, refreshNonce = 0, compactHeight = false, onGatePulse = null,
+        softCeiling = 0.42, snrThreshold = 0.35, refreshNonce = 0, compactHeight = false, onGatePulse = null,
       } = props;
       const plotRef = useRef(null);
       const canvasRef = useRef(null);
@@ -1393,23 +1396,97 @@
       const onGatePulseRef = useRef(onGatePulse);
       onGatePulseRef.current = onGatePulse;
       const isLive = range === "live";
-      const chartH = compactHeight ? 156 : 186;
+      const chartH = compactHeight ? 182 : 204;
+
+      // 当前窗口构成解剖条（含 42% 兜底与 50% 墙虚线刻度）
+      const nb = (sessionRow && sessionRow.noiseBreakdown) || null;
+      const cw = Math.max(1000, Number((sessionRow && sessionRow.contextWindow) || 128000));
+      const totTok = Math.max(0, Number((sessionRow && sessionRow.pressureTokens) || 0));
+      const toolTok = nb ? (Number(nb.tool) || 0) : 0;
+      const hostTok = nb ? (Number(nb.host) || 0) : 0;
+      const dupTok = nb ? ((Number(nb.dup) || 0) + (Number(nb.media) || 0)) : 0;
+      const noiseTokNow = toolTok + hostTok + dupTok;
+      const sigTok = Math.max(0, totTok - noiseTokNow);
+      const fallbackNoiseFrac = totTok > 0 && nb ? clampNum(noiseTokNow / totTok, 0, 0.95) : null;
+      const wOf = (v) => Math.min(100, (v / cw) * 100).toFixed(2) + "%";
 
       const redraw = useCallback(() => {
         const cv = canvasRef.current;
         if (!cv) return;
         if (isLive) {
           const histPts = ((sessionDetail && sessionDetail.sawtoothHistory) || []).map((p) => ({
-            ts: p.ts,
-            pressure: p.pressureRatio != null ? p.pressureRatio : 0,
-            snr: p.snr,
-            event: p.event,
+            ts: Number(p.ts) || 0,
+            pressure: p.pressureRatio != null ? Number(p.pressureRatio) : 0,
+            snr: p.snr != null ? Number(p.snr) : null,
+            noiseTokens: p.noiseTokens != null ? Number(p.noiseTokens) : null,
+            tokens: p.tokens != null ? Number(p.tokens) : 0,
+            maxTokens: cw,
+            event: p.event || null,
+            deltaTokens: Number(p.deltaTokens) || 0,
           }));
-          const merged = ptsRef.current.length ? ptsRef.current : histPts;
+          const livePts = (ptsRef.current || []).map((p) => ({
+            ts: Number(p.ts) || 0,
+            pressure: p.pressure != null ? Number(p.pressure) : 0,
+            snr: p.snr != null ? Number(p.snr) : null,
+            noiseTokens: p.noiseTokens != null ? Number(p.noiseTokens) : null,
+            tokens: Number(p.tokens) || 0,
+            maxTokens: Number(p.maxTokens) || cw,
+            event: p.event || null,
+            deltaTokens: Number(p.deltaTokens) || 0,
+          }));
+          // 合并历史换页锯齿与实时采样点（保留全部 *_before/*_after 削峰转折，去重同秒快照）
+          const combined = [];
+          for (const hp of histPts) combined.push(hp);
+          for (const lp of livePts) {
+            const dup = combined.find((x) =>
+              Math.abs(x.ts - lp.ts) <= 1500
+              && ((x.event && lp.event && x.event === lp.event) || (!lp.event && x.event === "snapshot"))
+            );
+            if (!dup) combined.push(lp);
+          }
+          combined.sort((a, b) => a.ts - b.ts);
+          // 用当前 sessionRow 的最新实测压力 / SNR / 噪声构成补强尾点（避免首次加载或热更新后缺 SNR/噪声层）
+          if (sessionRow && sessionRow.pressureRatio != null) {
+            const rowPr = Number(sessionRow.pressureRatio) || 0;
+            const rowSnr = sessionRow.snr != null ? Number(sessionRow.snr) : null;
+            const rowTs = Number(sessionRow.sampledAt || sessionRow.lastActivityAt) || Date.now();
+            const tail = combined.length ? combined[combined.length - 1] : null;
+            if (!tail) {
+              combined.push({
+                ts: rowTs,
+                pressure: rowPr,
+                snr: rowSnr,
+                noiseTokens: nb ? noiseTokNow : null,
+                tokens: totTok,
+                maxTokens: cw,
+                event: "snapshot",
+                deltaTokens: 0,
+              });
+            } else {
+              if (tail.snr == null && rowSnr != null) tail.snr = rowSnr;
+              if (tail.noiseTokens == null && nb) tail.noiseTokens = noiseTokNow;
+              if (sessionRow.stateKind === "live" && (rowTs - tail.ts >= 5000 || Math.abs(rowPr - tail.pressure) >= 0.004)) {
+                combined.push({
+                  ts: Math.max(rowTs, tail.ts + 1000),
+                  pressure: rowPr,
+                  snr: rowSnr,
+                  noiseTokens: nb ? noiseTokNow : null,
+                  tokens: totTok,
+                  maxTokens: cw,
+                  event: null,
+                  deltaTokens: 0,
+                });
+              }
+            }
+          }
+          const merged = combined.slice(-140);
           renderSawtoothCanvas(cv, {
             points: merged,
             softCeiling,
             hardCeiling: 0.50,
+            snrThreshold,
+            contextWindow: cw,
+            fallbackNoiseFrac,
             showSnr,
             isLive: !!(sessionRow && sessionRow.stateKind === "live"),
             hoverX: hoverXRef.current,
@@ -1428,7 +1505,7 @@
             emptyLabel: t("ck2.trendNoData"),
           });
         }
-      }, [isLive, plotW, chartH, softCeiling, showSnr, sessionRow, sessionDetail, timeline, range]);
+      }, [isLive, plotW, chartH, softCeiling, snrThreshold, showSnr, sessionRow, sessionDetail, timeline, range, cw, nb, noiseTokNow, totTok, fallbackNoiseFrac]);
 
       const redrawRef = useRef(redraw);
       redrawRef.current = redraw;
@@ -1475,16 +1552,6 @@
 
       useEffect(() => { redraw(); }, [redraw]);
 
-      // 当前窗口构成解剖条（含 42% 兜底与 50% 墙虚线刻度）
-      const nb = (sessionRow && sessionRow.noiseBreakdown) || null;
-      const cw = Math.max(1000, Number((sessionRow && sessionRow.contextWindow) || 128000));
-      const totTok = Math.max(0, Number((sessionRow && sessionRow.pressureTokens) || 0));
-      const toolTok = nb ? (Number(nb.tool) || 0) : 0;
-      const hostTok = nb ? (Number(nb.host) || 0) : 0;
-      const dupTok = nb ? ((Number(nb.dup) || 0) + (Number(nb.media) || 0)) : 0;
-      const sigTok = Math.max(0, totTok - toolTok - hostTok - dupTok);
-      const wOf = (v) => Math.min(100, (v / cw) * 100).toFixed(2) + "%";
-
       const liveStreaming = isLive && !paused && docVisible && sessionRow && sessionRow.stateKind === "live";
 
       return h("div", { className: "sc-subcard" },
@@ -1495,9 +1562,14 @@
               style: { background: liveStreaming ? "var(--cl-acc)" : "var(--cl-ink3)", color: liveStreaming ? "var(--cl-acc)" : "var(--cl-ink3)" },
             }) : null,
             h("span", { className: "ck2-chart-t" }, isLive ? t("sc.sawtoothTitleLive") : t("sc.sawtoothTitleHist", { range: rangeLabelText(range) }))),
-          h("div", { style: { display: "inline-flex", alignItems: "center", gap: 6 } },
-            isLive ? h("label", { style: { display: "inline-flex", alignItems: "center", gap: 4, fontSize: 11.5, color: "var(--cl-ink2)", cursor: "pointer" } },
+          h("div", { style: { display: "inline-flex", alignItems: "center", gap: 8, flexWrap: "wrap" } },
+            isLive ? h("span", { className: "sc-saw-legend" },
+              h("span", { className: "sc-saw-leg-it" }, h("i", { className: "box", style: { background: "var(--cl-acc)" } }), t("sc.sawLegSignal")),
+              h("span", { className: "sc-saw-leg-it" }, h("i", { className: "box", style: { background: "var(--cl-warn)" } }), t("sc.sawLegNoise")),
+              h("span", { className: "sc-saw-leg-it" }, h("i", { className: "ring" }), t("sc.sawLegShave"))) : null,
+            isLive ? h("label", { style: { display: "inline-flex", alignItems: "center", gap: 4, fontSize: 10.5, color: "var(--cl-ok)", cursor: "pointer", fontWeight: 500 } },
               h("input", { type: "checkbox", checked: showSnr, onChange: (e) => setShowSnr(!!e.target.checked) }),
+              h("i", { className: "sc-saw-leg-line", style: { background: "var(--cl-ok)" } }),
               "SNR") : h("span", { className: "clv2-pill ok", style: { padding: "0 6px", fontSize: 10.5 } }, "绿柱=净省 · 折线=趋势"),
             isLive ? h(IconBtn, {
               icon: paused ? "play" : "pause",
@@ -1714,8 +1786,10 @@
                 const band = (sessRow && sessRow.healthBand) || null;
                 const kvHit = (sessRow && sessRow.cacheHitRatio != null) ? Math.round(Number(sessRow.cacheHitRatio) * 100) : null;
                 const basisTip = (sessRow && sessRow.pressureBasis) ? `metering: ${sessRow.pressureBasis}` : "";
-                const bandTag = (curP || 0) >= softCeil
-                  ? h("span", { className: "sc-kpi-tag " + ((curP || 0) >= 0.50 ? "crit" : "warn") }, (curP || 0) >= 0.50 ? "超 50% 墙" : "触兜底")
+                const bandTag = (curP || 0) >= 0.50
+                  ? h("span", { className: "sc-kpi-tag crit" }, "超 50% 墙")
+                  : (curP || 0) >= softCeil
+                    ? h("span", { className: "sc-kpi-tag warn" }, "触兜底")
                   : band === "sweet-spot"
                     ? h("span", { className: "sc-kpi-tag", style: { color: "var(--cl-ok)" } },
                         h("span", { className: "clv2-dot", style: { width: 5, height: 5, background: "var(--cl-ok)" } }),
@@ -1795,6 +1869,7 @@
                 sessionDetail: detail,
                 timeline: data && data.timeline,
                 softCeiling: softCeil,
+                snrThreshold: snrThresh,
                 refreshNonce,
                 compactHeight: isSidebar,
                 onGatePulse,

@@ -279,6 +279,7 @@ try {
       if (Array.isArray(node)) { for (const x of node) collectText(x, acc); return; }
       if (typeof node === "object") {
         if (node.props && typeof node.props.title === "string") acc.push(node.props.title);
+        if (node.props && typeof node.props["aria-label"] === "string") acc.push(node.props["aria-label"]);
         if (Array.isArray(node.children)) for (const c of node.children) collectText(c, acc);
       }
     };
@@ -362,8 +363,8 @@ try {
     "SettingsModal 策略浮窗点击打开并完整水合渲染通过：包含 v2 引擎徽章与冷会话导入列表");
 
   const wsTxt = await mountAndHydrate(convEntry.comp, convEntry.spec.inject("ses_render_test"), { forceSubTab: "workspace" });
-  ok(wsTxt.includes("↪ 替代旧版") && wsTxt.includes("🛡️ 自动保护") && wsTxt.includes("🔒 已锁定") && wsTxt.includes("旧版：使用 Redis 单节点"),
-    "WorkspaceView 完整数据水合渲染通过：包含演化替代徽章、保护徽章与换页 Diff 替换明细");
+  ok(wsTxt.includes("↪ 替代旧版") && wsTxt.includes("🛡️ 自动保护") && wsTxt.includes("🔒 已锁定") && wsTxt.includes("旧版：使用 Redis 单节点") && wsTxt.includes("记忆注入"),
+    "WorkspaceView 完整数据水合渲染通过：包含图标化演化替代/自动保护/锁定无障碍徽章、记忆注入胶囊与换页 Diff 替换明细");
 
   const sideTlTxt = await mountAndHydrate(sideEntry.comp, sideEntry.spec.inject("ses_render_test"), { forceSubTab: "timeline" });
   ok(sideTlTxt.includes("演化替代") && sideTlTxt.includes("换页回滚还原"),

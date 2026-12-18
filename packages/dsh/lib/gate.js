@@ -13,8 +13,11 @@ import { openStore } from "./store.js";
 import { readMustKeep } from "./mustkeep.js";
 import { isInternalSystemSession } from "./compact.js";
 import { formatEventTextWithMedia } from "./media.js";
+import { DEFAULT_WORKSET_MAX_TOKENS } from "./workset.js";
 
-const FALLBACK_RULES = { low: 2800, high: 3600, keep: 2, exit: 0.45 };   // rules.json 预算/切换缺省
+// 守门预算高水位与 workset.js 单一真源（SSOT）对齐：Tier 1..7 软帽 + Tier 0/0.5 固定护栏余量
+const WORKSET_GATE_HIGH_CAP = DEFAULT_WORKSET_MAX_TOKENS + 1500;
+const FALLBACK_RULES = { low: DEFAULT_WORKSET_MAX_TOKENS, high: WORKSET_GATE_HIGH_CAP, keep: 2, exit: 0.45 };   // rules.json 预算/切换缺省
 
 /** 判据口径所需规则（rules.json 预算组 + switch 阈值）；文件缺失走缺省。 */
 function defaultRules(bridgeDir) {
@@ -529,7 +532,7 @@ export function createGate(opts) {
       if (wsTok === null) {
         skips.push("budget:no-checkpoint-yet");
       } else {
-        const highCap = Math.max(rg.high, 4000);
+        const highCap = Math.max(rg.high, WORKSET_GATE_HIGH_CAP);
         readings.wsTok = wsTok;
         readings.effectiveLow = 100;
         if (wsTok > highCap) { criteria.budget = false; reasons.push("budget-high:" + wsTok + ">" + highCap); }

@@ -1873,8 +1873,9 @@
       }
       .clv2 .wm2-card, .clv2 .clv2-mcard.wm2-styled {
         position: relative; border: 1px solid var(--cl-line); border-left-width: 3px; border-radius: 8px;
-        background: var(--cl-card); padding: 10px 12px; cursor: pointer;
-        display: flex; flex-direction: column; gap: 6px; transition: border-color .14s, background .14s;
+        background: var(--cl-card); padding: 9px 11px; cursor: pointer;
+        display: flex; flex-direction: column; gap: 5px; transition: border-color .14s, background .14s;
+        container-type: inline-size; container-name: memcard;
       }
       .clv2 .wm2-card:hover, .clv2 .clv2-mcard.wm2-styled:hover {
         border-color: color-mix(in srgb, var(--cl-ink) 22%, var(--cl-line));
@@ -1884,16 +1885,110 @@
         border-color: var(--cl-acc);
         background: color-mix(in srgb, var(--cl-acc) 6%, var(--cl-card));
       }
-      .clv2 .wm2-card-txt { font-size: 13px; line-height: 1.58; color: var(--cl-ink); word-break: break-word; }
-      .clv2 .wm2-card-meta { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 11.5px; color: var(--cl-ink3); flex-wrap: wrap; }
+      .clv2 .wm2-card-txt { font-size: 13px; line-height: 1.56; color: var(--cl-ink); word-break: break-word; width: 100%; }
+      /* 严格单行定高底栏：窄窗悬浮互斥覆盖、宽窗同行右侧展开，杜绝未悬浮空白幽灵行与高度跳变 */
+      .clv2 .wm2-card-meta {
+        position: relative; display: flex; align-items: center; justify-content: space-between;
+        gap: 8px; height: 24px; min-height: 24px; flex-wrap: nowrap;
+        font-size: 11.5px; color: var(--cl-ink3);
+      }
+      .clv2 .wm2-card-info {
+        display: inline-flex; align-items: center; gap: 5px; min-width: 0; flex: 1 1 auto;
+        overflow: hidden; white-space: nowrap; transition: opacity .12s;
+      }
+      .clv2 .wm2-card-sub { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+      .clv2 .wm2-badge-ico {
+        width: 18px; height: 18px; border-radius: 5px; flex: 0 0 auto;
+        display: inline-flex; align-items: center; justify-content: center;
+        border: 1px solid transparent;
+      }
+      .clv2 .wm2-badge-ico.warn {
+        color: var(--cl-warn);
+        background: color-mix(in srgb, var(--cl-warn) 14%, transparent);
+        border-color: color-mix(in srgb, var(--cl-warn) 32%, transparent);
+      }
+      .clv2 .wm2-badge-ico.acc {
+        color: var(--cl-acc);
+        background: color-mix(in srgb, var(--cl-acc) 13%, transparent);
+        border-color: color-mix(in srgb, var(--cl-acc) 30%, transparent);
+      }
+      .clv2 .wm2-badge-ico.ok {
+        color: var(--cl-ok);
+        background: color-mix(in srgb, var(--cl-ok) 13%, transparent);
+        border-color: color-mix(in srgb, var(--cl-ok) 30%, transparent);
+      }
       .clv2 .wm2-card-acts {
-        display: inline-flex; align-items: center; gap: 4px; flex-wrap: wrap;
-        opacity: 0; pointer-events: none; transition: opacity .14s;
+        display: none; align-items: center; gap: 3px; flex-wrap: nowrap; flex: 0 0 auto;
       }
-      .clv2 .wm2-card:hover .wm2-card-acts, .clv2 .wm2-card:focus-within .wm2-card-acts, .clv2 .wm2-card.sel .wm2-card-acts,
-      .clv2 .clv2-mcard:hover .wm2-card-acts, .clv2 .clv2-mcard:focus-within .wm2-card-acts, .clv2 .clv2-mcard.sel .wm2-card-acts {
-        opacity: 1; pointer-events: auto;
+      .clv2 .wm2-act-btn {
+        min-width: 22px; height: 22px; padding: 0 4px; border-radius: 5px;
+        border: 1px solid var(--cl-line); background: var(--cl-card); color: var(--cl-ink2);
+        display: inline-flex; align-items: center; justify-content: center; gap: 2px;
+        cursor: pointer; font-size: 10.5px; transition: background .12s, color .12s, border-color .12s;
       }
+      .clv2 .wm2-act-btn:hover { background: var(--cl-card2); color: var(--cl-ink); border-color: color-mix(in srgb, var(--cl-ink) 25%, var(--cl-line)); }
+      .clv2 .wm2-act-btn.warn { color: var(--cl-warn); }
+      .clv2 .wm2-act-btn.acc { color: var(--cl-acc); }
+      .clv2 .wm2-act-btn.ok { color: var(--cl-ok); }
+      .clv2 .wm2-act-btn.crit:hover { color: var(--cl-crit); border-color: color-mix(in srgb, var(--cl-crit) 45%, transparent); background: color-mix(in srgb, var(--cl-crit) 10%, var(--cl-card)); }
+      .clv2 .wm2-act-btn:disabled { opacity: .45; cursor: not-allowed; }
+      .clv2 .wm2-act-cnt { font-size: 10px; line-height: 1; }
+      .clv2 .wm2-scope-sel {
+        height: 22px !important; padding: 0 4px !important; font-size: 10.5px !important;
+        border-radius: 5px; max-width: 74px;
+      }
+      /* 宽卡片（>= 500px）：元信息与悬浮操作按钮同行左右共存 */
+      @container memcard (min-width: 500px) {
+        .clv2 .wm2-card:hover .wm2-card-acts,
+        .clv2 .wm2-card:focus-within .wm2-card-acts,
+        .clv2 .clv2-mcard.wm2-styled:hover .wm2-card-acts,
+        .clv2 .clv2-mcard.wm2-styled:focus-within .wm2-card-acts {
+          display: inline-flex;
+        }
+      }
+      /* 窄卡片（< 500px，侧栏主场景）：同行互斥替换，零换行零跳高 */
+      @container memcard (max-width: 499px) {
+        .clv2 .wm2-card:hover .wm2-card-info,
+        .clv2 .wm2-card:focus-within .wm2-card-info,
+        .clv2 .clv2-mcard.wm2-styled:hover .wm2-card-info,
+        .clv2 .clv2-mcard.wm2-styled:focus-within .wm2-card-info {
+          opacity: 0; pointer-events: none;
+        }
+        .clv2 .wm2-card:hover .wm2-card-acts,
+        .clv2 .wm2-card:focus-within .wm2-card-acts,
+        .clv2 .clv2-mcard.wm2-styled:hover .wm2-card-acts,
+        .clv2 .clv2-mcard.wm2-styled:focus-within .wm2-card-acts {
+          display: inline-flex; position: absolute; inset: 0; justify-content: flex-end;
+        }
+      }
+      /* 只读记忆注入体积微标（正常态极简克制，仅逼近护栏/触发裁剪时变色预警） */
+      .clv2 .wm2-inj-pill {
+        display: inline-flex; align-items: center; gap: 5px; padding: 3px 8px;
+        border-radius: 999px; border: 1px solid var(--cl-line);
+        background: color-mix(in srgb, var(--cl-card2) 55%, var(--cl-card));
+        font-size: 11px; color: var(--cl-ink2); cursor: help; flex-shrink: 0;
+      }
+      .clv2 .wm2-inj-lbl { font-weight: 500; color: var(--cl-ink2); }
+      .clv2 .wm2-inj-num { font-size: 11px; font-weight: 600; color: var(--cl-ink); }
+      .clv2 .wm2-inj-warn { font-size: 10px; font-weight: 600; }
+      .clv2 .wm2-inj-pill.warn {
+        border-color: color-mix(in srgb, var(--cl-warn) 45%, transparent);
+        background: color-mix(in srgb, var(--cl-warn) 10%, var(--cl-card));
+        color: var(--cl-warn);
+      }
+      .clv2 .wm2-inj-pill.warn .wm2-inj-lbl, .clv2 .wm2-inj-pill.warn .wm2-inj-num { color: var(--cl-warn); }
+      .clv2 .wm2-inj-pill.crit {
+        border-color: color-mix(in srgb, var(--cl-crit) 48%, transparent);
+        background: color-mix(in srgb, var(--cl-crit) 11%, var(--cl-card));
+        color: var(--cl-crit);
+      }
+      .clv2 .wm2-inj-pill.crit .wm2-inj-lbl, .clv2 .wm2-inj-pill.crit .wm2-inj-num { color: var(--cl-crit); }
+      /* 主副分轨脉搏柱图例（信号蓝块 / 噪声橙块 / 削峰绿环 / SNR 绿线） */
+      .clv2 .sc-saw-legend { display: inline-flex; align-items: center; gap: 8px; font-size: 10.5px; color: var(--cl-ink3); }
+      .clv2 .sc-saw-leg-it { display: inline-flex; align-items: center; gap: 3.5px; white-space: nowrap; }
+      .clv2 .sc-saw-leg-it > i.box { display: inline-block; width: 7px; height: 7px; border-radius: 2px; }
+      .clv2 .sc-saw-leg-it > i.ring { display: inline-block; width: 7px; height: 7px; border-radius: 50%; border: 1.6px solid var(--cl-ok); background: var(--cl-card); box-sizing: border-box; }
+      .clv2 .sc-saw-leg-it > i.line, .clv2 .sc-saw-leg-line { display: inline-block; width: 10px; height: 2px; border-radius: 1px; }
       .clv2 .wm2-inspector {
         position: sticky; top: 10px; border: 1px solid var(--cl-line); border-radius: 9px;
         background: color-mix(in srgb, var(--cl-card) 58%, var(--cl-bg));

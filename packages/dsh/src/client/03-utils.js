@@ -1294,135 +1294,270 @@
       return { hoverInfo, drawMs };
     }
 
-    /** 单会话实时上下文锯齿削峰 + SNR 双轨绘图器（1:1 对齐 v5 原型：双 Y 轴、42%/50% 标注线、发光尾点、悬浮读数）。 */
+    /** 单会话实时上下文主副分轨脉搏柱绘图器：
+     *  - 主轨（上部 ~68%）：步进圆角堆叠柱（底蓝=有效信号 + 顶橙=可折叠噪声），削峰步仅在柱顶落翠绿空心环锚点；
+     *  - 副轨（下部 ~32%，共享步进 X 轴）：独立 SNR 0–100% 翠绿实线 + 随设置联动的 snrThreshold 预警底带；
+     *  - 全部精确读数（含削峰释放量）仅在悬浮贯通列时于顶部单条呈现，画布零糊字。 */
     function renderSawtoothCanvas(canvas, opts = {}) {
-      const pts = Array.isArray(opts.points) ? opts.points : [];
+      const rawPts = Array.isArray(opts.points) ? opts.points : [];
       const softCeil = Number(opts.softCeiling) || 0.42;
       const hardCeil = Number(opts.hardCeiling) || 0.50;
+      const snrFloor = clampNum(Number(opts.snrThreshold) || 0.35, 0.05, 0.95);
       const showSnr = opts.showSnr !== false;
       const hoverX = opts.hoverX != null ? Number(opts.hoverX) : null;
-      const prep = prepHiDpiCanvas(canvas, opts.width, opts.height || 186);
+      const defaultCw = Math.max(1000, Number(opts.contextWindow) || 128000);
+      const fbNoiseFrac = opts.fallbackNoiseFrac != null && Number.isFinite(Number(opts.fallbackNoiseFrac))
+        ? clampNum(Number(opts.fallbackNoiseFrac), 0, 0.95)
+        : null;
+      const prep = prepHiDpiCanvas(canvas, opts.width, opts.height || 204);
       if (!prep) return null;
       const { ctx2d, w, h } = prep;
       const th = readCanvasTheme(canvas);
 
-      const padL = 38, padR = 44, padT = 16, padB = 24;
+      const padL = 38, padR = 12, padT = 14, padB = 20;
       const plotW = Math.max(40, w - padL - padR);
-      const plotH = Math.max(40, h - padT - padB);
+      const innerH = Math.max(60, h - padT - padB);
+      const gap = showSnr ? 12 : 0;
+      const topH = showSnr ? Math.round((innerH - gap) * 0.68) : innerH;
+      const subTop = padT + topH + gap;
+      const subH = showSnr ? Math.max(34, h - padB - subTop) : 0;
 
-      const maxPct = Math.max(60, Math.ceil(Math.max(hardCeil * 100 + 10, ...pts.map((p) => (Number(p.pressure) || 0) * 100)) / 10) * 10);
-      const yPct = (pct) => padT + plotH - (clampNum(pct, 0, maxPct) / maxPct) * plotH;
-      const ySnr = (snr) => padT + plotH - clampNum(snr, 0, 1) * plotH;
+      // 按画布宽度自适应最近可见步数，保证每根脉搏柱始终清晰饱满（6–20px 宽，绝不挤成 1px 细针）
+      const maxBars = Math.max(10, Math.min(40, Math.floor(plotW / 12)));
+      const pts = rawPts.length > maxBars ? rawPts.slice(-maxBars) : rawPts;
 
-      // 双 Y 轴网格与刻度（左：压力%，右：SNR%）
-      ctx2d.font = "11.5px ui-monospace, SFMono-Regular, Menlo, monospace";
+      // 自适应纵轴（Auto-Zoom）：低压力大窗口自动放大，峰值逼近兜底/红线时自然拉入参考线
+      const peakPct = pts.reduce((m, p) => Math.max(m, (Number(p.pressure) || 0) * 100), 0);
+      const softPct = Math.round(softCeil * 100);
+      const hardPct = Math.round(hardCeil * 100);
+      const snrThPct = Math.round(snrFloor * 100);
+      const lowRef = Math.min(softPct, hardPct);
+      const hiRef = Math.max(softPct, hardPct);
+      let maxPct = 60;
+      let yTicks = [0, 30, 60];
+      if (peakPct >= lowRef - 4) {
+        maxPct = Math.min(100, Math.max(60, Math.ceil((Math.max(peakPct, hiRef) + 8) / 10) * 10));
+        yTicks = [0, Math.round(maxPct / 2), maxPct];
+      } else if (peakPct >= 26) {
+        maxPct = Math.min(100, Math.ceil(Math.max(lowRef + 6, peakPct * 1.2) / 10) * 10);
+        yTicks = [0, Math.round(maxPct / 2), maxPct];
+      } else {
+        const roughHi = Math.max(peakPct * 1.3, 6);
+        const niceCeils = [6, 8, 10, 12, 15, 20, 25, 30, 36];
+        maxPct = niceCeils.find((c) => c >= roughHi) || 40;
+        const step = maxPct <= 8 ? 2 : maxPct <= 12 ? 3 : maxPct <= 15 ? 5 : maxPct <= 25 ? 5 : 10;
+        yTicks = [];
+        for (let v = 0; v <= maxPct + 0.001; v += step) yTicks.push(v);
+        if (yTicks[yTicks.length - 1] !== maxPct) yTicks.push(maxPct);
+      }
+
+      const yPct = (pct) => padT + topH - (clampNum(pct, 0, maxPct) / Math.max(1, maxPct)) * topH;
+      const ySnr = (snr) => subTop + subH - clampNum(snr, 0, 1) * subH;
+
+      // 1) 主轨极简水平网格与左 Y 轴刻度（%）
+      ctx2d.font = "10.5px ui-monospace, SFMono-Regular, Menlo, monospace";
       ctx2d.textBaseline = "middle";
-      [0, 0.5, 1].forEach((f) => {
-        const y = padT + (1 - f) * plotH;
+      yTicks.forEach((v) => {
+        const y = yPct(v);
         ctx2d.strokeStyle = th.line;
         ctx2d.lineWidth = 1;
         ctx2d.beginPath(); ctx2d.moveTo(padL, Math.round(y) + 0.5); ctx2d.lineTo(padL + plotW, Math.round(y) + 0.5); ctx2d.stroke();
         ctx2d.fillStyle = th.ink3; ctx2d.textAlign = "right";
-        ctx2d.fillText(Math.round(maxPct * f) + "%", padL - 6, y);
-        if (showSnr) {
-          ctx2d.fillStyle = th.ok; ctx2d.textAlign = "left";
-          ctx2d.fillText(Math.round(f * 100) + "%", padL + plotW + 6, y);
-        }
+        ctx2d.fillText(Math.round(v) + "%", padL - 6, y);
       });
 
-      // 42% 兜底 & 50% 墙
-      const y50 = yPct(hardCeil * 100), y42 = yPct(softCeil * 100);
-      ctx2d.save();
-      ctx2d.setLineDash([4, 3]);
-      ctx2d.strokeStyle = th.crit; ctx2d.lineWidth = 1.3;
-      ctx2d.beginPath(); ctx2d.moveTo(padL, y50); ctx2d.lineTo(padL + plotW, y50); ctx2d.stroke();
-      ctx2d.strokeStyle = th.warn; ctx2d.lineWidth = 1.1;
-      ctx2d.beginPath(); ctx2d.moveTo(padL, y42); ctx2d.lineTo(padL + plotW, y42); ctx2d.stroke();
-      ctx2d.restore();
-      ctx2d.fillStyle = th.crit; ctx2d.textAlign = "right"; ctx2d.fillText("50% 墙", padL + plotW - 4, y50 - 8);
-      ctx2d.fillStyle = th.warn; ctx2d.textAlign = "left"; ctx2d.fillText(`${Math.round(softCeil * 100)}% 兜底`, padL + 4, y42 - 8);
+      // 仅当兜底/50% 墙落入当前纵轴范围时绘极细参考线（兼容 softPct >= hardPct 防重叠）
+      const nearOverlap = Math.abs(softPct - hardPct) <= 4;
+      if (hardPct <= maxPct) {
+        const y50 = yPct(hardPct);
+        ctx2d.save(); ctx2d.globalAlpha = 0.6; ctx2d.setLineDash([4, 3]); ctx2d.strokeStyle = th.crit; ctx2d.lineWidth = 1;
+        ctx2d.beginPath(); ctx2d.moveTo(padL, y50); ctx2d.lineTo(padL + plotW, y50); ctx2d.stroke(); ctx2d.restore();
+        ctx2d.fillStyle = th.crit; ctx2d.textAlign = "right"; ctx2d.fillText(`${hardPct}%墙`, padL + plotW - 2, y50 - 7);
+      }
+      if (softPct <= maxPct && (!nearOverlap || softPct !== hardPct)) {
+        const ySoft = yPct(softPct);
+        ctx2d.save(); ctx2d.globalAlpha = 0.6; ctx2d.setLineDash([4, 3]); ctx2d.strokeStyle = th.warn; ctx2d.lineWidth = 1;
+        ctx2d.beginPath(); ctx2d.moveTo(padL, ySoft); ctx2d.lineTo(padL + plotW, ySoft); ctx2d.stroke(); ctx2d.restore();
+        ctx2d.fillStyle = th.warn; ctx2d.textAlign = "left";
+        ctx2d.fillText(`${softPct}%兜底`, padL + 2, nearOverlap && softPct > hardPct ? ySoft - 8 : ySoft - 7);
+      }
 
       if (!pts.length) {
         ctx2d.fillStyle = th.ink3;
         ctx2d.font = "12px -apple-system, BlinkMacSystemFont, sans-serif";
         ctx2d.textAlign = "center";
-        ctx2d.fillText(opts.emptyLabel || "", padL + plotW / 2, padT + plotH / 2);
+        ctx2d.fillText(opts.emptyLabel || "", padL + plotW / 2, padT + innerH / 2);
         return null;
       }
 
-      const xOf = (i) => padL + (pts.length === 1 ? plotW * 0.5 : (i / (pts.length - 1)) * plotW);
-
-      // 压力渐变面积与锯齿主线
-      const grad = ctx2d.createLinearGradient(0, padT, 0, padT + plotH);
-      grad.addColorStop(0, th.acc);
-      grad.addColorStop(1, "transparent");
-      ctx2d.beginPath();
-      for (let i = 0; i < pts.length; i++) {
-        const x = xOf(i), y = yPct((Number(pts[i].pressure) || 0) * 100);
-        if (i === 0) ctx2d.moveTo(x, y); else ctx2d.lineTo(x, y);
-      }
-      ctx2d.lineTo(xOf(pts.length - 1), padT + plotH);
-      ctx2d.lineTo(xOf(0), padT + plotH);
-      ctx2d.closePath();
-      ctx2d.save(); ctx2d.globalAlpha = 0.14; ctx2d.fillStyle = grad; ctx2d.fill(); ctx2d.restore();
-
-      ctx2d.beginPath();
-      for (let i = 0; i < pts.length; i++) {
-        const x = xOf(i), y = yPct((Number(pts[i].pressure) || 0) * 100);
-        if (i === 0) ctx2d.moveTo(x, y); else ctx2d.lineTo(x, y);
-      }
-      ctx2d.strokeStyle = th.acc; ctx2d.lineWidth = 2.2; ctx2d.stroke();
-
-      // SNR 绿色虚线
-      if (showSnr) {
-        ctx2d.save();
-        ctx2d.setLineDash([5, 3]);
-        ctx2d.strokeStyle = th.ok;
-        ctx2d.lineWidth = 1.7;
-        ctx2d.beginPath();
-        let snrStarted = false;
-        for (let i = 0; i < pts.length; i++) {
-          if (pts[i].snr == null) continue;
-          const x = xOf(i), y = ySnr(pts[i].snr);
-          if (!snrStarted) { ctx2d.moveTo(x, y); snrStarted = true; } else ctx2d.lineTo(x, y);
+      // 拆解每步：总占用 % = 有效信号 % (底蓝) + 可折叠噪声 % (顶橙)
+      const series = pts.map((p) => {
+        const totPct = clampNum((Number(p.pressure) || 0) * 100, 0, 100);
+        const cw = Math.max(1000, Number(p.maxTokens) || defaultCw);
+        let noisePct = 0;
+        if (p.noiseTokens != null && Number.isFinite(Number(p.noiseTokens))) {
+          noisePct = clampNum((Number(p.noiseTokens) / cw) * 100, 0, totPct);
+        } else if (p.snr != null && Number.isFinite(Number(p.snr))) {
+          noisePct = clampNum(totPct * (1 - clampNum(Number(p.snr), 0, 1)), 0, totPct);
+        } else if (fbNoiseFrac != null) {
+          noisePct = clampNum(totPct * fbNoiseFrac, 0, totPct);
         }
-        if (snrStarted) ctx2d.stroke();
-        ctx2d.restore();
+        const sigPct = Math.max(0, totPct - noisePct);
+        return { p, totPct, sigPct, noisePct };
+      });
+
+      const slotW = plotW / Math.max(1, series.length);
+      const xCenter = (i) => padL + (i + 0.5) * slotW;
+      const barW = Math.max(5, Math.min(20, slotW * 0.6));
+      const hoverIdx = (hoverX != null && hoverX >= padL && hoverX <= padL + plotW)
+        ? clampNum(Math.floor((hoverX - padL) / Math.max(1, slotW)), 0, series.length - 1)
+        : -1;
+
+      // 2) 主轨：每步圆角双段堆叠脉搏柱 + 悬浮贯通列高亮 + 削峰空心环锚点
+      const colBottom = showSnr ? (subTop + subH) : (padT + topH);
+      for (let i = 0; i < series.length; i++) {
+        const s = series[i], p = s.p;
+        const cx = xCenter(i), bx = cx - barW / 2;
+        const yBase = padT + topH, ySig = yPct(s.sigPct), yTot = yPct(s.totPct);
+        const sigH = Math.max(s.totPct > 0.05 ? 1.5 : 0, yBase - ySig);
+        const noiseH = Math.max(0, ySig - yTot);
+        const isHover = i === hoverIdx;
+        const isLast = i === series.length - 1;
+        const isShave = p.event === "page" || p.event === "page_after" || p.event === "prune" || p.event === "prune_after";
+
+        if (isHover) {
+          ctx2d.save();
+          ctx2d.fillStyle = th.acc;
+          ctx2d.globalAlpha = 0.08;
+          ctx2d.fillRect(cx - slotW * 0.48, padT, slotW * 0.96, colBottom - padT);
+          ctx2d.restore();
+        }
+
+        // 下段：有效信号（沉稳蓝）
+        if (sigH > 0) {
+          ctx2d.save();
+          ctx2d.fillStyle = th.acc;
+          ctx2d.globalAlpha = isHover || isLast ? 0.92 : 0.72;
+          drawRoundRect(ctx2d, bx, ySig, barW, sigH, noiseH > 1 ? [0, 0, 2, 2] : [3, 3, 2, 2]);
+          ctx2d.fill();
+          ctx2d.restore();
+        }
+
+        // 上段：可折叠噪声（琥珀橙）
+        if (noiseH > 0.5) {
+          ctx2d.save();
+          ctx2d.fillStyle = th.warn;
+          ctx2d.globalAlpha = isHover || isLast ? 0.95 : 0.78;
+          drawRoundRect(ctx2d, bx, yTot, barW, noiseH, [3, 3, 0, 0]);
+          ctx2d.fill();
+          ctx2d.restore();
+        }
+
+        // 削峰锚点：仅在柱顶落一枚克制的翠绿空心环（零糊字）
+        if (isShave) {
+          const ay = Math.max(padT + 5, yTot - 6);
+          ctx2d.save();
+          ctx2d.beginPath(); ctx2d.arc(cx, ay, 3.2, 0, Math.PI * 2);
+          ctx2d.fillStyle = th.card; ctx2d.fill();
+          ctx2d.strokeStyle = th.ok; ctx2d.lineWidth = 1.75; ctx2d.stroke();
+          ctx2d.restore();
+        } else if (isLast && opts.isLive) {
+          const ay = Math.max(padT + 4, yTot - 5);
+          ctx2d.save();
+          ctx2d.beginPath(); ctx2d.arc(cx, ay, 2.5, 0, Math.PI * 2);
+          ctx2d.fillStyle = th.acc; ctx2d.fill();
+          ctx2d.restore();
+        }
       }
 
-      // 节点、事件标注与发光尾点
+      // 3) 副轨：独立 SNR 有效比迷你轨（0–100%），彻底消除双 Y 轴交叉错觉
+      if (showSnr && subH >= 24) {
+        const yTh = ySnr(snrFloor);
+        // 低 SNR 浅琥珀预警底带（0 ~ snrFloor，随设置实时联动）
+        ctx2d.save();
+        ctx2d.fillStyle = th.warn; ctx2d.globalAlpha = 0.08;
+        ctx2d.fillRect(padL, yTh, plotW, subTop + subH - yTh);
+        ctx2d.globalAlpha = 0.52; ctx2d.setLineDash([3, 3]); ctx2d.strokeStyle = th.warn; ctx2d.lineWidth = 1;
+        ctx2d.beginPath(); ctx2d.moveTo(padL, yTh); ctx2d.lineTo(padL + plotW, yTh); ctx2d.stroke();
+        ctx2d.restore();
+
+        // 副轨上下发丝框与左侧标注
+        ctx2d.strokeStyle = th.line; ctx2d.lineWidth = 1;
+        ctx2d.beginPath(); ctx2d.moveTo(padL, Math.round(subTop) + 0.5); ctx2d.lineTo(padL + plotW, Math.round(subTop) + 0.5); ctx2d.stroke();
+        ctx2d.beginPath(); ctx2d.moveTo(padL, Math.round(subTop + subH) + 0.5); ctx2d.lineTo(padL + plotW, Math.round(subTop + subH) + 0.5); ctx2d.stroke();
+        ctx2d.font = "10px ui-monospace, SFMono-Regular, Menlo, monospace";
+        ctx2d.textAlign = "right"; ctx2d.textBaseline = "middle";
+        ctx2d.fillStyle = th.ok; ctx2d.fillText("SNR", padL - 6, subTop + 6);
+        ctx2d.fillStyle = th.warn; ctx2d.fillText(snrThPct + "%", padL - 6, clampNum(yTh, subTop + 16, subTop + subH - 4));
+
+        // 收集有效 SNR 坐标点（与上方柱心精确对齐）
+        const snrCoords = [];
+        for (let i = 0; i < series.length; i++) {
+          const sv = series[i].p.snr;
+          if (sv != null && Number.isFinite(Number(sv))) {
+            snrCoords.push({ i, x: xCenter(i), y: ySnr(sv), v: Number(sv) });
+          }
+        }
+        if (snrCoords.length >= 2) {
+          const sg = ctx2d.createLinearGradient(0, subTop, 0, subTop + subH);
+          sg.addColorStop(0, th.ok); sg.addColorStop(1, "transparent");
+          ctx2d.beginPath();
+          for (let k = 0; k < snrCoords.length; k++) {
+            if (k === 0) ctx2d.moveTo(snrCoords[k].x, snrCoords[k].y);
+            else ctx2d.lineTo(snrCoords[k].x, snrCoords[k].y);
+          }
+          ctx2d.lineTo(snrCoords[snrCoords.length - 1].x, subTop + subH);
+          ctx2d.lineTo(snrCoords[0].x, subTop + subH);
+          ctx2d.closePath();
+          ctx2d.save(); ctx2d.globalAlpha = 0.14; ctx2d.fillStyle = sg; ctx2d.fill(); ctx2d.restore();
+
+          ctx2d.save();
+          ctx2d.strokeStyle = th.ok; ctx2d.lineWidth = 1.75; ctx2d.lineJoin = "round"; ctx2d.lineCap = "round";
+          ctx2d.beginPath();
+          for (let k = 0; k < snrCoords.length; k++) {
+            if (k === 0) ctx2d.moveTo(snrCoords[k].x, snrCoords[k].y);
+            else ctx2d.lineTo(snrCoords[k].x, snrCoords[k].y);
+          }
+          ctx2d.stroke();
+          ctx2d.restore();
+        }
+        for (let k = 0; k < snrCoords.length; k++) {
+          const c = snrCoords[k];
+          const isLastS = k === snrCoords.length - 1;
+          if (c.i === hoverIdx || isLastS || c.v < snrFloor || snrCoords.length === 1) {
+            ctx2d.beginPath(); ctx2d.arc(c.x, c.y, c.i === hoverIdx ? 3.6 : 2.5, 0, Math.PI * 2);
+            ctx2d.fillStyle = c.v < snrFloor ? th.warn : th.ok; ctx2d.fill();
+          }
+        }
+      }
+
+      // 4) 共享 X 轴起止时间刻度
       const fmtClock = (ms) => {
         const d = new Date(Number(ms) || 0), p = (x) => String(x).padStart(2, "0");
         return `${p(d.getHours())}:${p(d.getMinutes())}`;
       };
-      for (let i = 0; i < pts.length; i++) {
-        const p = pts[i], cx = xOf(i), cy = yPct((Number(p.pressure) || 0) * 100), isLast = i === pts.length - 1;
-        const isEv = p.event === "page" || p.event === "page_after" || p.event === "prune" || p.event === "prune_after";
-        if (isLast && opts.isLive) {
-          ctx2d.beginPath(); ctx2d.arc(cx, cy, 7.5, 0, Math.PI * 2);
-          ctx2d.fillStyle = th.acc; ctx2d.globalAlpha = 0.25; ctx2d.fill(); ctx2d.globalAlpha = 1;
-        }
-        if (isEv || isLast || pts.length <= 16) {
-          ctx2d.beginPath(); ctx2d.arc(cx, cy, isEv || isLast ? 4 : 2.6, 0, Math.PI * 2);
-          ctx2d.fillStyle = isEv ? th.warn : th.acc; ctx2d.fill();
-        }
-        if (i === 0 || isLast) {
-          ctx2d.fillStyle = th.ink3;
-          ctx2d.textAlign = i === 0 ? "left" : "right";
-          ctx2d.textBaseline = "top";
-          ctx2d.fillText(isLast && opts.isLive ? "实时" : fmtClock(p.ts), cx, h - 17);
-          ctx2d.textBaseline = "middle";
-        }
+      ctx2d.fillStyle = th.ink3;
+      ctx2d.font = "10.5px ui-monospace, SFMono-Regular, Menlo, monospace";
+      ctx2d.textBaseline = "top";
+      ctx2d.textAlign = "left";
+      ctx2d.fillText(fmtClock(series[0].p.ts), padL, h - 15);
+      if (series.length >= 2) {
+        const lastP = series[series.length - 1].p;
+        ctx2d.textAlign = "right";
+        ctx2d.fillText(opts.isLive ? "实时" : fmtClock(lastP.ts), padL + plotW, h - 15);
       }
 
-      if (hoverX != null && hoverX >= padL && hoverX <= padL + plotW) {
-        const idx = pts.length === 1 ? 0 : clampNum(Math.round(((hoverX - padL) / plotW) * (pts.length - 1)), 0, pts.length - 1);
-        const pt = pts[idx], hx = xOf(idx), hy = yPct((Number(pt.pressure) || 0) * 100);
-        ctx2d.save(); ctx2d.setLineDash([3, 3]); ctx2d.strokeStyle = th.ink3;
-        ctx2d.beginPath(); ctx2d.moveTo(hx, padT); ctx2d.lineTo(hx, padT + plotH); ctx2d.stroke(); ctx2d.restore();
-        ctx2d.beginPath(); ctx2d.arc(hx, hy, 4.8, 0, Math.PI * 2);
-        ctx2d.fillStyle = th.card; ctx2d.fill(); ctx2d.strokeStyle = th.acc; ctx2d.lineWidth = 2; ctx2d.stroke();
-        drawCanvasReadout(ctx2d, `${fmtClock(pt.ts)} | 占用 ${Math.round((Number(pt.pressure) || 0) * 100)}%${pt.snr != null ? ` · SNR ${Math.round(pt.snr * 100)}%` : ""}`, hx, padT + 2, padL, plotW, th);
+      // 5) 悬浮单条精确读数（削峰释放量仅在此按需呈现）
+      if (hoverIdx >= 0 && hoverIdx < series.length) {
+        const s = series[hoverIdx], pt = s.p, hx = xCenter(hoverIdx);
+        const fmtP1 = (v) => (v >= 10 ? Math.round(v) + "%" : v.toFixed(1) + "%");
+        const parts = [`${fmtClock(pt.ts)} | 占用 ${fmtP1(s.totPct)}`];
+        if (s.noisePct > 0.05) parts.push(`信 ${fmtP1(s.sigPct)} · 噪 ${fmtP1(s.noisePct)}`);
+        if (pt.snr != null) parts.push(`SNR ${Math.round(pt.snr * 100)}%`);
+        if (Number(pt.deltaTokens) > 0 && (pt.event === "page_after" || pt.event === "prune_after" || pt.event === "page" || pt.event === "prune")) {
+          parts.push(`削峰 -${fmtTok(pt.deltaTokens)}`);
+        }
+        drawCanvasReadout(ctx2d, parts.join(" · "), hx, padT + 2, padL, plotW, th);
       }
       return null;
     }

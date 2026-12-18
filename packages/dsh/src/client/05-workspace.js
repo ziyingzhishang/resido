@@ -311,24 +311,35 @@
                     onClick: () => actMem(m.id, "edit", { content: editText.trim(), slot: editSlot }),
                   }, t("ws.saveApply")),
                   h("button", { className: "clv2-btn sm", onClick: () => setEditId(null) }, t("common.cancel"))))
-            : h("div", { style: { display: "flex", alignItems: "flex-start", justifyContent: "space-between", gap: 8 } },
-                h("div", { className: "wm2-card-txt" }, m.content),
-                h("div", { style: { display: "inline-flex", alignItems: "center", gap: 4, flex: "none" } },
-                  m.userLocked ? h("span", { className: "clv2-pill warn", style: { padding: "0 6px", fontSize: 10.5 }, title: t("ws.lockedTip") }, t("ws.lockedPill")) : null,
-                  !m.userLocked && m.autoProtected ? h("span", { className: "clv2-pill acc", style: { padding: "0 6px", fontSize: 10.5 }, title: t("ws.autoProtTip", { n: m.survivalCount || 1 }) }, t("ws.autoProtPill")) : null,
-                  m.supersedesId ? h("span", { className: "clv2-pill ok", style: { padding: "0 6px", fontSize: 10.5 }, title: t("ws.supersedesTip", { id: m.supersedesId, preview: m.supersededPreview ? " — " + m.supersededPreview : "" }) }, t("ws.supersedesPill")) : null)),
+            : h("div", { className: "wm2-card-txt" }, m.content),
           tags.length && !isEdit ? h("div", { style: { display: "flex", gap: 4, flexWrap: "wrap" } },
             tags.slice(0, 5).map((tg) => h("span", { key: tg, className: "clv2-pill", style: { fontSize: 10, opacity: 0.78 } }, "#" + tg))) : null,
           !isEdit ? h("div", { className: "wm2-card-meta" },
-            h("div", { style: { display: "inline-flex", alignItems: "center", gap: 6, flexWrap: "wrap" } },
-              h("span", { style: { color: SLOT_COLOR[m.slot] || "var(--cl-ink2)", fontWeight: 600 } }, slotLabel(m.slot)),
-              h("span", null, "·"),
-              h("span", null, scopeLabel(m.scope)),
-              h("span", null, "·"),
-              h("span", null, `${originLabel(m.origin)}${m.updatedAt ? " · " + fmtAgo(m.updatedAt) : ""}`),
+            h("div", { className: "wm2-card-info" },
+              m.userLocked ? h("span", {
+                className: "wm2-badge-ico warn",
+                title: t("ws.lockedTip"),
+                "aria-label": t("ws.lockedPill"),
+              }, h(Icon, { name: "lock", size: 11, strokeWidth: 2 })) : null,
+              !m.userLocked && m.autoProtected ? h("span", {
+                className: "wm2-badge-ico acc",
+                title: t("ws.autoProtTip", { n: m.survivalCount || 1 }),
+                "aria-label": t("ws.autoProtPill"),
+              }, h(Icon, { name: "shield", size: 11, strokeWidth: 2 })) : null,
+              m.supersedesId ? h("span", {
+                className: "wm2-badge-ico ok",
+                title: t("ws.supersedesTip", { id: m.supersedesId, preview: m.supersededPreview ? " — " + m.supersededPreview : "" }),
+                "aria-label": t("ws.supersedesPill"),
+              }, h(Icon, { name: "replace", size: 11, strokeWidth: 2 })) : null,
+              h("span", { style: { color: SLOT_COLOR[m.slot] || "var(--cl-ink2)", fontWeight: 600, flexShrink: 0 } }, slotLabel(m.slot)),
+              h("span", { style: { flexShrink: 0 } }, "·"),
+              h("span", { style: { flexShrink: 0 } }, scopeLabel(m.scope)),
+              h("span", { style: { flexShrink: 0 } }, "·"),
+              h("span", { className: "wm2-card-sub" }, `${originLabel(m.origin)}${m.updatedAt ? " · " + fmtAgo(m.updatedAt) : ""}`),
               promo && !m.userLocked ? h("button", {
+                type: "button",
                 className: "clv2-btn sm",
-                style: { fontSize: 10.5, padding: "1px 6px" },
+                style: { fontSize: 10, padding: "0 5px", height: 18, lineHeight: "16px", flexShrink: 0 },
                 disabled: busy,
                 title: promo.reason,
                 onClick: (e) => {
@@ -339,31 +350,54 @@
               }, promo.recommendedAction === "lock" ? t("ws.promoLock") : t("ws.promoProject")) : null),
             h("div", { className: "wm2-card-acts", onClick: (e) => e.stopPropagation() },
               h("button", {
-                className: "clv2-btn sm", disabled: busy,
+                type: "button", className: "wm2-act-btn", disabled: busy,
+                title: t("common.edit"), "aria-label": t("common.edit"),
                 onClick: () => { setEditId(m.id); setEditText(m.content); setEditSlot(m.slot); },
-              }, t("common.edit")),
+              }, h(Icon, { name: "edit", size: 12 })),
               h("button", {
-                className: "clv2-btn sm", disabled: busy,
+                type: "button", className: "wm2-act-btn" + (m.userLocked ? " warn" : ""), disabled: busy,
+                title: m.userLocked ? t("common.unlock") : t("common.lock"),
+                "aria-label": m.userLocked ? t("common.unlock") : t("common.lock"),
                 onClick: () => actMem(m.id, m.userLocked ? "unlock" : "lock"),
-              }, m.userLocked ? t("common.unlock") : t("common.lock")),
+              }, h(Icon, { name: m.userLocked ? "unlock" : "lock", size: 12 })),
               !m.userLocked && m.autoProtected ? h("button", {
-                className: "clv2-btn sm", disabled: busy,
+                type: "button", className: "wm2-act-btn acc", disabled: busy,
+                title: t("ws.unprotect"), "aria-label": t("ws.unprotect"),
                 onClick: () => actMem(m.id, "unprotect"),
-              }, t("ws.unprotect")) : null,
+              }, h(Icon, { name: "shieldOff", size: 12 })) : null,
               m.status === "active"
-                ? h("button", { className: "clv2-btn sm", disabled: busy, onClick: () => actMem(m.id, "resolve") }, t("common.resolve"))
-                : h("button", { className: "clv2-btn sm pri", disabled: busy, onClick: () => actMem(m.id, "restore") }, t("common.restore")),
+                ? h("button", {
+                    type: "button", className: "wm2-act-btn ok", disabled: busy,
+                    title: t("common.resolve"), "aria-label": t("common.resolve"),
+                    onClick: () => actMem(m.id, "resolve"),
+                  }, h(Icon, { name: "check", size: 12 }))
+                : h("button", {
+                    type: "button", className: "wm2-act-btn acc", disabled: busy,
+                    title: t("common.restore"), "aria-label": t("common.restore"),
+                    onClick: () => actMem(m.id, "restore"),
+                  }, h(Icon, { name: "rotateCcw", size: 12 })),
               h("select", {
-                className: "clv2-select", style: { padding: "1px 6px", fontSize: 11 },
+                className: "clv2-select wm2-scope-sel",
                 value: m.scope, disabled: busy,
+                "aria-label": scopeLabel(m.scope),
                 onChange: (e) => actMem(m.id, "scope", { scope: e.target.value }),
               },
                 h("option", { value: "session" }, t("scope.short.session")),
                 h("option", { value: "project" }, t("scope.short.project")),
                 h("option", { value: "global" }, t("scope.short.global"))),
-              h("button", { className: "clv2-btn sm", onClick: () => loadSource(m) },
-                t("ws.sourceBtn", { cnt: m.sourceSeqs && m.sourceSeqs.length ? ` (${m.sourceSeqs.length})` : "" })),
-              h("button", { className: "clv2-btn sm crit", disabled: busy, onClick: () => actMem(m.id, "delete") }, t("common.delete"))))
+              h("button", {
+                type: "button", className: "wm2-act-btn" + (m.sourceSeqs && m.sourceSeqs.length ? " has-cnt" : ""),
+                title: t("ws.sourceBtn", { cnt: m.sourceSeqs && m.sourceSeqs.length ? ` (${m.sourceSeqs.length})` : "" }),
+                "aria-label": t("ws.sourceBtn", { cnt: m.sourceSeqs && m.sourceSeqs.length ? ` (${m.sourceSeqs.length})` : "" }),
+                onClick: () => loadSource(m),
+              },
+                h(Icon, { name: "link", size: 12 }),
+                m.sourceSeqs && m.sourceSeqs.length ? h("span", { className: "wm2-act-cnt ck-mono" }, m.sourceSeqs.length) : null),
+              h("button", {
+                type: "button", className: "wm2-act-btn crit", disabled: busy,
+                title: t("common.delete"), "aria-label": t("common.delete"),
+                onClick: () => actMem(m.id, "delete"),
+              }, h(Icon, { name: "trash", size: 12 }))))
           : null);
       };
 
@@ -446,30 +480,47 @@
             }, t("ws.enterSessionBtn")) : null,
             h("button", { className: "clv2-btn", disabled: busy, onClick: load }, t("common.refreshPlain")))) : null,
 
-        // 单块顶部控制面板（1:1 对齐 v5 原型：预算分段条 + 搜索 + 语义分组/紧凑清单 + 新增记忆 + 彩色圆点槽位快筛）
+        // 单块顶部控制面板：只读记忆注入体积标签（真实取自内核 renderedWorkingSet，零硬编码，仅逼近/触发裁剪时提示）+ 搜索 + 分组切换 + 新增
         (() => {
-          const usedTok = Number((ws.renderedWorkingSet && ws.renderedWorkingSet.tokens) || 0);
-          const maxTok = Number((ws.renderedWorkingSet && ws.renderedWorkingSet.maxTokens) || 2400);
-          const pctUsed = Math.min(100, Math.round((usedTok / Math.max(1, maxTok)) * 100));
+          const rws = (ws && ws.renderedWorkingSet) || {};
+          const usedTok = Number(rws.tokens) || 0;
+          const capTok = Number(rws.budgetCap || rws.maxTokens) || 0;
+          const droppedN = Number(rws.droppedCount) || 0;
+          const pctUsed = capTok > 0 ? Math.min(100, Math.round((usedTok / capTok) * 100)) : 0;
           const allMems = (ws && ws.memories) || [];
           const slotCntMap = {};
           for (const m of allMems) slotCntMap[m.slot] = (slotCntMap[m.slot] || 0) + 1;
           const lockedN = searchedMems.filter((m) => !!m.userLocked).length;
+          const injTone = (droppedN > 0 || (capTok > 0 && pctUsed >= 95))
+            ? "crit"
+            : (capTok > 0 && pctUsed >= 85) ? "warn" : "norm";
+          const slotDistTxt = Object.entries(slotCntMap)
+            .map(([sk, cnt]) => `${slotLabel(sk)} ${cnt}`)
+            .join(" · ") || "—";
+          const injTip = t("wm2.injectBudgetTip", {
+            used: fmtNum(usedTok),
+            max: capTok > 0 ? fmtNum(capTok) : "—",
+            pct: pctUsed,
+            dist: slotDistTxt,
+          });
           return h("div", { className: "wm2-budget" },
-            h("div", { style: { display: "flex", alignItems: "center", justifyContent: "space-between", gap: 10, flexWrap: "wrap" } },
-              h("div", { style: { display: "inline-flex", alignItems: "center", gap: 10, flexWrap: "wrap" } },
-                h("span", { style: { fontSize: 12, fontWeight: 600, color: "var(--cl-ink)" } }, "工作集预算占用"),
-                h("div", { className: "ck2-bar lg", style: { width: 150 } },
-                  Object.entries(slotCntMap).map(([sk, cnt]) => h("div", {
-                    key: sk,
-                    className: "ck2-bar-fill",
-                    style: { width: `${(cnt / Math.max(1, allMems.length)) * pctUsed}%`, background: SLOT_COLOR[sk] || "var(--cl-acc)" },
-                  }))),
-                h("span", { className: "ck-mono clv2-muted", style: { fontSize: 11.5 } },
-                  `~${fmtNum(usedTok)} / ${fmtNum(maxTok)} tok (${pctUsed}%)`)),
-              h("div", { style: { display: "inline-flex", alignItems: "center", gap: 7, flexWrap: "wrap" } },
+            h("div", { style: { display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8, flexWrap: "wrap" } },
+              h("span", { className: "wm2-inj-pill " + injTone, title: injTip },
+                h("span", { className: "wm2-inj-lbl" }, t("wm2.injectBudgetLabel")),
+                h("span", { className: "ck-mono wm2-inj-num" },
+                  injTone === "norm"
+                    ? `~${fmtTok(usedTok)} tok`
+                    : `~${fmtTok(usedTok)}${capTok > 0 ? "/" + fmtTok(capTok) : ""} tok`),
+                droppedN > 0
+                  ? h("span", { className: "wm2-inj-warn" }, t("wm2.injectBudgetDropped", { n: droppedN }))
+                  : injTone === "crit"
+                    ? h("span", { className: "wm2-inj-warn" }, t("wm2.injectBudgetCrit"))
+                    : injTone === "warn"
+                      ? h("span", { className: "wm2-inj-warn" }, t("wm2.injectBudgetWarn"))
+                      : null),
+              h("div", { style: { display: "inline-flex", alignItems: "center", gap: 6, flexWrap: "wrap" } },
                 h("input", {
-                  className: "clv2-input", style: { width: 165 }, placeholder: t("ws.memSearch"),
+                  className: "clv2-input", style: { width: 155 }, placeholder: t("ws.memSearch"),
                   value: searchQ, onChange: (e) => { setSearchQ(e.target.value); setMemPage(1); },
                 }),
                 h("div", { className: "ck2-seg sm" },

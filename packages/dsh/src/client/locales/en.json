@@ -1183,5 +1183,13 @@
   "st.prune.wlBulkHint": "Stops evicting bulk logs once remaining noise falls below this ratio.",
   "st.prune.wlHighHint": "Stops evicting high-signal and plan docs once remaining noise falls below this ratio.",
   "st.prune.overridesPlaceholder": "e.g. my_plan*=EXECUTION_STATE, big_dump=BULK",
-  "st.prune.overridesHint": "Comma-separated tool=CLASS (supports * wildcards); overrides built-in rules and feeds Tier 0.5."
+  "st.prune.overridesHint": "Comma-separated tool=CLASS (supports * wildcards); overrides built-in rules and feeds Tier 0.5.",
+  "sc.sawLegSignal": "Signal",
+  "sc.sawLegNoise": "Noise",
+  "sc.sawLegShave": "Shave",
+  "wm2.injectBudgetLabel": "Memory Inject",
+  "wm2.injectBudgetWarn": "Near Guard",
+  "wm2.injectBudgetCrit": "Trimming",
+  "wm2.injectBudgetDropped": "{n} folded",
+  "wm2.injectBudgetTip": "Distilled memory injected at prompt top after paging (~{used} tok; core guardrail {max} tok / {pct}%). Over cap, only unlocked low-priority notes fold; locked & core guardrails never drop. Breakdown: {dist}"
 }

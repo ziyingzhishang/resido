@@ -348,12 +348,63 @@ export const PULSE_WINDOW_8H_MS = 8 * 3600 * 1000;
 export function createLivePulseCollector(opts = {}) {
   const bridgeDir = opts.bridgeDir || "";
   const pressureFn = opts.pressureFn || null;
+  let storeRef = opts.store || null;
   const globalPoints = [];
   const sessionMap = new Map();
   let seeded = false;
   let lastCumSaved = 0;
   let lastActiveMeta = { activeCount: 0, maxPressure: 0, avgPressure: 0 };
   let timer = null;
+
+  /** 轻量提取活会话真实 SNR 与噪声 Token（仅在压力变动/事件落点时评估，fail-soft 回退 SQLite 快照或前序读数）。 */
+  const evalLiveSignal = (session, info, prevPt = null) => {
+    let snr = null;
+    let noiseTokens = null;
+    try {
+      const nodes = session && session.surface && session.surface.nodes
+        ? Array.from(session.surface.nodes) : null;
+      if (nodes && nodes.length > 0 && typeof session.eventAt === "function") {
+        const cfg = bridgeDir ? readTriggerConfig(bridgeDir, { defaultMode: "snr" }) : {};
+        const latestCk = storeRef && typeof storeRef.getLatestCheckpoint === "function" && info && info.sessionId
+          ? storeRef.getLatestCheckpoint(info.sessionId, "applied") : null;
+        const eventAt = (seq) => { try { return session.eventAt(seq); } catch { return undefined; } };
+        const snrEval = evaluateSnrTrigger({
+          nodes,
+          eventAt,
+          hasPriorCheckpoint: !!latestCk,
+          lastCheckpointAt: latestCk ? latestCk.createdAt : 0,
+          pressureTokens: info.pressureTokens,
+          contextWindow: info.contextWindow,
+          cacheHitRatio: info.cacheHitRatio,
+          config: cfg,
+        });
+        const m = snrEval && snrEval.metrics;
+        if (m) {
+          if (Number.isFinite(Number(m.snr))) snr = Number(Number(m.snr).toFixed(4));
+          const nt = (Number(m.toolNoiseTokens) || 0)
+            + (Number(m.hostNoiseTokens) || 0)
+            + (Number(m.duplicateNoiseTokens) || 0)
+            + (Number(m.mediaNoiseTokens) || 0);
+          if (Number.isFinite(nt) && nt >= 0) noiseTokens = Math.round(nt);
+        }
+      }
+    } catch { /* fail-soft */ }
+    if (snr == null && storeRef && typeof storeRef.getSessionSnapshot === "function" && info && info.sessionId) {
+      try {
+        const sn = storeRef.getSessionSnapshot(info.sessionId);
+        if (sn) {
+          if (sn.snr != null && Number.isFinite(Number(sn.snr))) snr = Number(Number(sn.snr).toFixed(4));
+          if (noiseTokens == null && sn.noiseBreakdown && typeof sn.noiseBreakdown === "object") {
+            const nb = sn.noiseBreakdown;
+            noiseTokens = Math.max(0, Math.round((Number(nb.tool) || 0) + (Number(nb.host) || 0) + (Number(nb.dup) || 0) + (Number(nb.media) || 0)));
+          }
+        }
+      } catch { /* fail-soft */ }
+    }
+    if (snr == null && prevPt && prevPt.snr != null) snr = prevPt.snr;
+    if (noiseTokens == null && prevPt && prevPt.noiseTokens != null) noiseTokens = prevPt.noiseTokens;
+    return { snr, noiseTokens };
+  };
 
   const pushGlobal = (pt) => {
     if (!pt || !Number.isFinite(Number(pt.ts))) return;
@@ -412,6 +463,7 @@ export function createLivePulseCollector(opts = {}) {
       ts: Number(pt.ts),
       pressure: pt.pressure != null && Number.isFinite(Number(pt.pressure)) ? Number(Number(pt.pressure).toFixed(4)) : 0,
       snr: pt.snr != null && Number.isFinite(Number(pt.snr)) ? Number(Number(pt.snr).toFixed(4)) : null,
+      noiseTokens: pt.noiseTokens != null && Number.isFinite(Number(pt.noiseTokens)) ? Math.max(0, Math.round(Number(pt.noiseTokens))) : null,
       tokens: Math.max(0, Math.round(Number(pt.tokens) || 0)),
       maxTokens: Math.max(1000, Math.round(Number(pt.maxTokens) || 128000)),
       event: pt.event ? String(pt.event) : null,
@@ -421,6 +473,7 @@ export function createLivePulseCollector(opts = {}) {
     if (last && norm.ts <= last.ts && !norm.event) {
       last.pressure = norm.pressure;
       last.snr = norm.snr != null ? norm.snr : last.snr;
+      last.noiseTokens = norm.noiseTokens != null ? norm.noiseTokens : last.noiseTokens;
       last.tokens = norm.tokens;
       last.maxTokens = norm.maxTokens;
     } else {
@@ -457,10 +510,12 @@ export function createLivePulseCollector(opts = {}) {
           || Math.abs(info.pressureTokens - (Number(prevS.tokens) || 0)) >= 100
           || (now - (Number(prevS.ts) || 0)) >= 60_000;
         if (sessChanged) {
+          const sig = evalLiveSignal(s, info, prevS);
           pushSession(info.sessionId, {
             ts: now,
             pressure: p,
-            snr: null,
+            snr: sig.snr,
+            noiseTokens: sig.noiseTokens,
             tokens: info.pressureTokens,
             maxTokens: cw,
             event: null,
@@ -514,20 +569,29 @@ export function createLivePulseCollector(opts = {}) {
         const info = inspectLiveSession(session, pressureFn);
         if (!info) return null;
         const cw = Number(info.contextWindow) > 0 ? Number(info.contextWindow) : 128000;
+        const prevBuf = sessionMap.get(sid);
+        const prevS = prevBuf && prevBuf.length ? prevBuf[prevBuf.length - 1] : null;
+        const sig = evalLiveSignal(session, info, prevS);
         return {
           pressureTokens: info.pressureTokens,
           contextWindow: cw,
           pressureRatio: Number((info.pressureTokens / cw).toFixed(4)),
-          snr: null,
+          snr: sig.snr,
+          noiseTokens: sig.noiseTokens,
         };
       })();
       if (!snap) return;
 
       const deltaTokens = Math.max(0, Math.round(Number((event && (event.savedTokens || event.deltaTokens)) || 0)));
+      const nb = snap.noiseBreakdown && typeof snap.noiseBreakdown === "object" ? snap.noiseBreakdown : null;
+      const snapNoise = snap.noiseTokens != null
+        ? snap.noiseTokens
+        : (nb ? Math.max(0, Math.round((Number(nb.tool) || 0) + (Number(nb.host) || 0) + (Number(nb.dup) || 0) + (Number(nb.media) || 0))) : null);
       pushSession(sid, {
         ts: now,
         pressure: snap.pressureRatio,
         snr: snap.snr,
+        noiseTokens: snapNoise,
         tokens: snap.pressureTokens,
         maxTokens: snap.contextWindow || 128000,
         event: evKind,
@@ -550,6 +614,7 @@ export function createLivePulseCollector(opts = {}) {
   };
 
   const seedFromStore = (store, now = Date.now()) => {
+    if (store && !storeRef) storeRef = store;
     if (seeded || !store || typeof store.getCockpitAnalytics !== "function") return;
     seeded = true;
     try {
@@ -597,10 +662,13 @@ export function createLivePulseCollector(opts = {}) {
               pressureEvents.push({ ts: Number(sn.sampledAt) || now, p: pr, kind: "snap", savedRaw: 0, isPrune: false });
             }
           }
+          const nb = sn.noiseBreakdown && typeof sn.noiseBreakdown === "object" ? sn.noiseBreakdown : null;
+          const snNoise = nb ? Math.max(0, Math.round((Number(nb.tool) || 0) + (Number(nb.host) || 0) + (Number(nb.dup) || 0) + (Number(nb.media) || 0))) : null;
           pushSession(sn.sessionId, {
             ts: Number(sn.sampledAt) || now,
             pressure: sn.pressureRatio,
             snr: sn.snr,
+            noiseTokens: snNoise,
             tokens: sn.pressureTokens,
             maxTokens: sn.contextWindow || 128000,
             event: "snapshot",
@@ -756,7 +824,7 @@ export function registerV2Routes(ctx, opts) {
   } = opts || {};
 
   const ownsPulse = !pulseCollector;
-  const pulse = pulseCollector || createLivePulseCollector({ bridgeDir, pressureFn });
+  const pulse = pulseCollector || createLivePulseCollector({ bridgeDir, pressureFn, store });
 
   const resolveCwdForSid = (targetSid) => {
     const clean = String(targetSid || "").trim();
@@ -1411,6 +1479,7 @@ export function registerV2Routes(ctx, opts) {
             tokens: estimateWorksetTokens(txt),
           });
         }
+        cockpitCache.clear();
         return json({ ok: true, live: true, items });
       } catch (e) {
         return json({ ok: false, error: String((e && e.message) || e) }, 500);
@@ -1629,6 +1698,7 @@ export function registerV2Routes(ctx, opts) {
             dbStats: store.stats(),
           });
         }
+        cockpitCache.clear();
         return json({ ok: false, error: "不支持的动作: " + action }, 400);
       } catch (e) {
         return json({ ok: false, error: String((e && e.message) || e) }, 500);
@@ -1637,6 +1707,7 @@ export function registerV2Routes(ctx, opts) {
   });
 
   // 9. GET/POST /api/contextledger/v2/settings — 统一策略与模型配置
+  const cockpitCache = new Map(); // key -> { ts, text }（保存设置时即刻失效，避免 2s 内读到旧 engineStatus）
   reg({
     path: "/api/resido/v2/settings",
     methods: ["GET", "HEAD", "POST"],
@@ -1715,6 +1786,7 @@ export function registerV2Routes(ctx, opts) {
             writeSessionsAllowFile(bridgeDir, cur);
           }
         }
+        cockpitCache.clear();
         return json({
           ok: true,
           engineV2: effectiveV2Switch(bridgeDir, config),
@@ -1736,7 +1808,6 @@ export function registerV2Routes(ctx, opts) {
   });
 
   // 10. GET /api/contextledger/v2/cockpit?range=24h|7d|30d|all&sessionId=&fresh=1
-  const cockpitCache = new Map(); // key -> { ts, text }
   reg({
     path: "/api/resido/v2/cockpit",
     methods: ["GET", "HEAD"],

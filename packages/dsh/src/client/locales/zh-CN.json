@@ -1183,5 +1183,13 @@
   "st.prune.wlBulkHint": "释放普通日志至触发门槛的该比例即停手，保留防抖缓冲。",
   "st.prune.wlHighHint": "剩余噪声低于该比例时停止淘汰高信号与计划文档。",
   "st.prune.overridesPlaceholder": "例：my_plan*=EXECUTION_STATE, big_dump=BULK",
-  "st.prune.overridesHint": "逗号分隔 tool=CLASS（支持 * 通配），优先于内置规则；设为 EXECUTION_STATE 自动受 Tier 0.5 保护。"
+  "st.prune.overridesHint": "逗号分隔 tool=CLASS（支持 * 通配），优先于内置规则；设为 EXECUTION_STATE 自动受 Tier 0.5 保护。",
+  "sc.sawLegSignal": "信号",
+  "sc.sawLegNoise": "噪声",
+  "sc.sawLegShave": "削峰",
+  "wm2.injectBudgetLabel": "记忆注入",
+  "wm2.injectBudgetWarn": "接近护栏",
+  "wm2.injectBudgetCrit": "低优裁剪中",
+  "wm2.injectBudgetDropped": "已折 {n} 条",
+  "wm2.injectBudgetTip": "换页时固定注入对话顶部的精炼记忆体积（当前 ~{used} tok，内核护栏 {max} tok / {pct}%）；超限仅自动折叠未锁定低优条目，锁定与核心护栏永不丢弃。当前分布：{dist}"
 }
