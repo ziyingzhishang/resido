@@ -762,6 +762,14 @@
         padding: 2px 6px; border-radius: 5px; border: 1px solid var(--cl-line2);
         background: var(--cl-bg); color: var(--cl-ink); font-size: 11px; font-family: inherit;
       }
+      .clv2 .cl-loadmore {
+        display: flex; align-items: center; justify-content: center;
+        padding: 10px 6px 4px; margin-top: 6px;
+        border-top: 1px dashed var(--cl-line);
+      }
+      .clv2 .cl-loadmore.compact { padding: 8px 4px 2px; margin-top: 4px; }
+      .clv2 .cl-loadmore-btn { min-width: 112px; justify-content: center; }
+      .clv2 .cl-loadmore-end { font-size: 11px; color: var(--cl-ink3); }
       @container cockpit (max-width: 600px) {
         .clv2 .cl-pg-num, .clv2 .cl-pg-dots { display: none; }
         .clv2 .cl-pg-short { display: inline-flex; }

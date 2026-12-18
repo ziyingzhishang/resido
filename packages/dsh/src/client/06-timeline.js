@@ -31,26 +31,25 @@
         sessionId, lockSession = false, sessionTitle = "", onClearSession, onNotify,
         initialFilter, initialOnlyCurrent, initialTimeRange, onClearTimeRange,
         onOpenWorkspace, compact = false, externalRange = null, onSelectSession = null,
-        onCountChange = null,
       } = props;
       const [events, setEvents] = useState([]);
       const [loading, setLoading] = useState(true);
+      const [loadingMore, setLoadingMore] = useState(false);
       const [hasMore, setHasMore] = useState(false);
       const [nextCursor, setNextCursor] = useState(null); // { ts, keys }
-      const [cursorStack, setCursorStack] = useState([null]); // [null] = 第1页；压栈翻下一页，弹栈回上一页
-      const [pageSize, setPageSizeState] = useState(() => compact ? 15 : readSavedPageSize("resido-ps-timeline", 25, [25, 50, 100]));
       const [maint, setMaint] = useState(null);
 
       const cleanSid = typeof sessionId === "string"
         ? sessionId.trim()
         : (sessionId && typeof sessionId === "object" && typeof sessionId.id === "string" ? sessionId.id.trim() : "");
       const normRange = (r) => {
-        if (!r) return lockSession ? "all" : "24h";
-        if (r === "live" || r === "10m" || r === "30m" || r === "8h") return "24h";
+        if (!r) return (lockSession || compact) ? "all" : "24h";
+        if (r === "live") return "24h";
         return r;
       };
 
-      const [range, setRange] = useState(() => normRange(externalRange)); // 1h | 24h | 7d | 30d | all
+      const [internalRange, setInternalRange] = useState(() => (lockSession || compact) ? "all" : "24h"); // 10m | 30m | 1h | 8h | 24h | 7d | 30d | all
+      const range = externalRange ? normRange(externalRange) : internalRange;
       const [filterType, setFilterType] = useState(initialFilter || "all");
       const [onlyCurrent, setOnlyCurrent] = useState(lockSession ? true : (initialOnlyCurrent !== undefined ? !!initialOnlyCurrent : false));
       const [hideNoise, setHideNoise] = useState(true);
@@ -63,21 +62,21 @@
       const [busy, setBusy] = useState(false);
 
       const tlTopRef = useRef(null);
-      const reqSeqRef = useRef(0);
+      const reqGenRef = useRef(0);
+      const inFlightRef = useRef(false);
 
       useEffect(() => { if (initialFilter) setFilterType(initialFilter); }, [initialFilter]);
       useEffect(() => {
         if (lockSession) setOnlyCurrent(true);
         else if (initialOnlyCurrent !== undefined) setOnlyCurrent(!!initialOnlyCurrent);
       }, [initialOnlyCurrent, lockSession]);
-      useEffect(() => {
-        if (externalRange) {
-          setRange(normRange(externalRange));
-        }
-      }, [externalRange]);
+
+      const getBatchSize = useCallback(() => (
+        calcViewportBatchSize(tlTopRef.current, compact ? 84 : 62, compact ? 12 : 20, compact ? 30 : 50)
+      ), [compact]);
 
       const buildQs = useCallback((cursor = null, limOverride = null) => {
-        const lim = limOverride || pageSize || (compact ? 15 : 25);
+        const lim = limOverride || getBatchSize();
         const qs = ["type=" + encodeURIComponent(filterType), "limit=" + encodeURIComponent(String(lim))];
         if (lockSession) {
           qs.push("strictSession=1");
@@ -92,7 +91,10 @@
           qs.push("sinceMs=" + encodeURIComponent(String(initialTimeRange.startMs)));
           if (initialTimeRange.endMs) qs.push("untilMs=" + encodeURIComponent(String(initialTimeRange.endMs)));
         } else if (range !== "all") {
-          const spanMs = range === "1h" ? 3600 * 1000
+          const spanMs = range === "10m" ? 10 * 60 * 1000
+            : range === "30m" ? 30 * 60 * 1000
+            : range === "1h" ? 3600 * 1000
+            : range === "8h" ? 8 * 3600 * 1000
             : range === "24h" ? 24 * 3600 * 1000
             : range === "30d" ? 30 * 24 * 3600 * 1000
             : 7 * 24 * 3600 * 1000;
@@ -103,81 +105,90 @@
         if (beforeTs) qs.push("beforeTs=" + encodeURIComponent(String(beforeTs)));
         if (beforeKeys.length) qs.push("beforeKeys=" + encodeURIComponent(beforeKeys.join(",")));
         return qs.join("&");
-      }, [filterType, onlyCurrent, lockSession, cleanSid, compact, hideNoise, onlyAnomaly, searchQ, initialTimeRange, range, pageSize]);
+      }, [filterType, onlyCurrent, lockSession, cleanSid, getBatchSize, hideNoise, onlyAnomaly, searchQ, initialTimeRange, range]);
 
-      const loadPage = useCallback(async (cursor = null, limOverride = null) => {
-        const seq = ++reqSeqRef.current;
+      const evUid = (ev) => `${ev.kind}:${(ev.data && ev.data.id) ?? ""}:${ev.ts || 0}`;
+
+      const resetAndLoad = useCallback(async () => {
+        const gen = ++reqGenRef.current;
         if (lockSession && !cleanSid) {
+          inFlightRef.current = false;
           setEvents([]);
           setHasMore(false);
           setNextCursor(null);
           setLoading(false);
-          if (typeof onCountChange === "function") onCountChange(0);
+          setLoadingMore(false);
           return;
         }
+        inFlightRef.current = true;
         setLoading(true);
+        setLoadingMore(false);
+        setHasMore(false);
+        setNextCursor(null);
         try {
-          const j = await apiJson("/api/resido/v2/timeline?" + buildQs(cursor, limOverride));
-          if (seq !== reqSeqRef.current) return;
+          const j = await apiJson("/api/resido/v2/timeline?" + buildQs(null, getBatchSize()));
+          if (gen !== reqGenRef.current) return;
           const rawList = Array.isArray(j.events) ? j.events : [];
           const list = (lockSession && cleanSid)
             ? rawList.filter((ev) => ev && String(ev.sessionId || "").trim() === cleanSid)
             : rawList;
           setEvents(list);
-          if (typeof onCountChange === "function") onCountChange(list.length);
-          setHasMore(!!j.hasMore);
-          setNextCursor(j.nextBeforeTs ? { ts: j.nextBeforeTs, keys: j.nextBeforeKeys || [] } : null);
+          const nextHasMore = !!j.hasMore && !!(j.nextBeforeTs) && list.length > 0;
+          setHasMore(nextHasMore);
+          setNextCursor(nextHasMore ? { ts: j.nextBeforeTs, keys: j.nextBeforeKeys || [] } : null);
           setExpanded({});
           if (j.maintenance) setMaint(j.maintenance);
         } catch (e) {
-          if (seq === reqSeqRef.current) onNotify("err", String((e && e.message) || e));
+          if (gen === reqGenRef.current && onNotify) onNotify("err", String((e && e.message) || e));
         } finally {
-          if (seq === reqSeqRef.current) setLoading(false);
+          if (gen === reqGenRef.current) {
+            inFlightRef.current = false;
+            setLoading(false);
+          }
         }
-      }, [buildQs, onNotify, lockSession, cleanSid, onCountChange]);
+      }, [buildQs, getBatchSize, onNotify, lockSession, cleanSid]);
 
-      const resetAndLoad = useCallback((limOverride = null) => {
-        setCursorStack([null]);
-        return loadPage(null, limOverride);
-      }, [loadPage]);
-
-      const setPageSize = useCallback((sz) => {
-        setPageSizeState(sz);
-        savePageSize("resido-ps-timeline", sz);
-        setCursorStack([null]);
-        loadPage(null, sz);
-        scrollAnchor(tlTopRef);
-      }, [loadPage]);
-
-      const goNext = useCallback(() => {
-        if (loading || !hasMore || !nextCursor) return;
-        const cur = nextCursor;
-        setCursorStack((prev) => [...prev, cur]);
-        loadPage(cur);
-        scrollAnchor(tlTopRef);
-      }, [loading, hasMore, nextCursor, loadPage]);
-
-      const goPrev = useCallback(() => {
-        if (loading || cursorStack.length <= 1) return;
-        const nextStack = cursorStack.slice(0, -1);
-        const prevCursor = nextStack[nextStack.length - 1] || null;
-        setCursorStack(nextStack);
-        loadPage(prevCursor);
-        scrollAnchor(tlTopRef);
-      }, [loading, cursorStack, loadPage]);
-
-      const goFirst = useCallback(() => {
-        if (loading || cursorStack.length <= 1) return;
-        setCursorStack([null]);
-        loadPage(null);
-        scrollAnchor(tlTopRef);
-      }, [loading, cursorStack, loadPage]);
+      const loadMore = useCallback(async () => {
+        if (inFlightRef.current || loading || loadingMore || !hasMore || !nextCursor) return;
+        const gen = reqGenRef.current;
+        const cursor = nextCursor;
+        inFlightRef.current = true;
+        setLoadingMore(true);
+        try {
+          const j = await apiJson("/api/resido/v2/timeline?" + buildQs(cursor, getBatchSize()));
+          if (gen !== reqGenRef.current) return;
+          const rawList = Array.isArray(j.events) ? j.events : [];
+          const list = (lockSession && cleanSid)
+            ? rawList.filter((ev) => ev && String(ev.sessionId || "").trim() === cleanSid)
+            : rawList;
+          setEvents((prev) => {
+            if (!list.length) return prev;
+            const seen = new Set(prev.map(evUid));
+            const next = prev.slice();
+            for (const ev of list) {
+              const k = evUid(ev);
+              if (!seen.has(k)) { seen.add(k); next.push(ev); }
+            }
+            return next;
+          });
+          const nextHasMore = !!j.hasMore && !!(j.nextBeforeTs) && list.length > 0;
+          setHasMore(nextHasMore);
+          setNextCursor(nextHasMore ? { ts: j.nextBeforeTs, keys: j.nextBeforeKeys || [] } : null);
+          if (j.maintenance) setMaint(j.maintenance);
+        } catch (e) {
+          if (gen === reqGenRef.current && onNotify) onNotify("err", String((e && e.message) || e));
+        } finally {
+          if (gen === reqGenRef.current) {
+            inFlightRef.current = false;
+            setLoadingMore(false);
+          }
+        }
+      }, [buildQs, getBatchSize, onNotify, lockSession, cleanSid, loading, loadingMore, hasMore, nextCursor]);
 
       useEffect(() => {
         setEvents([]);
         setHasMore(false);
         setNextCursor(null);
-        setCursorStack([null]);
       }, [cleanSid, lockSession]);
 
       const firstSearchRef = useRef(true);
@@ -244,13 +255,6 @@
       const noiseTotal = (maint && maint.noiseTotal) || 0;
       const expiredTotal = (maint && maint.expiredTotal) || 0;
 
-      const pageNum = cursorStack.length;
-      const curSpanLabel = events.length > 0
-        ? (events.length === 1
-            ? fmtTime(events[0].ts)
-            : `${fmtClock(events[0].ts)} ~ ${fmtClock(events[events.length - 1].ts)}`)
-        : "";
-
       return h("div", { className: "tl-inner" + (compact ? " compact" : ""), ref: tlTopRef },
         // 工具栏：紧凑侧栏模式自动隐藏冗余时间段与维护栏，聚焦类型 + 仅异常 + 搜索
         h("div", { className: "tl-toolbar", style: compact ? { gap: 6, padding: "6px 0", flexWrap: "wrap" } : undefined },
@@ -259,7 +263,7 @@
               h("button", {
                 key: k,
                 className: (!initialTimeRange && range === k) ? "on" : "",
-                onClick: () => { if (onClearTimeRange) onClearTimeRange(); setRange(k); },
+                onClick: () => { if (onClearTimeRange) onClearTimeRange(); setInternalRange(k); },
               }, l))) : null,
           h("div", { className: "ck-seg" },
             [["all", t("tl.typeAll")], ["checkpoint", t("tl.typeCheckpoint")], ["recall", t("tl.typeRecall")], ["gate", t("tl.typeGate")], ["curation", t("tl.typeCuration")]].map(([tp, l]) =>
@@ -288,8 +292,8 @@
               title: t("tl.maintTip"),
             }, t("tl.maintBtn", { cnt: (noiseTotal + expiredTotal) > 0 ? ` (${fmtNum(noiseTotal + expiredTotal)})` : "" })) : null,
             compact
-              ? h(IconBtn, { icon: "refresh", title: t("common.refresh"), onClick: () => loadPage(cursorStack[cursorStack.length - 1] || null) })
-              : h("button", { className: "clv2-btn sm", onClick: () => loadPage(cursorStack[cursorStack.length - 1] || null) }, t("common.refresh")))),
+              ? h(IconBtn, { icon: "refresh", title: t("common.refresh"), onClick: () => resetAndLoad() })
+              : h("button", { className: "clv2-btn sm", onClick: () => resetAndLoad() }, t("common.refresh")))),
 
         // 全局时间线按单会话筛选胶囊（不依赖全局顶栏下拉框）
         !lockSession && onlyCurrent && sessionId ? h("div", { className: "ck-scope-bar" },
@@ -525,22 +529,13 @@
                         detailNode));
                   })))),
 
-        // 后端栈式游标翻页条（单页高度恒定、实时写入不漂移）
-        h(PaginationBar, {
-          mode: "cursor",
-          page: pageNum,
-          pageSize,
-          pageSizeOptions: [25, 50, 100],
-          hasPrev: pageNum > 1,
-          hasNext: hasMore && !!(nextCursor && nextCursor.ts),
-          pageCount: events.length,
-          spanLabel: curSpanLabel,
-          loading,
-          unitLabel: t("common.unitItems"),
-          onFirst: goFirst,
-          onPrev: goPrev,
-          onNext: goNext,
-          onPageSizeChange: setPageSize,
+        // 游标增量加载底部条（不展示总条数与页码：滚近底部自动加载 + 点击「显示更多」兜底）
+        h(LoadMoreFooter, {
+          compact,
+          hasMore,
+          loading: loading || loadingMore,
+          itemCount: events.length,
+          onLoadMore: loadMore,
         }));
     }
 

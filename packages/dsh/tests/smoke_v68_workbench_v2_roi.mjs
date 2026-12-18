@@ -259,19 +259,33 @@ console.log("\n[3] 轻量实时脉搏 RingBuffer 与 /api/resido/v2/live-pulse �
     const jAlias = JSON.parse(await rAlias.text());
     ok(jAlias.ok === true && jAlias.globalPoints.length === 0, "兼容别名路径增量查询行为完全一致");
 
-    // 3c2. /api/resido/v2/timeline 单会话严格隔离（strictSession=1 缺 sessionId 绝不泄漏全局，带 sessionId 仅返本会话）
-    store.recordCheckpoint({ id: "ck-scope-1", sessionId: "ses-scope-a", status: "applied", beforeTokens: 15000, afterTokens: 6000, createdAt: Date.now() - 2000 });
-    store.recordCheckpoint({ id: "ck-scope-2", sessionId: "ses-scope-b", status: "applied", beforeTokens: 18000, afterTokens: 7000, createdAt: Date.now() - 1000 });
+    // 3c2. /api/resido/v2/timeline 单会话严格隔离 + 无总条数纯游标分页；/api/resido/v2/savings 全周期不截断游标分页
+    const nowScope = Date.now();
+    store.recordCheckpoint({ id: "ck-scope-1", sessionId: "ses-scope-a", status: "applied", beforeTokens: 15000, afterTokens: 6000, createdAt: nowScope - 2000 });
+    store.recordCheckpoint({ id: "ck-scope-2", sessionId: "ses-scope-b", status: "applied", beforeTokens: 18000, afterTokens: 7000, createdAt: nowScope - 1000 });
+    store.recordCheckpoint({ id: "ck-scope-old", sessionId: "ses-scope-a", status: "applied", beforeTokens: 16000, afterTokens: 6500, createdAt: nowScope - 3 * 24 * 3600 * 1000 });
     const tlRoute = routes.get("/api/resido/v2/timeline");
     const jTlAll = JSON.parse(await (await tlRoute({ url: "http://local/api/resido/v2/timeline?type=all&limit=20&hideNoise=1" })).text());
     const jTlStrictEmpty = JSON.parse(await (await tlRoute({ url: "http://local/api/resido/v2/timeline?type=all&limit=20&strictSession=1" })).text());
-    const jTlScopeA = JSON.parse(await (await tlRoute({ url: "http://local/api/resido/v2/timeline?type=all&limit=20&strictSession=1&sessionId=ses-scope-a&hideNoise=1" })).text());
-    ok(jTlAll.events.some((e) => e.sessionId === "ses-scope-a") && jTlAll.events.some((e) => e.sessionId === "ses-scope-b"),
-      "全局 timeline 无 sessionId 时返回全部会话运作记录");
+    const jTlScopeAP1 = JSON.parse(await (await tlRoute({ url: "http://local/api/resido/v2/timeline?type=all&limit=1&strictSession=1&sessionId=ses-scope-a&hideNoise=1" })).text());
+    ok(jTlAll.events.some((e) => e.sessionId === "ses-scope-a") && jTlAll.events.some((e) => e.sessionId === "ses-scope-b") && jTlAll.totalCount === undefined,
+      "全局 timeline 无 sessionId 时返回全部会话运作记录，且不额外计算 totalCount");
     ok(jTlStrictEmpty.ok === true && jTlStrictEmpty.events.length === 0,
       "strictSession=1 但未传 sessionId 时返回空列表，杜绝意外泄漏全部会话");
-    ok(jTlScopeA.events.length >= 1 && jTlScopeA.events.every((e) => e.sessionId === "ses-scope-a"),
-      "strictSession=1&sessionId=ses-scope-a 仅返回当前会话运作记录");
+    ok(jTlScopeAP1.events.length === 1 && jTlScopeAP1.hasMore === true && jTlScopeAP1.nextBeforeTs != null && jTlScopeAP1.events.every((e) => e.sessionId === "ses-scope-a"),
+      "单会话 timeline 全周期按 limit=1 游标返回第 1 批且 hasMore=true");
+    const jTlScopeAP2 = JSON.parse(await (await tlRoute({ url: `http://local/api/resido/v2/timeline?type=all&limit=1&strictSession=1&sessionId=ses-scope-a&hideNoise=1&beforeTs=${jTlScopeAP1.nextBeforeTs}&beforeKeys=${encodeURIComponent((jTlScopeAP1.nextBeforeKeys || []).join(","))}` })).text());
+    ok(jTlScopeAP2.events.length === 1 && jTlScopeAP2.hasMore === false && jTlScopeAP2.events[0].sessionId === "ses-scope-a",
+      "单会话 timeline 游标追加第 2 批后覆盖全周期历史并正确结束 hasMore=false");
+
+    const savRoute = routes.get("/api/resido/v2/savings");
+    ok(!!savRoute && routes.has("/api/contextledger/v2/savings"), "同时注册 /api/resido/v2/savings 与兼容别名");
+    const jSavP1 = JSON.parse(await (await savRoute({ url: "http://local/api/resido/v2/savings?sessionId=ses-scope-a&limit=1" })).text());
+    ok(jSavP1.ok === true && jSavP1.events.length === 1 && jSavP1.hasMore === true && jSavP1.nextBeforeTs != null && jSavP1.totalCount === undefined,
+      "/api/resido/v2/savings 按当前会话全周期游标分页返回第 1 批且不查 totalCount");
+    const jSavP2 = JSON.parse(await (await savRoute({ url: `http://local/api/resido/v2/savings?sessionId=ses-scope-a&limit=1&beforeTs=${jSavP1.nextBeforeTs}&beforeId=${encodeURIComponent(jSavP1.nextBeforeId || "")}` })).text());
+    ok(jSavP2.ok === true && jSavP2.events.length === 1 && jSavP2.hasMore === false && jSavP2.events[0].id === "ck-scope-old",
+      "/api/resido/v2/savings 游标追加第 2 批完整返回 3 天前历史账单（突破原 24H/30 条截断）");
 
     // 3d. 变化感知防冲刷：连续 3s 静默采样不膨胀刷空 8H 历史，压力显著变化立即落点
     const idleCollector = createLivePulseCollector({
@@ -343,7 +357,16 @@ console.log("\n[4] client.js VM 无头渲染：全局驾驶舱 + 单会话驾驶
       const setState = (next) => { f.hooks[idx] = typeof next === "function" ? next(f.hooks[idx]) : next; };
       return [f.hooks[idx], setState];
     },
-    useEffect(fn) { pendingEffects.push(fn); },
+    useEffect(fn, deps) {
+      const f = activeFiber;
+      const idx = f.hookIdx++;
+      const prev = f.hooks[idx];
+      const changed = !prev || !Array.isArray(deps) || !Array.isArray(prev.deps)
+        || deps.length !== prev.deps.length
+        || deps.some((d, i) => !Object.is(d, prev.deps[i]));
+      f.hooks[idx] = { deps };
+      if (changed) pendingEffects.push(fn);
+    },
     useCallback(fn) { return fn; },
     useMemo(fn) { return fn(); },
     useRef(init) {
@@ -404,12 +427,43 @@ console.log("\n[4] client.js VM 无头渲染：全局驾驶舱 + 单会话驾驶
       renderedWorkingSet: { text: "mock ws", tokens: 640, maxTokens: 2400 },
       resolved: [], recentCheckpoints: [],
     },
+    "/api/resido/v2/savings": {
+      ok: true,
+      events: [
+        { id: "sav-1", ts: now - 60000, isPrune: false, savedTokens: 10000, observedSteps: 0, effectiveSteps: 0, wasCapped: false, stepsSource: "observed", distillRawTokens: 4200, kvPenalty: 1800, realPromptNetSaved: -4200, realKvNetSaved: -6000, paidBackPrompt: false, paidBackKv: false, tailUnpaid: true },
+        { id: "sav-2", ts: now - 300000, isPrune: false, savedTokens: 30000, observedSteps: 18, effectiveSteps: 12, wasCapped: true, stepsSource: "observed", distillRawTokens: 5000, kvPenalty: 3000, realPromptNetSaved: 355000, realKvNetSaved: 125000, paidBackPrompt: true, paidBackKv: true, tailUnpaid: false },
+        ...Array.from({ length: 30 }, (_, i) => ({
+          id: `sav-old-${i}`,
+          ts: now - (2 * 24 * 3600 * 1000) - i * 60000,
+          isPrune: false,
+          savedTokens: 18000,
+          observedSteps: 6,
+          effectiveSteps: 6,
+          wasCapped: false,
+          stepsSource: "observed",
+          distillRawTokens: 3000,
+          kvPenalty: 1200,
+          realPromptNetSaved: 105000,
+          realKvNetSaved: 42000,
+          paidBackPrompt: true,
+          paidBackKv: true,
+          tailUnpaid: false,
+        })),
+      ],
+    },
     "/api/resido/v2/timeline": {
       ok: true,
       hasMore: false,
       events: [
         { kind: "checkpoint", ts: now - 30000, sessionId: "ses-vm-1", sessionTitle: "单会话联调", data: { id: "ck-vm-1", status: "applied", triggerSource: "snr-degraded", distillMode: "llm-delta", beforeTokens: 32000, afterTokens: 12000, durationMs: 850 } },
         { kind: "checkpoint", ts: now - 15000, sessionId: "ses-vm-other", sessionTitle: "其它会话记录", data: { id: "ck-vm-2", status: "applied", triggerSource: "snr-degraded", distillMode: "llm-delta", beforeTokens: 28000, afterTokens: 10000, durationMs: 720 } },
+        ...Array.from({ length: 18 }, (_, i) => ({
+          kind: "checkpoint",
+          ts: now - (3 * 24 * 3600 * 1000) - i * 60000,
+          sessionId: "ses-vm-1",
+          sessionTitle: "单会话联调",
+          data: { id: `ck-vm-old-${i}`, status: "applied", triggerSource: "snr-degraded", distillMode: "llm-delta", beforeTokens: 20000, afterTokens: 9000, durationMs: 600 },
+        })),
       ],
     },
   };
@@ -426,9 +480,25 @@ console.log("\n[4] client.js VM 无头渲染：全局驾驶舱 + 单会话驾驶
         const u = new URL(String(url || ""), "http://local");
         const qSid = u.searchParams.get("sessionId");
         const strict = u.searchParams.get("strictSession") === "1";
+        const sinceMs = Number(u.searchParams.get("sinceMs")) || 0;
+        const beforeTs = Number(u.searchParams.get("beforeTs")) || 0;
+        const lim = Math.max(1, Number(u.searchParams.get("limit")) || 12);
         const allEvs = (body && body.events) || [];
-        const evs = strict && !qSid ? [] : (qSid ? allEvs.filter((e) => e.sessionId === qSid) : allEvs);
-        body = { ...body, events: evs };
+        let evs = strict && !qSid ? [] : (qSid ? allEvs.filter((e) => e.sessionId === qSid) : allEvs);
+        if (sinceMs > 0) evs = evs.filter((e) => (e.ts || 0) >= sinceMs);
+        const afterCur = beforeTs > 0 ? evs.filter((e) => (e.ts || 0) < beforeTs) : evs;
+        const page = afterCur.slice(0, lim);
+        const hasMore = afterCur.length > lim;
+        body = { ...body, events: page, hasMore, nextBeforeTs: hasMore ? page[page.length - 1].ts : null, nextBeforeKeys: [] };
+      } else if (p === "/api/resido/v2/savings") {
+        const u = new URL(String(url || ""), "http://local");
+        const beforeTs = Number(u.searchParams.get("beforeTs")) || 0;
+        const lim = Math.max(1, Number(u.searchParams.get("limit")) || 20);
+        const allEvs = (body && body.events) || [];
+        const afterCur = beforeTs > 0 ? allEvs.filter((e) => (e.ts || 0) < beforeTs) : allEvs;
+        const page = afterCur.slice(0, lim);
+        const hasMore = afterCur.length > lim;
+        body = { ok: true, events: page, hasMore, nextBeforeTs: hasMore ? page[page.length - 1].ts : null, nextBeforeId: hasMore ? (page[page.length - 1].id || "") : "" };
       }
       return { ok: true, status: 200, text: async () => JSON.stringify(body), json: async () => body };
     },
@@ -447,7 +517,8 @@ console.log("\n[4] client.js VM 无头渲染：全局驾驶舱 + 单会话驾驶
     sidebarRightTabs: { register: () => () => {} },
   });
 
-  async function hydrate(Comp, props, clickText = null) {
+  async function hydrateTree(Comp, props, clicks = []) {
+    const clickList = Array.isArray(clicks) ? clicks : (clicks ? [clicks] : []);
     const fibers = new Map();
     const collect = (n, acc) => {
       if (n == null || typeof n === "boolean") return;
@@ -481,13 +552,16 @@ console.log("\n[4] client.js VM 无头渲染：全局驾驶舱 + 单会话驾驶
       if (Array.isArray(v.children)) return { ...v, children: v.children.map((c, i) => render(c, `${key}.${i}`, d + 1)) };
       return v;
     };
-    let tree = null, did = false;
-    for (let i = 0; i < (clickText ? 5 : 3); i++) {
+    let tree = null;
+    let nextClickIdx = 0;
+    const totalIters = 3 + clickList.length * 3;
+    for (let i = 0; i < totalIters; i++) {
       pendingEffects = [];
       tree = render(fakeReact.createElement(Comp, props), "r");
-      if (clickText && !did && i === 2) {
-        const b = findClick(tree, clickText);
-        if (b) { b.props.onClick(); did = true; }
+      if (nextClickIdx < clickList.length && i === 2 + nextClickIdx * 3) {
+        const b = findClick(tree, clickList[nextClickIdx]);
+        if (b && !b.props.disabled) b.props.onClick();
+        nextClickIdx++;
       }
       const effs = pendingEffects.slice();
       pendingEffects = [];
@@ -496,7 +570,10 @@ console.log("\n[4] client.js VM 无头渲染：全局驾驶舱 + 单会话驾驶
     }
     const out = [];
     collect(tree, out);
-    return out.join("\n");
+    return { text: out.join("\n"), tree, findButton: (kw) => findClick(tree, kw) };
+  }
+  async function hydrate(Comp, props, clickText = null) {
+    return (await hydrateTree(Comp, props, clickText ? [clickText] : [])).text;
   }
 
   const mainSlot = slots.find((s) => s.spec && s.spec.name === "main");
@@ -524,11 +601,19 @@ console.log("\n[4] client.js VM 无头渲染：全局驾驶舱 + 单会话驾驶
   }
 
   fetchedUrls.length = 0;
-  const globalLogTxt = await hydrate(mainSlot.comp, mainSlot.spec.inject());
+  const globalP1 = await hydrateTree(mainSlot.comp, mainSlot.spec.inject());
   const globalTlUrls = fetchedUrls.filter((u) => u.startsWith("/api/resido/v2/timeline"));
-  ok(globalTlUrls.length > 0 && globalTlUrls.every((u) => !u.includes("sessionId=") && !u.includes("strictSession=1"))
-     && globalLogTxt.includes("单会话联调") && globalLogTxt.includes("其它会话记录"),
-    "全局驾驶舱右侧运作记录拉取并展示全部会话的运作记录");
+  const gMoreBtn1 = globalP1.findButton("显示更多");
+  ok(globalTlUrls.length > 0 && globalTlUrls.every((u) => !u.includes("sessionId=") && !u.includes("strictSession=1") && !u.includes("sinceMs="))
+     && globalP1.text.includes("上下文治理") && !globalP1.text.includes("Resido")
+     && globalP1.text.includes("单会话联调") && globalP1.text.includes("其它会话记录")
+     && !globalP1.text.includes("运作记录 (") && !globalP1.text.includes("1 / 2") && !globalP1.text.includes("356px")
+     && gMoreBtn1 && gMoreBtn1.props.disabled === false,
+    "全局驾驶舱左上角统一展示「上下文治理」（零 Resido 内部名），右侧运作记录默认加载 2 屏全会话记录，不展示总条数/页数/像素宽度，并提供可点击「显示更多」");
+
+  const globalP2 = await hydrateTree(mainSlot.comp, mainSlot.spec.inject(), ["显示更多"]);
+  ok(globalP2.text.includes("已加载全部") && !globalP2.findButton("显示更多") && globalP2.text.includes("其它会话记录"),
+    "全局运作记录点击「显示更多」游标追加剩余记录后收尾为「已加载全部」");
 
   const globalTxt = await hydrate(mainSlot.comp, mainSlot.spec.inject(), "检视");
   ok(globalTxt.includes("多轮真实净节约") && globalTxt.includes("+185.0K") && globalTxt.includes("尾轮未回本") && globalTxt.includes("多轮真实节约拆解") && globalTxt.includes("近 8H 实时分时") && globalTxt.includes("换页") && globalTxt.includes("瘦身") && globalTxt.includes("召回"),
@@ -543,16 +628,32 @@ console.log("\n[4] client.js VM 无头渲染：全局驾驶舱 + 单会话驾驶
     "单会话驾驶舱 (conv) VM 水合渲染：保留顶部[实时|24H|7天|全部]分段器、实时图表[10 分钟|30 分钟|8 小时]区间切换、主副分轨脉搏柱图例、只读记忆注入体积标、守门 6 判据纯净态默认折叠单行、融合语义分组工作记忆，且「运作记录」侧边栏默认收起");
 
   fetchedUrls.length = 0;
-  const convOpsOpenTxt = await hydrate(convSlot.comp, convSlot.spec.inject("ses-vm-1"), "运作记录");
+  const convOpsOpen = await hydrateTree(convSlot.comp, convSlot.spec.inject("ses-vm-1"), ["运作记录"]);
   const singleTlUrls = fetchedUrls.filter((u) => u.startsWith("/api/resido/v2/timeline"));
-  ok(convOpsOpenTxt.includes("核心护栏") && convOpsOpenTxt.includes("仅看异常") && convOpsOpenTxt.includes("仅当前会话")
-     && singleTlUrls.length > 0 && singleTlUrls.every((u) => u.includes("strictSession=1") && u.includes("sessionId=ses-vm-1"))
-     && !convOpsOpenTxt.includes("其它会话记录"),
-    "单会话工作记忆右上角点击「运作记录」按钮：右侧展开运作记录侧边栏，严格仅拉取并展示当前会话记录（绝不含其它会话）");
+  const sMoreBtn1 = convOpsOpen.findButton("显示更多");
+  ok(convOpsOpen.text.includes("核心护栏") && convOpsOpen.text.includes("仅看异常") && convOpsOpen.text.includes("仅当前会话")
+     && singleTlUrls.length > 0 && singleTlUrls.every((u) => u.includes("strictSession=1") && u.includes("sessionId=ses-vm-1") && !u.includes("sinceMs="))
+     && !convOpsOpen.text.includes("其它会话记录")
+     && !convOpsOpen.text.includes("1 / 2") && !convOpsOpen.text.includes("共 19 条")
+     && sMoreBtn1 && sMoreBtn1.props.disabled === false,
+    "单会话「运作记录」默认按 2 屏游标加载当前会话全部记录（绝不含其它会话、不显示总条数/页数），提供「显示更多」");
 
-  const billTxt = await hydrate(convSlot.comp, convSlot.spec.inject("ses-vm-1"), "多轮节约账单");
-  ok(billTxt.includes("尾轮未回本") && billTxt.includes("已回本") && billTxt.includes("原 18 步封顶"),
-    "单会话驾驶舱「多轮节约账单」VM 渲染：精确展示已回本、尾轮未回本与反事实 12 步封顶标注");
+  const convOpsP2 = await hydrateTree(convSlot.comp, convSlot.spec.inject("ses-vm-1"), ["运作记录", "显示更多"]);
+  ok(convOpsP2.text.includes("已加载全部") && !convOpsP2.findButton("显示更多") && !convOpsP2.text.includes("其它会话记录"),
+    "单会话运作记录点击「显示更多」游标追加剩余记录后显示「已加载全部」");
+
+  fetchedUrls.length = 0;
+  const billP1 = await hydrateTree(convSlot.comp, convSlot.spec.inject("ses-vm-1"), ["多轮节约账单"]);
+  const savUrls1 = fetchedUrls.filter((u) => u.startsWith("/api/resido/v2/savings"));
+  const billMoreBtn = billP1.findButton("显示更多");
+  ok(savUrls1.length > 0 && savUrls1.every((u) => u.includes("sessionId=ses-vm-1"))
+     && billP1.text.includes("尾轮未回本") && billP1.text.includes("已回本") && billP1.text.includes("原 18 步封顶")
+     && !billP1.text.includes("多轮节约账单 (") && billMoreBtn && billMoreBtn.props.disabled === false,
+    "单会话「多轮节约账单」独立游标分页加载当前会话全周期记录（不展示总条数/页数），超 2 屏时提供「显示更多」");
+
+  const billP2 = await hydrateTree(convSlot.comp, convSlot.spec.inject("ses-vm-1"), ["多轮节约账单", "显示更多"]);
+  ok(billP2.text.includes("已加载全部") && !billP2.findButton("显示更多") && billP2.text.includes("尾轮未回本"),
+    "单会话「多轮节约账单」点击「显示更多」追加全部历史记录后显示「已加载全部」");
 
   const sideTxt = await hydrate(sideSlot.comp, sideSlot.spec.inject("ses-vm-1"));
   ok(sideTxt.includes("展开图表") && sideTxt.includes("核心护栏") && !sideTxt.includes("4 阶段动态运行追踪"),

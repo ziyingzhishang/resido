@@ -107,8 +107,8 @@ registerV2Routes(fakeCtx, {
 
 const primaryRoutes = [...routes.keys()].filter((p) => p.startsWith("/api/resido/v2/"));
 const legacyRoutes = [...routes.keys()].filter((p) => p.startsWith("/api/contextledger/v2/"));
-ok(primaryRoutes.length === 11 && legacyRoutes.length === 11 && routes.size === 22,
-   "成功注册 11 条主路由 /api/resido/v2/* + 11 条兼容别名 /api/contextledger/v2/*（含 live-pulse，无路径冲突）");
+ok(primaryRoutes.length === 12 && legacyRoutes.length === 12 && routes.size === 24,
+   "成功注册 12 条主路由 /api/resido/v2/* + 12 条兼容别名 /api/contextledger/v2/*（含 live-pulse 与 savings，无路径冲突）");
 
 async function call(p, method = "GET", body = null) {
   const [pathname] = p.split("?");

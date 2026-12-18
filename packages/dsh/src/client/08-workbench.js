@@ -286,7 +286,7 @@
               : (back ? h(IconBtn, { icon: "back", title: t("nav.backMain"), onClick: back }) : null),
             h("div", { className: "clv2-brand-wrap", onClick: () => setScopeSid("") },
               h("span", { className: "clv2-brand-dot" }),
-              h("span", { className: "clv2-brand-name" }, "Resido")),
+              h("span", { className: "clv2-brand-name" }, t("nav.workbench"))),
             h("span", { className: "clv2-tb-sep" }, "/"),
             h("span", { className: "clv2-scope-lbl", title: isSingle ? ((activeScopeSess && activeScopeSess.title) || scopeSid) : t("wb2.scopeGlobal") },
               isSingle ? ((activeScopeSess && activeScopeSess.title) || shortSid(scopeSid)) : t("wb2.scopeGlobal")),

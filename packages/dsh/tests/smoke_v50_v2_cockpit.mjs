@@ -326,12 +326,12 @@ store.updateMemory(m1.id, { content: "严禁绕过沙箱与生产写保护" });
      && clientCode.includes("prune-noise") && clientCode.includes("⟪ 最新") && clientCode.includes("tl-day-hd"),
      "client.js 运作时间线具备时间维度、默认降噪、异常聚焦、日分组时间轴、栈式游标翻页与安全维护入口");
   ok(clientCode.includes("function PaginationBar(")
+     && clientCode.includes("function LoadMoreFooter(")
      && clientCode.includes("resido-ps-ws-mem")
-     && clientCode.includes("resido-ps-timeline")
      && clientCode.includes("clv2-pane-sticky")
      && clientCode.includes("clv2-slot-bar")
      && !clientCode.includes("coldSessions.slice(0, 8)"),
-     "client.js 全视图统一接入 PaginationBar 分页/快筛/Sticky 均衡并消除冷会话硬截断");
+     "client.js 全视图统一接入 PaginationBar / LoadMoreFooter 游标加载与快筛/Sticky 均衡并消除冷会话硬截断");
   ok(clientCode.indexOf('className: "ck2-sum-strip"') > 0
      && clientCode.indexOf('className: "ck2-dual"') > clientCode.indexOf('className: "ck2-kpi-grid"')
      && clientCode.indexOf('className: "ck2-sess-card"') > clientCode.indexOf('className: "ck2-diag-grid"'),

@@ -758,18 +758,16 @@
       const [data, setData] = useState(null);
       const [loading, setLoading] = useState(true);
       const [asideTab, setAsideTab] = useState("log"); // "log" | "inspect"
-      const [opsCount, setOpsCount] = useState(0);
       const [inspect, setInspect] = useState({ kind: "metric", metricKind: "savings", session: null, backMetric: null });
       const [sessFilter, setSessFilter] = useState("all"); // all | live | warn | snap
       const [sessQ, setSessQ] = useState("");
       const [sessPage, setSessPage] = useState(1);
       const [sessPageSize, setSessPageSize] = useState(10);
       const [dragging, setDragging] = useState(false);
-      const [asidePx, setAsidePx] = useState(readSavedAsideWidth);
       const [dragBadge, setDragBadge] = useState(null);
 
       const splitRef = useRef(null);
-      const asideWidthRef = useRef(asidePx);
+      const asideWidthRef = useRef(readSavedAsideWidth());
       const abortRef = useRef(null);
 
       const setRange = useCallback((r) => {
@@ -879,7 +877,6 @@
         const onUp = () => {
           setDragging(false);
           setDragBadge(null);
-          setAsidePx(asideWidthRef.current);
           try { if (typeof localStorage !== "undefined") localStorage.setItem(CL_ASIDE_WIDTH_KEY, String(asideWidthRef.current)); } catch {}
           window.removeEventListener("pointermove", onMove);
           window.removeEventListener("pointerup", onUp);
@@ -890,7 +887,6 @@
 
       const resetAsideWidth = () => {
         asideWidthRef.current = 356;
-        setAsidePx(356);
         if (splitRef.current && splitRef.current.style) {
           splitRef.current.style.setProperty("--cl-aside-w", "356px");
         }
@@ -1355,23 +1351,21 @@
                 type: "button", role: "tab", "aria-selected": asideTab === "log" ? "true" : "false",
                 className: "ck2-seg-btn" + (asideTab === "log" ? " on" : ""),
                 onClick: () => setAsideTab("log"),
-              }, h(Icon, { name: "list", size: 12 }), ` ${t("wb2.asideLog")}${opsCount > 0 ? ` (${opsCount})` : ""}`),
+              }, h(Icon, { name: "list", size: 12 }), " " + t("wb2.asideLog")),
               h("button", {
                 type: "button", role: "tab", "aria-selected": asideTab === "inspect" ? "true" : "false",
                 className: "ck2-seg-btn" + (asideTab === "inspect" ? " on" : ""),
                 onClick: () => setAsideTab("inspect"),
               }, h(Icon, { name: "search", size: 12 }), " " + t("wb2.asideInspect"))),
             h("div", { style: { display: "inline-flex", alignItems: "center", gap: 5 } },
-              h("span", { className: "ck-mono clv2-muted", style: { fontSize: 11 } }, `${asidePx}px`),
               h(IconBtn, { icon: "close", sm: true, title: t("wb2.sidebarToggleTip"), onClick: () => onToggleAside && onToggleAside(false) }))),
           h("div", { className: "ck2-aside-bd" },
             asideTab === "log"
               ? h(TimelineView, {
                   compact: true,
                   lockSession: false,
-                  externalRange: range,
+                  externalRange: "all",
                   onNotify,
-                  onCountChange: setOpsCount,
                   onSelectSession: (sid) => openInspectSession(sid, null),
                 })
               : h(AsideInspectorPane, {
@@ -1387,7 +1381,7 @@
                 })),
           asideTab === "log" ? h("div", { className: "ck2-aside-ft" },
             h("span", null, "⇄ 拖动分界线调宽"),
-            h("span", { className: "ck-mono" }, range === "24h" ? "24H 实时" : rangeLabelText(range))) : null) : null);
+            h("span", { className: "ck-mono" }, t("sc.rangeAll"))) : null) : null);
     }
 
     // ==================== 单会话驾驶舱（1:1 对齐 v5 原型：顶部统一大卡 + 4 横排状态卡 + 7:5 锯齿/追踪 + 下划线 Tab 容器） ====================
@@ -1411,6 +1405,7 @@
       const {
         sessionId, range, sessionRow, sessionDetail, timeline,
         softCeiling = CLIENT_FALLBACKS.softCeiling, hardCeiling = CLIENT_FALLBACKS.hardCeiling, snrThreshold = CLIENT_FALLBACKS.snrThreshold, refreshNonce = 0, compactHeight = false, onGatePulse = null,
+        liveWin: liveWinProp = null, onLiveWinChange = null,
       } = props;
       const plotRef = useRef(null);
       const canvasRef = useRef(null);
@@ -1418,7 +1413,8 @@
       const docVisible = useDocumentVisible();
       const [paused, setPaused] = useState(false);
       const [showSnr, setShowSnr] = useState(true);
-      const [liveWin, setLiveWinState] = useState(readSavedLiveWin);
+      const [localLiveWin, setLocalLiveWinState] = useState(readSavedLiveWin);
+      const liveWin = liveWinProp && Object.prototype.hasOwnProperty.call(SC_LIVE_WINDOW_MS, liveWinProp) ? liveWinProp : localLiveWin;
       const hoverXRef = useRef(null);
       const ptsRef = useRef([]);
       const latestTsRef = useRef(0);
@@ -1429,9 +1425,12 @@
 
       const setLiveWin = useCallback((w) => {
         const next = Object.prototype.hasOwnProperty.call(SC_LIVE_WINDOW_MS, w) ? w : "30m";
-        setLiveWinState(next);
-        try { if (typeof localStorage !== "undefined") localStorage.setItem(SC_LIVE_WIN_STORAGE_KEY, next); } catch {}
-      }, []);
+        if (typeof onLiveWinChange === "function") onLiveWinChange(next);
+        else {
+          setLocalLiveWinState(next);
+          try { if (typeof localStorage !== "undefined") localStorage.setItem(SC_LIVE_WIN_STORAGE_KEY, next); } catch {}
+        }
+      }, [onLiveWinChange]);
 
       // 当前窗口构成解剖条（含 42% 兜底与 50% 墙虚线刻度）
       const nb = (sessionRow && sessionRow.noiseBreakdown) || null;
@@ -1650,6 +1649,153 @@
             h("div", { className: "sc-anatomy-mark", style: { left: "50%", borderColor: "var(--cl-crit)" } }))));
     }
 
+    /** 单会话全周期多轮节约账单（按 2 倍可视高度游标分批加载，不展示总条数与页码，滚动或点击「显示更多」继续加载）。 */
+    function SessionSavingsBillTable(props) {
+      const { sessionId, roiMode = "prompt", refreshNonce = 0, onNotify } = props;
+      const wrapRef = useRef(null);
+      const reqGenRef = useRef(0);
+      const inFlightRef = useRef(false);
+      const [rows, setRows] = useState([]);
+      const [loading, setLoading] = useState(true);
+      const [loadingMore, setLoadingMore] = useState(false);
+      const [hasMore, setHasMore] = useState(false);
+      const [nextCursor, setNextCursor] = useState(null); // { ts, id }
+
+      const getBatchSize = useCallback(() => (
+        calcViewportBatchSize(wrapRef.current, 38, 20, 50)
+      ), []);
+
+      const rowUid = (ev) => `${ev.id || ""}:${ev.ts || 0}`;
+
+      const resetAndLoad = useCallback(async () => {
+        const gen = ++reqGenRef.current;
+        if (!sessionId) {
+          inFlightRef.current = false;
+          setRows([]);
+          setHasMore(false);
+          setNextCursor(null);
+          setLoading(false);
+          setLoadingMore(false);
+          return;
+        }
+        inFlightRef.current = true;
+        setLoading(true);
+        setLoadingMore(false);
+        setHasMore(false);
+        setNextCursor(null);
+        try {
+          const lim = getBatchSize();
+          const j = await apiJson(
+            `/api/resido/v2/savings?sessionId=${encodeURIComponent(sessionId)}&limit=${encodeURIComponent(String(lim))}`
+          );
+          if (gen !== reqGenRef.current) return;
+          const list = Array.isArray(j.events) ? j.events : [];
+          setRows(list);
+          const nextHasMore = !!j.hasMore && !!(j.nextBeforeTs) && list.length > 0;
+          setHasMore(nextHasMore);
+          setNextCursor(nextHasMore ? { ts: j.nextBeforeTs, id: j.nextBeforeId || "" } : null);
+        } catch (e) {
+          if (gen === reqGenRef.current && onNotify) onNotify("err", String((e && e.message) || e));
+        } finally {
+          if (gen === reqGenRef.current) {
+            inFlightRef.current = false;
+            setLoading(false);
+          }
+        }
+      }, [sessionId, getBatchSize, onNotify]);
+
+      const loadMore = useCallback(async () => {
+        if (inFlightRef.current || loading || loadingMore || !hasMore || !nextCursor || !sessionId) return;
+        const gen = reqGenRef.current;
+        const cur = nextCursor;
+        inFlightRef.current = true;
+        setLoadingMore(true);
+        try {
+          const lim = getBatchSize();
+          const qs = [
+            `sessionId=${encodeURIComponent(sessionId)}`,
+            `limit=${encodeURIComponent(String(lim))}`,
+            `beforeTs=${encodeURIComponent(String(cur.ts))}`,
+          ];
+          if (cur.id) qs.push(`beforeId=${encodeURIComponent(String(cur.id))}`);
+          const j = await apiJson(`/api/resido/v2/savings?${qs.join("&")}`);
+          if (gen !== reqGenRef.current) return;
+          const list = Array.isArray(j.events) ? j.events : [];
+          setRows((prev) => {
+            if (!list.length) return prev;
+            const seen = new Set(prev.map(rowUid));
+            const next = prev.slice();
+            for (const ev of list) {
+              const k = rowUid(ev);
+              if (!seen.has(k)) { seen.add(k); next.push(ev); }
+            }
+            return next;
+          });
+          const nextHasMore = !!j.hasMore && !!(j.nextBeforeTs) && list.length > 0;
+          setHasMore(nextHasMore);
+          setNextCursor(nextHasMore ? { ts: j.nextBeforeTs, id: j.nextBeforeId || "" } : null);
+        } catch (e) {
+          if (gen === reqGenRef.current && onNotify) onNotify("err", String((e && e.message) || e));
+        } finally {
+          if (gen === reqGenRef.current) {
+            inFlightRef.current = false;
+            setLoadingMore(false);
+          }
+        }
+      }, [sessionId, getBatchSize, onNotify, loading, loadingMore, hasMore, nextCursor]);
+
+      useEffect(() => {
+        setRows([]);
+        setHasMore(false);
+        setNextCursor(null);
+      }, [sessionId]);
+
+      useEffect(() => { resetAndLoad(); }, [sessionId, refreshNonce]);
+
+      return h("div", { className: "sc-deck-bd", ref: wrapRef },
+        loading && rows.length === 0
+          ? h("div", { className: "clv2-muted", style: { textAlign: "center", padding: 24 } }, t("ws.loading"))
+          : rows.length === 0
+            ? h("div", { className: "clv2-muted", style: { textAlign: "center", padding: 24 } }, t("sc.billEmpty"))
+            : h("div", { style: { overflowX: "auto" } },
+                h("table", { className: "ck2-tbl" },
+                  h("thead", null,
+                    h("tr", null,
+                      h("th", null, t("sc.billColTime")),
+                      h("th", null, t("sc.billColAction")),
+                      h("th", null, t("sc.billColRelease")),
+                      h("th", null, t("sc.billColSteps")),
+                      h("th", null, t("sc.billColCost")),
+                      h("th", null, t("sc.billColNet")),
+                      h("th", null, t("sc.billColStatus")))),
+                  h("tbody", null,
+                    rows.map((ev, idx) => {
+                      const netV = roiMode === "kv" ? ev.realKvNetSaved : ev.realPromptNetSaved;
+                      const paid = roiMode === "kv" ? ev.paidBackKv : ev.paidBackPrompt;
+                      return h("tr", { key: `${ev.id || ev.ts}-${idx}` },
+                        h("td", { className: "ck-mono", style: { fontSize: 11.5 } }, fmtTime(ev.ts)),
+                        h("td", null, h("span", { className: "clv2-pill " + (ev.isPrune ? "" : "acc") }, ev.isPrune ? t("sc.billActPrune") : t("sc.billActPage"))),
+                        h("td", { className: "ck-mono" }, fmtTok(ev.savedTokens)),
+                        h("td", { className: "ck-mono" },
+                          `${ev.effectiveSteps} 步`,
+                          ev.wasCapped ? h("span", { className: "clv2-muted", style: { marginLeft: 4, fontSize: 10.5 } }, `(${t("sc.billCapped", { raw: ev.observedSteps })})`) : null),
+                        h("td", { className: "ck-mono clv2-muted" }, `${fmtTok(ev.distillRawTokens)} / ${fmtTok(ev.kvPenalty)}`),
+                        h("td", { className: "ck-mono", style: { fontWeight: 700, color: netV < 0 ? "var(--cl-crit)" : "var(--cl-ok)" } }, fmtSignedTok(netV)),
+                        h("td", null,
+                          ev.stepsSource === "aged_fallback"
+                            ? h("span", { className: "clv2-pill" }, t("sc.billAged"))
+                            : ev.tailUnpaid
+                              ? h("span", { className: "clv2-pill warn" }, t("sc.billUnpaid"))
+                              : h("span", { className: "clv2-pill " + (paid ? "ok" : "warn") }, paid ? t("sc.billPaid") : t("sc.billUnpaid"))));
+                    }))),
+                h(LoadMoreFooter, {
+                  hasMore,
+                  loading: loading || loadingMore,
+                  itemCount: rows.length,
+                  onLoadMore: loadMore,
+                })));
+    }
+
     function SessionCockpitView(props) {
       useI18n();
       const {
@@ -1658,10 +1804,16 @@
       } = props;
 
       const [range, setRange] = useState("live"); // live | 24h | 7d | all
+      const [liveWin, setLiveWinState] = useState(readSavedLiveWin);
       const [roiMode, setRoiMode] = useState(readSavedRoiMode);
+      const setLiveWin = useCallback((w) => {
+        const next = Object.prototype.hasOwnProperty.call(SC_LIVE_WINDOW_MS, w) ? w : "30m";
+        setLiveWinState(next);
+        try { if (typeof localStorage !== "undefined") localStorage.setItem(SC_LIVE_WIN_STORAGE_KEY, next); } catch {}
+      }, []);
       const [subTab, setSubTab] = useState("memory"); // memory | bill
       const [opsAsideOpen, setOpsAsideOpen] = useState(() => initialSubTab === "timeline" || initialSubTab === "log");
-      const [opsCount, setOpsCount] = useState(0);
+      const [billRefreshNonce, setBillRefreshNonce] = useState(0);
       const [chartsOpen, setChartsOpen] = useState(() => mode !== "sidebar");
       const [gateManualOpen, setGateManualOpen] = useState(false);
       const [gateFlashKeys, setGateFlashKeys] = useState([]);
@@ -1677,7 +1829,6 @@
         lastGateIdRef.current = null;
         setGateFlashKeys([]);
         setGateManualOpen(false);
-        setOpsCount(0);
         return () => {
           if (flashTimerRef.current) { clearTimeout(flashTimerRef.current); flashTimerRef.current = null; }
         };
@@ -1757,6 +1908,7 @@
             body: JSON.stringify({ action: "distill-now", sessionId }),
           });
           if (onNotify) onNotify("ok", t("ws.distilledNow", { mode: r.distillMode || "?", count: fmtNum(r.shadowedCount) }));
+          setBillRefreshNonce((n) => n + 1);
           await load();
         } catch (e) {
           if (onNotify) onNotify("err", String((e && e.message) || e));
@@ -1778,7 +1930,6 @@
       const snrThresh = Number(eng.snrThreshold) || CLIENT_FALLBACKS.snrThreshold;
       const detail = (data && data.sessionDetail) || {};
       const stages = detail.runtimeStages || {};
-      const events = detail.savingsEvents || [];
       const criteriaFail = (stages.gate && stages.gate.criteriaFail) || {};
 
       const curP = sessRow && sessRow.pressureRatio != null ? Number(sessRow.pressureRatio) : null;
@@ -1932,6 +2083,8 @@
               h(SessionSawtoothCard, {
                 sessionId,
                 range,
+                liveWin,
+                onLiveWinChange: setLiveWin,
                 sessionRow: sessRow,
                 sessionDetail: detail,
                 timeline: data && data.timeline,
@@ -2040,7 +2193,7 @@
                 h("span", null, t("sc.tabMemory")),
                 h("span", { className: "clv2-pill ck-mono", style: { padding: "0 6px", fontSize: 11 } }, `${memActive} · 🔒${memLocked}`)),
               h("button", { type: "button", role: "tab", "aria-selected": subTab === "bill" ? "true" : "false", className: "sc-tab" + (subTab === "bill" ? " on" : ""), onClick: () => setSubTab("bill") },
-                h("span", null, `${t("sc.tabBill")} (${events.length})`))),
+                h("span", null, t("sc.tabBill")))),
             h("div", { style: { display: "inline-flex", alignItems: "center", gap: 8 } },
               loading ? h("span", { className: "clv2-muted", style: { fontSize: 11.5 } }, t("ws.loading")) : null,
               h("button", {
@@ -2058,8 +2211,7 @@
                 },
               },
                 h(Icon, { name: "list", size: 13 }),
-                h("span", null, t("sc.tabLog")),
-                opsCount > 0 ? h("span", { className: "clv2-pill ck-mono", style: { padding: "0 5px", fontSize: 10.5 } }, String(opsCount)) : null))),
+                h("span", null, t("sc.tabLog"))))),
 
           subTab === "memory"
             ? h("div", { className: "sc-mem-shell" },
@@ -2071,8 +2223,7 @@
                       h("div", { style: { display: "inline-flex", alignItems: "center", gap: 6, fontSize: 12.5, fontWeight: 600, color: "var(--cl-ink)", minWidth: 0 } },
                         h(Icon, { name: "list", size: 13 }),
                         h("span", { style: { whiteSpace: "nowrap" } }, t("sc.tabLog")),
-                        h("span", { className: "clv2-pill acc", style: { padding: "0 6px", fontSize: 10 } }, t("tl.onlyCurrent")),
-                        opsCount > 0 ? h("span", { className: "clv2-pill ck-mono", style: { padding: "0 5px", fontSize: 10.5 } }, String(opsCount)) : null),
+                        h("span", { className: "clv2-pill acc", style: { padding: "0 6px", fontSize: 10 } }, t("tl.onlyCurrent"))),
                       h(IconBtn, { icon: "close", sm: true, title: t("common.close"), onClick: () => setOpsAsideOpen(false) })),
                     h("div", { className: "sc-ops-aside-bd" },
                       h(TimelineView, {
@@ -2080,43 +2231,15 @@
                         compact: true,
                         sessionId,
                         lockSession: true,
-                        externalRange: range,
+                        externalRange: "all",
                         onNotify,
-                        onCountChange: setOpsCount,
                         onOpenWorkspace: () => setOpsAsideOpen(false),
                       })))) : null)
-            : h("div", { className: "sc-deck-bd" },
-                events.length === 0
-                  ? h("div", { className: "clv2-muted", style: { textAlign: "center", padding: 24 } }, t("sc.billEmpty"))
-                  : h("div", { style: { overflowX: "auto" } },
-                      h("table", { className: "ck2-tbl" },
-                        h("thead", null,
-                          h("tr", null,
-                            h("th", null, t("sc.billColTime")),
-                            h("th", null, t("sc.billColAction")),
-                            h("th", null, t("sc.billColRelease")),
-                            h("th", null, t("sc.billColSteps")),
-                            h("th", null, t("sc.billColCost")),
-                            h("th", null, t("sc.billColNet")),
-                            h("th", null, t("sc.billColStatus")))),
-                        h("tbody", null,
-                          events.map((ev, idx) => {
-                            const netV = roiMode === "kv" ? ev.realKvNetSaved : ev.realPromptNetSaved;
-                            const paid = roiMode === "kv" ? ev.paidBackKv : ev.paidBackPrompt;
-                            return h("tr", { key: `${ev.ts}-${idx}` },
-                              h("td", { className: "ck-mono", style: { fontSize: 11.5 } }, fmtTime(ev.ts)),
-                              h("td", null, h("span", { className: "clv2-pill " + (ev.isPrune ? "" : "acc") }, ev.isPrune ? t("sc.billActPrune") : t("sc.billActPage"))),
-                              h("td", { className: "ck-mono" }, fmtTok(ev.savedTokens)),
-                              h("td", { className: "ck-mono" },
-                                `${ev.effectiveSteps} 步`,
-                                ev.wasCapped ? h("span", { className: "clv2-muted", style: { marginLeft: 4, fontSize: 10.5 } }, `(${t("sc.billCapped", { raw: ev.observedSteps })})`) : null),
-                              h("td", { className: "ck-mono clv2-muted" }, `${fmtTok(ev.distillRawTokens)} / ${fmtTok(ev.kvPenalty)}`),
-                              h("td", { className: "ck-mono", style: { fontWeight: 700, color: netV < 0 ? "var(--cl-crit)" : "var(--cl-ok)" } }, fmtSignedTok(netV)),
-                              h("td", null,
-                                ev.stepsSource === "aged_fallback"
-                                  ? h("span", { className: "clv2-pill" }, t("sc.billAged"))
-                                  : ev.tailUnpaid
-                                    ? h("span", { className: "clv2-pill warn" }, t("sc.billUnpaid"))
-                                    : h("span", { className: "clv2-pill " + (paid ? "ok" : "warn") }, paid ? t("sc.billPaid") : t("sc.billUnpaid"))));
-                          })))))));
+            : h(SessionSavingsBillTable, {
+                key: sessionId,
+                sessionId,
+                roiMode,
+                refreshNonce: refreshNonce + billRefreshNonce,
+                onNotify,
+              })));
     }

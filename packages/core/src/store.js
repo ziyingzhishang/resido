@@ -1886,50 +1886,141 @@ export function openStore(bridgeDir, opts = {}) {
     return rows.map(hydrateCuration);
   }
 
-  /** 精确统计指定时间窗与过滤条件下的运作记录总条数（与 /api/resido/v2/timeline 4 表筛选口径 1:1 对齐）。 */
-  function countTimelineEvents(opts = {}) {
+  /** 单会话全周期多轮节约账单游标分页（不截断、不查总条数，与 getCockpitAnalytics ROI 核算口径 1:1 同源）。 */
+  function listSessionSavingsEvents(opts = {}) {
     const sid = opts.sessionId ? String(opts.sessionId).trim() : "";
-    const typ = String(opts.type || "all").trim();
-    const sinceMs = Number.isFinite(Number(opts.sinceMs)) && Number(opts.sinceMs) > 0 ? Number(opts.sinceMs) : 0;
-    const untilMs = Number.isFinite(Number(opts.untilMs)) && Number(opts.untilMs) > 0 ? Number(opts.untilMs) : 0;
-    const hideNoise = !!opts.hideNoise;
-    const onlyAnomaly = !!opts.onlyAnomaly;
-    const injectedOnly = opts.injectedOnly !== false;
+    if (!sid) return { events: [], hasMore: false, nextBeforeTs: null, nextBeforeId: "" };
+    const lim = Math.max(1, Math.min(200, Number(opts.limit) || 30));
+    const beforeTs = Number(opts.beforeTs) > 0 ? Number(opts.beforeTs) : 0;
+    const beforeId = String(opts.beforeId || "").trim();
+    const now = Number(opts.now) || Date.now();
+    const MIN_MS = 60 * 1000;
+    const DAY_MS = 24 * 3600 * 1000;
 
-    const countTable = (table, extraConds = []) => {
-      const conds = [...extraConds];
-      const params = [];
-      if (sid) { conds.push("session_id = ?"); params.push(sid); }
-      if (sinceMs > 0) { conds.push("created_at >= ?"); params.push(sinceMs); }
-      if (untilMs > 0) { conds.push("created_at <= ?"); params.push(untilMs); }
-      const where = conds.length ? ("WHERE " + conds.join(" AND ")) : "";
-      const row = db.prepare(`SELECT COUNT(*) AS n FROM ${table} ${where}`).get(...params);
-      return Number(row && row.n) || 0;
+    const ckRows = db.prepare(
+      `SELECT id, trigger_source, distill_mode, before_tokens, after_tokens,
+              llm_input_tokens, llm_output_tokens, llm_cached_tokens, created_at
+       FROM checkpoints
+       WHERE session_id = ? AND status = 'applied'
+       ORDER BY created_at ASC, rowid ASC`
+    ).all(sid);
+    if (!ckRows.length) return { events: [], hasMore: false, nextBeforeTs: null, nextBeforeId: "" };
+
+    const ticks = db.prepare(
+      `SELECT count, created_at FROM gate_events WHERE session_id = ? ORDER BY created_at ASC`
+    ).all(sid).map((r) => ({ ts: Number(r.created_at) || 0, count: Number(r.count) || 1 }));
+
+    const sumGateStepsInWindow = (startExclusive, endInclusive) => {
+      if (!ticks.length || endInclusive <= startExclusive) return 0;
+      let lo = 0, hi = ticks.length;
+      while (lo < hi) {
+        const mid = (lo + hi) >> 1;
+        if (ticks[mid].ts <= startExclusive) lo = mid + 1;
+        else hi = mid;
+      }
+      let sum = 0;
+      for (let i = lo; i < ticks.length && ticks[i].ts <= endInclusive; i++) {
+        sum += ticks[i].count;
+      }
+      return sum;
     };
 
-    let total = 0;
-    if (typ === "all" || typ === "checkpoint") {
-      const extra = [];
-      if (onlyAnomaly) {
-        extra.push("(status = 'rolled_back' OR (status = 'skipped' AND (skip_reason LIKE '%fail%' OR skip_reason LIKE '%error%' OR skip_reason LIKE '%timeout%')))");
-      } else if (hideNoise) {
-        extra.push("status != 'skipped'");
+    const pageTsList = [];
+    const evList = ckRows.map((r) => {
+      const isPrune = r.trigger_source === "intra-turn-prune" || r.distill_mode === "tool-prune";
+      const before = Number(r.before_tokens) || 0;
+      const after = Number(r.after_tokens) || 0;
+      const saved = Math.max(0, before - after);
+      const ts = Number(r.created_at) || 0;
+      const recIn = Math.max(0, Number(r.llm_input_tokens) || 0);
+      const recOut = Math.max(0, Number(r.llm_output_tokens) || 0);
+      const recCached = Math.min(recIn, Math.max(0, Number(r.llm_cached_tokens) || 0));
+      const dmStr = String(r.distill_mode || "");
+      let rowIn = recIn;
+      let rowOut = recOut;
+      if (!isPrune && dmStr.startsWith("llm") && recIn === 0 && recOut === 0) {
+        rowIn = dmStr === "llm-delta" ? 7000 : (dmStr === "llm-predistill" ? 9000 : 10800);
+        rowOut = dmStr === "llm-delta" ? 500 : (dmStr === "llm-predistill" ? 1000 : 1200);
       }
-      total += countTable("checkpoints", extra);
+      if (!isPrune) pageTsList.push(ts);
+      return {
+        id: String(r.id || ""),
+        ts,
+        isPrune,
+        triggerSource: r.trigger_source || "unknown",
+        distillMode: r.distill_mode || "unknown",
+        before,
+        after,
+        saved,
+        rowIn,
+        rowOut,
+        recCached,
+      };
+    });
+
+    let pagePtr = 0;
+    const detailed = [];
+    for (const ev of evList) {
+      while (pagePtr < pageTsList.length && pageTsList[pagePtr] <= ev.ts) pagePtr += 1;
+      const nextPageTs = pagePtr < pageTsList.length ? pageTsList[pagePtr] : now;
+      const endTs = ev.isPrune ? Math.min(nextPageTs, ev.ts + 30 * MIN_MS) : nextPageTs;
+      const observedSteps = sumGateStepsInWindow(ev.ts, endTs);
+      const agedFallback = observedSteps === 0 && (now - ev.ts) > DEFAULT_RETENTION_CONFIG.gateLogMaxAgeDays * DAY_MS;
+
+      const mt = computeMultiTurnEventRoi({
+        savedTokens: ev.saved,
+        afterTokens: ev.after,
+        llmInputTokens: ev.rowIn,
+        llmOutputTokens: ev.rowOut,
+        cachedInputTokens: ev.recCached,
+        isPrune: ev.isPrune,
+        observedSteps,
+        agedFallback,
+      });
+      detailed.push({
+        id: ev.id,
+        ts: ev.ts,
+        isPrune: ev.isPrune,
+        triggerSource: ev.triggerSource,
+        distillMode: ev.distillMode,
+        beforeTokens: ev.before,
+        afterTokens: ev.after,
+        savedTokens: ev.saved,
+        observedSteps: mt.observedSteps,
+        effectiveSteps: mt.effectiveSteps,
+        wasCapped: mt.wasCapped,
+        stepsSource: mt.stepsSource,
+        distillRawTokens: mt.distillRawTokens,
+        distillWeightedCost: mt.distillWeightedCost,
+        kvPenalty: mt.kvPenalty,
+        realPromptNetSaved: mt.realPromptNetSaved,
+        realKvNetSaved: mt.realKvNetSaved,
+        paidBackPrompt: mt.paidBackPrompt,
+        paidBackKv: mt.paidBackKv,
+        tailUnpaid: mt.tailUnpaid,
+        roiMultiple: mt.roiMultiple,
+      });
     }
-    if (typ === "all" || typ === "gate") {
-      const extra = [];
-      if (onlyAnomaly || hideNoise) extra.push("verdict NOT IN ('optimal', 'optimal_agg')");
-      total += countTable("gate_events", extra);
-    }
-    if (!onlyAnomaly && (typ === "all" || typ === "curation")) {
-      total += countTable("curation_log");
-    }
-    if (!onlyAnomaly && (typ === "all" || typ === "recall")) {
-      const extra = injectedOnly ? ["hit_count > 0"] : [];
-      total += countTable("recall_events", extra);
-    }
-    return total;
+
+    detailed.sort((a, b) => {
+      const dt = (b.ts || 0) - (a.ts || 0);
+      if (dt !== 0) return dt;
+      return a.id < b.id ? 1 : a.id > b.id ? -1 : 0;
+    });
+
+    const afterCursor = beforeTs > 0
+      ? detailed.filter((ev) => (ev.ts || 0) < beforeTs || (beforeId && (ev.ts || 0) === beforeTs && ev.id < beforeId))
+      : detailed;
+
+    const hasMore = afterCursor.length > lim;
+    const page = afterCursor.slice(0, lim);
+    const tail = hasMore && page.length ? page[page.length - 1] : null;
+    return {
+      events: page,
+      hasMore,
+      nextBeforeTs: tail ? tail.ts : null,
+      nextBeforeId: tail ? tail.id : "",
+    };
   }
 
   /** 按会话汇总统计（供工作台顶部会话选择器与全局概览）。 */
@@ -3266,7 +3357,7 @@ export function openStore(bridgeDir, opts = {}) {
     listRecallEvents,
     getRecallSummary,
     listCurationLog,
-    countTimelineEvents,
+    listSessionSavingsEvents,
     listSessionSummaries,
     upsertSessionSnapshot,
     listSessionSnapshots,

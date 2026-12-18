@@ -283,6 +283,73 @@
           : null);
     }
 
+    /** 查找最近的可纵向滚动容器（用于估算 2 屏可视区高度与 IntersectionObserver root）。 */
+    function findScrollAncestor(el) {
+      if (!el || typeof window === "undefined" || typeof window.getComputedStyle !== "function") return null;
+      let cur = el;
+      while (cur && cur !== document.body && cur !== document.documentElement) {
+        try {
+          const st = window.getComputedStyle(cur);
+          const oy = st && st.overflowY;
+          if ((oy === "auto" || oy === "scroll" || oy === "overlay") && cur.clientHeight >= 160) {
+            return cur;
+          }
+        } catch { /* ignore */ }
+        cur = cur.parentElement;
+      }
+      return null;
+    }
+
+    /** 按 2 个可视区域高度动态估算单批游标加载条数（避免硬编码过小或一次拉取过重）。 */
+    function calcViewportBatchSize(el, itemHeightPx = 80, minBatch = 12, maxBatch = 40) {
+      let vh = 500;
+      try {
+        const sc = findScrollAncestor(el);
+        if (sc && sc.clientHeight >= 160) vh = sc.clientHeight;
+        else if (el && el.clientHeight >= 160) vh = el.clientHeight;
+        else if (typeof window !== "undefined" && Number(window.innerHeight) > 0) vh = Math.round(window.innerHeight * 0.55);
+      } catch { /* ignore */ }
+      const raw = Math.ceil((Math.max(240, vh) * 2) / Math.max(20, Number(itemHeightPx) || 80));
+      return clampNum(raw, minBatch, maxBatch);
+    }
+
+    /** 游标增量加载底部条（不展示总条数与页码：滚近底部自动触发 + 显式「显示更多」兜底按钮）。 */
+    function LoadMoreFooter(props) {
+      const { hasMore = false, loading = false, itemCount = 0, onLoadMore = null, compact = false } = props;
+      const sentinelRef = useRef(null);
+      const onLoadMoreRef = useRef(onLoadMore);
+      onLoadMoreRef.current = onLoadMore;
+
+      useEffect(() => {
+        if (!hasMore || loading) return;
+        const node = sentinelRef.current;
+        if (!node || typeof IntersectionObserver !== "function") return;
+        let obs = null;
+        try {
+          const root = findScrollAncestor(node.parentElement || node);
+          obs = new IntersectionObserver((entries) => {
+            if (entries && entries.some((e) => e && e.isIntersecting)) {
+              if (typeof onLoadMoreRef.current === "function") onLoadMoreRef.current();
+            }
+          }, { root: root || null, rootMargin: "120px 0px" });
+          obs.observe(node);
+        } catch { /* fail-soft */ }
+        return () => { try { if (obs) obs.disconnect(); } catch {} };
+      }, [hasMore, loading, itemCount]);
+
+      if (!hasMore && itemCount <= 0) return null;
+
+      return h("div", { ref: sentinelRef, className: "cl-loadmore" + (compact ? " compact" : "") },
+        hasMore
+          ? h("button", {
+              type: "button",
+              className: "clv2-btn sm cl-loadmore-btn",
+              disabled: loading,
+              onClick: () => { if (!loading && typeof onLoadMore === "function") onLoadMore(); },
+            }, loading ? t("pager.loadingMore") : t("pager.loadMore"))
+          : h("span", { className: "cl-loadmore-end" }, t("pager.allLoaded")));
+    }
+
     // ==================== v2.9 数值格式化、VM 安全 Observer 与高分屏 Canvas 绘图器 ====================
     function clampNum(v, min, max) {
       const n = Number(v);

@@ -1536,7 +1536,6 @@ export function registerV2Routes(ctx, opts) {
           return json({
             ok: true,
             events: [],
-            totalCount: 0,
             hasMore: false,
             nextBeforeTs: null,
             nextBeforeKeys: [],
@@ -1637,25 +1636,49 @@ export function registerV2Routes(ctx, opts) {
               ? Array.from(new Set([...beforeKeysSet, ...curSameKeys]))
               : curSameKeys)
           : [];
-        const totalCount = !q && typeof store.countTimelineEvents === "function"
-          ? store.countTimelineEvents({
-              sessionId: sid,
-              type: typ,
-              sinceMs: sinceMs > 0 ? sinceMs : undefined,
-              untilMs: untilMs > 0 ? untilMs : undefined,
-              hideNoise,
-              onlyAnomaly,
-              injectedOnly: true,
-            })
-          : (beforeTs > 0 ? null : filtered.length);
         return json({
           ok: true,
           events: page,
-          totalCount,
           hasMore,
           nextBeforeTs,
           nextBeforeKeys,
           maintenance: typeof store.previewMaintenance === "function" ? store.previewMaintenance() : null,
+        });
+      } catch (e) {
+        return json({ ok: false, error: String((e && e.message) || e) }, 500);
+      }
+    },
+  });
+
+  // 7b. GET /api/resido/v2/savings?sessionId=...&limit=30&beforeTs=&beforeId= — 单会话全周期多轮节约账单游标分页
+  reg({
+    path: "/api/resido/v2/savings",
+    methods: ["GET", "HEAD"],
+    requestBody: "buffered",
+    fetch: (request) => {
+      try {
+        const u = new URL(String((request && request.url) || ""), "http://local");
+        const sid = String(u.searchParams.get("sessionId") || "").trim();
+        const lim = Math.max(1, Math.min(200, Number(u.searchParams.get("limit")) || 30));
+        const beforeTs = Number(u.searchParams.get("beforeTs")) || 0;
+        const beforeId = String(u.searchParams.get("beforeId") || "").trim();
+        if (!sid || typeof store.listSessionSavingsEvents !== "function") {
+          return json({ ok: true, events: [], hasMore: false, nextBeforeTs: null, nextBeforeId: "" });
+        }
+        const res = store.listSessionSavingsEvents({
+          sessionId: sid,
+          limit: lim,
+          beforeTs,
+          beforeId,
+          now: Date.now(),
+        });
+        return json({
+          ok: true,
+          sessionId: sid,
+          events: res.events || [],
+          hasMore: !!res.hasMore,
+          nextBeforeTs: res.nextBeforeTs ?? null,
+          nextBeforeId: res.nextBeforeId || "",
         });
       } catch (e) {
         return json({ ok: false, error: String((e && e.message) || e) }, 500);
@@ -2106,20 +2129,6 @@ export function registerV2Routes(ctx, opts) {
           || (s.stateKind !== "live" && s.snr != null && s.snr < (trigCfg.snrThreshold || DEFAULT_SNR_CONFIG.snrThreshold) && !isDeferredQuiet(s.snrReason))
         ).length;
 
-        const opsSinceMs = range === "24h" ? (now - 24 * 3600 * 1000)
-          : range === "7d" ? (now - 7 * 24 * 3600 * 1000)
-          : range === "30d" ? (now - 30 * 24 * 3600 * 1000)
-          : 0;
-        const opsLogTotal = typeof store.countTimelineEvents === "function"
-          ? store.countTimelineEvents({
-              sessionId: sid || undefined,
-              type: "all",
-              sinceMs: opsSinceMs > 0 ? opsSinceMs : undefined,
-              hideNoise: true,
-              onlyAnomaly: false,
-              injectedOnly: true,
-            })
-          : null;
         const apiLatencyMs = Math.round((performance.now() - t0) * 100) / 100;
         const payload = {
           ok: true,
@@ -2127,7 +2136,6 @@ export function registerV2Routes(ctx, opts) {
           sessionId: sid,
           generatedAt: now,
           apiLatencyMs,
-          opsLogTotal,
           retentionNote: (range === "30d" || range === "all") ? `守门/召回日志滚动保留 ${DEFAULT_RETENTION_CONFIG.gateLogMaxAgeDays} 天` : null,
           engineStatus: {
             pluginGate: gateState(bridgeDir),
