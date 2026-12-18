@@ -23,7 +23,7 @@ export const LLM_DISTILL_TAG = "✨llm";
 export const OFFICIAL_PRESERVED_TAG = "✨official+mk";
 const MUSTKEEP_HEADER = "〔未结事项·必保留〕";
 
-const DEFAULT_CFG = Object.freeze({
+export const DEFAULT_LLM_DISTILL_CONFIG = Object.freeze({
   enabled: true,
   mode: "inherit",            // "inherit"（继承当前会话模型） | "custom"（指定 provider+model）
   provider: "",
@@ -33,6 +33,7 @@ const DEFAULT_CFG = Object.freeze({
   maxInputChars: 24000,
   officialMode: "structured-schema", // "structured-schema"（默认，优先用严格 6 槽工作集替代宿主散文） | "preserve-official"
 });
+const DEFAULT_CFG = DEFAULT_LLM_DISTILL_CONFIG;
 
 /** Iter 12A + Phase 3 + Schema v2 严格六槽增量蒸馏系统提示词（支持 keep/drop/replace/retire/add，严禁散文与僵尸决策）。 */
 const DISTILL_DELTA_SYSTEM_PROMPT = [
@@ -1255,6 +1256,7 @@ export async function distillWithLlm(opts) {
 }
 
 export default {
+  DEFAULT_LLM_DISTILL_CONFIG,
   effectiveLlmDistillSwitch,
   readLlmDistillConfig,
   writeLlmDistillConfig,

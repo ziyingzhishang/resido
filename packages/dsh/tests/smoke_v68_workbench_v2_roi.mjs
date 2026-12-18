@@ -172,6 +172,8 @@ console.log("\n[2] store.getCockpitAnalytics() 多轮真实核算与 sessionDeta
     ok(singleData.sessionDetail.savingsEvents[0].tailUnpaid === true && singleData.sessionDetail.savingsEvents[1].observedSteps === 6,
       "明细顺序与每笔观测步数精确无误（最新尾轮 0 步，前次 6 步）");
     ok(singleData.sessionDetail.sawtoothHistory.length === 4, "sawtoothHistory 为每次换页生成 before/after 双点（2×2=4 点）");
+    ok(singleData.sessionDetail.sawtoothHistory.filter((p) => String(p.event || "").endsWith("_after")).every((p) => p.snr === null),
+      "sawtoothHistory 历史 *_after 点不编造假 +18% SNR（无实测值时如实置 null）");
     ok(singleData.sessionDetail.runtimeStages.gate.checks === 6 && singleData.sessionDetail.runtimeStages.pages.applied === 2,
       "runtimeStages 精确汇聚守门、召回、瘦身与换页实况");
   } finally {
@@ -191,8 +193,9 @@ console.log("\n[3] 轻量实时脉搏 RingBuffer 与 /api/resido/v2/live-pulse �
     for (let i = 0; i < 420; i++) {
       collector.pushGlobal({ ts: t0 + i * 1000, cumSaved: i * 100, deltaSaved: 100, maxPressure: 0.35, avgPressure: 0.28, activeCount: 2 });
     }
-    for (let i = 0; i < 180; i++) {
-      collector.pushSession("ses-live-1", { ts: t0 + i * 1000, pressure: 0.2 + (i % 20) * 0.01, snr: 0.65, tokens: 25000, maxTokens: 128000 });
+    const sessCount = PULSE_SESSION_MAX + 60;
+    for (let i = 0; i < sessCount; i++) {
+      collector.pushSession("ses-live-1", { ts: t0 + i * 500, pressure: 0.2 + (i % 20) * 0.01, snr: 0.65, tokens: 25000, maxTokens: 128000 });
     }
     const qAll = collector.query({});
     ok(qAll.globalPoints.length === PULSE_GLOBAL_MAX, `全局缓冲严格封顶为 ${PULSE_GLOBAL_MAX} 点（got=${qAll.globalPoints.length}）`);
@@ -256,6 +259,20 @@ console.log("\n[3] 轻量实时脉搏 RingBuffer 与 /api/resido/v2/live-pulse �
     const jAlias = JSON.parse(await rAlias.text());
     ok(jAlias.ok === true && jAlias.globalPoints.length === 0, "兼容别名路径增量查询行为完全一致");
 
+    // 3c2. /api/resido/v2/timeline 单会话严格隔离（strictSession=1 缺 sessionId 绝不泄漏全局，带 sessionId 仅返本会话）
+    store.recordCheckpoint({ id: "ck-scope-1", sessionId: "ses-scope-a", status: "applied", beforeTokens: 15000, afterTokens: 6000, createdAt: Date.now() - 2000 });
+    store.recordCheckpoint({ id: "ck-scope-2", sessionId: "ses-scope-b", status: "applied", beforeTokens: 18000, afterTokens: 7000, createdAt: Date.now() - 1000 });
+    const tlRoute = routes.get("/api/resido/v2/timeline");
+    const jTlAll = JSON.parse(await (await tlRoute({ url: "http://local/api/resido/v2/timeline?type=all&limit=20&hideNoise=1" })).text());
+    const jTlStrictEmpty = JSON.parse(await (await tlRoute({ url: "http://local/api/resido/v2/timeline?type=all&limit=20&strictSession=1" })).text());
+    const jTlScopeA = JSON.parse(await (await tlRoute({ url: "http://local/api/resido/v2/timeline?type=all&limit=20&strictSession=1&sessionId=ses-scope-a&hideNoise=1" })).text());
+    ok(jTlAll.events.some((e) => e.sessionId === "ses-scope-a") && jTlAll.events.some((e) => e.sessionId === "ses-scope-b"),
+      "全局 timeline 无 sessionId 时返回全部会话运作记录");
+    ok(jTlStrictEmpty.ok === true && jTlStrictEmpty.events.length === 0,
+      "strictSession=1 但未传 sessionId 时返回空列表，杜绝意外泄漏全部会话");
+    ok(jTlScopeA.events.length >= 1 && jTlScopeA.events.every((e) => e.sessionId === "ses-scope-a"),
+      "strictSession=1&sessionId=ses-scope-a 仅返回当前会话运作记录");
+
     // 3d. 变化感知防冲刷：连续 3s 静默采样不膨胀刷空 8H 历史，压力显著变化立即落点
     const idleCollector = createLivePulseCollector({
       bridgeDir: tmpDir,
@@ -274,6 +291,28 @@ console.log("\n[3] 轻量实时脉搏 RingBuffer 与 /api/resido/v2/live-pulse �
     const afterJumpCnt = idleCollector.query({}).globalPoints.length;
     ok(afterJumpCnt === 2, `压力变化 >=0.2% 立即实时落点（got=${afterJumpCnt}）`);
     idleCollector.dispose();
+
+    // 3e. 全局唯一真源（SSOT）元数据契约校验：/settings 下发 defaults + bounds，/cockpit 下发 hardCeiling + retentionDays
+    const rSet = await routes.get("/api/resido/v2/settings")({ method: "GET", url: "http://local/api/resido/v2/settings" });
+    const jSet = JSON.parse(await rSet.text());
+    ok(jSet.ok === true
+      && jSet.defaults && jSet.defaults.llmDistill && jSet.defaults.llmDistill.maxTokens === 2400
+      && jSet.defaults.trigger && jSet.defaults.trigger.keepRecentTurns === 2
+      && jSet.bounds && Array.isArray(jSet.bounds.imgKeepRecent) && jSet.bounds.imgKeepRecent[0] === 0 && jSet.bounds.imgKeepRecent[1] === 16
+      && Array.isArray(jSet.bounds.keepRecentTurns) && jSet.bounds.keepRecentTurns[0] === 1 && jSet.bounds.keepRecentTurns[1] === 6,
+      "/settings 精确下发后端 SSOT defaults(llmMaxTok=2400, keepRecentTurns=2) 与 bounds(imgKeepRecent=0..16)");
+    const rCk = await routes.get("/api/resido/v2/cockpit")({ method: "GET", url: "http://local/api/resido/v2/cockpit?range=24h" });
+    const jCk = JSON.parse(await rCk.text());
+    ok(jCk.ok === true && jCk.engineStatus && jCk.engineStatus.hardCeiling === 0.50 && jCk.engineStatus.retentionDays === 7,
+      "/cockpit engineStatus 精确下发内核 SSOT hardCeiling=0.50 与 retentionDays=7");
+    const rPostSet = await routes.get("/api/resido/v2/settings")({
+      method: "POST",
+      url: "http://local/api/resido/v2/settings",
+      json: async () => ({ pruner: { waterlineBulkRatio: 0.65, waterlineHighValueRatio: 0.40 } }),
+    });
+    const jPostSet = JSON.parse(await rPostSet.text());
+    ok(jPostSet.ok === true && jPostSet.pruner && jPostSet.pruner.waterlineBulkRatio === 0.65 && jPostSet.pruner.waterlineHighValueRatio === 0.65,
+      "POST /settings 强制滞回水线不变式（waterlineHighValueRatio >= waterlineBulkRatio），消灭保存值与运行值不一致");
 
     collector.dispose();
     ok(collector.query({}).globalPoints.length === 0, "collector.dispose() 清空全部内存缓冲零残留");
@@ -365,15 +404,32 @@ console.log("\n[4] client.js VM 无头渲染：全局驾驶舱 + 单会话驾驶
       renderedWorkingSet: { text: "mock ws", tokens: 640, maxTokens: 2400 },
       resolved: [], recentCheckpoints: [],
     },
-    "/api/resido/v2/timeline": { ok: true, events: [], hasMore: false },
+    "/api/resido/v2/timeline": {
+      ok: true,
+      hasMore: false,
+      events: [
+        { kind: "checkpoint", ts: now - 30000, sessionId: "ses-vm-1", sessionTitle: "单会话联调", data: { id: "ck-vm-1", status: "applied", triggerSource: "snr-degraded", distillMode: "llm-delta", beforeTokens: 32000, afterTokens: 12000, durationMs: 850 } },
+        { kind: "checkpoint", ts: now - 15000, sessionId: "ses-vm-other", sessionTitle: "其它会话记录", data: { id: "ck-vm-2", status: "applied", triggerSource: "snr-degraded", distillMode: "llm-delta", beforeTokens: 28000, afterTokens: 10000, durationMs: 720 } },
+      ],
+    },
   };
 
   let loaded = null;
+  const fetchedUrls = [];
   const sandbox = {
     window: { __ModuleLoader__: { load(m) { loaded = m.factory((n) => (n === "react" ? fakeReact : {})); } }, addEventListener: () => {}, removeEventListener: () => {} },
     fetch: async (url) => {
+      fetchedUrls.push(String(url || ""));
       const p = String(url || "").split("?")[0];
-      const body = mockData[p] || { ok: true };
+      let body = mockData[p] || { ok: true };
+      if (p === "/api/resido/v2/timeline") {
+        const u = new URL(String(url || ""), "http://local");
+        const qSid = u.searchParams.get("sessionId");
+        const strict = u.searchParams.get("strictSession") === "1";
+        const allEvs = (body && body.events) || [];
+        const evs = strict && !qSid ? [] : (qSid ? allEvs.filter((e) => e.sessionId === qSid) : allEvs);
+        body = { ...body, events: evs };
+      }
       return { ok: true, status: 200, text: async () => JSON.stringify(body), json: async () => body };
     },
     setTimeout, clearTimeout, setInterval: () => 1, clearInterval: () => {}, URL, console,
@@ -446,6 +502,33 @@ console.log("\n[4] client.js VM 无头渲染：全局驾驶舱 + 单会话驾驶
   const mainSlot = slots.find((s) => s.spec && s.spec.name === "main");
   const convSlot = slots.find((s) => s.spec && s.spec.name === "conversation.view");
   const sideSlot = slots.find((s) => s.spec && s.spec.name === "sidebar.right.pane.tab");
+  const panelSlot = slots.find((s) => s.spec && s.spec.name === "sidebar.panellist");
+
+  // 多语言标签检查（上下文治理 / Context Governance / コンテキスト管理）
+  ok(panelSlot && panelSlot.spec.label() === "上下文治理" && convSlot && convSlot.spec.label() === "上下文治理",
+    "zh-CN 会话顶部与侧边栏标签统一为「上下文治理」");
+  if (loaded.__i18n) {
+    loaded.__i18n.setLocalePref("en");
+    ok(panelSlot.spec.label() === "Context Governance" && convSlot.spec.label() === "Context Governance",
+      "en 会话顶部与侧边栏标签统一为「Context Governance」");
+    loaded.__i18n.setLocalePref("ja");
+    ok(panelSlot.spec.label() === "コンテキスト管理" && convSlot.spec.label() === "コンテキスト管理",
+      "ja 会话顶部与侧边栏标签统一为「コンテキスト管理」");
+    loaded.__i18n.setLocalePref("zh-HK");
+    ok(panelSlot.spec.label() === "上下文治理" && convSlot.spec.label() === "上下文治理",
+      "zh-HK 会话顶部与侧边栏标签统一为「上下文治理」");
+    loaded.__i18n.setLocalePref("zh-TW");
+    ok(panelSlot.spec.label() === "上下文治理" && convSlot.spec.label() === "上下文治理",
+      "zh-TW 会话顶部与侧边栏标签统一为「上下文治理」");
+    loaded.__i18n.setLocalePref("zh-CN");
+  }
+
+  fetchedUrls.length = 0;
+  const globalLogTxt = await hydrate(mainSlot.comp, mainSlot.spec.inject());
+  const globalTlUrls = fetchedUrls.filter((u) => u.startsWith("/api/resido/v2/timeline"));
+  ok(globalTlUrls.length > 0 && globalTlUrls.every((u) => !u.includes("sessionId=") && !u.includes("strictSession=1"))
+     && globalLogTxt.includes("单会话联调") && globalLogTxt.includes("其它会话记录"),
+    "全局驾驶舱右侧运作记录拉取并展示全部会话的运作记录");
 
   const globalTxt = await hydrate(mainSlot.comp, mainSlot.spec.inject(), "检视");
   ok(globalTxt.includes("多轮真实净节约") && globalTxt.includes("+185.0K") && globalTxt.includes("尾轮未回本") && globalTxt.includes("多轮真实节约拆解") && globalTxt.includes("近 8H 实时分时") && globalTxt.includes("换页") && globalTxt.includes("瘦身") && globalTxt.includes("召回"),
@@ -456,12 +539,16 @@ console.log("\n[4] client.js VM 无头渲染：全局驾驶舱 + 单会话驾驶
     "点击顶栏「需关注」打开全局右侧栏展示需关注会话列表，而非直接跳转进入单个会话");
 
   const convTxt = await hydrate(convSlot.comp, convSlot.spec.inject("ses-vm-1"));
-  ok(convTxt.includes("● 实时") && convTxt.includes("实时上下文锯齿削峰") && convTxt.includes("信号") && convTxt.includes("噪声") && convTxt.includes("削峰") && !convTxt.includes("噪声明火") && convTxt.includes("4 阶段动态运行追踪") && convTxt.includes("✓ 6/6 纯净") && !convTxt.includes("✓ 锁定约束完整") && convTxt.includes("核心护栏") && convTxt.includes("任务推进") && convTxt.includes("Tier 0 固定护栏") && convTxt.includes("记忆注入") && convTxt.includes("~640 tok") && !convTxt.includes("工作集预算占用") && convTxt.includes("运作记录") && !convTxt.includes("仅看异常"),
-    "单会话驾驶舱 (conv) VM 水合渲染：保留顶部[实时|24H|7天|全部]分段器、主副分轨脉搏柱图例(信号/噪声/削峰/SNR)、只读记忆注入体积标、守门 6 判据纯净态默认折叠单行、融合语义分组工作记忆，且「运作记录」侧边栏默认收起");
+  ok(convTxt.includes("● 实时") && convTxt.includes("实时上下文锯齿削峰") && convTxt.includes("10 分钟") && convTxt.includes("30 分钟") && convTxt.includes("8 小时") && convTxt.includes("信号") && convTxt.includes("噪声") && convTxt.includes("削峰") && !convTxt.includes("噪声明火") && convTxt.includes("4 阶段动态运行追踪") && convTxt.includes("✓ 6/6 纯净") && !convTxt.includes("✓ 锁定约束完整") && convTxt.includes("核心护栏") && convTxt.includes("任务推进") && convTxt.includes("Tier 0 固定护栏") && convTxt.includes("记忆注入") && convTxt.includes("~640 tok") && !convTxt.includes("工作集预算占用") && convTxt.includes("运作记录") && !convTxt.includes("仅看异常"),
+    "单会话驾驶舱 (conv) VM 水合渲染：保留顶部[实时|24H|7天|全部]分段器、实时图表[10 分钟|30 分钟|8 小时]区间切换、主副分轨脉搏柱图例、只读记忆注入体积标、守门 6 判据纯净态默认折叠单行、融合语义分组工作记忆，且「运作记录」侧边栏默认收起");
 
+  fetchedUrls.length = 0;
   const convOpsOpenTxt = await hydrate(convSlot.comp, convSlot.spec.inject("ses-vm-1"), "运作记录");
-  ok(convOpsOpenTxt.includes("核心护栏") && convOpsOpenTxt.includes("仅看异常"),
-    "单会话工作记忆右上角点击「运作记录」按钮：右侧展开运作记录侧边栏并与左侧工作记忆同屏共存");
+  const singleTlUrls = fetchedUrls.filter((u) => u.startsWith("/api/resido/v2/timeline"));
+  ok(convOpsOpenTxt.includes("核心护栏") && convOpsOpenTxt.includes("仅看异常") && convOpsOpenTxt.includes("仅当前会话")
+     && singleTlUrls.length > 0 && singleTlUrls.every((u) => u.includes("strictSession=1") && u.includes("sessionId=ses-vm-1"))
+     && !convOpsOpenTxt.includes("其它会话记录"),
+    "单会话工作记忆右上角点击「运作记录」按钮：右侧展开运作记录侧边栏，严格仅拉取并展示当前会话记录（绝不含其它会话）");
 
   const billTxt = await hydrate(convSlot.comp, convSlot.spec.inject("ses-vm-1"), "多轮节约账单");
   ok(billTxt.includes("尾轮未回本") && billTxt.includes("已回本") && billTxt.includes("原 18 步封顶"),

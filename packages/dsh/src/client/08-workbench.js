@@ -3,7 +3,11 @@
 
     function SessionLedgerView(props) {
       useI18n();
-      const sid = String((props && (props.clSessionId || props.sessionId)) || "");
+      const rawSid = props && (props.clSessionId || props.sessionId);
+      const sid = typeof rawSid === "string"
+        ? rawSid.trim()
+        : (rawSid && typeof rawSid === "object" && typeof rawSid.id === "string" ? rawSid.id.trim()
+          : (rawSid && typeof rawSid === "object" && typeof rawSid.sessionId === "string" ? rawSid.sessionId.trim() : ""));
       const mode = (props && props.clMode) === "sidebar" ? "sidebar" : "conv";
       const [subTab, setSubTab] = useState(() => {
         const p = sid && _pendingSubTabBySid.get(sid);
@@ -175,7 +179,7 @@
       const [warnInspectNonce, setWarnInspectNonce] = useState(0);
       const [headerMeta, setHeaderMeta] = useState({
         warnCount: 0, warnSid: "", engineOn: true, dbBytes: 0,
-        gateMode: "act", snrThreshold: 0.35, pressureCeiling: 0.42,
+        gateMode: "act", snrThreshold: CLIENT_FALLBACKS.snrThreshold, pressureCeiling: CLIENT_FALLBACKS.softCeiling,
         prunerEnabled: true, recallEnabled: true, rollbackMode: "zero-copy",
         llmP50: 0, llmP95: 0,
       });
@@ -348,7 +352,7 @@
                   h("div", { className: "clv2-pop-v ck-mono", style: { color: "var(--cl-ok)" } }, String(headerMeta.gateMode || "act").toUpperCase())),
                 h("div", { className: "clv2-pop-cell" },
                   h("div", { className: "clv2-pop-k" }, "SNR / Ceiling"),
-                  h("div", { className: "clv2-pop-v ck-mono" }, `< ${Math.round((headerMeta.snrThreshold || 0.35) * 100)}% · ${Math.round((headerMeta.pressureCeiling || 0.42) * 100)}%`)),
+                  h("div", { className: "clv2-pop-v ck-mono" }, `< ${Math.round((headerMeta.snrThreshold || CLIENT_FALLBACKS.snrThreshold) * 100)}% · ${Math.round((headerMeta.pressureCeiling || CLIENT_FALLBACKS.softCeiling) * 100)}%`)),
                 h("div", { className: "clv2-pop-cell" },
                   h("div", { className: "clv2-pop-k" }, `${t("sc.billActPrune")} / ${t("tl.typeRecall")}`),
                   h("div", { className: "clv2-pop-v" }, `${headerMeta.prunerEnabled ? "ON" : "OFF"} / ${headerMeta.recallEnabled ? "ON" : "OFF"}`)),
@@ -617,7 +621,7 @@
           WorkbenchIcon);
         reg("main", { name: "main", key: "contextledger-console", inject: face }, ContextLedgerWorkbench);
 
-        // 2. 会话顶部视图栏入口（专属命名「记忆账本」，绝不与“上下文”泛词冲突；含工作记忆 + 本会话运作记录）
+        // 2. 会话顶部视图栏入口（上下文治理：含单会话实时追踪、工作记忆与本会话运作记录）
         reg("conversation.view", {
           name: "conversation.view",
           id: CONV_VIEW_ID,

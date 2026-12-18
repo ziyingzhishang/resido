@@ -122,6 +122,11 @@ export function readPrunerConfig(bridgeDir) {
   const thresholdChars = (j.thresholdChars !== undefined && j.thresholdTokens === undefined)
     ? clampInt(j.thresholdChars, DEFAULT_PRUNER_CONFIG.thresholdChars, 800, 30000)
     : clampInt(thresholdTokens * 2, DEFAULT_PRUNER_CONFIG.thresholdChars, 800, 30000);
+  const waterlineBulkRatio = clampRatio(j.waterlineBulkRatio, DEFAULT_PRUNER_CONFIG.waterlineBulkRatio, 0.15, 0.70);
+  const waterlineHighValueRatio = Math.max(
+    waterlineBulkRatio,
+    clampRatio(j.waterlineHighValueRatio, DEFAULT_PRUNER_CONFIG.waterlineHighValueRatio, 0.25, 0.85)
+  );
   return {
     enabled: j.enabled !== false,
     minStep: clampInt(j.minStep, DEFAULT_PRUNER_CONFIG.minStep, 2, 30),
@@ -133,8 +138,8 @@ export function readPrunerConfig(bridgeDir) {
     headChars: clampInt(j.headChars, DEFAULT_PRUNER_CONFIG.headChars, 100, 4000),
     tailChars: clampInt(j.tailChars, DEFAULT_PRUNER_CONFIG.tailChars, 100, 4000),
     triggerNoiseTokens: clampInt(j.triggerNoiseTokens, DEFAULT_PRUNER_CONFIG.triggerNoiseTokens, 2000, 80000),
-    waterlineBulkRatio: clampRatio(j.waterlineBulkRatio, DEFAULT_PRUNER_CONFIG.waterlineBulkRatio, 0.15, 0.70),
-    waterlineHighValueRatio: clampRatio(j.waterlineHighValueRatio, DEFAULT_PRUNER_CONFIG.waterlineHighValueRatio, 0.25, 0.85),
+    waterlineBulkRatio,
+    waterlineHighValueRatio,
     toolClassOverrides: normalizeToolClassOverrides(j.toolClassOverrides),
     minIntervalMs: clampInt(j.minIntervalMs, DEFAULT_PRUNER_CONFIG.minIntervalMs, 0, 300000),
     imageOffloadEnabled: j.imageOffloadEnabled !== false,
@@ -156,6 +161,11 @@ export function writePrunerConfig(bridgeDir, patch) {
     thresholdChars = clampInt(p.thresholdChars, cur.thresholdChars, 800, 30000);
     thresholdTokens = clampInt(Math.round(thresholdChars / 2), cur.thresholdTokens, 400, 15000);
   }
+  const nextBulkRatio = clampRatio(p.waterlineBulkRatio !== undefined ? p.waterlineBulkRatio : cur.waterlineBulkRatio, cur.waterlineBulkRatio, 0.15, 0.70);
+  const nextHighRatio = Math.max(
+    nextBulkRatio,
+    clampRatio(p.waterlineHighValueRatio !== undefined ? p.waterlineHighValueRatio : cur.waterlineHighValueRatio, cur.waterlineHighValueRatio, 0.25, 0.85)
+  );
   const next = {
     enabled: p.enabled !== undefined ? !!p.enabled : cur.enabled,
     minStep: clampInt(p.minStep !== undefined ? p.minStep : cur.minStep, cur.minStep, 2, 30),
@@ -167,8 +177,8 @@ export function writePrunerConfig(bridgeDir, patch) {
     headChars: clampInt(p.headChars !== undefined ? p.headChars : cur.headChars, cur.headChars, 100, 4000),
     tailChars: clampInt(p.tailChars !== undefined ? p.tailChars : cur.tailChars, cur.tailChars, 100, 4000),
     triggerNoiseTokens: clampInt(p.triggerNoiseTokens !== undefined ? p.triggerNoiseTokens : cur.triggerNoiseTokens, cur.triggerNoiseTokens, 2000, 80000),
-    waterlineBulkRatio: clampRatio(p.waterlineBulkRatio !== undefined ? p.waterlineBulkRatio : cur.waterlineBulkRatio, cur.waterlineBulkRatio, 0.15, 0.70),
-    waterlineHighValueRatio: clampRatio(p.waterlineHighValueRatio !== undefined ? p.waterlineHighValueRatio : cur.waterlineHighValueRatio, cur.waterlineHighValueRatio, 0.25, 0.85),
+    waterlineBulkRatio: nextBulkRatio,
+    waterlineHighValueRatio: nextHighRatio,
     toolClassOverrides: p.toolClassOverrides !== undefined ? normalizeToolClassOverrides(p.toolClassOverrides) : cur.toolClassOverrides,
     minIntervalMs: clampInt(p.minIntervalMs !== undefined ? p.minIntervalMs : cur.minIntervalMs, cur.minIntervalMs, 0, 300000),
     imageOffloadEnabled: p.imageOffloadEnabled !== undefined ? !!p.imageOffloadEnabled : cur.imageOffloadEnabled,

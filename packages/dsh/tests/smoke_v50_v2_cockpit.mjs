@@ -289,17 +289,20 @@ store.updateMemory(m1.id, { content: "严禁绕过沙箱与生产写保护" });
   ok(textDump.includes("全局驾驶舱") && textDump.includes("clv2-topbar2") && textDump.includes("clv2-scope-lbl") && !textDump.includes("clv2-scope-sel")
      && textDump.includes("策略与模型设置") && !textDump.includes("上下文工作台"),
      "client.js 全局面板升级为极简图标顶栏（无左上角会话下拉）+ 策略设置浮窗入口");
-  ok(convViewSlot && convViewSlot.spec.id === "contextledger-session" && convViewSlot.spec.label() === "Resido",
-     "client.js 在 conversation.view 注册专属品牌名「Resido」（绝不与“上下文”泛词冲突）");
+  const sidebarPanelSlot = registered.find((x) => x.spec && x.spec.name === "sidebar.panellist");
+  ok(sidebarPanelSlot && sidebarPanelSlot.spec.label() === "上下文治理",
+     "client.js 在 sidebar.panellist 注册「上下文治理」");
+  ok(convViewSlot && convViewSlot.spec.id === "contextledger-session" && convViewSlot.spec.label() === "上下文治理",
+     "client.js 在 conversation.view 注册「上下文治理」");
   const convProps = typeof convViewSlot.spec.inject === "function" ? convViewSlot.spec.inject(sid1) : {};
   const convTree = convViewSlot.comp(convProps);
   const convTreeDump = JSON.stringify(convTree);
-  ok(convTreeDump.includes("Resido") && !convTreeDump.includes("ck-seg")
+  ok(convTreeDump.includes("上下文治理") && !convTreeDump.includes("ck-seg")
      && convTreeDump.includes("clv2-in-conv") && convTree.props["data-cl-hide-composer"] === "true",
-     "会话顶栏「Resido」已移除冗余顶部[工作记忆|运作记录]选择器并自动隐藏底部会话输入框");
-  ok(registeredRightTypes.some((d) => d.id === "@resido/dsh/sidebar" && d.kind === "contextledger" && d.title() === "Resido")
+     "会话顶栏「上下文治理」已移除冗余顶部[工作记忆|运作记录]选择器并自动隐藏底部会话输入框");
+  ok(registeredRightTypes.some((d) => d.id === "@resido/dsh/sidebar" && d.kind === "contextledger" && d.title() === "上下文治理")
      && rightPaneSlot && rightPaneSlot.spec.key === "@resido/dsh/sidebar",
-     "右侧分栏 sidebarRightTabs + sidebar.right.pane.tab 同源注册「Resido」");
+     "右侧分栏 sidebarRightTabs + sidebar.right.pane.tab 同源注册「上下文治理」");
   const sbProps = typeof rightPaneSlot.spec.inject === "function" ? rightPaneSlot.spec.inject(sid1) : {};
   const sbTree = rightPaneSlot.comp(sbProps);
   const sbTreeDump = JSON.stringify(sbTree);

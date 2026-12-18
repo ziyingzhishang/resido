@@ -18,6 +18,7 @@ import {
   summarizeMultiTurnSavings,
 } from "./tokens.js";
 import { normalizeSlotName } from "./workset.js";
+import { DEFAULT_CONTEXT_WINDOW } from "./snr.js";
 
 export const VALID_SLOTS = new Set(["goal", "constraint", "decision", "progress", "open_issue", "next_step", "note"]);
 export const VALID_SCOPES = new Set(["session", "project", "global"]);
@@ -25,6 +26,10 @@ export const VALID_STATUSES = new Set(["active", "resolved", "archived", "delete
 
 /** 有界 SQLite 持久化默认保留策略（防止单调递增无控制增长，同时 100% 豁免 user_locked=1 人工锁定记忆）。 */
 export const DEFAULT_RETENTION_CONFIG = Object.freeze({
+  gateLogMaxAgeDays: 7,
+  gateLogMaxRows: 5000,
+  recallLogMaxAgeDays: 7,
+  recallLogMaxRows: 2000,
   checkpointMaxPerSession: 50,
   checkpointMaxTotal: 1500,
   skippedCheckpointMaxAgeDays: 3,
@@ -1881,6 +1886,52 @@ export function openStore(bridgeDir, opts = {}) {
     return rows.map(hydrateCuration);
   }
 
+  /** 精确统计指定时间窗与过滤条件下的运作记录总条数（与 /api/resido/v2/timeline 4 表筛选口径 1:1 对齐）。 */
+  function countTimelineEvents(opts = {}) {
+    const sid = opts.sessionId ? String(opts.sessionId).trim() : "";
+    const typ = String(opts.type || "all").trim();
+    const sinceMs = Number.isFinite(Number(opts.sinceMs)) && Number(opts.sinceMs) > 0 ? Number(opts.sinceMs) : 0;
+    const untilMs = Number.isFinite(Number(opts.untilMs)) && Number(opts.untilMs) > 0 ? Number(opts.untilMs) : 0;
+    const hideNoise = !!opts.hideNoise;
+    const onlyAnomaly = !!opts.onlyAnomaly;
+    const injectedOnly = opts.injectedOnly !== false;
+
+    const countTable = (table, extraConds = []) => {
+      const conds = [...extraConds];
+      const params = [];
+      if (sid) { conds.push("session_id = ?"); params.push(sid); }
+      if (sinceMs > 0) { conds.push("created_at >= ?"); params.push(sinceMs); }
+      if (untilMs > 0) { conds.push("created_at <= ?"); params.push(untilMs); }
+      const where = conds.length ? ("WHERE " + conds.join(" AND ")) : "";
+      const row = db.prepare(`SELECT COUNT(*) AS n FROM ${table} ${where}`).get(...params);
+      return Number(row && row.n) || 0;
+    };
+
+    let total = 0;
+    if (typ === "all" || typ === "checkpoint") {
+      const extra = [];
+      if (onlyAnomaly) {
+        extra.push("(status = 'rolled_back' OR (status = 'skipped' AND (skip_reason LIKE '%fail%' OR skip_reason LIKE '%error%' OR skip_reason LIKE '%timeout%')))");
+      } else if (hideNoise) {
+        extra.push("status != 'skipped'");
+      }
+      total += countTable("checkpoints", extra);
+    }
+    if (typ === "all" || typ === "gate") {
+      const extra = [];
+      if (onlyAnomaly || hideNoise) extra.push("verdict NOT IN ('optimal', 'optimal_agg')");
+      total += countTable("gate_events", extra);
+    }
+    if (!onlyAnomaly && (typ === "all" || typ === "curation")) {
+      total += countTable("curation_log");
+    }
+    if (!onlyAnomaly && (typ === "all" || typ === "recall")) {
+      const extra = injectedOnly ? ["hit_count > 0"] : [];
+      total += countTable("recall_events", extra);
+    }
+    return total;
+  }
+
   /** 按会话汇总统计（供工作台顶部会话选择器与全局概览）。 */
   function listSessionSummaries() {
     const map = new Map();
@@ -2001,10 +2052,12 @@ export function openStore(bridgeDir, opts = {}) {
 
   /** 预览两类安全清理的可回收条数（只读，绝不触碰活跃记忆、有效换页基线或撤销链）。 */
   function previewMaintenance() {
-    const cutoff7d = Date.now() - 7 * 24 * 3600 * 1000;
-    const cutoff3d = Date.now() - 3 * 24 * 3600 * 1000;
-    const expGate = Number(db.prepare("SELECT COUNT(*) AS n FROM gate_events WHERE created_at < ?").get(cutoff7d).n) || 0;
-    const expRecall = Number(db.prepare("SELECT COUNT(*) AS n FROM recall_events WHERE created_at < ?").get(cutoff7d).n) || 0;
+    const DAY = 24 * 3600 * 1000;
+    const cutoffGate = Date.now() - DEFAULT_RETENTION_CONFIG.gateLogMaxAgeDays * DAY;
+    const cutoffRecall = Date.now() - DEFAULT_RETENTION_CONFIG.recallLogMaxAgeDays * DAY;
+    const cutoff3d = Date.now() - DEFAULT_RETENTION_CONFIG.skippedCheckpointMaxAgeDays * DAY;
+    const expGate = Number(db.prepare("SELECT COUNT(*) AS n FROM gate_events WHERE created_at < ?").get(cutoffGate).n) || 0;
+    const expRecall = Number(db.prepare("SELECT COUNT(*) AS n FROM recall_events WHERE created_at < ?").get(cutoffRecall).n) || 0;
     const noiseGateOptimal = Number(db.prepare("SELECT COUNT(*) AS n FROM gate_events WHERE verdict IN ('optimal', 'optimal_agg')").get().n) || 0;
     const noiseLegacyTimeout = Number(db.prepare("SELECT COUNT(*) AS n FROM gate_events WHERE verdict = 'timeout' AND created_at < ?").get(cutoff3d).n) || 0;
     const noiseGate = noiseGateOptimal + noiseLegacyTimeout;
@@ -2022,7 +2075,7 @@ export function openStore(bridgeDir, opts = {}) {
 
   /** 安全清理冗余观测噪声（删守门正常心跳、3 天前旧版超时记录与换页纯跳过记录，绝不动活跃记忆/有效换页快照/撤销链）。 */
   function pruneNoiseLogs() {
-    const cutoff3d = Date.now() - 3 * 24 * 3600 * 1000;
+    const cutoff3d = Date.now() - DEFAULT_RETENTION_CONFIG.skippedCheckpointMaxAgeDays * 24 * 3600 * 1000;
     let deletedGate = 0;
     let deletedLegacyTimeout = 0;
     let deletedSkippedCk = 0;
@@ -2042,7 +2095,10 @@ export function openStore(bridgeDir, opts = {}) {
     const cfg = { ...DEFAULT_RETENTION_CONFIG, ...(opts && typeof opts === "object" ? opts : {}) };
     const now = Number(opts && opts.now) || Date.now();
     const DAY = 24 * 3600 * 1000;
-    const cutoff7d = now - 7 * DAY;
+    const cutoffGate = now - Math.max(1, Number(cfg.gateLogMaxAgeDays) || DEFAULT_RETENTION_CONFIG.gateLogMaxAgeDays) * DAY;
+    const cutoffRecall = now - Math.max(1, Number(cfg.recallLogMaxAgeDays) || DEFAULT_RETENTION_CONFIG.recallLogMaxAgeDays) * DAY;
+    const gateMaxRows = Math.max(100, Math.round(Number(cfg.gateLogMaxRows) || DEFAULT_RETENTION_CONFIG.gateLogMaxRows));
+    const recallMaxRows = Math.max(100, Math.round(Number(cfg.recallLogMaxRows) || DEFAULT_RETENTION_CONFIG.recallLogMaxRows));
     const cutoffSkipped = now - Math.max(1, Number(cfg.skippedCheckpointMaxAgeDays) || 3) * DAY;
     const cutoffMemSnap = now - Math.max(1, Number(cfg.memorySnapshotMaxAgeDays) || 7) * DAY;
     const cutoffCkBody = now - Math.max(1, Number(cfg.checkpointBodyMaxAgeDays) || 14) * DAY;
@@ -2074,10 +2130,10 @@ export function openStore(bridgeDir, opts = {}) {
     };
 
     inTx(() => {
-      db.prepare("DELETE FROM gate_events WHERE created_at < ?").run(cutoff7d);
-      db.prepare("DELETE FROM gate_events WHERE id NOT IN (SELECT id FROM gate_events ORDER BY id DESC LIMIT 5000)").run();
-      db.prepare("DELETE FROM recall_events WHERE created_at < ?").run(cutoff7d);
-      db.prepare("DELETE FROM recall_events WHERE rowid NOT IN (SELECT rowid FROM recall_events ORDER BY created_at DESC LIMIT 2000)").run();
+      db.prepare("DELETE FROM gate_events WHERE created_at < ?").run(cutoffGate);
+      db.prepare("DELETE FROM gate_events WHERE id NOT IN (SELECT id FROM gate_events ORDER BY id DESC LIMIT ?)").run(gateMaxRows);
+      db.prepare("DELETE FROM recall_events WHERE created_at < ?").run(cutoffRecall);
+      db.prepare("DELETE FROM recall_events WHERE rowid NOT IN (SELECT rowid FROM recall_events ORDER BY created_at DESC LIMIT ?)").run(recallMaxRows);
 
       // 1) curation_log 30 天衰减 + 1,500 条全局上限（保底留存最新 200 条用于撤销栈）
       const rCur = db.prepare(
@@ -2695,7 +2751,7 @@ export function openStore(bridgeDir, opts = {}) {
         const nextPageTs = pagePtr < pageTsList.length ? pageTsList[pagePtr] : now;
         const endTs = ev.isPrune ? Math.min(nextPageTs, ev.ts + 30 * MIN_MS) : nextPageTs;
         const observedSteps = sumGateStepsInWindow(ticks, ev.ts, endTs);
-        const agedFallback = observedSteps === 0 && (now - ev.ts) > 7 * DAY_MS;
+        const agedFallback = observedSteps === 0 && (now - ev.ts) > DEFAULT_RETENTION_CONFIG.gateLogMaxAgeDays * DAY_MS;
 
         const mt = computeMultiTurnEventRoi({
           savedTokens: ev.saved,
@@ -2750,7 +2806,8 @@ export function openStore(bridgeDir, opts = {}) {
             ts: ev.ts + 1,
             tokens: ev.after,
             pressureRatio: pAfter,
-            snr: ev.snrBefore != null ? Math.min(0.95, Number((ev.snrBefore + 0.18).toFixed(3))) : null,
+            // 历史换页点不编造 +0.18 假 SNR；无实测 snrAfter 时如实置 null，由活会话 live-pulse 实测接续
+            snr: null,
             event: ev.isPrune ? "prune_after" : "page_after",
             deltaTokens: ev.saved,
           });
@@ -3092,7 +3149,7 @@ export function openStore(bridgeDir, opts = {}) {
     if (!snap || !snap.sessionId) return null;
     const sid = String(snap.sessionId).trim();
     if (!sid || sid === "global" || sid === "project") return null;
-    const cw = Math.max(1, Number(snap.contextWindow) || 128000);
+    const cw = Math.max(1, Number(snap.contextWindow) || DEFAULT_CONTEXT_WINDOW);
     const pt = Math.max(0, Math.round(Number(snap.pressureTokens) || 0));
     const rawPr = Number(snap.pressureRatio);
     const pr = (snap.pressureRatio != null && Number.isFinite(rawPr) && (rawPr > 0 || pt === 0))
@@ -3142,7 +3199,7 @@ export function openStore(bridgeDir, opts = {}) {
       sessionId: r.session_id,
       model: r.model || null,
       turns: r.turns != null ? Number(r.turns) : null,
-      contextWindow: Number(r.context_window) || 128000,
+      contextWindow: Number(r.context_window) || DEFAULT_CONTEXT_WINDOW,
       pressureTokens: Number(r.pressure_tokens) || 0,
       pressureRatio: r.pressure_ratio != null && Number.isFinite(Number(r.pressure_ratio)) ? Number(r.pressure_ratio) : null,
       snr: r.snr != null && Number.isFinite(Number(r.snr)) ? Number(r.snr) : null,
@@ -3209,6 +3266,7 @@ export function openStore(bridgeDir, opts = {}) {
     listRecallEvents,
     getRecallSummary,
     listCurationLog,
+    countTimelineEvents,
     listSessionSummaries,
     upsertSessionSnapshot,
     listSessionSnapshots,

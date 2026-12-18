@@ -16,13 +16,14 @@ import fs from "node:fs";
 import path from "node:path";
 import { resolveDataRoot } from "../core/paths.js";
 import { gateState, observeMode } from "../core/tools.js";
-import { effectiveV2Switch, VALID_SLOTS, VALID_SCOPES, normalizeProjectKey } from "./store.js";
+import { effectiveV2Switch, VALID_SLOTS, VALID_SCOPES, normalizeProjectKey, DEFAULT_RETENTION_CONFIG } from "./store.js";
 import { readMustKeep, resolveSessionCwdFromProjCache } from "./mustkeep.js";
 import { renderWorkingSet, estimateWorksetTokens } from "./workset.js";
 import { readHostInstructions } from "./host_instructions.js";
 import { inspectSurfaceCheckpoint, evaluateLiveMemoryPatch } from "./live_sync.js";
-import { readLlmDistillConfig, writeLlmDistillConfig, listAvailableModels } from "./llm_distill.js";
+import { DEFAULT_LLM_DISTILL_CONFIG, readLlmDistillConfig, writeLlmDistillConfig, listAvailableModels } from "./llm_distill.js";
 import {
+  DEFAULT_STORAGE_CONFIG,
   readCadenceConfig,
   resolveContextWindow,
   shadowPriceTokens,
@@ -34,11 +35,12 @@ import {
 import { formatEventTextWithMedia } from "./media.js";
 import { reduceExecutionState, extractExecutionStateFromWorkingSet } from "./execution.js";
 import {
+  OFFICIAL_HARD_CEILING, DEFAULT_CONTEXT_WINDOW, DEFAULT_SNR_CONFIG,
   readTriggerConfig, writeTriggerConfig, evaluateSnrTrigger,
   measureSurfaceUsage, classifyContextHealthBand,
 } from "./snr.js";
-import { readRecallConfig, writeRecallConfig } from "./recall.js";
-import { readPrunerConfig, writePrunerConfig } from "./pruner.js";
+import { DEFAULT_RECALL_CONFIG, readRecallConfig, writeRecallConfig } from "./recall.js";
+import { DEFAULT_PRUNER_CONFIG, readPrunerConfig, writePrunerConfig } from "./pruner.js";
 import { discoverColdSessions, adoptColdSessionFile, defaultSessionsRoot } from "./cold_sessions.js";
 import { isRealUserEvent, isCheckpointEvent, isInternalSystemSession } from "./compact.js";
 
@@ -297,7 +299,7 @@ export function captureSessionSnapshot(session, opts = {}) {
   } catch { snrEval = null; }
 
   const metrics = snrEval && snrEval.metrics;
-  const cw = Number(info.contextWindow) > 0 ? Number(info.contextWindow) : 128000;
+  const cw = Number(info.contextWindow) > 0 ? Number(info.contextWindow) : DEFAULT_CONTEXT_WINDOW;
   const ratio = Number((info.pressureTokens / cw).toFixed(4));
   const healthBand = classifyContextHealthBand({
     pressureTokens: info.pressureTokens,
@@ -336,14 +338,14 @@ export function captureSessionSnapshot(session, opts = {}) {
 }
 
 export const PULSE_GLOBAL_MAX = 288;
-export const PULSE_SESSION_MAX = 120;
+export const PULSE_SESSION_MAX = 480;
 export const PULSE_MAX_SESSIONS = 64;
 export const PULSE_WINDOW_8H_MS = 8 * 3600 * 1000;
 
 /**
  * 进程内有界实时脉搏采集器（零 SQLite 轮询热路径、<1ms 切片、内存严格封顶）：
  *   - 全局缓冲：最多 288 点（~30KB），驱动全局 24H 股票级实时图
- *   - 活会话缓冲：最多 64 会话 × 120 点（<600KB），驱动单会话实时锯齿削峰图
+ *   - 活会话缓冲：最多 64 会话 × 480 点（支持 10m / 30m / 8H 实时窗），驱动单会话实时锯齿削峰图
  */
 export function createLivePulseCollector(opts = {}) {
   const bridgeDir = opts.bridgeDir || "";
@@ -465,7 +467,7 @@ export function createLivePulseCollector(opts = {}) {
       snr: pt.snr != null && Number.isFinite(Number(pt.snr)) ? Number(Number(pt.snr).toFixed(4)) : null,
       noiseTokens: pt.noiseTokens != null && Number.isFinite(Number(pt.noiseTokens)) ? Math.max(0, Math.round(Number(pt.noiseTokens))) : null,
       tokens: Math.max(0, Math.round(Number(pt.tokens) || 0)),
-      maxTokens: Math.max(1000, Math.round(Number(pt.maxTokens) || 128000)),
+      maxTokens: Math.max(1000, Math.round(Number(pt.maxTokens) || DEFAULT_CONTEXT_WINDOW)),
       event: pt.event ? String(pt.event) : null,
       deltaTokens: Math.round(Number(pt.deltaTokens) || 0),
     };
@@ -498,7 +500,7 @@ export function createLivePulseCollector(opts = {}) {
       try {
         const info = inspectLiveSession(s, pressureFn);
         if (!info || !info.sessionId) continue;
-        const cw = Number(info.contextWindow) > 0 ? Number(info.contextWindow) : 128000;
+        const cw = Number(info.contextWindow) > 0 ? Number(info.contextWindow) : DEFAULT_CONTEXT_WINDOW;
         const p = Number((info.pressureTokens / cw).toFixed(4));
         maxP = Math.max(maxP, p);
         sumP += p;
@@ -568,7 +570,7 @@ export function createLivePulseCollector(opts = {}) {
       const snap = snapHint || (() => {
         const info = inspectLiveSession(session, pressureFn);
         if (!info) return null;
-        const cw = Number(info.contextWindow) > 0 ? Number(info.contextWindow) : 128000;
+        const cw = Number(info.contextWindow) > 0 ? Number(info.contextWindow) : DEFAULT_CONTEXT_WINDOW;
         const prevBuf = sessionMap.get(sid);
         const prevS = prevBuf && prevBuf.length ? prevBuf[prevBuf.length - 1] : null;
         const sig = evalLiveSignal(session, info, prevS);
@@ -593,7 +595,7 @@ export function createLivePulseCollector(opts = {}) {
         snr: snap.snr,
         noiseTokens: snapNoise,
         tokens: snap.pressureTokens,
-        maxTokens: snap.contextWindow || 128000,
+        maxTokens: snap.contextWindow || DEFAULT_CONTEXT_WINDOW,
         event: evKind,
         deltaTokens,
       });
@@ -629,6 +631,7 @@ export function createLivePulseCollector(opts = {}) {
 
       // 从近 8H checkpoints（含换页前/后压力回落锯齿）与持久化快照回填真实压力波形
       const pressureEvents = [];
+      const sessSeedCheckpoints = [];
       if (typeof store.listCheckpoints === "function") {
         for (const c of store.listCheckpoints({ sinceMs: winStart, limit: 120 })) {
           const ts = Number(c && c.createdAt) || 0;
@@ -640,12 +643,44 @@ export function createLivePulseCollector(opts = {}) {
           const savedRaw = Math.max(0, beforeT - afterT);
           if (Number.isFinite(pr) && pr > 0) {
             pressureEvents.push({ ts: Math.max(winStart, ts - 1000), p: pr, kind: "before", savedRaw: 0, isPrune: false });
+            const estCw = beforeT > 0 ? Math.max(1000, Math.round(beforeT / pr)) : DEFAULT_CONTEXT_WINDOW;
+            const snrBefore = c.snrBefore != null && Number.isFinite(Number(c.snrBefore)) ? Number(c.snrBefore) : null;
+            if (c.sessionId) {
+              sessSeedCheckpoints.push({
+                sid: c.sessionId,
+                ts: Math.max(winStart, ts - 1000),
+                pressure: pr,
+                snr: snrBefore,
+                noiseTokens: null,
+                tokens: beforeT,
+                maxTokens: estCw,
+                event: isPrune ? "prune_before" : "page_before",
+                deltaTokens: 0,
+              });
+            }
             if (c.status === "applied" && beforeT > 0 && afterT >= 0 && afterT <= beforeT) {
               const pAfter = Math.max(0.01, Number((pr * (afterT / beforeT)).toFixed(4)));
               pressureEvents.push({ ts, p: pAfter, kind: "after", savedRaw, isPrune });
+              if (c.sessionId) {
+                sessSeedCheckpoints.push({
+                  sid: c.sessionId,
+                  ts,
+                  pressure: pAfter,
+                  snr: null,
+                  noiseTokens: null,
+                  tokens: afterT,
+                  maxTokens: estCw,
+                  event: isPrune ? "prune_after" : "page_after",
+                  deltaTokens: savedRaw,
+                });
+              }
             }
           }
         }
+      }
+      sessSeedCheckpoints.sort((x, y) => x.ts - y.ts);
+      for (const sp of sessSeedCheckpoints) {
+        pushSession(sp.sid, sp);
       }
       let snapMaxP = 0;
       let snapSumP = 0;
@@ -670,7 +705,7 @@ export function createLivePulseCollector(opts = {}) {
             snr: sn.snr,
             noiseTokens: snNoise,
             tokens: sn.pressureTokens,
-            maxTokens: sn.contextWindow || 128000,
+            maxTokens: sn.contextWindow || DEFAULT_CONTEXT_WINDOW,
             event: "snapshot",
             deltaTokens: 0,
           });
@@ -1496,6 +1531,18 @@ export function registerV2Routes(ctx, opts) {
       try {
         const u = new URL(String((request && request.url) || ""), "http://local");
         const sid = String(u.searchParams.get("sessionId") || "").trim() || undefined;
+        const strictSession = u.searchParams.get("strictSession") === "1" || u.searchParams.get("strictSession") === "true";
+        if (strictSession && !sid) {
+          return json({
+            ok: true,
+            events: [],
+            totalCount: 0,
+            hasMore: false,
+            nextBeforeTs: null,
+            nextBeforeKeys: [],
+            maintenance: null,
+          });
+        }
         const typ = String(u.searchParams.get("type") || "all").trim();
         const lim = Math.max(1, Math.min(200, Number(u.searchParams.get("limit")) || 60));
         const sinceMs = Number(u.searchParams.get("sinceMs")) || 0;
@@ -1548,7 +1595,11 @@ export function registerV2Routes(ctx, opts) {
           }
         }
 
-        const filtered = q ? feed.filter((ev) => {
+        const scopedFeed = sid
+          ? feed.filter((ev) => ev && String(ev.sessionId || "").trim() === sid)
+          : feed;
+
+        const filtered = q ? scopedFeed.filter((ev) => {
           const d = ev.data || {};
           const hay = [
             ev.sessionId, ev.sessionTitle, ev.kind,
@@ -1558,7 +1609,7 @@ export function registerV2Routes(ctx, opts) {
             Array.isArray(d.items) ? d.items.map((x) => x && x.content).join(" ") : "",
           ].filter(Boolean).join(" ").toLowerCase();
           return hay.includes(q);
-        }) : feed;
+        }) : scopedFeed;
 
         const evKeyOf = (ev) => `${ev.kind}:${(ev.data && ev.data.id) ?? ""}`;
         const afterCursor = (beforeTs > 0 && beforeKeysSet && beforeKeysSet.size > 0)
@@ -1586,9 +1637,21 @@ export function registerV2Routes(ctx, opts) {
               ? Array.from(new Set([...beforeKeysSet, ...curSameKeys]))
               : curSameKeys)
           : [];
+        const totalCount = !q && typeof store.countTimelineEvents === "function"
+          ? store.countTimelineEvents({
+              sessionId: sid,
+              type: typ,
+              sinceMs: sinceMs > 0 ? sinceMs : undefined,
+              untilMs: untilMs > 0 ? untilMs : undefined,
+              hideNoise,
+              onlyAnomaly,
+              injectedOnly: true,
+            })
+          : (beforeTs > 0 ? null : filtered.length);
         return json({
           ok: true,
           events: page,
+          totalCount,
           hasMore,
           nextBeforeTs,
           nextBeforeKeys,
@@ -1731,6 +1794,45 @@ export function registerV2Routes(ctx, opts) {
             snapshotsSummary: inspectSnapshotsUsage(bridgeDir),
             cadence: readCadenceConfig(bridgeDir),
             llmDistill: readLlmDistillConfig(bridgeDir, config),
+            // 单一真源元数据：后端下发全部默认值与合法钳制边界，消灭前端双写漂移
+            defaults: {
+              gateMode: "act",
+              observeMode: "global",
+              trigger: DEFAULT_SNR_CONFIG,
+              recall: DEFAULT_RECALL_CONFIG,
+              pruner: DEFAULT_PRUNER_CONFIG,
+              storage: DEFAULT_STORAGE_CONFIG,
+              llmDistill: DEFAULT_LLM_DISTILL_CONFIG,
+            },
+            bounds: {
+              cadTurns: [1, 50],
+              snrPct: [5, 90],
+              minNoise: [500, 100000],
+              coldNoise: [500, 100000],
+              maxFold: [2000, 200000],
+              capPct: [15, 85],
+              stormNoise: [3000, 150000],
+              minGapSec: [0, 3600],
+              keepRecentTurns: [1, 6],
+              tailTokenBudget: [0, 150000],
+              maxShadowImages: [1, 32],
+              llmTimeout: [5, 120],
+              llmMaxTok: [400, 4096],
+              pruneKeep: [1, 16],
+              pruneNoise: [2000, 80000],
+              pruneThresh: [400, 15000],
+              waterlineBulkPct: [15, 70],
+              waterlineHighPct: [25, 85],
+              imgKeepRecent: [0, 16],
+              imgMinTokens: [500, 50000],
+              imgMinCount: [1, 32],
+              recMaxItems: [1, 10],
+              recMaxTok: [100, 2000],
+              recMinScore: [10, 90],
+              tailMaxMb: [4, 512],
+              tailMaxPerSess: [1, 20],
+              auditMaxMb: [1, 20],
+            },
             models: avail.models || [],
             llmAvailable: !!(llm && (typeof llm.stream === "function" || typeof llm.prepareCall === "function")),
             observeMode: observeMode(bridgeDir),
@@ -1877,7 +1979,7 @@ export function registerV2Routes(ctx, opts) {
           lastActivityAt: 0,
           model: null,
           turns: null,
-          contextWindow: 128000,
+          contextWindow: DEFAULT_CONTEXT_WINDOW,
           pressureTokens: null,
           pressureRatio: null,
           snr: null,
@@ -1924,12 +2026,12 @@ export function registerV2Routes(ctx, opts) {
           row.sampledAt = sn.sampledAt || null;
           row.model = row.model || sn.model || null;
           row.turns = sn.turns;
-          row.contextWindow = sn.contextWindow || 128000;
+          row.contextWindow = sn.contextWindow || DEFAULT_CONTEXT_WINDOW;
           row.pressureTokens = sn.pressureTokens;
           row.pressureRatio = sn.pressureRatio;
           row.healthBand = classifyContextHealthBand({
             pressureTokens: sn.pressureTokens,
-            contextWindow: sn.contextWindow || 128000,
+            contextWindow: sn.contextWindow || DEFAULT_CONTEXT_WINDOW,
             pressureCeiling: trigCfg.pressureRatioCeiling,
             deadzoneSuppressed: sn.snrReason === "low-pressure-deadzone",
             kvDeferred: sn.snrReason === "kv-roi-deferred",
@@ -1999,11 +2101,25 @@ export function registerV2Routes(ctx, opts) {
         const maxPressureRatio = observedScoped.reduce((m, s) => Math.max(m, Number(s.pressureRatio) || 0), 0);
         const isDeferredQuiet = (r) => r === "low-pressure-deadzone" || r === "kv-roi-deferred";
         const warnCount = observedScoped.filter((s) =>
-          (Number(s.pressureRatio) || 0) >= (trigCfg.pressureRatioCeiling || 0.42)
+          (Number(s.pressureRatio) || 0) >= (trigCfg.pressureRatioCeiling || DEFAULT_SNR_CONFIG.pressureRatioCeiling)
           || !!s.shouldTrigger
-          || (s.stateKind !== "live" && s.snr != null && s.snr < (trigCfg.snrThreshold || 0.35) && !isDeferredQuiet(s.snrReason))
+          || (s.stateKind !== "live" && s.snr != null && s.snr < (trigCfg.snrThreshold || DEFAULT_SNR_CONFIG.snrThreshold) && !isDeferredQuiet(s.snrReason))
         ).length;
 
+        const opsSinceMs = range === "24h" ? (now - 24 * 3600 * 1000)
+          : range === "7d" ? (now - 7 * 24 * 3600 * 1000)
+          : range === "30d" ? (now - 30 * 24 * 3600 * 1000)
+          : 0;
+        const opsLogTotal = typeof store.countTimelineEvents === "function"
+          ? store.countTimelineEvents({
+              sessionId: sid || undefined,
+              type: "all",
+              sinceMs: opsSinceMs > 0 ? opsSinceMs : undefined,
+              hideNoise: true,
+              onlyAnomaly: false,
+              injectedOnly: true,
+            })
+          : null;
         const apiLatencyMs = Math.round((performance.now() - t0) * 100) / 100;
         const payload = {
           ok: true,
@@ -2011,7 +2127,8 @@ export function registerV2Routes(ctx, opts) {
           sessionId: sid,
           generatedAt: now,
           apiLatencyMs,
-          retentionNote: (range === "30d" || range === "all") ? "守门/召回日志滚动保留 7 天" : null,
+          opsLogTotal,
+          retentionNote: (range === "30d" || range === "all") ? `守门/召回日志滚动保留 ${DEFAULT_RETENTION_CONFIG.gateLogMaxAgeDays} 天` : null,
           engineStatus: {
             pluginGate: gateState(bridgeDir),
             engineV2: effectiveV2Switch(bridgeDir, config),
@@ -2020,6 +2137,9 @@ export function registerV2Routes(ctx, opts) {
             triggerMode: trigCfg.mode,
             snrThreshold: trigCfg.snrThreshold,
             pressureCeiling: trigCfg.pressureRatioCeiling,
+            hardCeiling: OFFICIAL_HARD_CEILING,
+            defaultContextWindow: DEFAULT_CONTEXT_WINDOW,
+            retentionDays: DEFAULT_RETENTION_CONFIG.gateLogMaxAgeDays,
             prunerEnabled: !!prunerCfg.enabled,
             imageOffloadEnabled: !!prunerCfg.imageOffloadEnabled,
             rollbackMode: readStorageConfig(bridgeDir).rollbackMode,

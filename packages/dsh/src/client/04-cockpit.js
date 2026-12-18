@@ -54,7 +54,8 @@
     /** 左主图：1:1 动态像素宽 SVG 主会话健康分布（三色语义分区 + 12px 刻度 + 三层发光脉冲点 + 精致悬浮卡 + 双击进单会话） */
     function RiskQuadrantCard(props) {
       const {
-        sessions, pressureCeiling = 0.42, snrThreshold = 0.35,
+        sessions, pressureCeiling = CLIENT_FALLBACKS.softCeiling, snrThreshold = CLIENT_FALLBACKS.snrThreshold,
+        hardCeiling = CLIENT_FALLBACKS.hardCeiling,
         selectedSid = "", roiMode = "prompt", onInspectSession, onOpenSessionCockpit,
       } = props;
       const plotRef = useRef(null);
@@ -84,7 +85,7 @@
       };
 
       const softX = xOf(pressureCeiling);
-      const wallX = xOf(Math.min(maxP, 0.50));
+      const wallX = xOf(Math.min(maxP, hardCeiling));
       const snrY = yOf(snrThreshold);
       const xTicks = plotW < 360 ? [0, 0.2, 0.4, 0.6] : [0, 0.15, 0.30, 0.45, 0.60];
 
@@ -243,7 +244,7 @@
 
     /** 右主图：8H 视口 × 24H 横向可滚动细粒度堆叠柱状图 ⇄ 7天/30天/全部汇总图（图例置卡片右下角） */
     function TrendPulseCard(props) {
-      const { range, timeline, pressureCeiling = 0.42, refreshNonce = 0 } = props;
+      const { range, timeline, pressureCeiling = CLIENT_FALLBACKS.softCeiling, refreshNonce = 0 } = props;
       const plotRef = useRef(null);
       const scrollPaneRef = useRef(null);
       const mainCanvasRef = useRef(null);
@@ -622,8 +623,9 @@
       // 指标排名下钻态（warn | savings | health | gate | memory）
       const mKind = (inspect && inspect.metricKind) || "savings";
       const engS = (data && data.engineStatus) || {};
-      const ceilRatio = Number(engS.pressureCeiling) || 0.42;
-      const snrThresh = Number(engS.snrThreshold) || 0.35;
+      const ceilRatio = Number(engS.pressureCeiling) || CLIENT_FALLBACKS.softCeiling;
+      const hardRatio = Number(engS.hardCeiling) || CLIENT_FALLBACKS.hardCeiling;
+      const snrThresh = Number(engS.snrThreshold) || CLIENT_FALLBACKS.snrThreshold;
       const kvPenalty = Number(ck.kvCachePenaltyEst) || Number(mt.kvRebuildEst) || 0;
       const breakEven = ck.avgBreakEvenSteps;
       const realUsagePages = Number(ck.realUsagePages) || 0;
@@ -637,14 +639,14 @@
             .map((s) => {
               const p = Number(s.pressureRatio) || 0;
               const reasons = [];
-              if (p >= 0.50) reasons.push("超 50% 墙");
+              if (p >= hardRatio) reasons.push(`超 ${Math.round(hardRatio * 100)}% 墙`);
               else if (p >= ceilRatio) reasons.push(`超 ${Math.round(ceilRatio * 100)}% 兜底`);
               if (s.snr != null && s.snr < snrThresh) reasons.push(`SNR ${Math.round(s.snr * 100)}%`);
               if (s.shouldTrigger && !reasons.length) reasons.push("待换页");
               return {
                 s,
                 primary: s.pressureRatio != null ? Math.round(p * 100) + "%" : "待换页",
-                col: p >= 0.50 ? "var(--cl-crit)" : "var(--cl-warn)",
+                col: p >= hardRatio ? "var(--cl-crit)" : "var(--cl-warn)",
                 hint: `${reasons.join(" · ")} · ${s.turns || 0} 轮 · ${s.stateKind === "live" ? "运行中" : "历史"}`,
               };
             });
@@ -658,7 +660,7 @@
               return {
                 s,
                 primary: Math.round(p * 100) + "%",
-                col: p >= 0.50 ? "var(--cl-crit)" : p >= ceilRatio ? "var(--cl-warn)" : "var(--cl-ok)",
+                col: p >= hardRatio ? "var(--cl-crit)" : p >= ceilRatio ? "var(--cl-warn)" : "var(--cl-ok)",
                 hint: `SNR ${s.snr != null ? Math.round(s.snr * 100) + "%" : "—"} · ${s.turns || 0} 轮`,
               };
             });
@@ -794,8 +796,8 @@
           setData(j);
           if (typeof onHeaderMeta === "function") {
             const engS = j.engineStatus || {};
-            const ceil = Number(engS.pressureCeiling) || 0.42;
-            const snrT = Number(engS.snrThreshold) || 0.35;
+            const ceil = Number(engS.pressureCeiling) || CLIENT_FALLBACKS.softCeiling;
+            const snrT = Number(engS.snrThreshold) || CLIENT_FALLBACKS.snrThreshold;
             const firstWarn = (j.sessions || []).find((s) => (Number(s.pressureRatio) || 0) >= ceil || (s.snr != null && s.snr < snrT) || s.shouldTrigger);
             onHeaderMeta({
               warnCount: Number((j.liveSummary && j.liveSummary.warnCount) || 0),
@@ -824,6 +826,13 @@
         loadCockpit();
         return () => { if (abortRef.current) { try { abortRef.current.abort(); } catch {} } };
       }, [loadCockpit, refreshNonce]);
+
+      useEffect(() => {
+        if (typeof window === "undefined" || typeof window.addEventListener !== "function") return;
+        const onSettingsChanged = () => { loadCockpit(); };
+        window.addEventListener("resido:settings-changed", onSettingsChanged);
+        return () => { try { window.removeEventListener("resido:settings-changed", onSettingsChanged); } catch {} };
+      }, [loadCockpit]);
 
       useEffect(() => {
         if (splitRef.current && splitRef.current.style) {
@@ -890,8 +899,9 @@
 
       const sessions = (data && data.sessions) || [];
       const eng = (data && data.engineStatus) || {};
-      const pressureCeiling = Number(eng.pressureCeiling) || 0.42;
-      const snrThreshold = Number(eng.snrThreshold) || 0.35;
+      const pressureCeiling = Number(eng.pressureCeiling) || CLIENT_FALLBACKS.softCeiling;
+      const hardCeiling = Number(eng.hardCeiling) || CLIENT_FALLBACKS.hardCeiling;
+      const snrThreshold = Number(eng.snrThreshold) || CLIENT_FALLBACKS.snrThreshold;
       const isQuietDefer = (r) => r === "low-pressure-deadzone" || r === "kv-roi-deferred";
       const isWarnSess = useCallback((s) => (
         (Number(s.pressureRatio) || 0) >= pressureCeiling
@@ -1134,6 +1144,7 @@
             h(RiskQuadrantCard, {
               sessions,
               pressureCeiling,
+              hardCeiling,
               snrThreshold,
               roiMode,
               selectedSid: inspect && inspect.session ? inspect.session.sessionId : "",
@@ -1357,6 +1368,7 @@
             asideTab === "log"
               ? h(TimelineView, {
                   compact: true,
+                  lockSession: false,
                   externalRange: range,
                   onNotify,
                   onCountChange: setOpsCount,
@@ -1379,10 +1391,26 @@
     }
 
     // ==================== 单会话驾驶舱（1:1 对齐 v5 原型：顶部统一大卡 + 4 横排状态卡 + 7:5 锯齿/追踪 + 下划线 Tab 容器） ====================
+    const SC_LIVE_WIN_STORAGE_KEY = "resido-sc-live-win";
+    const SC_LIVE_WINDOW_MS = {
+      "10m": 10 * 60 * 1000,
+      "30m": 30 * 60 * 1000,
+      "8h": 8 * 3600 * 1000,
+    };
+    function readSavedLiveWin() {
+      try {
+        if (typeof localStorage !== "undefined") {
+          const v = localStorage.getItem(SC_LIVE_WIN_STORAGE_KEY);
+          if (v && Object.prototype.hasOwnProperty.call(SC_LIVE_WINDOW_MS, v)) return v;
+        }
+      } catch { /* ignore */ }
+      return "30m";
+    }
+
     function SessionSawtoothCard(props) {
       const {
         sessionId, range, sessionRow, sessionDetail, timeline,
-        softCeiling = 0.42, snrThreshold = 0.35, refreshNonce = 0, compactHeight = false, onGatePulse = null,
+        softCeiling = CLIENT_FALLBACKS.softCeiling, hardCeiling = CLIENT_FALLBACKS.hardCeiling, snrThreshold = CLIENT_FALLBACKS.snrThreshold, refreshNonce = 0, compactHeight = false, onGatePulse = null,
       } = props;
       const plotRef = useRef(null);
       const canvasRef = useRef(null);
@@ -1390,6 +1418,7 @@
       const docVisible = useDocumentVisible();
       const [paused, setPaused] = useState(false);
       const [showSnr, setShowSnr] = useState(true);
+      const [liveWin, setLiveWinState] = useState(readSavedLiveWin);
       const hoverXRef = useRef(null);
       const ptsRef = useRef([]);
       const latestTsRef = useRef(0);
@@ -1398,9 +1427,15 @@
       const isLive = range === "live";
       const chartH = compactHeight ? 182 : 204;
 
+      const setLiveWin = useCallback((w) => {
+        const next = Object.prototype.hasOwnProperty.call(SC_LIVE_WINDOW_MS, w) ? w : "30m";
+        setLiveWinState(next);
+        try { if (typeof localStorage !== "undefined") localStorage.setItem(SC_LIVE_WIN_STORAGE_KEY, next); } catch {}
+      }, []);
+
       // 当前窗口构成解剖条（含 42% 兜底与 50% 墙虚线刻度）
       const nb = (sessionRow && sessionRow.noiseBreakdown) || null;
-      const cw = Math.max(1000, Number((sessionRow && sessionRow.contextWindow) || 128000));
+      const cw = Math.max(1000, Number((sessionRow && sessionRow.contextWindow) || CLIENT_FALLBACKS.contextWindow));
       const totTok = Math.max(0, Number((sessionRow && sessionRow.pressureTokens) || 0));
       const toolTok = nb ? (Number(nb.tool) || 0) : 0;
       const hostTok = nb ? (Number(nb.host) || 0) : 0;
@@ -1479,11 +1514,14 @@
               }
             }
           }
-          const merged = combined.slice(-140);
+          const merged = combined.slice(-480);
           renderSawtoothCanvas(cv, {
             points: merged,
+            windowMs: SC_LIVE_WINDOW_MS[liveWin] || SC_LIVE_WINDOW_MS["30m"],
+            nowMs: Date.now(),
+            liveAxisLabel: t("sc.rangeLive"),
             softCeiling,
-            hardCeiling: 0.50,
+            hardCeiling,
             snrThreshold,
             contextWindow: cw,
             fallbackNoiseFrac,
@@ -1505,7 +1543,7 @@
             emptyLabel: t("ck2.trendNoData"),
           });
         }
-      }, [isLive, plotW, chartH, softCeiling, snrThreshold, showSnr, sessionRow, sessionDetail, timeline, range, cw, nb, noiseTokNow, totTok, fallbackNoiseFrac]);
+      }, [isLive, liveWin, plotW, chartH, softCeiling, hardCeiling, snrThreshold, showSnr, sessionRow, sessionDetail, timeline, range, cw, nb, noiseTokNow, totTok, fallbackNoiseFrac]);
 
       const redrawRef = useRef(redraw);
       redrawRef.current = redraw;
@@ -1527,13 +1565,13 @@
           const since = initial ? 0 : latestTsRef.current;
           try {
             const j = await apiJson(
-              `/api/resido/v2/live-pulse?sessionId=${encodeURIComponent(sessionId)}&sinceTs=${encodeURIComponent(String(since))}`,
+              `/api/resido/v2/live-pulse?windowHours=8&sessionId=${encodeURIComponent(sessionId)}&sinceTs=${encodeURIComponent(String(since))}`,
               ac ? { signal: ac.signal } : undefined
             );
             if (cancelled || !j || j.ok === false) return;
             const inc = Array.isArray(j.sessionPoints) ? j.sessionPoints : [];
-            if (initial) ptsRef.current = inc.slice(-120);
-            else if (inc.length) ptsRef.current = [...ptsRef.current, ...inc].slice(-120);
+            if (initial) ptsRef.current = inc.slice(-480);
+            else if (inc.length) ptsRef.current = [...ptsRef.current, ...inc].slice(-480);
             if (Number(j.latestTs) > latestTsRef.current) latestTsRef.current = Number(j.latestTs);
             if (j.sessionGate && typeof onGatePulseRef.current === "function") {
               onGatePulseRef.current(j.sessionGate);
@@ -1563,6 +1601,16 @@
             }) : null,
             h("span", { className: "ck2-chart-t" }, isLive ? t("sc.sawtoothTitleLive") : t("sc.sawtoothTitleHist", { range: rangeLabelText(range) }))),
           h("div", { style: { display: "inline-flex", alignItems: "center", gap: 8, flexWrap: "wrap" } },
+            isLive ? h("div", { className: "ck2-seg sm", role: "tablist", "aria-label": t("sc.liveWinAria") },
+              [["10m", t("sc.liveWin10m")], ["30m", t("sc.liveWin30m")], ["8h", t("sc.liveWin8h")]].map(([wk, wlbl]) =>
+                h("button", {
+                  key: wk,
+                  type: "button",
+                  role: "tab",
+                  "aria-selected": liveWin === wk ? "true" : "false",
+                  className: "ck2-seg-btn" + (liveWin === wk ? " on" : ""),
+                  onClick: () => setLiveWin(wk),
+                }, wlbl))) : null,
             isLive ? h("span", { className: "sc-saw-legend" },
               h("span", { className: "sc-saw-leg-it" }, h("i", { className: "box", style: { background: "var(--cl-acc)" } }), t("sc.sawLegSignal")),
               h("span", { className: "sc-saw-leg-it" }, h("i", { className: "box", style: { background: "var(--cl-warn)" } }), t("sc.sawLegNoise")),
@@ -1629,6 +1677,7 @@
         lastGateIdRef.current = null;
         setGateFlashKeys([]);
         setGateManualOpen(false);
+        setOpsCount(0);
         return () => {
           if (flashTimerRef.current) { clearTimeout(flashTimerRef.current); flashTimerRef.current = null; }
         };
@@ -1691,6 +1740,13 @@
         return () => { if (abortRef.current) { try { abortRef.current.abort(); } catch {} } };
       }, [load, refreshNonce]);
 
+      useEffect(() => {
+        if (typeof window === "undefined" || typeof window.addEventListener !== "function") return;
+        const onSettingsChanged = () => { load(); };
+        window.addEventListener("resido:settings-changed", onSettingsChanged);
+        return () => { try { window.removeEventListener("resido:settings-changed", onSettingsChanged); } catch {} };
+      }, [load]);
+
       const doDistillNow = async () => {
         if (!sessionId) return;
         setDistilling(true);
@@ -1717,8 +1773,9 @@
       const ck = (data && data.checkpoints) || {};
       const mt = (data && data.multiTurn) || ck.multiTurn || {};
       const eng = (data && data.engineStatus) || {};
-      const softCeil = Number(eng.pressureCeiling) || 0.42;
-      const snrThresh = Number(eng.snrThreshold) || 0.35;
+      const softCeil = Number(eng.pressureCeiling) || CLIENT_FALLBACKS.softCeiling;
+      const hardCeil = Number(eng.hardCeiling) || CLIENT_FALLBACKS.hardCeiling;
+      const snrThresh = Number(eng.snrThreshold) || CLIENT_FALLBACKS.snrThreshold;
       const detail = (data && data.sessionDetail) || {};
       const stages = detail.runtimeStages || {};
       const events = detail.savingsEvents || [];
@@ -1728,15 +1785,25 @@
       const curSnr = sessRow && sessRow.snr != null ? Number(sessRow.snr) : null;
       const isDeferredQuiet = !!(sessRow && !sessRow.shouldTrigger && (sessRow.snrReason === "low-pressure-deadzone" || sessRow.snrReason === "kv-roi-deferred"));
       const netSaved = roiMode === "kv" ? (mt.realKvNetSaved || 0) : (mt.realPromptNetSaved || 0);
-      const readyPct = curP != null ? Math.min(100, Math.round((curP / Math.max(0.1, softCeil)) * 100)) : 0;
+      const gateOff = eng.gateMode === "off";
+      const recallOff = eng.recallEnabled === false;
+      const prunerOff = eng.prunerEnabled === false;
+      const trigOff = eng.triggerEnabled === false;
+      const trigTurnsMode = eng.triggerMode === "turns";
+      const readyPct = trigOff
+        ? 0
+        : (curP != null ? Math.min(100, Math.round((curP / Math.max(0.1, softCeil)) * 100)) : 0);
       const isLiveSess = !!(sessRow && sessRow.stateKind === "live");
-      const pagingReady = (curP != null && curP >= softCeil)
+      const pagingReady = !trigOff && (
+        (curP != null && curP >= softCeil)
         || !!(sessRow && sessRow.shouldTrigger)
-        || (!isLiveSess && curSnr != null && curSnr < snrThresh && !isDeferredQuiet);
+        || (!isLiveSess && curSnr != null && curSnr < snrThresh && !isDeferredQuiet)
+      );
+      const displayReadyPct = trigOff ? 0 : (pagingReady ? 100 : readyPct);
       const memActive = Number((data && data.memories && data.memories.active) || (sessRow && sessRow.activeMemories) || 0);
       const memLocked = Number((data && data.memories && data.memories.locked) || (sessRow && sessRow.lockedMemories) || 0);
       const isSidebar = mode === "sidebar";
-      const pCol = curP == null ? "var(--cl-ink)" : curP >= 0.50 ? "var(--cl-crit)" : curP >= softCeil ? "var(--cl-warn)" : "var(--cl-ok)";
+      const pCol = curP == null ? "var(--cl-ink)" : curP >= hardCeil ? "var(--cl-crit)" : curP >= softCeil ? "var(--cl-warn)" : "var(--cl-ok)";
       const snrCol = curSnr == null ? "var(--cl-ink)"
         : isDeferredQuiet ? "var(--cl-acc)"
         : (pagingReady || (curSnr < snrThresh && !isLiveSess)) ? "var(--cl-warn)"
@@ -1786,8 +1853,8 @@
                 const band = (sessRow && sessRow.healthBand) || null;
                 const kvHit = (sessRow && sessRow.cacheHitRatio != null) ? Math.round(Number(sessRow.cacheHitRatio) * 100) : null;
                 const basisTip = (sessRow && sessRow.pressureBasis) ? `metering: ${sessRow.pressureBasis}` : "";
-                const bandTag = (curP || 0) >= 0.50
-                  ? h("span", { className: "sc-kpi-tag crit" }, "超 50% 墙")
+                const bandTag = (curP || 0) >= hardCeil
+                  ? h("span", { className: "sc-kpi-tag crit" }, `超 ${Math.round(hardCeil * 100)}% 墙`)
                   : (curP || 0) >= softCeil
                     ? h("span", { className: "sc-kpi-tag warn" }, "触兜底")
                   : band === "sweet-spot"
@@ -1811,7 +1878,7 @@
                     curP != null ? `${Math.round(curP * 100)}%` : "—"),
                   h("div", { className: "sc-kpi-sub ck-mono" },
                     curP != null
-                      ? `${fmtTok(sessRow.pressureTokens || 0)} / ${fmtTok(sessRow.contextWindow || 128000)}${kvHit != null ? " · " + t("sc.kvHitShort", { pct: kvHit }) : ""}`
+                      ? `${fmtTok(sessRow.pressureTokens || 0)} / ${fmtTok(sessRow.contextWindow || CLIENT_FALLBACKS.contextWindow)}${kvHit != null ? " · " + t("sc.kvHitShort", { pct: kvHit }) : ""}`
                       : "未采样"));
               })(),
 
@@ -1869,6 +1936,7 @@
                 sessionDetail: detail,
                 timeline: data && data.timeline,
                 softCeiling: softCeil,
+                hardCeiling: hardCeil,
                 snrThreshold: snrThresh,
                 refreshNonce,
                 compactHeight: isSidebar,
@@ -1886,59 +1954,83 @@
                     const isFlashing = gateFlashKeys.length > 0;
                     const hardFails = (Number(criteriaFail.constitution) || 0) + (Number(criteriaFail.mustKeep) || 0);
                     const totalFails = criteriaKeys.reduce((acc, k) => acc + (Number(criteriaFail[k]) || 0), 0);
-                    const showCriteria = gateManualOpen || isFlashing;
-                    return h("div", { className: "sc-stage" + (isFlashing ? " warn flashing" : (hardFails > 0 ? " warn" : "")) },
+                    const showCriteria = !gateOff && (gateManualOpen || isFlashing);
+                    return h("div", { className: "sc-stage" + (!gateOff && isFlashing ? " warn flashing" : (!gateOff && hardFails > 0 ? " warn" : "")) },
                       h("div", {
                         className: "sc-stage-top sc-stage-gate-hd",
-                        title: showCriteria ? t("common.collapse") : t("common.expandView"),
-                        onClick: () => setGateManualOpen((v) => !v),
+                        title: gateOff ? t("common.disabled") : (showCriteria ? t("common.collapse") : t("common.expandView")),
+                        onClick: () => { if (!gateOff) setGateManualOpen((v) => !v); },
                       },
-                        h("span", { style: { display: "inline-flex", alignItems: "center", gap: 5, minWidth: 0 } },
-                          h("span", { style: { whiteSpace: "nowrap" } }, t("sc.stageGate")),
-                          isFlashing
-                            ? h("span", { className: "clv2-pill warn clv2-gate-flash", style: { padding: "0 5px", fontSize: 10 } },
-                                `⚡ ${gateFlashKeys.map(criteriaHumanName).join("·")}`)
-                            : hardFails > 0
-                              ? h("span", { className: "clv2-pill crit", style: { padding: "0 5px", fontSize: 10 } }, `⚠ 红线 ${hardFails}`)
-                              : h("span", { className: "clv2-pill ok", style: { padding: "0 5px", fontSize: 10 } },
-                                  totalFails > 0 ? `✓ 纯净 · ${totalFails}提示` : "✓ 6/6 纯净")),
-                        h("span", { className: "ck-mono", style: { fontSize: 11, color: (stages.gate && stages.gate.suboptimal) > 0 ? "var(--cl-warn)" : "var(--cl-ok)", flex: "none" } },
-                          `${(stages.gate && stages.gate.checks) || 0}检 · ${(stages.gate && stages.gate.avgMs) || 0}ms ${showCriteria ? "▴" : "▾"}`)),
+                        h("span", { className: "sc-stage-lhs" },
+                          h("span", { className: "sc-stage-title" }, t("sc.stageGate")),
+                          gateOff
+                            ? h("span", { className: "clv2-pill sc-stage-pill", style: { opacity: 0.72 } }, t("common.disabled"))
+                            : isFlashing
+                              ? h("span", {
+                                  className: "clv2-pill sc-stage-pill warn clv2-gate-flash",
+                                  title: gateFlashKeys.map(criteriaHumanName).join("·"),
+                                }, `⚡ ${gateFlashKeys.map(criteriaHumanName).join("·")}`)
+                              : hardFails > 0
+                                ? h("span", { className: "clv2-pill sc-stage-pill crit" }, `⚠ 红线 ${hardFails}`)
+                                : h("span", { className: "clv2-pill sc-stage-pill ok" },
+                                    totalFails > 0 ? `✓ 纯净 · ${totalFails}提示` : "✓ 6/6 纯净")),
+                        h("span", { className: "ck-mono sc-stage-rhs", style: { fontSize: 11, color: gateOff ? "var(--cl-ink3)" : ((stages.gate && stages.gate.suboptimal) > 0 ? "var(--cl-warn)" : "var(--cl-ok)") } },
+                          gateOff ? t("common.disabled") : `${(stages.gate && stages.gate.checks) || 0}检 · ${(stages.gate && stages.gate.avgMs) || 0}ms ${showCriteria ? "▴" : "▾"}`)),
                       showCriteria ? h("div", { style: { display: "flex", flexWrap: "wrap", gap: 4, marginTop: 3 } },
                         criteriaKeys.map((k) => {
                           const hitLive = gateFlashKeys.includes(k);
                           const bad = hitLive || (Number(criteriaFail[k]) || 0) > 0;
                           const isHard = k === "constitution" || k === "mustKeep";
                           const cls = hitLive ? (isHard ? "crit clv2-gate-flash" : "warn clv2-gate-flash") : (bad ? (isHard ? "crit" : "warn") : "ok");
-                          return h("span", { key: k, className: "clv2-pill " + cls, style: { padding: "0 6px", fontSize: 10.5 } },
+                          return h("span", { key: k, className: "clv2-pill sc-stage-pill " + cls, style: { fontSize: 10.5 } },
                             `${hitLive ? "⚡" : (bad ? "⚠" : "✓")} ${criteriaHumanName(k)}`);
                         })) : null);
                   })(),
                   // ② Push 自动召回
                   h("div", { className: "sc-stage" },
                     h("div", { className: "sc-stage-top" },
-                      h("span", null, t("sc.stageRecall")),
-                      h("span", { className: "ck-mono", style: { fontSize: 11.5, color: "var(--cl-acc)" } },
-                        `采 ${(stages.recall && stages.recall.cited) || 0}/${(stages.recall && stages.recall.injected) || 0} · +${(stages.recall && stages.recall.avgInjectedTokens) || 0} tok`)),
+                      h("span", { className: "sc-stage-lhs" },
+                        h("span", { className: "sc-stage-title" }, t("sc.stageRecall")),
+                        recallOff ? h("span", { className: "clv2-pill sc-stage-pill", style: { opacity: 0.72 } }, t("common.disabled")) : null),
+                      h("span", { className: "ck-mono sc-stage-rhs", style: { fontSize: 11.5, color: recallOff ? "var(--cl-ink3)" : "var(--cl-acc)" } },
+                        recallOff ? t("common.disabled") : `采 ${(stages.recall && stages.recall.cited) || 0}/${(stages.recall && stages.recall.injected) || 0} · +${(stages.recall && stages.recall.avgInjectedTokens) || 0} tok`)),
                     h("div", { className: "sc-stage-sub" },
                       h("span", null, t("ck2.diagRecallSub", { inj: (stages.recall && stages.recall.injected) || 0, cited: (stages.recall && stages.recall.cited) || 0 })))),
                   // ③ 轮内工具瘦身
                   h("div", { className: "sc-stage" },
                     h("div", { className: "sc-stage-top" },
-                      h("span", null, t("sc.stagePrune")),
-                      h("span", { className: "ck-mono", style: { fontSize: 11.5, color: "var(--cl-cyan)" } }, `累计 ${(stages.prune && stages.prune.passes) || 0} 次`)),
+                      h("span", { className: "sc-stage-lhs" },
+                        h("span", { className: "sc-stage-title" }, t("sc.stagePrune")),
+                        prunerOff ? h("span", { className: "clv2-pill sc-stage-pill", style: { opacity: 0.72 } }, t("common.disabled")) : null),
+                      h("span", { className: "ck-mono sc-stage-rhs", style: { fontSize: 11.5, color: prunerOff ? "var(--cl-ink3)" : "var(--cl-cyan)" } },
+                        prunerOff ? t("common.disabled") : `累计 ${(stages.prune && stages.prune.passes) || 0} 次`)),
                     h("div", { className: "sc-stage-sub" },
                       h("span", null, `已减负 ${fmtTok((stages.prune && stages.prune.savedTokens) || 0)} tok · 均耗 ${(stages.prune && stages.prune.avgMs) || 0}ms`))),
-                  // ④ 主动换页就绪度
-                  h("div", { className: "sc-stage" + (pagingReady ? " warn" : "") },
-                    h("div", { className: "sc-stage-top" },
-                      h("span", null, t("sc.stagePage")),
-                      h("span", { className: "ck-mono", style: { fontSize: 11.5, color: pagingReady ? "var(--cl-warn)" : "var(--cl-ok)" } },
-                        pagingReady ? "⚡ 下轮触发 Delta" : `就绪 ${readyPct}%`)),
-                    h("div", { className: "ck2-bar lg", style: { marginTop: 2 } },
-                      h("div", { className: "ck2-bar-fill", style: { width: readyPct + "%", background: pagingReady ? "var(--cl-warn)" : "var(--cl-acc)" } })),
-                    h("div", { className: "sc-stage-sub" },
-                      h("span", null, curP != null && curP >= softCeil ? t("sc.stagePageReady") : t("sc.stagePageCool", { left: fmtPct(Math.max(0, softCeil - (curP || 0)), 1) })))))))] : null),
+                  // ④ 主动换页就绪度（真实反映关闭态 / 轮次模式 / SNR 触发原因 / 容量余量，杜绝自相矛盾）
+                  (() => {
+                    const pageSub = trigOff
+                      ? t("snr.trigger-disabled")
+                      : pagingReady
+                        ? (curP != null && curP >= softCeil
+                            ? t("sc.stagePageReady")
+                            : (sessRow && sessRow.snrReason
+                                ? snrReasonLabel(sessRow.snrReason)
+                                : `SNR ${curSnr != null ? Math.round(curSnr * 100) : 0}% < ${Math.round(snrThresh * 100)}%`))
+                        : trigTurnsMode
+                          ? t("cockpit.pagingTurns")
+                          : (isDeferredQuiet && sessRow && sessRow.snrReason
+                              ? `${snrReasonLabel(sessRow.snrReason)} · ${t("sc.stagePageCool", { left: fmtPct(Math.max(0, softCeil - (curP || 0)), 1) })}`
+                              : t("sc.stagePageCool", { left: fmtPct(Math.max(0, softCeil - (curP || 0)), 1) }));
+                    return h("div", { className: "sc-stage" + (pagingReady ? " warn" : "") },
+                      h("div", { className: "sc-stage-top" },
+                        h("span", { className: "sc-stage-title" }, t("sc.stagePage")),
+                        h("span", { className: "ck-mono sc-stage-rhs", style: { fontSize: 11.5, color: trigOff ? "var(--cl-ink3)" : (pagingReady ? "var(--cl-warn)" : "var(--cl-ok)") } },
+                          trigOff ? t("common.disabled") : (pagingReady ? "⚡ 下轮触发 Delta" : (trigTurnsMode ? t("cockpit.pagingTurns") : `就绪 ${displayReadyPct}%`)))),
+                      h("div", { className: "ck2-bar lg", style: { marginTop: 2 } },
+                        h("div", { className: "ck2-bar-fill", style: { width: displayReadyPct + "%", background: pagingReady ? "var(--cl-warn)" : "var(--cl-acc)" } })),
+                      h("div", { className: "sc-stage-sub" },
+                        h("span", null, pageSub)));
+                  })())))] : null),
 
         // 下层容器：左侧「工作记忆 / 多轮节约账单」Tab，右上角「运作记录」侧边栏触发按钮（默认收起）
         h("section", { className: "sc-deck" },
@@ -1976,13 +2068,15 @@
                 opsAsideOpen ? h("aside", { className: "sc-ops-aside" },
                   h("div", { className: "sc-ops-aside-inner" },
                     h("div", { className: "sc-ops-aside-hd" },
-                      h("div", { style: { display: "inline-flex", alignItems: "center", gap: 6, fontSize: 12.5, fontWeight: 600, color: "var(--cl-ink)" } },
+                      h("div", { style: { display: "inline-flex", alignItems: "center", gap: 6, fontSize: 12.5, fontWeight: 600, color: "var(--cl-ink)", minWidth: 0 } },
                         h(Icon, { name: "list", size: 13 }),
-                        h("span", null, t("sc.tabLog")),
+                        h("span", { style: { whiteSpace: "nowrap" } }, t("sc.tabLog")),
+                        h("span", { className: "clv2-pill acc", style: { padding: "0 6px", fontSize: 10 } }, t("tl.onlyCurrent")),
                         opsCount > 0 ? h("span", { className: "clv2-pill ck-mono", style: { padding: "0 5px", fontSize: 10.5 } }, String(opsCount)) : null),
                       h(IconBtn, { icon: "close", sm: true, title: t("common.close"), onClick: () => setOpsAsideOpen(false) })),
                     h("div", { className: "sc-ops-aside-bd" },
                       h(TimelineView, {
+                        key: sessionId,
                         compact: true,
                         sessionId,
                         lockSession: true,

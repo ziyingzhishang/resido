@@ -41,7 +41,16 @@
       const [pageSize, setPageSizeState] = useState(() => compact ? 15 : readSavedPageSize("resido-ps-timeline", 25, [25, 50, 100]));
       const [maint, setMaint] = useState(null);
 
-      const [range, setRange] = useState(externalRange || (lockSession ? "all" : "24h")); // 1h | 24h | 7d | 30d | all
+      const cleanSid = typeof sessionId === "string"
+        ? sessionId.trim()
+        : (sessionId && typeof sessionId === "object" && typeof sessionId.id === "string" ? sessionId.id.trim() : "");
+      const normRange = (r) => {
+        if (!r) return lockSession ? "all" : "24h";
+        if (r === "live" || r === "10m" || r === "30m" || r === "8h") return "24h";
+        return r;
+      };
+
+      const [range, setRange] = useState(() => normRange(externalRange)); // 1h | 24h | 7d | 30d | all
       const [filterType, setFilterType] = useState(initialFilter || "all");
       const [onlyCurrent, setOnlyCurrent] = useState(lockSession ? true : (initialOnlyCurrent !== undefined ? !!initialOnlyCurrent : false));
       const [hideNoise, setHideNoise] = useState(true);
@@ -57,17 +66,25 @@
       const reqSeqRef = useRef(0);
 
       useEffect(() => { if (initialFilter) setFilterType(initialFilter); }, [initialFilter]);
-      useEffect(() => { if (!lockSession && initialOnlyCurrent !== undefined) setOnlyCurrent(!!initialOnlyCurrent); }, [initialOnlyCurrent, lockSession]);
+      useEffect(() => {
+        if (lockSession) setOnlyCurrent(true);
+        else if (initialOnlyCurrent !== undefined) setOnlyCurrent(!!initialOnlyCurrent);
+      }, [initialOnlyCurrent, lockSession]);
       useEffect(() => {
         if (externalRange) {
-          setRange(externalRange === "live" ? "24h" : externalRange);
+          setRange(normRange(externalRange));
         }
       }, [externalRange]);
 
       const buildQs = useCallback((cursor = null, limOverride = null) => {
         const lim = limOverride || pageSize || (compact ? 15 : 25);
         const qs = ["type=" + encodeURIComponent(filterType), "limit=" + encodeURIComponent(String(lim))];
-        if ((lockSession || onlyCurrent) && sessionId) qs.push("sessionId=" + encodeURIComponent(sessionId));
+        if (lockSession) {
+          qs.push("strictSession=1");
+          if (cleanSid) qs.push("sessionId=" + encodeURIComponent(cleanSid));
+        } else if (onlyCurrent && cleanSid) {
+          qs.push("sessionId=" + encodeURIComponent(cleanSid));
+        }
         if (hideNoise) qs.push("hideNoise=1");
         if (onlyAnomaly) qs.push("onlyAnomaly=1");
         if (searchQ.trim()) qs.push("q=" + encodeURIComponent(searchQ.trim()));
@@ -86,15 +103,26 @@
         if (beforeTs) qs.push("beforeTs=" + encodeURIComponent(String(beforeTs)));
         if (beforeKeys.length) qs.push("beforeKeys=" + encodeURIComponent(beforeKeys.join(",")));
         return qs.join("&");
-      }, [filterType, onlyCurrent, sessionId, hideNoise, onlyAnomaly, searchQ, initialTimeRange, range, pageSize]);
+      }, [filterType, onlyCurrent, lockSession, cleanSid, compact, hideNoise, onlyAnomaly, searchQ, initialTimeRange, range, pageSize]);
 
       const loadPage = useCallback(async (cursor = null, limOverride = null) => {
         const seq = ++reqSeqRef.current;
+        if (lockSession && !cleanSid) {
+          setEvents([]);
+          setHasMore(false);
+          setNextCursor(null);
+          setLoading(false);
+          if (typeof onCountChange === "function") onCountChange(0);
+          return;
+        }
         setLoading(true);
         try {
           const j = await apiJson("/api/resido/v2/timeline?" + buildQs(cursor, limOverride));
           if (seq !== reqSeqRef.current) return;
-          const list = j.events || [];
+          const rawList = Array.isArray(j.events) ? j.events : [];
+          const list = (lockSession && cleanSid)
+            ? rawList.filter((ev) => ev && String(ev.sessionId || "").trim() === cleanSid)
+            : rawList;
           setEvents(list);
           if (typeof onCountChange === "function") onCountChange(list.length);
           setHasMore(!!j.hasMore);
@@ -106,7 +134,7 @@
         } finally {
           if (seq === reqSeqRef.current) setLoading(false);
         }
-      }, [buildQs, onNotify]);
+      }, [buildQs, onNotify, lockSession, cleanSid, onCountChange]);
 
       const resetAndLoad = useCallback((limOverride = null) => {
         setCursorStack([null]);
@@ -145,8 +173,15 @@
         scrollAnchor(tlTopRef);
       }, [loading, cursorStack, loadPage]);
 
+      useEffect(() => {
+        setEvents([]);
+        setHasMore(false);
+        setNextCursor(null);
+        setCursorStack([null]);
+      }, [cleanSid, lockSession]);
+
       const firstSearchRef = useRef(true);
-      useEffect(() => { resetAndLoad(); }, [filterType, onlyCurrent, sessionId, hideNoise, onlyAnomaly, initialTimeRange, range]);
+      useEffect(() => { resetAndLoad(); }, [filterType, onlyCurrent, cleanSid, lockSession, hideNoise, onlyAnomaly, initialTimeRange, range]);
       useEffect(() => {
         if (firstSearchRef.current) { firstSearchRef.current = false; return; }
         const t = setTimeout(() => resetAndLoad(), 240);

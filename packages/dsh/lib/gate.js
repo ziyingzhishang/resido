@@ -14,23 +14,27 @@ import { readMustKeep } from "./mustkeep.js";
 import { isInternalSystemSession } from "./compact.js";
 import { formatEventTextWithMedia } from "./media.js";
 import { DEFAULT_WORKSET_MAX_TOKENS } from "./workset.js";
+import { readTriggerConfig, DEFAULT_SNR_CONFIG } from "./snr.js";
 
 // 守门预算高水位与 workset.js 单一真源（SSOT）对齐：Tier 1..7 软帽 + Tier 0/0.5 固定护栏余量
 const WORKSET_GATE_HIGH_CAP = DEFAULT_WORKSET_MAX_TOKENS + 1500;
-const FALLBACK_RULES = { low: DEFAULT_WORKSET_MAX_TOKENS, high: WORKSET_GATE_HIGH_CAP, keep: 2, exit: 0.45 };   // rules.json 预算/切换缺省
+const GATE_FOCUS_EXIT_THRESHOLD = 0.45;
 
-/** 判据口径所需规则（rules.json 预算组 + switch 阈值）；文件缺失走缺省。 */
+/** 判据口径单一真源：预算带对齐 workset.js，近轮保护数实时读取 trigger.keepRecentTurns（fail-soft 回退默认 2 轮）。 */
 function defaultRules(bridgeDir) {
-  const p = path.join(bridgeDir, "..", "contextledger-demo", "contextledger", "rules.json");
+  let keep = DEFAULT_SNR_CONFIG.keepRecentTurns;
   try {
-    const j = JSON.parse(fs.readFileSync(p, "utf8"));
-    return {
-      low: Number(j.budget && j.budget.low_watermark) || FALLBACK_RULES.low,
-      high: Number(j.budget && j.budget.high_watermark) || FALLBACK_RULES.high,
-      keep: Number(j.budget && j.budget.keep_recent_turns) || FALLBACK_RULES.keep,
-      exit: Number(j.switch && j.switch.exit_threshold) || FALLBACK_RULES.exit,
-    };
-  } catch { return { ...FALLBACK_RULES }; }
+    if (bridgeDir) {
+      const tr = readTriggerConfig(bridgeDir, { defaultMode: "snr" });
+      if (tr && Number.isFinite(Number(tr.keepRecentTurns))) keep = Math.max(1, Math.round(Number(tr.keepRecentTurns)));
+    }
+  } catch { /* fail-soft */ }
+  return {
+    low: DEFAULT_WORKSET_MAX_TOKENS,
+    high: WORKSET_GATE_HIGH_CAP,
+    keep,
+    exit: GATE_FOCUS_EXIT_THRESHOLD,
+  };
 }
 
 function messagesText(msgs) {

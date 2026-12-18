@@ -126,6 +126,21 @@ export function extractStreamUsage(chunk) {
  *       * 轮内工具瘦身（isPrune）通常只改写中后段旧工具结果，前缀大部仍可命中：折损系数 0.25
  *   - 回本步数（breakEvenSteps）= (distillCost + kvPenalty) / savedTokens
  */
+export const KV_PAGE_PENALTY_COEF = 0.75;
+export const KV_PRUNE_PENALTY_COEF = 0.25;
+export const KV_REBUILD_BASE_COEF = 0.10;
+export const KV_REBUILD_HIT_WEIGHT = 0.35;
+export const KV_REBUILD_FALLBACK_COEF = 0.35;
+
+/** 在线 KV 重建惩罚系数单一真源（供 snr.js 门控与 tokens.js ROI 共享）：实测命中率驱动，无实测回退 0.35。 */
+export function computeKvRebuildCoef(cacheHitRatio) {
+  if (cacheHitRatio != null && Number.isFinite(Number(cacheHitRatio))) {
+    const r = Math.max(0, Math.min(1, Number(cacheHitRatio)));
+    return KV_REBUILD_BASE_COEF + KV_REBUILD_HIT_WEIGHT * r;
+  }
+  return KV_REBUILD_FALLBACK_COEF;
+}
+
 export function computeKvAwareRoi(params = {}) {
   const savedTokens = Math.max(0, Number(params.savedTokens) || 0);
   const afterTokens = Math.max(0, Number(params.afterTokens) || 0);
@@ -138,7 +153,7 @@ export function computeKvAwareRoi(params = {}) {
   const nonCachedIn = Math.max(0, llmInputTokens - cachedInputTokens);
   const distillWeightedCost = Math.round(nonCachedIn + cachedInputTokens * 0.25 + llmOutputTokens * 3);
   const distillRawTokens = llmInputTokens + llmOutputTokens;
-  const kvPenalty = savedTokens > 0 ? Math.round(afterTokens * (isPrune ? 0.25 : 0.75)) : 0;
+  const kvPenalty = savedTokens > 0 ? Math.round(afterTokens * (isPrune ? KV_PRUNE_PENALTY_COEF : KV_PAGE_PENALTY_COEF)) : 0;
   const directCost = distillWeightedCost + kvPenalty;
   const breakEvenSteps = savedTokens > 0 ? Number((directCost / savedTokens).toFixed(2)) : null;
 
@@ -317,9 +332,15 @@ export function summarizeMultiTurnSavings(events = []) {
 export default {
   estimateTokens,
   extractStreamUsage,
+  computeKvRebuildCoef,
   computeKvAwareRoi,
   computeMultiTurnEventRoi,
   summarizeMultiTurnSavings,
+  KV_PAGE_PENALTY_COEF,
+  KV_PRUNE_PENALTY_COEF,
+  KV_REBUILD_BASE_COEF,
+  KV_REBUILD_HIT_WEIGHT,
+  KV_REBUILD_FALLBACK_COEF,
   DEFAULT_COUNTERFACTUAL_STEP_CAP,
   DEFAULT_PRUNE_STEP_CAP,
   DEFAULT_CACHE_HIT_RATE,

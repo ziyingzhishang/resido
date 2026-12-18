@@ -15,11 +15,16 @@ import fs from "node:fs";
 import path from "node:path";
 import { resolveDataRoot } from "./paths.js";
 import { selectShadowSpan, selectSubTurnShadowSpan, isCheckpointEvent, isContextLedgerCheckpointEvent, isRealUserEvent } from "./compact.js";
-import { estimateTokens } from "./tokens.js";
+import { estimateTokens, computeKvRebuildCoef } from "./tokens.js";
 import { inspectEventMedia } from "./media.js";
 
 export const TOOL_SIGNAL_CAP_CHARS = 240;
 export const TOOL_CALL_ARGS_CAP_CHARS = 200;
+/** 领域规范唯一真源：宿主官方硬压缩墙（50%）、默认回退上下文窗（128K）与甜点区绝对 Token 健康带。 */
+export const OFFICIAL_HARD_CEILING = 0.50;
+export const DEFAULT_CONTEXT_WINDOW = 128000;
+export const HEALTH_BAND_SWEET_MIN = 25000;
+export const HEALTH_BAND_ELEVATED_MAX = 160000;
 
 export const DEFAULT_SNR_CONFIG = Object.freeze({
   enabled: true,
@@ -486,14 +491,14 @@ export function classifyContextHealthBand({
   if (!Number.isFinite(tok) || tok <= 0) {
     return { band: "unknown", ratio: null };
   }
-  const cw = Number(contextWindow) > 0 ? Number(contextWindow) : 128000;
+  const cw = Number(contextWindow) > 0 ? Number(contextWindow) : DEFAULT_CONTEXT_WINDOW;
   const ratio = Number((tok / cw).toFixed(4));
   const ceil = Number(pressureCeiling) > 0 ? Number(pressureCeiling) : DEFAULT_SNR_CONFIG.pressureRatioCeiling;
-  if (ratio >= 0.50) return { band: "critical", ratio };
+  if (ratio >= OFFICIAL_HARD_CEILING) return { band: "critical", ratio };
   if (ratio >= ceil || shouldTrigger) return { band: "elevated", ratio };
   if (deadzoneSuppressed || kvDeferred) return { band: "sweet-spot", ratio };
-  if (tok > 160000) return { band: "elevated", ratio };
-  if (tok >= 25000) return { band: "sweet-spot", ratio };
+  if (tok > HEALTH_BAND_ELEVATED_MAX) return { band: "elevated", ratio };
+  if (tok >= HEALTH_BAND_SWEET_MIN) return { band: "sweet-spot", ratio };
   return { band: "light", ratio };
 }
 
@@ -696,8 +701,8 @@ export function evaluateSnrTrigger(opts) {
 
     const cpEst = Math.min(2000, Math.max(400, Math.round(metrics.signalTokens * 0.6)));
     const retainedTailTok = Math.max(0, prefixTok - metrics.totalFoldTokens);
-    // 实测命中率驱动重建惩罚系数：无实测回退 0.35；高命中（99%）≈ 0.447；低命中自动收敛
-    const rebuildCoef = effectiveCacheHitRatio !== null ? (0.10 + 0.35 * effectiveCacheHitRatio) : 0.35;
+    // 实测命中率驱动重建惩罚系数（统一复用 tokens.js computeKvRebuildCoef 单一真源）
+    const rebuildCoef = computeKvRebuildCoef(effectiveCacheHitRatio);
     const rebuildPenalty = Math.round(rebuildCoef * (retainedTailTok + cpEst) + 1200);
     const perTurnSavings = Math.max(1, metrics.totalFoldTokens - cpEst);
     const breakEvenSteps = Number((rebuildPenalty / perTurnSavings).toFixed(2));
@@ -896,6 +901,10 @@ export function evaluateSubTurnTrigger(opts) {
 }
 
 export default {
+  OFFICIAL_HARD_CEILING,
+  DEFAULT_CONTEXT_WINDOW,
+  HEALTH_BAND_SWEET_MIN,
+  HEALTH_BAND_ELEVATED_MAX,
   DEFAULT_SNR_CONFIG,
   computeWindowElasticScale,
   readTriggerConfig,

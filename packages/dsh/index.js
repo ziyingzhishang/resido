@@ -289,7 +289,7 @@ export function apply(ctx, config) {
         try { return ctx.sessionQuery ?? (ctx.get && ctx.get("sessionQuery")) ?? null; }
         catch { return null; }
       })();
-      const pulseCollector = createLivePulseCollector({ bridgeDir, pressureFn: sharedPressureFn });
+      const pulseCollector = createLivePulseCollector({ bridgeDir, pressureFn: sharedPressureFn, store: sharedStore });
       pulseCollector.startTimer(ctx, 3000);
       effects.push(() => { try { pulseCollector.dispose(); } catch {} });
 
@@ -321,7 +321,7 @@ export function apply(ctx, config) {
             if (!sid) return;
             const nowMs = Date.now();
             let snapHint = null;
-            if ((nowMs - (lastSnapAt.get(sid) || 0)) >= SNAP_MIN_MS || t === "compaction/checkpoint") {
+            if ((nowMs - (lastSnapAt.get(sid) || 0)) >= SNAP_MIN_MS || t === "compaction/checkpoint" || t === "compaction/prune") {
               if (lastSnapAt.size >= 512 && !lastSnapAt.has(sid)) {
                 const oldest = lastSnapAt.keys().next().value;
                 if (oldest !== undefined) lastSnapAt.delete(oldest);

@@ -471,6 +471,13 @@
     const CL_ASIDE_WIDTH_KEY = "resido-aside-width";
     const CL_ASIDE_OPEN_KEY = "resido-aside-open";
     const CL_ROI_MODE_KEY = "resido-roi-mode";
+    /** 前端统一兜底常量（仅当后端 engineStatus 尚未返回或旧桩缺失字段时使用，消灭全前端散落魔数）。 */
+    const CLIENT_FALLBACKS = Object.freeze({
+      softCeiling: 0.42,
+      hardCeiling: 0.50,
+      snrThreshold: 0.35,
+      contextWindow: 128000,
+    });
 
     const ICON_PATHS = Object.freeze({
       back: ["M19 12H5", "M12 19l-7-7 7-7"],

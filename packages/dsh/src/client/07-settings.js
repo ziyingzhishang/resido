@@ -1,4 +1,5 @@
     // ==================== 视图 3：策略与模型配置（单屏左导右切 + 所见即所拖刻度滑块） ====================
+    // 离线首帧占位默认值（加载 /api/resido/v2/settings 后即刻以后端下发 defaults + bounds 为唯一真源）
     const SETTINGS_DEFAULTS = Object.freeze({
       gateMode: "act",
       obsMode: "global",
@@ -12,6 +13,7 @@
       capPct: 42,
       stormNoise: 15000,
       minGapSec: 60,
+      keepRecentTurns: 2,
       preDistillEnabled: true,
       subTurnEnabled: true,
       maxShadowImages: 4,
@@ -23,7 +25,7 @@
       llmProv: "",
       llmModel: "",
       llmTimeout: 25,
-      llmMaxTok: 1600,
+      llmMaxTok: 2400,
       pruneEnabled: true,
       pruneKeep: 4,
       pruneNoise: 12000,
@@ -46,26 +48,23 @@
       auditMaxMb: 2,
     });
 
-    const SETTINGS_PRESETS = Object.freeze({
-      balanced: { ...SETTINGS_DEFAULTS },
+    const SETTINGS_PRESET_OVERRIDES = Object.freeze({
+      balanced: {},
       aggressive: {
-        ...SETTINGS_DEFAULTS,
         snrPct: 42, minNoise: 3500, coldNoise: 2500, maxFold: 12000, capPct: 35, stormNoise: 10000, minGapSec: 40,
-        maxShadowImages: 3, tailTokenBudget: 16000,
+        keepRecentTurns: 1, maxShadowImages: 3, tailTokenBudget: 16000,
         pruneKeep: 3, pruneNoise: 8000, pruneThresh: 1000, waterlineBulkPct: 25, waterlineHighPct: 45,
         imgKeepRecent: 1, imgMinTokens: 1500, imgMinCount: 2,
         recMaxItems: 5, recMaxTok: 650, recMinScore: 28,
       },
       conservative: {
-        ...SETTINGS_DEFAULTS,
         snrPct: 25, minNoise: 8000, coldNoise: 5000, maxFold: 28000, capPct: 46, stormNoise: 22000, minGapSec: 120,
-        maxShadowImages: 8, tailTokenBudget: 36000,
+        keepRecentTurns: 3, maxShadowImages: 8, tailTokenBudget: 36000,
         pruneKeep: 6, pruneNoise: 20000, pruneThresh: 2500, waterlineBulkPct: 45, waterlineHighPct: 65,
         imgKeepRecent: 4, imgMinTokens: 6000, imgMinCount: 4,
         recMaxItems: 3, recMaxTok: 400, recMinScore: 42,
       },
       observe: {
-        ...SETTINGS_DEFAULTS,
         gateMode: "check",
         trigEnabled: false,
         pruneEnabled: false,
@@ -73,6 +72,25 @@
         recEnabled: true,
       },
     });
+
+    function buildEffectivePresets(baseDefs) {
+      const base = baseDefs || SETTINGS_DEFAULTS;
+      return {
+        balanced: { ...base, ...SETTINGS_PRESET_OVERRIDES.balanced },
+        aggressive: { ...base, ...SETTINGS_PRESET_OVERRIDES.aggressive },
+        conservative: { ...base, ...SETTINGS_PRESET_OVERRIDES.conservative },
+        observe: { ...base, ...SETTINGS_PRESET_OVERRIDES.observe },
+      };
+    }
+
+    function clampSettingBound(bounds, key, rawVal, fbVal, fbMin, fbMax) {
+      const pair = bounds && Array.isArray(bounds[key]) ? bounds[key] : null;
+      const lo = pair && Number.isFinite(Number(pair[0])) ? Number(pair[0]) : fbMin;
+      const hi = pair && Number.isFinite(Number(pair[1])) ? Number(pair[1]) : fbMax;
+      const n = Number(rawVal);
+      const eff = Number.isFinite(n) ? n : fbVal;
+      return Math.max(lo, Math.min(hi, Math.round(eff)));
+    }
 
     function getPresetList() {
       return [
@@ -83,7 +101,9 @@
       ];
     }
 
-    function getSliderSpec(specKey) {
+    let activeServerBounds = null;
+
+    function getSliderSpec(specKey, boundsOverride = null) {
       const rec = (v) => t("st.tickRec", { val: v });
       const turns = (n) => t("st.tickTurns", { n });
       const items = (n) => t("st.tickItems", { n });
@@ -135,7 +155,7 @@
         },
         llmMaxTok: {
           vMin: 400, vMax: 4096, cMin: 400, cMax: 4096, step: 100,
-          ticks: [{ v: 400, l: "400" }, { v: 1600, l: rec("1.6k"), rec: true }, { v: 2800, l: "2.8k" }, { v: 4096, l: "4k" }],
+          ticks: [{ v: 400, l: "400" }, { v: 1600, l: "1.6k" }, { v: 2400, l: rec("2.4k"), rec: true }, { v: 4096, l: "4k" }],
         },
         pruneKeep: {
           vMin: 1, vMax: 12, cMin: 1, cMax: 16, step: 1,
@@ -169,15 +189,15 @@
           ticks: [{ v: 1, l: "1" }, { v: 4, l: rec("4"), rec: true }, { v: 8, l: "8" }, { v: 12, l: "12" }],
         },
         imgKeepRecent: {
-          vMin: 1, vMax: 8, cMin: 1, cMax: 12, step: 1,
-          ticks: [{ v: 1, l: "1" }, { v: 2, l: rec("2"), rec: true }, { v: 4, l: "4" }, { v: 8, l: "8" }],
+          vMin: 0, vMax: 8, cMin: 0, cMax: 16, step: 1,
+          ticks: [{ v: 0, l: "0" }, { v: 2, l: rec("2"), rec: true }, { v: 4, l: "4" }, { v: 8, l: "8" }],
         },
         imgMinTokens: {
           vMin: 500, vMax: 12000, cMin: 500, cMax: 50000, step: 500,
           ticks: [{ v: 500, l: "0.5k" }, { v: 3000, l: rec("3k"), rec: true }, { v: 6000, l: "6k" }, { v: 12000, l: "12k" }],
         },
         imgMinCount: {
-          vMin: 1, vMax: 8, cMin: 1, cMax: 20, step: 1,
+          vMin: 1, vMax: 8, cMin: 1, cMax: 32, step: 1,
           ticks: [{ v: 1, l: "1" }, { v: 3, l: rec("3"), rec: true }, { v: 5, l: "5" }, { v: 8, l: "8" }],
         },
         tailMaxMb: {
@@ -192,6 +212,10 @@
           vMin: 1, vMax: 10, cMin: 1, cMax: 20, step: 1,
           ticks: [{ v: 1, l: "1MB" }, { v: 2, l: rec("2MB"), rec: true }, { v: 5, l: "5MB" }, { v: 10, l: "10MB" }],
         },
+        keepRecentTurns: {
+          vMin: 1, vMax: 6, cMin: 1, cMax: 6, step: 1,
+          ticks: [{ v: 1, l: turns(1) }, { v: 2, l: rec(turns(2)), rec: true }, { v: 4, l: turns(4) }, { v: 6, l: turns(6) }],
+        },
         tailTokenBudget: {
           vMin: 0, vMax: 80000, cMin: 0, cMax: 150000, step: 2000,
           ticks: [{ v: 0, l: "0" }, { v: 12000, l: "12k" }, { v: 24000, l: rec("24k"), rec: true }, { v: 48000, l: "48k" }, { v: 80000, l: "80k" }],
@@ -205,7 +229,18 @@
           ticks: [{ v: 25, l: "25%" }, { v: 55, l: rec("55%"), rec: true }, { v: 70, l: "70%" }, { v: 85, l: "85%" }],
         },
       };
-      return map[specKey];
+      const base = map[specKey];
+      const b = boundsOverride || activeServerBounds;
+      if (!base || !b || !Array.isArray(b[specKey])) return base;
+      const bLo = Number(b[specKey][0]);
+      const bHi = Number(b[specKey][1]);
+      if (!Number.isFinite(bLo) || !Number.isFinite(bHi)) return base;
+      return {
+        ...base,
+        cMin: bLo,
+        cMax: bHi,
+        vMin: Math.min(base.vMin, bLo),
+      };
     }
 
     function getSettingsFieldMeta() {
@@ -224,6 +259,7 @@
         capPct: { label: t("st.field.capPct"), pane: "trigger", fmt: (v) => v + "%" },
         stormNoise: { label: t("st.field.stormNoise"), pane: "trigger", fmt: (v) => fmtNum(v) + " tok" },
         minGapSec: { label: t("st.field.minGapSec"), pane: "trigger", fmt: (v) => v + " " + t("common.unitSec") },
+        keepRecentTurns: { label: t("st.field.keepRecentTurns"), pane: "trigger", fmt: (v) => t("common.unitTurns", { n: v }) },
         preDistillEnabled: { label: t("st.field.preDistillEnabled"), pane: "trigger", fmt: onOff },
         subTurnEnabled: { label: t("st.field.subTurnEnabled"), pane: "trigger", fmt: onOff },
         maxShadowImages: { label: t("st.field.maxShadowImages"), pane: "trigger", fmt: (v) => String(v) },
@@ -280,63 +316,68 @@
       return Math.max(0, Math.min(100, ((val - min) / (max - min)) * 100));
     }
 
-    function parseSettingsForm(j) {
+    function parseSettingsForm(j, fallbackDefs = SETTINGS_DEFAULTS, bounds = null) {
+      const fb = fallbackDefs || SETTINGS_DEFAULTS;
+      const b = bounds || (j && j.bounds) || null;
       const tr = (j && (j.trigger || j.cadence)) || {};
       const rc = (j && j.recall) || {};
       const pr = (j && j.pruner) || {};
       const ld = (j && j.llmDistill) || {};
       const sg = (j && j.storage) || {};
       return {
-        gateMode: (j && (j.gateMode === "off" || j.gateMode === "check" || j.gateMode === "act")) ? j.gateMode : "act",
-        obsMode: (j && j.observeMode === "allowlist") ? "allowlist" : "global",
-        trigEnabled: tr.enabled !== false,
-        trigMode: tr.mode === "turns" ? "turns" : "snr",
-        cadTurns: Math.max(1, Math.min(50, Math.round(Number(tr.turns) || 6))),
-        snrPct: Math.max(5, Math.min(90, Math.round((Number(tr.snrThreshold) || 0.35) * 100))),
-        minNoise: Math.max(500, Math.round(Number(tr.minNoiseTokens) || 5000)),
-        coldNoise: Math.max(500, Math.round(Number(tr.coldStartNoiseTokens) || 3500)),
-        maxFold: Math.max(2000, Math.round(Number(tr.maxFoldTokens) || 18000)),
-        capPct: Math.max(15, Math.min(85, Math.round((Number(tr.pressureRatioCeiling) || 0.42) * 100))),
-        stormNoise: Math.max(3000, Math.round(Number(tr.earlyTurnStormNoiseTokens) || 15000)),
-        minGapSec: Math.max(0, Math.min(3600, Math.round(tr.minIntervalSec !== undefined ? Number(tr.minIntervalSec) : 60))),
-        preDistillEnabled: tr.preDistillEnabled !== false,
-        subTurnEnabled: tr.subTurnEnabled !== false,
-        maxShadowImages: Math.max(1, Math.min(24, Math.round(Number(tr.maxShadowImages) || 4))),
-        protectUserTurnImages: tr.protectUserTurnImages !== false,
-        elasticWindowEnabled: tr.elasticWindowEnabled !== false,
-        tailTokenBudget: Math.max(0, Math.min(150000, Math.round(tr.tailTokenBudget !== undefined ? Number(tr.tailTokenBudget) : 24000))),
-        llmEnabled: ld.enabled !== false,
-        llmMode: ld.mode === "custom" ? "custom" : "inherit",
-        llmProv: String(ld.provider || ""),
-        llmModel: String(ld.model || ""),
-        llmTimeout: Math.max(5, Math.min(120, Math.round((Number(ld.timeoutMs) || 25000) / 1000))),
-        llmMaxTok: Math.max(400, Math.min(4096, Math.round(Number(ld.maxTokens) || 1600))),
-        pruneEnabled: pr.enabled !== false,
-        pruneKeep: Math.max(1, Math.min(16, Math.round(Number(pr.keepRecentToolResults) || 4))),
-        pruneNoise: Math.max(2000, Math.min(80000, Math.round(Number(pr.triggerNoiseTokens) || 12000))),
-        pruneThresh: Math.max(400, Math.min(15000, Math.round(
+        gateMode: (j && (j.gateMode === "off" || j.gateMode === "check" || j.gateMode === "act")) ? j.gateMode : fb.gateMode,
+        obsMode: (j && j.observeMode === "allowlist") ? "allowlist" : fb.obsMode,
+        trigEnabled: tr.enabled !== undefined ? tr.enabled !== false : fb.trigEnabled,
+        trigMode: tr.mode === "turns" ? "turns" : (tr.mode === "snr" ? "snr" : fb.trigMode),
+        cadTurns: clampSettingBound(b, "cadTurns", tr.turns, fb.cadTurns, 1, 50),
+        snrPct: clampSettingBound(b, "snrPct", tr.snrThreshold !== undefined ? Number(tr.snrThreshold) * 100 : fb.snrPct, fb.snrPct, 5, 90),
+        minNoise: clampSettingBound(b, "minNoise", tr.minNoiseTokens, fb.minNoise, 500, 100000),
+        coldNoise: clampSettingBound(b, "coldNoise", tr.coldStartNoiseTokens, fb.coldNoise, 500, 100000),
+        maxFold: clampSettingBound(b, "maxFold", tr.maxFoldTokens, fb.maxFold, 2000, 200000),
+        capPct: clampSettingBound(b, "capPct", tr.pressureRatioCeiling !== undefined ? Number(tr.pressureRatioCeiling) * 100 : fb.capPct, fb.capPct, 15, 85),
+        stormNoise: clampSettingBound(b, "stormNoise", tr.earlyTurnStormNoiseTokens, fb.stormNoise, 3000, 150000),
+        minGapSec: clampSettingBound(b, "minGapSec", tr.minIntervalSec, fb.minGapSec, 0, 3600),
+        keepRecentTurns: clampSettingBound(b, "keepRecentTurns", tr.keepRecentTurns, fb.keepRecentTurns, 1, 6),
+        preDistillEnabled: tr.preDistillEnabled !== undefined ? tr.preDistillEnabled !== false : fb.preDistillEnabled,
+        subTurnEnabled: tr.subTurnEnabled !== undefined ? tr.subTurnEnabled !== false : fb.subTurnEnabled,
+        maxShadowImages: clampSettingBound(b, "maxShadowImages", tr.maxShadowImages, fb.maxShadowImages, 1, 24),
+        protectUserTurnImages: tr.protectUserTurnImages !== undefined ? tr.protectUserTurnImages !== false : fb.protectUserTurnImages,
+        elasticWindowEnabled: tr.elasticWindowEnabled !== undefined ? tr.elasticWindowEnabled !== false : fb.elasticWindowEnabled,
+        tailTokenBudget: clampSettingBound(b, "tailTokenBudget", tr.tailTokenBudget, fb.tailTokenBudget, 0, 150000),
+        llmEnabled: ld.enabled !== undefined ? ld.enabled !== false : fb.llmEnabled,
+        llmMode: ld.mode === "custom" ? "custom" : (ld.mode === "inherit" ? "inherit" : fb.llmMode),
+        llmProv: String(ld.provider !== undefined ? ld.provider : fb.llmProv),
+        llmModel: String(ld.model !== undefined ? ld.model : fb.llmModel),
+        llmTimeout: clampSettingBound(b, "llmTimeout", ld.timeoutMs !== undefined ? Number(ld.timeoutMs) / 1000 : fb.llmTimeout, fb.llmTimeout, 5, 120),
+        llmMaxTok: clampSettingBound(b, "llmMaxTok", ld.maxTokens, fb.llmMaxTok, 400, 4096),
+        pruneEnabled: pr.enabled !== undefined ? pr.enabled !== false : fb.pruneEnabled,
+        pruneKeep: clampSettingBound(b, "pruneKeep", pr.keepRecentToolResults, fb.pruneKeep, 1, 16),
+        pruneNoise: clampSettingBound(b, "pruneNoise", pr.triggerNoiseTokens, fb.pruneNoise, 2000, 80000),
+        pruneThresh: clampSettingBound(
+          b, "pruneThresh",
           pr.thresholdTokens !== undefined && Number.isFinite(Number(pr.thresholdTokens))
             ? Number(pr.thresholdTokens)
-            : ((Number(pr.thresholdChars) || 3000) / 2)
-        ))),
-        executionPlanProtect: pr.executionPlanProtect !== false,
-        waterlineBulkPct: Math.max(15, Math.min(70, Math.round((pr.waterlineBulkRatio !== undefined ? Number(pr.waterlineBulkRatio) : 0.35) * 100))),
-        waterlineHighPct: Math.max(25, Math.min(85, Math.round((pr.waterlineHighValueRatio !== undefined ? Number(pr.waterlineHighValueRatio) : 0.55) * 100))),
+            : (pr.thresholdChars !== undefined ? Number(pr.thresholdChars) / 2 : fb.pruneThresh),
+          fb.pruneThresh, 400, 15000
+        ),
+        executionPlanProtect: pr.executionPlanProtect !== undefined ? pr.executionPlanProtect !== false : fb.executionPlanProtect,
+        waterlineBulkPct: clampSettingBound(b, "waterlineBulkPct", pr.waterlineBulkRatio !== undefined ? Number(pr.waterlineBulkRatio) * 100 : fb.waterlineBulkPct, fb.waterlineBulkPct, 15, 70),
+        waterlineHighPct: clampSettingBound(b, "waterlineHighPct", pr.waterlineHighValueRatio !== undefined ? Number(pr.waterlineHighValueRatio) * 100 : fb.waterlineHighPct, fb.waterlineHighPct, 25, 85),
         toolClassOverridesText: (pr.toolClassOverrides && typeof pr.toolClassOverrides === "object")
           ? Object.entries(pr.toolClassOverrides).map(([k, v]) => `${k}=${v}`).join(", ")
-          : "",
-        imgOffloadEnabled: pr.imageOffloadEnabled !== false,
-        imgKeepRecent: Math.max(1, Math.min(12, Math.round(Number(pr.keepRecentToolImages) || 2))),
-        imgMinTokens: Math.max(500, Math.min(50000, Math.round(Number(pr.imageOffloadMinTokens) || 3000))),
-        imgMinCount: Math.max(1, Math.min(20, Math.round(Number(pr.imageOffloadMinCount) || 3))),
-        recEnabled: rc.enabled !== false,
-        recMaxItems: Math.max(1, Math.min(10, Math.round(Number(rc.maxItems) || 4))),
-        recMaxTok: Math.max(100, Math.min(2000, Math.round(Number(rc.maxTokens) || 500))),
-        recMinScore: Math.max(10, Math.min(90, Math.round((Number(rc.minScore) || 0.32) * 100))),
-        rollbackMode: sg.rollbackMode === "cow-snapshot" ? "cow-snapshot" : "zero-copy",
-        tailMaxMb: Math.max(4, Math.min(512, Math.round(Number(sg.tailBackupMaxTotalMb) || 32))),
-        tailMaxPerSess: Math.max(1, Math.min(20, Math.round(Number(sg.tailBackupMaxPerSession) || 5))),
-        auditMaxMb: Math.max(1, Math.min(20, Math.round((Number(sg.auditMaxBytes) || (2 * 1024 * 1024)) / (1024 * 1024)))),
+          : fb.toolClassOverridesText,
+        imgOffloadEnabled: pr.imageOffloadEnabled !== undefined ? pr.imageOffloadEnabled !== false : fb.imgOffloadEnabled,
+        imgKeepRecent: clampSettingBound(b, "imgKeepRecent", pr.keepRecentToolImages, fb.imgKeepRecent, 0, 16),
+        imgMinTokens: clampSettingBound(b, "imgMinTokens", pr.imageOffloadMinTokens, fb.imgMinTokens, 500, 50000),
+        imgMinCount: clampSettingBound(b, "imgMinCount", pr.imageOffloadMinCount, fb.imgMinCount, 1, 32),
+        recEnabled: rc.enabled !== undefined ? rc.enabled !== false : fb.recEnabled,
+        recMaxItems: clampSettingBound(b, "recMaxItems", rc.maxItems, fb.recMaxItems, 1, 10),
+        recMaxTok: clampSettingBound(b, "recMaxTok", rc.maxTokens, fb.recMaxTok, 100, 2000),
+        recMinScore: clampSettingBound(b, "recMinScore", rc.minScore !== undefined ? Number(rc.minScore) * 100 : fb.recMinScore, fb.recMinScore, 10, 90),
+        rollbackMode: sg.rollbackMode === "cow-snapshot" ? "cow-snapshot" : (sg.rollbackMode === "zero-copy" ? "zero-copy" : fb.rollbackMode),
+        tailMaxMb: clampSettingBound(b, "tailMaxMb", sg.tailBackupMaxTotalMb, fb.tailMaxMb, 4, 512),
+        tailMaxPerSess: clampSettingBound(b, "tailMaxPerSess", sg.tailBackupMaxPerSession, fb.tailMaxPerSess, 1, 20),
+        auditMaxMb: clampSettingBound(b, "auditMaxMb", sg.auditMaxBytes !== undefined ? Number(sg.auditMaxBytes) / (1024 * 1024) : fb.auditMaxMb, fb.auditMaxMb, 1, 20),
       };
     }
 
@@ -496,11 +537,19 @@
       const pruneTimerRef = useRef(null);
       const snapPruneTimerRef = useRef(null);
 
+      const serverBounds = (cfg && cfg.bounds && typeof cfg.bounds === "object") ? cfg.bounds : null;
+      activeServerBounds = serverBounds;
+      const effectiveDefaults = useMemo(() => (
+        cfg && cfg.defaults ? parseSettingsForm(cfg.defaults, SETTINGS_DEFAULTS, serverBounds) : SETTINGS_DEFAULTS
+      ), [cfg, serverBounds]);
+      const effectivePresets = useMemo(() => buildEffectivePresets(effectiveDefaults), [effectiveDefaults]);
+
       const load = useCallback(async () => {
         try {
           const j = await apiJson("/api/resido/v2/settings");
           setCfg(j);
-          const next = parseSettingsForm(j);
+          const defs = j && j.defaults ? parseSettingsForm(j.defaults, SETTINGS_DEFAULTS, j.bounds || null) : SETTINGS_DEFAULTS;
+          const next = parseSettingsForm(j, defs, j && j.bounds ? j.bounds : null);
           setForm(next);
           setSavedForm(next);
           try {
@@ -519,7 +568,17 @@
       }, []);
 
       const setField = useCallback((key, val) => {
-        setForm((prev) => (prev[key] === val ? prev : { ...prev, [key]: val }));
+        setForm((prev) => {
+          if (prev[key] === val) return prev;
+          // 保持前端滞回水线不变式与后端一致：高价值水线 >= BULK 水线
+          if (key === "waterlineBulkPct" && Number(val) > Number(prev.waterlineHighPct)) {
+            return { ...prev, waterlineBulkPct: val, waterlineHighPct: val };
+          }
+          if (key === "waterlineHighPct" && Number(val) < Number(prev.waterlineBulkPct)) {
+            return { ...prev, waterlineHighPct: val, waterlineBulkPct: val };
+          }
+          return { ...prev, [key]: val };
+        });
       }, []);
 
       const presetList = useMemo(() => getPresetList(), [locale]);
@@ -527,11 +586,11 @@
 
       const activePreset = useMemo(() => {
         for (const p of presetList) {
-          const ref = SETTINGS_PRESETS[p.key];
-          if (Object.keys(ref).every((k) => form[k] === ref[k])) return p.key;
+          const ref = effectivePresets[p.key];
+          if (ref && Object.keys(ref).every((k) => form[k] === ref[k])) return p.key;
         }
         return "custom";
-      }, [form, presetList]);
+      }, [form, presetList, effectivePresets]);
 
       const diffs = useMemo(() => {
         const out = [];
@@ -564,7 +623,9 @@
           return;
         }
         setSaving(true);
+        const cb = (key, raw, lo, hi) => clampSettingBound(serverBounds, key, raw, effectiveDefaults[key], lo, hi);
         try {
+          const auditBytes = cb("auditMaxMb", form.auditMaxMb, 1, 20) * 1024 * 1024;
           await apiJson("/api/resido/v2/settings", {
             method: "POST",
             headers: { "content-type": "application/json" },
@@ -574,55 +635,56 @@
               trigger: {
                 enabled: form.trigEnabled,
                 mode: form.trigMode,
-                turns: Math.max(1, Math.min(50, Number(form.cadTurns) || 6)),
-                snrThreshold: Math.max(5, Math.min(90, Number(form.snrPct) || 35)) / 100,
-                minNoiseTokens: Math.max(500, Number(form.minNoise) || 5000),
-                coldStartNoiseTokens: Math.max(500, Number(form.coldNoise) || 3500),
-                maxFoldTokens: Math.max(2000, Number(form.maxFold) || 18000),
-                pressureRatioCeiling: Math.max(15, Math.min(85, Number(form.capPct) || 42)) / 100,
-                earlyTurnStormNoiseTokens: Math.max(3000, Number(form.stormNoise) || 15000),
-                minIntervalSec: Math.max(0, Math.min(3600, Number(form.minGapSec) || 60)),
+                turns: cb("cadTurns", form.cadTurns, 1, 50),
+                snrThreshold: cb("snrPct", form.snrPct, 5, 90) / 100,
+                minNoiseTokens: cb("minNoise", form.minNoise, 500, 100000),
+                coldStartNoiseTokens: cb("coldNoise", form.coldNoise, 500, 100000),
+                maxFoldTokens: cb("maxFold", form.maxFold, 2000, 200000),
+                pressureRatioCeiling: cb("capPct", form.capPct, 15, 85) / 100,
+                earlyTurnStormNoiseTokens: cb("stormNoise", form.stormNoise, 3000, 150000),
+                minIntervalSec: cb("minGapSec", form.minGapSec, 0, 3600),
+                keepRecentTurns: cb("keepRecentTurns", form.keepRecentTurns, 1, 6),
                 preDistillEnabled: form.preDistillEnabled,
                 subTurnEnabled: form.subTurnEnabled,
-                maxShadowImages: Math.max(1, Math.min(24, Number(form.maxShadowImages) || 4)),
+                maxShadowImages: cb("maxShadowImages", form.maxShadowImages, 1, 24),
                 protectUserTurnImages: form.protectUserTurnImages,
                 elasticWindowEnabled: !!form.elasticWindowEnabled,
-                tailTokenBudget: Math.max(0, Math.min(150000, Number(form.tailTokenBudget) || 0)),
+                tailTokenBudget: cb("tailTokenBudget", form.tailTokenBudget, 0, 150000),
               },
               recall: {
                 enabled: form.recEnabled,
-                maxItems: Math.max(1, Math.min(10, Number(form.recMaxItems) || 4)),
-                maxTokens: Math.max(100, Math.min(2000, Number(form.recMaxTok) || 500)),
-                minScore: Math.max(10, Math.min(90, Number(form.recMinScore) || 32)) / 100,
+                maxItems: cb("recMaxItems", form.recMaxItems, 1, 10),
+                maxTokens: cb("recMaxTok", form.recMaxTok, 100, 2000),
+                minScore: cb("recMinScore", form.recMinScore, 10, 90) / 100,
               },
               pruner: {
                 enabled: form.pruneEnabled,
-                keepRecentToolResults: Math.max(1, Math.min(16, Number(form.pruneKeep) || 4)),
-                triggerNoiseTokens: Math.max(2000, Math.min(80000, Number(form.pruneNoise) || 12000)),
-                thresholdTokens: Math.max(400, Math.min(15000, Number(form.pruneThresh) || 1500)),
+                keepRecentToolResults: cb("pruneKeep", form.pruneKeep, 1, 16),
+                triggerNoiseTokens: cb("pruneNoise", form.pruneNoise, 2000, 80000),
+                thresholdTokens: cb("pruneThresh", form.pruneThresh, 400, 15000),
                 executionPlanProtect: !!form.executionPlanProtect,
-                waterlineBulkRatio: Math.max(15, Math.min(70, Number(form.waterlineBulkPct) || 35)) / 100,
-                waterlineHighValueRatio: Math.max(25, Math.min(85, Number(form.waterlineHighPct) || 55)) / 100,
+                waterlineBulkRatio: cb("waterlineBulkPct", form.waterlineBulkPct, 15, 70) / 100,
+                waterlineHighValueRatio: cb("waterlineHighPct", form.waterlineHighPct, 25, 85) / 100,
                 toolClassOverrides: String(form.toolClassOverridesText || "").trim(),
                 imageOffloadEnabled: form.imgOffloadEnabled,
-                keepRecentToolImages: Math.max(1, Math.min(12, Number(form.imgKeepRecent) || 2)),
-                imageOffloadMinTokens: Math.max(500, Math.min(50000, Number(form.imgMinTokens) || 3000)),
-                imageOffloadMinCount: Math.max(1, Math.min(20, Number(form.imgMinCount) || 3)),
+                keepRecentToolImages: cb("imgKeepRecent", form.imgKeepRecent, 0, 16),
+                imageOffloadMinTokens: cb("imgMinTokens", form.imgMinTokens, 500, 50000),
+                imageOffloadMinCount: cb("imgMinCount", form.imgMinCount, 1, 32),
               },
               storage: {
                 rollbackMode: form.rollbackMode === "cow-snapshot" ? "cow-snapshot" : "zero-copy",
-                tailBackupMaxTotalMb: Math.max(4, Math.min(512, Number(form.tailMaxMb) || 32)),
-                tailBackupMaxPerSession: Math.max(1, Math.min(20, Number(form.tailMaxPerSess) || 5)),
-                auditMaxBytes: Math.max(1, Math.min(20, Number(form.auditMaxMb) || 2)) * 1024 * 1024,
-                auditKeepBytes: Math.min(512 * 1024, Math.floor((Math.max(1, Math.min(20, Number(form.auditMaxMb) || 2)) * 1024 * 1024) / 2)),
+                tailBackupMaxTotalMb: cb("tailMaxMb", form.tailMaxMb, 4, 512),
+                tailBackupMaxPerSession: cb("tailMaxPerSess", form.tailMaxPerSess, 1, 20),
+                auditMaxBytes: auditBytes,
+                auditKeepBytes: Math.min(512 * 1024, Math.floor(auditBytes / 2)),
               },
               llmDistill: {
                 enabled: form.llmEnabled,
                 mode: form.llmMode,
                 provider: String(form.llmProv || "").trim(),
                 model: String(form.llmModel || "").trim(),
-                timeoutMs: Math.max(5, Math.min(120, Number(form.llmTimeout) || 25)) * 1000,
-                maxTokens: Math.max(400, Math.min(4096, Number(form.llmMaxTok) || 1600)),
+                timeoutMs: cb("llmTimeout", form.llmTimeout, 5, 120) * 1000,
+                maxTokens: cb("llmMaxTok", form.llmMaxTok, 400, 4096),
               },
             }),
           });
@@ -630,6 +692,11 @@
           onNotify("ok", t("st.savedOk"));
           await load();
           if (typeof onSaved === "function") onSaved();
+          try {
+            if (typeof window !== "undefined" && typeof window.dispatchEvent === "function" && typeof CustomEvent === "function") {
+              window.dispatchEvent(new CustomEvent("resido:settings-changed"));
+            }
+          } catch { /* vm fail-soft */ }
         } catch (e) {
           onNotify("err", String((e && e.message) || e));
         } finally {
@@ -877,7 +944,8 @@
                             h(SliderCard, { specKey: "maxFold", title: t("st.field.maxFold"), hint: t("st.trig.maxFoldHint"), unit: "tok", value: form.maxFold, changed: changedKeys.has("maxFold"), onChange: (v) => setField("maxFold", v) }),
                             h(SliderCard, { specKey: "stormNoise", title: t("st.field.stormNoise"), hint: t("st.trig.stormNoiseHint"), unit: "tok", value: form.stormNoise, changed: changedKeys.has("stormNoise"), onChange: (v) => setField("stormNoise", v) }),
                             h(SliderCard, { specKey: "maxShadowImages", title: t("st.field.maxShadowImages"), hint: t("st.trig.maxImgHint"), unit: t("common.unitItemShort"), value: form.maxShadowImages, changed: changedKeys.has("maxShadowImages"), onChange: (v) => setField("maxShadowImages", v) }),
-                            h(SliderCard, { specKey: "tailTokenBudget", title: t("st.field.tailTokenBudget"), hint: t("st.trig.tailBudgetHint"), unit: "tok", value: form.tailTokenBudget, changed: changedKeys.has("tailTokenBudget"), onChange: (v) => setField("tailTokenBudget", v) }))) : null),
+                            h(SliderCard, { specKey: "tailTokenBudget", title: t("st.field.tailTokenBudget"), hint: t("st.trig.tailBudgetHint"), unit: "tok", value: form.tailTokenBudget, changed: changedKeys.has("tailTokenBudget"), onChange: (v) => setField("tailTokenBudget", v) }),
+                            h(SliderCard, { specKey: "keepRecentTurns", title: t("st.field.keepRecentTurns"), hint: t("st.trig.keepRecentHint"), unit: t("common.unitTurnShort"), value: form.keepRecentTurns, changed: changedKeys.has("keepRecentTurns"), onChange: (v) => setField("keepRecentTurns", v) }))) : null),
                     ]
                   : [
                       h(SliderCard, {
@@ -1381,7 +1449,7 @@
                 className: activePreset === p.key ? "on" : "",
                 title: p.title,
                 onClick: () => {
-                  setForm((prev) => ({ ...prev, ...SETTINGS_PRESETS[p.key] }));
+                  setForm((prev) => ({ ...prev, ...(effectivePresets[p.key] || effectiveDefaults) }));
                   onNotify("ok", t("st.presetApplied", { label: p.label }));
                 },
               }, p.label))),
@@ -1469,7 +1537,7 @@
                 className: "clv2-btn sm",
                 disabled: saving,
                 onClick: () => {
-                  setForm({ ...SETTINGS_DEFAULTS });
+                  setForm({ ...effectiveDefaults });
                   onNotify("ok", t("st.foot.resetOk"));
                 },
               }, t("st.foot.resetBtn")),

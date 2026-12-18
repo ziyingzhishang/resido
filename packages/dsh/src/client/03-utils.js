@@ -207,16 +207,29 @@
       const fmtOpt = (opt) => (opt === 0 ? t("pager.all") : (effUnit ? `${opt} ${effUnit}` : String(opt)));
 
       if (mode === "cursor") {
-        const showNav = hasPrev || hasNext || (pageSizeOptions && pageSizeOptions.length > 1 && pageCount > 0);
+        const hasTotal = total != null && Number.isFinite(Number(total)) && Number(total) >= 0;
+        const knownTotal = hasTotal ? Math.max(0, Math.round(Number(total))) : null;
+        const effSize = Math.max(1, Number(pageSize) || 15);
+        const totalPages = knownTotal != null ? Math.max(1, Math.ceil(knownTotal / effSize)) : null;
+        const startIdx = pageCount > 0 ? (page - 1) * effSize + 1 : 0;
+        const endIdx = pageCount > 0
+          ? (knownTotal != null ? Math.min(knownTotal, startIdx + pageCount - 1) : (startIdx + pageCount - 1))
+          : 0;
+        const effHasPrev = !!hasPrev && page > 1;
+        const effHasNext = !!hasNext && pageCount > 0 && (knownTotal == null || endIdx < knownTotal);
+        const showNav = effHasPrev || effHasNext || (pageSizeOptions && pageSizeOptions.length > 1 && pageCount > 0);
         if (!showNav) return null;
+        const infoText = knownTotal != null && pageCount > 0
+          ? t("pager.offsetInfo", { start: startIdx, end: endIdx, total: knownTotal, unit: effUnit }).trim()
+          : t("pager.cursorInfo", { page, count: pageCount, unit: effUnit, span: spanLabel ? " · " + spanLabel : "" }).replace(/\s+·/g, " ·");
+        const pageBadge = totalPages != null ? `${page} / ${totalPages}` : t("pager.pageNum", { page });
         return h("div", { className: "cl-pager" + (compact ? " compact" : "") },
-          h("span", { className: "cl-pager-info ck-mono" },
-            t("pager.cursorInfo", { page, count: pageCount, unit: effUnit, span: spanLabel ? " · " + spanLabel : "" }).replace(/\s+·/g, " ·")),
+          h("span", { className: "cl-pager-info ck-mono" }, infoText),
           h("div", { className: "cl-pager-nav" },
-            h("button", { className: "cl-pg-btn", disabled: loading || !hasPrev, onClick: () => onFirst && onFirst(), title: t("pager.latestTip") }, t("pager.latest")),
-            h("button", { className: "cl-pg-btn", disabled: loading || !hasPrev, onClick: () => onPrev && onPrev() }, t("pager.prev")),
-            h("span", { className: "cl-pg-btn on ck-mono", style: { cursor: "default" } }, t("pager.pageNum", { page })),
-            h("button", { className: "cl-pg-btn", disabled: loading || !hasNext, onClick: () => onNext && onNext() }, t("pager.next"))),
+            h("button", { type: "button", className: "cl-pg-btn", disabled: loading || !effHasPrev, onClick: () => onFirst && onFirst(), title: t("pager.latestTip") }, t("pager.latest")),
+            h("button", { type: "button", className: "cl-pg-btn", disabled: loading || !effHasPrev, onClick: () => onPrev && onPrev() }, t("pager.prev")),
+            h("span", { className: "cl-pg-btn on ck-mono", style: { cursor: "default" } }, pageBadge),
+            h("button", { type: "button", className: "cl-pg-btn", disabled: loading || !effHasNext, onClick: () => onNext && onNext() }, t("pager.next"))),
           pageSizeOptions && onPageSizeChange
             ? h("label", { className: "cl-pager-size" },
                 t("pager.perPage"),
@@ -464,7 +477,7 @@
       const pts = Array.isArray(opts.points) ? opts.points : [];
       const metric = opts.metric === "pressure" ? "pressure" : "saved";
       const hoverX = opts.hoverX != null ? Number(opts.hoverX) : null;
-      const softCeil = Number(opts.pressureCeiling) || 0.42;
+      const softCeil = Number(opts.pressureCeiling) || CLIENT_FALLBACKS.softCeiling;
       const windowMs = Math.max(60 * 1000, Number(opts.windowMs) || (8 * 3600 * 1000));
       const prep = prepHiDpiCanvas(canvas, opts.width, opts.height || 240);
       if (!prep) return null;
@@ -898,7 +911,7 @@
       const viewportW = Math.max(200, Math.floor(Number(opts.viewportW) || 460));
       const h = Math.max(140, Math.floor(Number(opts.height) || 226));
       const axisW = 58;
-      const softCeil = Number(opts.pressureCeiling) || 0.42;
+      const softCeil = Number(opts.pressureCeiling) || CLIENT_FALLBACKS.softCeiling;
       const hoverX = opts.hoverX != null ? Number(opts.hoverX) : null;
       const totalW = calcStacked24hWidth(viewportW, buckets.length || 144);
 
@@ -1295,17 +1308,19 @@
     }
 
     /** 单会话实时上下文主副分轨脉搏柱绘图器：
-     *  - 主轨（上部 ~68%）：步进圆角堆叠柱（底蓝=有效信号 + 顶橙=可折叠噪声），削峰步仅在柱顶落翠绿空心环锚点；
-     *  - 副轨（下部 ~32%，共享步进 X 轴）：独立 SNR 0–100% 翠绿实线 + 随设置联动的 snrThreshold 预警底带；
+     *  - 支持可选固定滚动时间窗 opts.windowMs（10m / 30m / 8h），按真实时间等分分桶、忠实保留空闲槽位与削峰锚点；
+     *  - 主轨（上部 ~68%）：圆角堆叠柱（底蓝=有效信号 + 顶橙=可折叠噪声），削峰步仅在柱顶落翠绿空心环锚点；
+     *  - 副轨（下部 ~32%，共享时间 X 轴）：独立 SNR 0–100% 翠绿实线 + 随设置联动的 snrThreshold 预警底带；
      *  - 全部精确读数（含削峰释放量）仅在悬浮贯通列时于顶部单条呈现，画布零糊字。 */
     function renderSawtoothCanvas(canvas, opts = {}) {
       const rawPts = Array.isArray(opts.points) ? opts.points : [];
-      const softCeil = Number(opts.softCeiling) || 0.42;
-      const hardCeil = Number(opts.hardCeiling) || 0.50;
-      const snrFloor = clampNum(Number(opts.snrThreshold) || 0.35, 0.05, 0.95);
+      const softCeil = Number(opts.softCeiling) || CLIENT_FALLBACKS.softCeiling;
+      const hardCeil = Number(opts.hardCeiling) || CLIENT_FALLBACKS.hardCeiling;
+      const snrFloor = clampNum(Number(opts.snrThreshold) || CLIENT_FALLBACKS.snrThreshold, 0.05, 0.95);
       const showSnr = opts.showSnr !== false;
       const hoverX = opts.hoverX != null ? Number(opts.hoverX) : null;
-      const defaultCw = Math.max(1000, Number(opts.contextWindow) || 128000);
+      const defaultCw = Math.max(1000, Number(opts.contextWindow) || CLIENT_FALLBACKS.contextWindow);
+      const windowMs = Number(opts.windowMs) > 0 ? Number(opts.windowMs) : 0;
       const fbNoiseFrac = opts.fallbackNoiseFrac != null && Number.isFinite(Number(opts.fallbackNoiseFrac))
         ? clampNum(Number(opts.fallbackNoiseFrac), 0, 0.95)
         : null;
@@ -1322,12 +1337,150 @@
       const subTop = padT + topH + gap;
       const subH = showSnr ? Math.max(34, h - padB - subTop) : 0;
 
-      // 按画布宽度自适应最近可见步数，保证每根脉搏柱始终清晰饱满（6–20px 宽，绝不挤成 1px 细针）
-      const maxBars = Math.max(10, Math.min(40, Math.floor(plotW / 12)));
-      const pts = rawPts.length > maxBars ? rawPts.slice(-maxBars) : rawPts;
+      const decomposePt = (p) => {
+        const totPct = clampNum((Number(p.pressure) || 0) * 100, 0, 100);
+        const cw = Math.max(1000, Number(p.maxTokens) || defaultCw);
+        let noisePct = 0;
+        if (p.noiseTokens != null && Number.isFinite(Number(p.noiseTokens))) {
+          noisePct = clampNum((Number(p.noiseTokens) / cw) * 100, 0, totPct);
+        } else if (p.snr != null && Number.isFinite(Number(p.snr))) {
+          noisePct = clampNum(totPct * (1 - clampNum(Number(p.snr), 0, 1)), 0, totPct);
+        } else if (fbNoiseFrac != null) {
+          noisePct = clampNum(totPct * fbNoiseFrac, 0, totPct);
+        }
+        const sigPct = Math.max(0, totPct - noisePct);
+        return { totPct, sigPct, noisePct };
+      };
+      const isShaveEvent = (ev) => ev === "page" || ev === "page_after" || ev === "prune" || ev === "prune_after";
+
+      let series = [];
+      let hasAnyData = false;
+      let winStart = 0;
+      let winEnd = 0;
+      if (windowMs > 0) {
+        const sortedPts = rawPts
+          .filter((p) => p && Number(p.ts) > 0)
+          .slice()
+          .sort((a, b) => (Number(a.ts) || 0) - (Number(b.ts) || 0));
+        const nowRef = Number(opts.nowMs) || Date.now();
+        const lastRawTs = sortedPts.length ? (Number(sortedPts[sortedPts.length - 1].ts) || 0) : 0;
+        winEnd = opts.isLive ? Math.max(nowRef, lastRawTs) : (lastRawTs || nowRef);
+        winStart = winEnd - windowMs;
+        const slotCount = clampNum(Math.floor(plotW / 14), 12, 48);
+        const bucketMs = windowMs / slotCount;
+        series = Array.from({ length: slotCount }, (_, i) => ({
+          hasData: false,
+          sampled: false,
+          carried: false,
+          startMs: winStart + i * bucketMs,
+          endMs: winStart + (i + 1) * bucketMs,
+          p: null,
+          totPct: 0,
+          sigPct: 0,
+          noisePct: 0,
+          snr: null,
+          endState: null,
+          isShave: false,
+          deltaTokens: 0,
+          latestTs: 0,
+        }));
+
+        // 窗口起点之前的最近一次采样，用于前向保持（LOCF）衔接窗口左端
+        let priorState = null;
+        let priorSnr = null;
+        let lastSampledIdx = -1;
+        for (const p of sortedPts) {
+          const ts = Number(p.ts) || 0;
+          if (!ts || ts > winEnd + 1500) continue;
+          const dec = decomposePt(p);
+          const pSnr = p.snr != null && Number.isFinite(Number(p.snr)) ? Number(p.snr) : null;
+          if (ts < winStart) {
+            if (pSnr != null) priorSnr = pSnr;
+            priorState = { totPct: dec.totPct, sigPct: dec.sigPct, noisePct: dec.noisePct, snr: pSnr != null ? pSnr : priorSnr, p };
+            continue;
+          }
+          const bi = clampNum(Math.floor((ts - winStart) / bucketMs), 0, slotCount - 1);
+          const slot = series[bi];
+          const shv = isShaveEvent(p.event);
+          if (shv) {
+            slot.isShave = true;
+            if (Number(p.deltaTokens) > 0) slot.deltaTokens += Number(p.deltaTokens);
+          }
+          if (!slot.sampled || dec.totPct >= slot.totPct) {
+            slot.totPct = dec.totPct;
+            slot.sigPct = dec.sigPct;
+            slot.noisePct = dec.noisePct;
+            slot.p = p;
+          }
+          if (ts >= slot.latestTs) {
+            slot.latestTs = ts;
+            if (pSnr != null) slot.snr = pSnr;
+            slot.endState = {
+              totPct: dec.totPct,
+              sigPct: dec.sigPct,
+              noisePct: dec.noisePct,
+              snr: pSnr != null ? pSnr : slot.snr,
+              p,
+            };
+          } else if (slot.snr == null && pSnr != null) {
+            slot.snr = pSnr;
+            if (slot.endState && slot.endState.snr == null) slot.endState.snr = pSnr;
+          }
+          slot.sampled = true;
+          slot.hasData = true;
+          hasAnyData = true;
+          if (bi > lastSampledIdx) lastSampledIdx = bi;
+        }
+
+        // 前向阶梯拟合（LOCF）：采样点之间遵循前一次采样终态（含换页削峰后的回落态），确保拉大时间区间后图表连续不稀疏
+        const fillEndIdx = opts.isLive ? (slotCount - 1) : (lastSampledIdx >= 0 ? lastSampledIdx : (priorState ? slotCount - 1 : -1));
+        let carry = priorState;
+        for (let i = 0; i <= fillEndIdx; i++) {
+          const slot = series[i];
+          if (slot.sampled) {
+            const es = slot.endState || { totPct: slot.totPct, sigPct: slot.sigPct, noisePct: slot.noisePct, snr: slot.snr, p: slot.p };
+            const effSnr = es.snr != null ? es.snr : (slot.snr != null ? slot.snr : (carry ? carry.snr : null));
+            if (slot.snr == null && effSnr != null) slot.snr = effSnr;
+            carry = { totPct: es.totPct, sigPct: es.sigPct, noisePct: es.noisePct, snr: effSnr, p: es.p };
+          } else if (carry) {
+            slot.hasData = true;
+            slot.carried = true;
+            slot.totPct = carry.totPct;
+            slot.sigPct = carry.sigPct;
+            slot.noisePct = carry.noisePct;
+            slot.snr = carry.snr;
+            slot.p = carry.p;
+            hasAnyData = true;
+          }
+        }
+      } else {
+        // 兼容无 windowMs 的旧调用：按画布宽度自适应最近可见步数
+        const maxBars = Math.max(10, Math.min(40, Math.floor(plotW / 12)));
+        const pts = rawPts.length > maxBars ? rawPts.slice(-maxBars) : rawPts;
+        series = pts.map((p) => {
+          const dec = decomposePt(p);
+          return {
+            hasData: true,
+            sampled: true,
+            carried: false,
+            startMs: Number(p.ts) || 0,
+            endMs: Number(p.ts) || 0,
+            p,
+            totPct: dec.totPct,
+            sigPct: dec.sigPct,
+            noisePct: dec.noisePct,
+            snr: p.snr != null && Number.isFinite(Number(p.snr)) ? Number(p.snr) : null,
+            endState: null,
+            isShave: isShaveEvent(p.event),
+            deltaTokens: Number(p.deltaTokens) || 0,
+            latestTs: Number(p.ts) || 0,
+          };
+        });
+        hasAnyData = series.length > 0;
+      }
 
       // 自适应纵轴（Auto-Zoom）：低压力大窗口自动放大，峰值逼近兜底/红线时自然拉入参考线
-      const peakPct = pts.reduce((m, p) => Math.max(m, (Number(p.pressure) || 0) * 100), 0);
+      const peakPct = series.reduce((m, s) => (s.hasData ? Math.max(m, s.totPct) : m), 0);
       const softPct = Math.round(softCeil * 100);
       const hardPct = Math.round(hardCeil * 100);
       const snrThPct = Math.round(snrFloor * 100);
@@ -1353,6 +1506,10 @@
 
       const yPct = (pct) => padT + topH - (clampNum(pct, 0, maxPct) / Math.max(1, maxPct)) * topH;
       const ySnr = (snr) => subTop + subH - clampNum(snr, 0, 1) * subH;
+      const fmtClock = (ms) => {
+        const d = new Date(Number(ms) || 0), p = (x) => String(x).padStart(2, "0");
+        return `${p(d.getHours())}:${p(d.getMinutes())}`;
+      };
 
       // 1) 主轨极简水平网格与左 Y 轴刻度（%）
       ctx2d.font = "10.5px ui-monospace, SFMono-Regular, Menlo, monospace";
@@ -1365,6 +1522,27 @@
         ctx2d.fillStyle = th.ink3; ctx2d.textAlign = "right";
         ctx2d.fillText(Math.round(v) + "%", padL - 6, y);
       });
+
+      // 时间窗模式下绘制柔和垂直网格线，直观体现 10m / 30m / 8h 时间跨度
+      const colBottom = showSnr ? (subTop + subH) : (padT + topH);
+      const tickFracs = windowMs > 0
+        ? (plotW >= 360 ? [0, 0.25, 0.5, 0.75, 1] : [0, 0.5, 1])
+        : [];
+      if (tickFracs.length > 0) {
+        ctx2d.save();
+        ctx2d.strokeStyle = th.line;
+        ctx2d.globalAlpha = 0.45;
+        ctx2d.lineWidth = 1;
+        ctx2d.setLineDash([2, 3]);
+        for (let ti = 1; ti < tickFracs.length - 1; ti++) {
+          const tx = Math.round(padL + plotW * tickFracs[ti]) + 0.5;
+          ctx2d.beginPath();
+          ctx2d.moveTo(tx, padT);
+          ctx2d.lineTo(tx, colBottom);
+          ctx2d.stroke();
+        }
+        ctx2d.restore();
+      }
 
       // 仅当兜底/50% 墙落入当前纵轴范围时绘极细参考线（兼容 softPct >= hardPct 防重叠）
       const nearOverlap = Math.abs(softPct - hardPct) <= 4;
@@ -1382,48 +1560,43 @@
         ctx2d.fillText(`${softPct}%兜底`, padL + 2, nearOverlap && softPct > hardPct ? ySoft - 8 : ySoft - 7);
       }
 
-      if (!pts.length) {
+      if (!hasAnyData) {
+        if (windowMs > 0) {
+          ctx2d.fillStyle = th.ink3;
+          ctx2d.font = "10.5px ui-monospace, SFMono-Regular, Menlo, monospace";
+          ctx2d.textBaseline = "top";
+          tickFracs.forEach((f, idx) => {
+            const x = padL + plotW * f;
+            ctx2d.textAlign = idx === 0 ? "left" : idx === tickFracs.length - 1 ? "right" : "center";
+            const lbl = (idx === tickFracs.length - 1 && opts.isLive) ? (opts.liveAxisLabel || "实时") : fmtClock(winStart + windowMs * f);
+            ctx2d.fillText(lbl, x, h - 15);
+          });
+        }
         ctx2d.fillStyle = th.ink3;
         ctx2d.font = "12px -apple-system, BlinkMacSystemFont, sans-serif";
         ctx2d.textAlign = "center";
+        ctx2d.textBaseline = "middle";
         ctx2d.fillText(opts.emptyLabel || "", padL + plotW / 2, padT + innerH / 2);
         return null;
       }
 
-      // 拆解每步：总占用 % = 有效信号 % (底蓝) + 可折叠噪声 % (顶橙)
-      const series = pts.map((p) => {
-        const totPct = clampNum((Number(p.pressure) || 0) * 100, 0, 100);
-        const cw = Math.max(1000, Number(p.maxTokens) || defaultCw);
-        let noisePct = 0;
-        if (p.noiseTokens != null && Number.isFinite(Number(p.noiseTokens))) {
-          noisePct = clampNum((Number(p.noiseTokens) / cw) * 100, 0, totPct);
-        } else if (p.snr != null && Number.isFinite(Number(p.snr))) {
-          noisePct = clampNum(totPct * (1 - clampNum(Number(p.snr), 0, 1)), 0, totPct);
-        } else if (fbNoiseFrac != null) {
-          noisePct = clampNum(totPct * fbNoiseFrac, 0, totPct);
-        }
-        const sigPct = Math.max(0, totPct - noisePct);
-        return { p, totPct, sigPct, noisePct };
-      });
-
       const slotW = plotW / Math.max(1, series.length);
       const xCenter = (i) => padL + (i + 0.5) * slotW;
-      const barW = Math.max(5, Math.min(20, slotW * 0.6));
+      const barW = Math.max(5, Math.min(20, slotW * 0.64));
       const hoverIdx = (hoverX != null && hoverX >= padL && hoverX <= padL + plotW)
         ? clampNum(Math.floor((hoverX - padL) / Math.max(1, slotW)), 0, series.length - 1)
         : -1;
+      let lastDataIdx = -1;
+      for (let i = series.length - 1; i >= 0; i--) {
+        if (series[i].hasData) { lastDataIdx = i; break; }
+      }
 
       // 2) 主轨：每步圆角双段堆叠脉搏柱 + 悬浮贯通列高亮 + 削峰空心环锚点
-      const colBottom = showSnr ? (subTop + subH) : (padT + topH);
       for (let i = 0; i < series.length; i++) {
-        const s = series[i], p = s.p;
+        const s = series[i];
         const cx = xCenter(i), bx = cx - barW / 2;
-        const yBase = padT + topH, ySig = yPct(s.sigPct), yTot = yPct(s.totPct);
-        const sigH = Math.max(s.totPct > 0.05 ? 1.5 : 0, yBase - ySig);
-        const noiseH = Math.max(0, ySig - yTot);
         const isHover = i === hoverIdx;
-        const isLast = i === series.length - 1;
-        const isShave = p.event === "page" || p.event === "page_after" || p.event === "prune" || p.event === "prune_after";
+        const isLast = i === lastDataIdx;
 
         if (isHover) {
           ctx2d.save();
@@ -1432,12 +1605,17 @@
           ctx2d.fillRect(cx - slotW * 0.48, padT, slotW * 0.96, colBottom - padT);
           ctx2d.restore();
         }
+        if (!s.hasData) continue;
 
-        // 下段：有效信号（沉稳蓝）
+        const yBase = padT + topH, ySig = yPct(s.sigPct), yTot = yPct(s.totPct);
+        const sigH = Math.max(s.totPct > 0.05 ? 1.5 : 0, yBase - ySig);
+        const noiseH = Math.max(0, ySig - yTot);
+
+        // 下段：有效信号（沉稳蓝；延续前值槽柔和衔接以保持视觉连续）
         if (sigH > 0) {
           ctx2d.save();
           ctx2d.fillStyle = th.acc;
-          ctx2d.globalAlpha = isHover || isLast ? 0.92 : 0.72;
+          ctx2d.globalAlpha = isHover || isLast ? 0.92 : (s.carried ? 0.56 : 0.76);
           drawRoundRect(ctx2d, bx, ySig, barW, sigH, noiseH > 1 ? [0, 0, 2, 2] : [3, 3, 2, 2]);
           ctx2d.fill();
           ctx2d.restore();
@@ -1447,14 +1625,14 @@
         if (noiseH > 0.5) {
           ctx2d.save();
           ctx2d.fillStyle = th.warn;
-          ctx2d.globalAlpha = isHover || isLast ? 0.95 : 0.78;
+          ctx2d.globalAlpha = isHover || isLast ? 0.95 : (s.carried ? 0.62 : 0.82);
           drawRoundRect(ctx2d, bx, yTot, barW, noiseH, [3, 3, 0, 0]);
           ctx2d.fill();
           ctx2d.restore();
         }
 
         // 削峰锚点：仅在柱顶落一枚克制的翠绿空心环（零糊字）
-        if (isShave) {
+        if (s.isShave) {
           const ay = Math.max(padT + 5, yTot - 6);
           ctx2d.save();
           ctx2d.beginPath(); ctx2d.arc(cx, ay, 3.2, 0, Math.PI * 2);
@@ -1493,7 +1671,7 @@
         // 收集有效 SNR 坐标点（与上方柱心精确对齐）
         const snrCoords = [];
         for (let i = 0; i < series.length; i++) {
-          const sv = series[i].p.snr;
+          const sv = series[i].hasData ? series[i].snr : null;
           if (sv != null && Number.isFinite(Number(sv))) {
             snrCoords.push({ i, x: xCenter(i), y: ySnr(sv), v: Number(sv) });
           }
@@ -1524,40 +1702,53 @@
         for (let k = 0; k < snrCoords.length; k++) {
           const c = snrCoords[k];
           const isLastS = k === snrCoords.length - 1;
-          if (c.i === hoverIdx || isLastS || c.v < snrFloor || snrCoords.length === 1) {
+          const isSampledSlot = !series[c.i].carried;
+          if (c.i === hoverIdx || isLastS || (isSampledSlot && c.v < snrFloor) || snrCoords.length === 1) {
             ctx2d.beginPath(); ctx2d.arc(c.x, c.y, c.i === hoverIdx ? 3.6 : 2.5, 0, Math.PI * 2);
             ctx2d.fillStyle = c.v < snrFloor ? th.warn : th.ok; ctx2d.fill();
           }
         }
       }
 
-      // 4) 共享 X 轴起止时间刻度
-      const fmtClock = (ms) => {
-        const d = new Date(Number(ms) || 0), p = (x) => String(x).padStart(2, "0");
-        return `${p(d.getHours())}:${p(d.getMinutes())}`;
-      };
+      // 4) 共享 X 轴时间刻度
       ctx2d.fillStyle = th.ink3;
       ctx2d.font = "10.5px ui-monospace, SFMono-Regular, Menlo, monospace";
       ctx2d.textBaseline = "top";
-      ctx2d.textAlign = "left";
-      ctx2d.fillText(fmtClock(series[0].p.ts), padL, h - 15);
-      if (series.length >= 2) {
-        const lastP = series[series.length - 1].p;
-        ctx2d.textAlign = "right";
-        ctx2d.fillText(opts.isLive ? "实时" : fmtClock(lastP.ts), padL + plotW, h - 15);
+      if (windowMs > 0) {
+        tickFracs.forEach((f, idx) => {
+          const x = padL + plotW * f;
+          ctx2d.textAlign = idx === 0 ? "left" : idx === tickFracs.length - 1 ? "right" : "center";
+          const lbl = (idx === tickFracs.length - 1 && opts.isLive) ? (opts.liveAxisLabel || "实时") : fmtClock(winStart + windowMs * f);
+          ctx2d.fillText(lbl, x, h - 15);
+        });
+      } else {
+        ctx2d.textAlign = "left";
+        ctx2d.fillText(fmtClock(series[0].latestTs), padL, h - 15);
+        if (series.length >= 2) {
+          const lastS = series[series.length - 1];
+          ctx2d.textAlign = "right";
+          ctx2d.fillText(opts.isLive ? (opts.liveAxisLabel || "实时") : fmtClock(lastS.latestTs), padL + plotW, h - 15);
+        }
       }
 
       // 5) 悬浮单条精确读数（削峰释放量仅在此按需呈现）
       if (hoverIdx >= 0 && hoverIdx < series.length) {
-        const s = series[hoverIdx], pt = s.p, hx = xCenter(hoverIdx);
-        const fmtP1 = (v) => (v >= 10 ? Math.round(v) + "%" : v.toFixed(1) + "%");
-        const parts = [`${fmtClock(pt.ts)} | 占用 ${fmtP1(s.totPct)}`];
-        if (s.noisePct > 0.05) parts.push(`信 ${fmtP1(s.sigPct)} · 噪 ${fmtP1(s.noisePct)}`);
-        if (pt.snr != null) parts.push(`SNR ${Math.round(pt.snr * 100)}%`);
-        if (Number(pt.deltaTokens) > 0 && (pt.event === "page_after" || pt.event === "prune_after" || pt.event === "page" || pt.event === "prune")) {
-          parts.push(`削峰 -${fmtTok(pt.deltaTokens)}`);
+        const s = series[hoverIdx], hx = xCenter(hoverIdx);
+        const spanLbl = windowMs > 0 ? `${fmtClock(s.startMs)}–${fmtClock(s.endMs)}` : fmtClock(s.latestTs);
+        if (!s.hasData) {
+          drawCanvasReadout(ctx2d, `${spanLbl} | —`, hx, padT + 2, padL, plotW, th);
+        } else {
+          const fmtP1 = (v) => (v >= 10 ? Math.round(v) + "%" : v.toFixed(1) + "%");
+          const parts = [`${spanLbl} | 占用 ${fmtP1(s.totPct)}`];
+          if (s.noisePct > 0.05) parts.push(`信 ${fmtP1(s.sigPct)} · 噪 ${fmtP1(s.noisePct)}`);
+          if (s.snr != null) parts.push(`SNR ${Math.round(s.snr * 100)}%`);
+          if (s.deltaTokens > 0 && s.isShave) {
+            parts.push(`削峰 -${fmtTok(s.deltaTokens)}`);
+          } else if (s.carried) {
+            parts.push("延续前值");
+          }
+          drawCanvasReadout(ctx2d, parts.join(" · "), hx, padT + 2, padL, plotW, th);
         }
-        drawCanvasReadout(ctx2d, parts.join(" · "), hx, padT + 2, padL, plotW, th);
       }
       return null;
     }

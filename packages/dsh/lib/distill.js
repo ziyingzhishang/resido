@@ -1141,13 +1141,14 @@ export function createDistiller(opts) {
             && e.data.source.compactionId === official.compactionId;
         }) ?? null;
       }
+      const cfgKeepTurns = readTriggerConfig(bridgeDir, { defaultMode: "snr" }).keepRecentTurns;
       const shadow0 = selectShadowSpan(nodes, eventAt, {
-        keepRecentTurns: KEEP_RECENT_TURNS, preserveSeqs,
+        keepRecentTurns: cfgKeepTurns, preserveSeqs,
       });
       // 快照（无论走哪条路都留档，下次一眼归因）
       const inputs = {
         nodes: nodes.length, nodesTail: nodes.slice(-8),
-        keepRecentTurns: KEEP_RECENT_TURNS,
+        keepRecentTurns: cfgKeepTurns,
         select: shadow0 ? (shadow0.skipped ? "skipped:" + shadow0.reason
           : "range[" + shadow0.startSeq + ".." + shadow0.endSeq + "]") : "null",
         officialSummary: findOfficialSummary(eventAt, cpSeq, official.compactionId),
@@ -1310,7 +1311,8 @@ export function createDistiller(opts) {
     const forceApplyMemories = !!(extraOpts && extraOpts.forceApplyMemories);
     const bypassMinInterval = !!(extraOpts && extraOpts.bypassMinInterval);
     const keepTurns = (extraOpts && Number.isInteger(extraOpts.keepRecentTurns) && extraOpts.keepRecentTurns >= 1)
-      ? extraOpts.keepRecentTurns : KEEP_RECENT_TURNS;
+      ? extraOpts.keepRecentTurns
+      : (readTriggerConfig(bridgeDir, { defaultMode: "snr" }).keepRecentTurns || KEEP_RECENT_TURNS);
     const skip = (reason, extra) => {
       const ex = extra || {};
       audit({ action: "distill-skip", session: sid, officialCompactionId: null,
