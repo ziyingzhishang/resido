@@ -173,6 +173,7 @@ export const TOOLS = Object.freeze([
         memory_id: { type: "string", description: "Target memory ID (required for memory lifecycle actions)." },
         checkpoint_id: { type: "string", description: "Checkpoint ID (optional for rollback_checkpoint; defaults to latest applied checkpoint)." },
         session_id: { type: "string" },
+        project_key: { type: "string", description: "Workspace project key for strict scope verification." },
       },
       additionalProperties: false,
     },
@@ -462,11 +463,11 @@ export function createResidoMcpHandlers(opts = {}) {
   const store = openStore(null, { dataRoot, dbPath });
 
   function resolveScope(args = {}) {
-    const sessionId = String((args && args.session_id) || defaultSessionId);
-    const hasExplicitPk = args && args.project_key !== undefined;
-    const projectKey = hasExplicitPk
-      ? normalizeProjectKey(args.project_key)
-      : defaultProjectKey;
+    const rawSid = args && typeof args.session_id === "string" ? args.session_id.trim() : "";
+    const sessionId = rawSid || defaultSessionId;
+    const rawPk = args && typeof args.project_key === "string" ? args.project_key.trim() : "";
+    // Never allow an empty/whitespace project_key to null out workspace isolation
+    const projectKey = rawPk ? normalizeProjectKey(rawPk) : defaultProjectKey;
     return { sessionId, projectKey };
   }
 
@@ -564,13 +565,24 @@ export function createResidoMcpHandlers(opts = {}) {
     };
   }
 
-  function assertMemoryScopeAccess(mem, { sessionId, projectKey }) {
-    if (!mem) return;
-    if (mem.scope === "project" && projectKey && mem.projectKey && mem.projectKey !== projectKey) {
-      throw new Error(`Access denied: memory ${mem.id} belongs to another project`);
+  function isMemoryInScope(mem, { sessionId, projectKey }) {
+    if (!mem) return false;
+    if (mem.scope === "global") return true;
+    if (mem.scope === "project") {
+      if (projectKey) return !!(mem.projectKey && mem.projectKey === projectKey);
+      return !mem.projectKey;
     }
-    if (mem.scope === "session" && sessionId && mem.sessionId && mem.sessionId !== sessionId) {
-      throw new Error(`Access denied: memory ${mem.id} belongs to another session`);
+    if (mem.scope === "session") {
+      return !sessionId || !mem.sessionId || mem.sessionId === sessionId;
+    }
+    return true;
+  }
+
+  function assertMemoryScopeAccess(mem, scope) {
+    if (!mem) return;
+    if (!isMemoryInScope(mem, scope)) {
+      const label = mem.scope === "project" ? "another project" : "another session";
+      throw new Error(`Access denied: memory ${mem.id} belongs to ${label}`);
     }
   }
 
@@ -665,13 +677,14 @@ export function createResidoMcpHandlers(opts = {}) {
     if (mode === "lineage") {
       const lin = store.getMemoryLineage(memoryId);
       if (!lin) throw new Error(`Memory not found: ${memoryId}`);
-      assertMemoryScopeAccess(lin.current, { sessionId, projectKey });
+      const scope = { sessionId, projectKey };
+      assertMemoryScopeAccess(lin.current, scope);
       return {
         mode: "lineage",
         current: summarizeMemory(lin.current),
-        ancestors: lin.ancestors.map(summarizeMemory),
-        descendants: lin.descendants.map(summarizeMemory),
-        chain: lin.chain.map(summarizeMemory),
+        ancestors: lin.ancestors.filter((m) => isMemoryInScope(m, scope)).map(summarizeMemory),
+        descendants: lin.descendants.filter((m) => isMemoryInScope(m, scope)).map(summarizeMemory),
+        chain: lin.chain.filter((m) => isMemoryInScope(m, scope)).map(summarizeMemory),
       };
     }
 

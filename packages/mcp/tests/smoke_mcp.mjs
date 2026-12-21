@@ -23,6 +23,7 @@ import { fileURLToPath } from "node:url";
 
 import { openStore } from "@resido/core/store";
 import { createStdioFrameParser, encodeFrame } from "../lib/protocol.mjs";
+import { shellQuoteIfNeeded } from "../lib/hooks.mjs";
 import { startInspectWebServer } from "../lib/inspect.mjs";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
@@ -166,6 +167,9 @@ try {
   const toolNames = listTools.result.tools.map((t) => t.name);
   ok(toolNames.length === 8 && toolNames.includes("resido_workset") && toolNames.includes("resido_snr_check") && toolNames.includes("resido_fold"),
     `tools/list exposes all 8 resido_* tools (${toolNames.join(", ")})`);
+  const govTool = listTools.result.tools.find((t) => t.name === "resido_govern");
+  ok(govTool && govTool.inputSchema?.properties?.project_key?.type === "string",
+    "resido_govern inputSchema explicitly declares project_key for strict MCP schema validators");
 
   // Wave 2 MCP spec compliance: unknown tool -> -32602, unknown resource -> -32002
   const unknownToolResp = await client.request("tools/call", { name: "nonexistent_tool", arguments: {} });
@@ -275,6 +279,31 @@ try {
   });
   ok(idorGovern.result?.isError === true && String(idorGovern.result?.content?.[0]?.text || "").includes("Access denied"),
     "resido_govern blocks cross-project mutation IDOR");
+
+  // Passing empty project_key: "" must NOT bypass workspace isolation
+  const idorEmptyPk = await client.request("tools/call", {
+    name: "resido_govern",
+    arguments: { action: "delete", memory_id: projBMem.memory.id, project_key: "" },
+  });
+  ok(idorEmptyPk.result?.isError === true && String(idorEmptyPk.result?.content?.[0]?.text || "").includes("Access denied"),
+    "resido_govern blocks empty project_key:'' IDOR bypass");
+
+  // Cross-scope lineage filtering: promoting a project-B memory to global must NOT leak project-B ancestor to project-A
+  const projBPromoted = await client.callTool("resido_evolve", {
+    mode: "supersede",
+    memory_id: projBMem.memory.id,
+    project_key: projB,
+    session_id: "ses_proj_b",
+    scope: "global",
+    content: "Global shared CI check rule after promotion",
+  });
+  const linFromA = await client.callTool("resido_evolve", {
+    mode: "lineage",
+    memory_id: projBPromoted.created.id,
+    project_key: projA,
+  });
+  ok(linFromA.ancestors.length === 0 && linFromA.chain.length === 1 && linFromA.chain[0].id === projBPromoted.created.id,
+    "resido_evolve(mode='lineage') filters out cross-project ancestors when current node is global");
 
   const recCjk = await client.callTool("resido_recall", {
     query: "Python 子进程",
@@ -747,6 +776,18 @@ try {
   const badSub = spawnSync(process.execPath, [BIN, "bogus-subcommand"], { encoding: "utf8", timeout: 5000 });
   ok(badSub.status === 1 && badSub.stderr.includes("Unknown subcommand: bogus-subcommand"),
     "CLI rejects unknown subcommand immediately with exit 1 instead of hanging");
+
+  // Wave 2.1: --version must NOT fall through into stdio server / SQLite DB creation
+  const verNoDb = path.join(tmpDir, "version-must-not-create.db");
+  const verRun = spawnSync(process.execPath, [BIN, "--version", "--db", verNoDb], { encoding: "utf8", timeout: 5000 });
+  ok(verRun.status === 0 && verRun.stdout.includes("@resido/mcp") && !fs.existsSync(verNoDb),
+    "CLI --version exits cleanly without falling through to open/create SQLite DB");
+
+  // Wave 2.1: Windows shellQuoteIfNeeded handles trailing backslashes and batch delimiters (, =)
+  ok(shellQuoteIfNeeded("C:\\My Docs\\", "win32") === '"C:\\My Docs\\\\"'
+     && shellQuoteIfNeeded("C:\\a,b\\r.db", "win32") === '"C:\\a,b\\r.db"'
+     && shellQuoteIfNeeded("C:\\k=v\\r.db", "win32") === '"C:\\k=v\\r.db"',
+    "shellQuoteIfNeeded(win32) escapes trailing backslashes and quotes cmd.exe delimiters (, =)");
 } finally {
   fs.rmSync(tmpDir, { recursive: true, force: true });
 }

@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 /**
- * Run all Resido v2 engine (@resido/core + @resido/dsh) & @resido/mcp smoke/regression suites.
+ * Run all Resido smoke/regression suites automatically discovered across all workspace packages
+ * (`packages/<pkg>/tests/smoke_*.mjs`: @resido/core, @resido/dsh, @resido/mcp).
  */
 import fs from "node:fs";
 import path from "node:path";
@@ -8,17 +9,23 @@ import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
-const DSH_TESTS_DIR = path.join(ROOT, "packages", "dsh", "tests");
-const MCP_TEST = path.join(ROOT, "packages", "mcp", "tests", "smoke_mcp.mjs");
+const PACKAGES_DIR = path.join(ROOT, "packages");
 
-const suites = fs
-  .readdirSync(DSH_TESTS_DIR)
-  .filter((f) => /^smoke_v\d+.*\.mjs$/.test(f))
-  .sort()
-  .map((f) => ({ label: `dsh/${f}`, fullPath: path.join(DSH_TESTS_DIR, f) }));
+const suites = [];
+const pkgNames = fs.existsSync(PACKAGES_DIR)
+  ? fs.readdirSync(PACKAGES_DIR).sort()
+  : [];
 
-if (fs.existsSync(MCP_TEST)) {
-  suites.push({ label: "mcp/smoke_mcp.mjs", fullPath: MCP_TEST });
+for (const pkg of pkgNames) {
+  const testsDir = path.join(PACKAGES_DIR, pkg, "tests");
+  if (!fs.existsSync(testsDir) || !fs.statSync(testsDir).isDirectory()) continue;
+  const files = fs
+    .readdirSync(testsDir)
+    .filter((f) => /^smoke_.*\.mjs$/.test(f))
+    .sort();
+  for (const f of files) {
+    suites.push({ label: `${pkg}/${f}`, fullPath: path.join(testsDir, f) });
+  }
 }
 
 let passed = 0;

@@ -706,16 +706,17 @@ export function reduceExecutionState(nodes, eventAt, opts = {}) {
   const extraCompleted = Math.max(0, (current.completedSummaryCount || 0) - listedCompleted);
   const counts = countExecutionItems(current.items, extraCompleted);
   // 绝不把预算折叠的未完成任务或已取消任务伪造为 completed：按摘要/折叠计数如实归入 pending / cancelled
-  if (current.inProgressHint && current.inProgressHint > counts.inProgress) {
-    counts.inProgress = current.inProgressHint;
-  }
-  if (current.blockedHint && current.blockedHint > counts.blocked) {
-    counts.blocked = current.blockedHint;
-  }
+  const extraInProgress = current.inProgressHint && current.inProgressHint > counts.inProgress
+    ? (current.inProgressHint - counts.inProgress) : 0;
+  if (extraInProgress > 0) counts.inProgress += extraInProgress;
+  const extraBlocked = current.blockedHint && current.blockedHint > counts.blocked
+    ? (current.blockedHint - counts.blocked) : 0;
+  if (extraBlocked > 0) counts.blocked += extraBlocked;
+  const remainingFoldedForPending = Math.max(0, (current.foldedRemainingHint || 0) - extraInProgress - extraBlocked);
   const extraPending = Math.max(
     0,
     (current.pendingHint || 0) - counts.pending,
-    current.foldedRemainingHint || 0,
+    remainingFoldedForPending,
   );
   if (extraPending > 0) {
     counts.pending += extraPending;
@@ -800,16 +801,17 @@ export function extractExecutionStateFromWorkingSet(workingSetText) {
   const listedCompleted = parsed.items.filter((it) => it.status === "completed").length;
   const extraCompleted = Math.max(0, (parsed.completedSummaryCount || 0) - listedCompleted);
   const counts = countExecutionItems(parsed.items, extraCompleted);
-  if (parsed.inProgressHint && parsed.inProgressHint > counts.inProgress) {
-    counts.inProgress = parsed.inProgressHint;
-  }
-  if (parsed.blockedHint && parsed.blockedHint > counts.blocked) {
-    counts.blocked = parsed.blockedHint;
-  }
+  const extraInProgress = parsed.inProgressHint && parsed.inProgressHint > counts.inProgress
+    ? (parsed.inProgressHint - counts.inProgress) : 0;
+  if (extraInProgress > 0) counts.inProgress += extraInProgress;
+  const extraBlocked = parsed.blockedHint && parsed.blockedHint > counts.blocked
+    ? (parsed.blockedHint - counts.blocked) : 0;
+  if (extraBlocked > 0) counts.blocked += extraBlocked;
+  const remainingFoldedForPending = Math.max(0, (parsed.foldedRemainingHint || 0) - extraInProgress - extraBlocked);
   const extraPending = Math.max(
     0,
     (parsed.pendingHint || 0) - counts.pending,
-    parsed.foldedRemainingHint || 0,
+    remainingFoldedForPending,
   );
   if (extraPending > 0) {
     counts.pending += extraPending;

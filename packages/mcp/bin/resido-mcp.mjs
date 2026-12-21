@@ -116,8 +116,26 @@ function readAllStdin(timeoutMs = 2000) {
   });
 }
 
-function printHelp() {
-  process.stdout.write(
+function writeAndExit(stream, text, code = 0) {
+  let exited = false;
+  const done = () => {
+    if (exited) return;
+    exited = true;
+    process.exit(code);
+  };
+  if (!text) {
+    done();
+    return;
+  }
+  stream.once("error", done);
+  const ok = stream.write(text, done);
+  if (!ok) {
+    stream.once("drain", done);
+  }
+}
+
+function formatHelp() {
+  return (
     `${SERVER_INFO.name} v${SERVER_INFO.version} — Attention-budget context governance MCP server\n\n` +
     `Usage:\n` +
     `  resido-mcp [options]                                  Start stdio JSON-RPC 2.0 MCP server\n` +
@@ -138,21 +156,8 @@ function printHelp() {
     `  --port <n>        Local port for inspect --web (default: 0 = auto-assign)\n` +
     `  --json            Emit structured JSON result for init / inspect\n` +
     `  -v, --version     Print server version\n` +
-    `  -h, --help        Show this help\n`,
+    `  -h, --help        Show this help\n`
   );
-}
-
-function writeAndExit(stream, text, code = 0) {
-  if (!text) {
-    process.exit(code);
-    return;
-  }
-  const ok = stream.write(text, () => process.exit(code));
-  if (ok) {
-    // Wait for write callback in case stdout is a pipe (>64KB chunk flush safety)
-    return;
-  }
-  stream.once("drain", () => process.exit(code));
 }
 
 const opts = parseArgs(process.argv.slice(2));
@@ -161,18 +166,12 @@ const cmd = opts.positionals[0] || "";
 if (opts.version) {
   writeAndExit(process.stdout, `${SERVER_INFO.name} ${SERVER_INFO.version}\n`, 0);
 } else if (opts.help) {
-  printHelp();
-  process.exit(0);
-}
-
-const major = Number(String(process.versions.node || "0").split(".")[0]);
-if (!Number.isFinite(major) || major < 24) {
-  process.stderr.write(`[resido-mcp] Node.js >= 24.0.0 is required (current: ${process.versions.node})\n`);
-  process.exit(1);
-}
-
-// ── Subcommand: hook <user-prompt|pre-compact> (strictly fail-soft, exit 0) ──
-if (cmd === "hook") {
+  writeAndExit(process.stdout, formatHelp(), 0);
+} else {
+  const major = Number(String(process.versions.node || "0").split(".")[0]);
+  if (!Number.isFinite(major) || major < 24) {
+    writeAndExit(process.stderr, `[resido-mcp] Node.js >= 24.0.0 is required (current: ${process.versions.node})\n`, 1);
+  } else if (cmd === "hook") {
   const hookKind = opts.positionals[1] || "";
   const stdinText = await readAllStdin();
   let res = null;
@@ -271,4 +270,5 @@ if (cmd === "hook") {
   };
   process.on("SIGINT", shutdown);
   process.on("SIGTERM", shutdown);
+  }
 }

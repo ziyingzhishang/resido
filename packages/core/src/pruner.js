@@ -1,0 +1,882 @@
+/** @resido/core/pruner — Host-agnostic semantic-aware intra-turn tool-result pruner (zero LLM, <2ms).
+ *
+ * Pure algorithms extracted from @resido/dsh so any agent runtime (DSH, MCP, LangGraph, OpenClaw,
+ * Codex CLI, custom harnesses) can reuse Resido's 4-tier semantic classification, two-factor
+ * retention utility U(e) = W_sem * W_age(ΔS), dual-hysteresis waterline selection, KV prefix-cost
+ * ROI gating, plan-artifact outline compression, and Re-read Miss closed-loop detection.
+ */
+import fs from "node:fs";
+import path from "node:path";
+import { resolveDataRoot } from "./paths.js";
+import { estimateTokens, evaluateKvMutationRoi, KV_WARM_HIT_THRESHOLD } from "./tokens.js";
+import { computeWindowElasticScale, DEFAULT_CONTEXT_WINDOW } from "./snr.js";
+import { DEFAULT_MEDIA_OFFLOAD_CONFIG } from "./media.js";
+import {
+  isExecutionToolName,
+  extractToolCallsFromEvent,
+  reduceExecutionState,
+  normalizeToolClassOverrides,
+  resolveToolClassOverride,
+} from "./execution.js";
+
+export const CL_PRUNE_MARKER_PREFIX = "[Resido 轮内瘦身";
+export const RESIDO_PRUNE_MARKER_PREFIX = CL_PRUNE_MARKER_PREFIX;
+export const LEGACY_PRUNE_MARKER_PREFIX = "[ContextLedger 轮内瘦身";
+const DSH_PRUNE_MARKER = "[... tool result middle pruned ...]";
+
+export const TOOL_CLASS = Object.freeze({
+  EXECUTION_STATE: "EXECUTION_STATE",
+  PLAN_ARTIFACT: "PLAN_ARTIFACT",
+  HIGH_SIGNAL: "HIGH_SIGNAL",
+  BULK: "BULK",
+});
+
+/** v0.7 Iter 4：候选保留效用语义权重 W_sem（数值越低越优先淘汰）。 */
+export const PRUNER_SEMANTIC_WEIGHTS = Object.freeze({
+  SUPERSEDED_EXECUTION: 0.05,
+  BULK: 0.25,
+  HIGH_SIGNAL: 0.65,
+  PLAN_ARTIFACT: 0.85,
+  EXECUTION_STATE: 1.0,
+});
+
+/** 计算候选工具结果的二因子保留效用 U(e) = W_sem × W_age(ΔS)，越低越优先瘦身。 */
+export function computeCandidateUtility({ toolClass = TOOL_CLASS.BULK, strategy = "", stepAge = 0 } = {}) {
+  const isSuperseded = strategy === "superseded-execution";
+  const wSem = isSuperseded
+    ? PRUNER_SEMANTIC_WEIGHTS.SUPERSEDED_EXECUTION
+    : (PRUNER_SEMANTIC_WEIGHTS[toolClass] ?? PRUNER_SEMANTIC_WEIGHTS.BULK);
+  const age = Math.max(0, Number(stepAge) || 0);
+  const wAge = Math.max(0.15, Math.min(1, Math.exp(-age / 10)));
+  const utility = Number((wSem * wAge).toFixed(4));
+  return { utility, wSem, wAge: Number(wAge.toFixed(4)) };
+}
+
+export const DEFAULT_PRUNER_CONFIG = Object.freeze({
+  enabled: true,
+  minStep: 4,                      // 至少到本轮第 4 步才检查，绝不打扰前 3 步
+  keepRecentToolResults: 4,        // 永远完整保留最近 4 条 tool/result 原文
+  thresholdTokens: 1500,           // v0.7：分语言 Token 门槛（默认 1,500 tok，消除中英字符密度偏差）
+  thresholdChars: 3000,            // 向后兼容镜像字段（≈ thresholdTokens * 2）
+  executionPlanProtect: true,      // v0.7：保护最新执行计划快照 + 计划文档纲要压缩 + 旧快照安全回收
+  planArtifactMaxTokens: 800,      // v0.7：PLAN_ARTIFACT 章节纲要压缩硬上限
+  headChars: 600,                  // 瘦身后保留头部 600 码点
+  tailChars: 400,                  // 瘦身后保留尾部 400 码点
+  triggerNoiseTokens: 12000,       // 批量门槛：累计可回收净 token >= 12,000 才动手（保 KV Cache）
+  waterlineBulkRatio: 0.35,        // v0.7 Iter 4：普通 BULK 日志滞回水线比例（释放至 <= 35% 触发门槛即止，留 65% 防抖缓冲）
+  waterlineHighValueRatio: 0.55,   // v0.7 Iter 4：HIGH_SIGNAL / PLAN_ARTIFACT 保护水线比例（剩余可回收 <= 55% 时停手保高价值项）
+  toolClassOverrides: Object.freeze({}), // v0.5 Iter 3：用户自定义工具语义覆盖表（精确名或 prefix* 通配 → EXECUTION_STATE/PLAN_ARTIFACT/HIGH_SIGNAL/BULK）
+  minIntervalMs: 15000,            // 同会话两次轮内批量瘦身最小间隔 15s
+  imageOffloadEnabled: DEFAULT_MEDIA_OFFLOAD_CONFIG.imageOffloadEnabled,     // v0.3：轮内旧工具截图批量像素卸载
+  keepRecentToolImages: DEFAULT_MEDIA_OFFLOAD_CONFIG.keepRecentToolImages,   // v0.3：工具截图保留最近 2 张活跃帧
+  imageOffloadMinTokens: DEFAULT_MEDIA_OFFLOAD_CONFIG.imageOffloadMinTokens, // v0.3：累计可省视觉 token >= 3,000 才批量卸载
+  imageOffloadMinCount: DEFAULT_MEDIA_OFFLOAD_CONFIG.imageOffloadMinCount,   // v0.3：或累计旧截图 >= 3 张触发一次批量卸载
+  kvGateEnabled: true,             // v0.5：轮内 KV 前缀重建成本感知门控（低水位热缓存态下延后小批量改写）
+  kvPressureBypassRatio: 0.40,     // v0.5：窗口占用 >= 40% 时无条件穿透 KV 门控，优先防撞墙
+  kvMaxBreakEvenSteps: 3,          // v0.5：热缓存态下前缀后缀重建回本步数 > 3 步则延后攒批
+  kvBypassNoiseTokens: 36000,      // v0.5：单次可回收净噪声 >= 36,000 tok（按大窗弹性放大）时穿透 KV 延后一次性清仓
+  drainBulkOnPrune: true,          // v0.5：热缓存态下既已决定改写前缀，则单次清完低效用 BULK 防 2 步后再次击穿 KV
+});
+
+function clampInt(v, fallback, lo, hi) {
+  const n = Number(v);
+  if (!Number.isFinite(n)) return fallback;
+  return Math.max(lo, Math.min(hi, Math.round(n)));
+}
+
+function clampRatio(v, fallback, lo, hi) {
+  const n = Number(v);
+  if (!Number.isFinite(n)) return fallback;
+  return Number(Math.max(lo, Math.min(hi, n)).toFixed(2));
+}
+
+function resolveThresholdTokensFromObj(obj, fallbackTok = DEFAULT_PRUNER_CONFIG.thresholdTokens) {
+  if (!obj || typeof obj !== "object") return fallbackTok;
+  if (obj.thresholdTokens !== undefined && Number.isFinite(Number(obj.thresholdTokens))) {
+    return clampInt(obj.thresholdTokens, fallbackTok, 400, 15000);
+  }
+  if (obj.thresholdChars !== undefined && Number.isFinite(Number(obj.thresholdChars))) {
+    return clampInt(Math.round(Number(obj.thresholdChars) / 2), fallbackTok, 400, 15000);
+  }
+  return fallbackTok;
+}
+
+const _prunerCfgCache = new Map();
+function statSig(p) {
+  try {
+    const st = fs.statSync(p, { bigint: true });
+    return `${st.mtimeNs}:${st.size}:${st.ino}`;
+  } catch {
+    return "missing";
+  }
+}
+
+export function readPrunerConfig(bridgeDir) {
+  const root = resolveDataRoot(bridgeDir);
+  const cfgPath = path.join(root, "pruner.json");
+  const sig = statSig(cfgPath);
+  const hit = _prunerCfgCache.get(root);
+  if (hit && hit.sig === sig) {
+    return { ...hit.val, toolClassOverrides: { ...hit.val.toolClassOverrides } };
+  }
+  let j = {};
+  try {
+    j = JSON.parse(fs.readFileSync(cfgPath, "utf8")) || {};
+  } catch { j = {}; }
+  const thresholdTokens = resolveThresholdTokensFromObj(j, DEFAULT_PRUNER_CONFIG.thresholdTokens);
+  const thresholdChars = (j.thresholdChars !== undefined && j.thresholdTokens === undefined)
+    ? clampInt(j.thresholdChars, DEFAULT_PRUNER_CONFIG.thresholdChars, 800, 30000)
+    : clampInt(thresholdTokens * 2, DEFAULT_PRUNER_CONFIG.thresholdChars, 800, 30000);
+  const waterlineBulkRatio = clampRatio(j.waterlineBulkRatio, DEFAULT_PRUNER_CONFIG.waterlineBulkRatio, 0.15, 0.70);
+  const waterlineHighValueRatio = Math.max(
+    waterlineBulkRatio,
+    clampRatio(j.waterlineHighValueRatio, DEFAULT_PRUNER_CONFIG.waterlineHighValueRatio, 0.25, 0.85)
+  );
+  const val = {
+    enabled: j.enabled !== false,
+    minStep: clampInt(j.minStep, DEFAULT_PRUNER_CONFIG.minStep, 2, 30),
+    keepRecentToolResults: clampInt(j.keepRecentToolResults, DEFAULT_PRUNER_CONFIG.keepRecentToolResults, 1, 16),
+    thresholdTokens,
+    thresholdChars,
+    executionPlanProtect: j.executionPlanProtect !== false,
+    planArtifactMaxTokens: clampInt(j.planArtifactMaxTokens, DEFAULT_PRUNER_CONFIG.planArtifactMaxTokens, 200, 2000),
+    headChars: clampInt(j.headChars, DEFAULT_PRUNER_CONFIG.headChars, 100, 4000),
+    tailChars: clampInt(j.tailChars, DEFAULT_PRUNER_CONFIG.tailChars, 100, 4000),
+    triggerNoiseTokens: clampInt(j.triggerNoiseTokens, DEFAULT_PRUNER_CONFIG.triggerNoiseTokens, 2000, 80000),
+    waterlineBulkRatio,
+    waterlineHighValueRatio,
+    toolClassOverrides: normalizeToolClassOverrides(j.toolClassOverrides),
+    minIntervalMs: clampInt(j.minIntervalMs, DEFAULT_PRUNER_CONFIG.minIntervalMs, 0, 300000),
+    imageOffloadEnabled: j.imageOffloadEnabled !== false,
+    keepRecentToolImages: clampInt(j.keepRecentToolImages, DEFAULT_PRUNER_CONFIG.keepRecentToolImages, 0, 16),
+    imageOffloadMinTokens: clampInt(j.imageOffloadMinTokens, DEFAULT_PRUNER_CONFIG.imageOffloadMinTokens, 500, 50000),
+    imageOffloadMinCount: clampInt(j.imageOffloadMinCount, DEFAULT_PRUNER_CONFIG.imageOffloadMinCount, 1, 32),
+    kvGateEnabled: j.kvGateEnabled !== false,
+    kvPressureBypassRatio: clampRatio(j.kvPressureBypassRatio, DEFAULT_PRUNER_CONFIG.kvPressureBypassRatio, 0.20, 0.70),
+    kvMaxBreakEvenSteps: clampInt(j.kvMaxBreakEvenSteps, DEFAULT_PRUNER_CONFIG.kvMaxBreakEvenSteps, 1, 30),
+    kvBypassNoiseTokens: clampInt(j.kvBypassNoiseTokens, DEFAULT_PRUNER_CONFIG.kvBypassNoiseTokens, 12000, 120000),
+    drainBulkOnPrune: j.drainBulkOnPrune !== false,
+  };
+  if (_prunerCfgCache.size >= 64) _prunerCfgCache.clear();
+  _prunerCfgCache.set(root, { sig, val });
+  return { ...val, toolClassOverrides: { ...val.toolClassOverrides } };
+}
+
+export function writePrunerConfig(bridgeDir, patch) {
+  const cur = readPrunerConfig(bridgeDir);
+  const p = (patch && typeof patch === "object") ? patch : {};
+  let thresholdTokens = cur.thresholdTokens;
+  let thresholdChars = cur.thresholdChars;
+  if (p.thresholdTokens !== undefined && Number.isFinite(Number(p.thresholdTokens))) {
+    thresholdTokens = clampInt(p.thresholdTokens, cur.thresholdTokens, 400, 15000);
+    thresholdChars = clampInt(thresholdTokens * 2, cur.thresholdChars, 800, 30000);
+  } else if (p.thresholdChars !== undefined && Number.isFinite(Number(p.thresholdChars))) {
+    thresholdChars = clampInt(p.thresholdChars, cur.thresholdChars, 800, 30000);
+    thresholdTokens = clampInt(Math.round(thresholdChars / 2), cur.thresholdTokens, 400, 15000);
+  }
+  const nextBulkRatio = clampRatio(p.waterlineBulkRatio !== undefined ? p.waterlineBulkRatio : cur.waterlineBulkRatio, cur.waterlineBulkRatio, 0.15, 0.70);
+  const nextHighRatio = Math.max(
+    nextBulkRatio,
+    clampRatio(p.waterlineHighValueRatio !== undefined ? p.waterlineHighValueRatio : cur.waterlineHighValueRatio, cur.waterlineHighValueRatio, 0.25, 0.85)
+  );
+  const next = {
+    enabled: p.enabled !== undefined ? !!p.enabled : cur.enabled,
+    minStep: clampInt(p.minStep !== undefined ? p.minStep : cur.minStep, cur.minStep, 2, 30),
+    keepRecentToolResults: clampInt(p.keepRecentToolResults !== undefined ? p.keepRecentToolResults : cur.keepRecentToolResults, cur.keepRecentToolResults, 1, 16),
+    thresholdTokens,
+    thresholdChars,
+    executionPlanProtect: p.executionPlanProtect !== undefined ? !!p.executionPlanProtect : cur.executionPlanProtect,
+    planArtifactMaxTokens: clampInt(p.planArtifactMaxTokens !== undefined ? p.planArtifactMaxTokens : cur.planArtifactMaxTokens, cur.planArtifactMaxTokens, 200, 2000),
+    headChars: clampInt(p.headChars !== undefined ? p.headChars : cur.headChars, cur.headChars, 100, 4000),
+    tailChars: clampInt(p.tailChars !== undefined ? p.tailChars : cur.tailChars, cur.tailChars, 100, 4000),
+    triggerNoiseTokens: clampInt(p.triggerNoiseTokens !== undefined ? p.triggerNoiseTokens : cur.triggerNoiseTokens, cur.triggerNoiseTokens, 2000, 80000),
+    waterlineBulkRatio: nextBulkRatio,
+    waterlineHighValueRatio: nextHighRatio,
+    toolClassOverrides: p.toolClassOverrides !== undefined ? normalizeToolClassOverrides(p.toolClassOverrides) : cur.toolClassOverrides,
+    minIntervalMs: clampInt(p.minIntervalMs !== undefined ? p.minIntervalMs : cur.minIntervalMs, cur.minIntervalMs, 0, 300000),
+    imageOffloadEnabled: p.imageOffloadEnabled !== undefined ? !!p.imageOffloadEnabled : cur.imageOffloadEnabled,
+    keepRecentToolImages: clampInt(p.keepRecentToolImages !== undefined ? p.keepRecentToolImages : cur.keepRecentToolImages, cur.keepRecentToolImages, 0, 16),
+    imageOffloadMinTokens: clampInt(p.imageOffloadMinTokens !== undefined ? p.imageOffloadMinTokens : cur.imageOffloadMinTokens, cur.imageOffloadMinTokens, 500, 50000),
+    imageOffloadMinCount: clampInt(p.imageOffloadMinCount !== undefined ? p.imageOffloadMinCount : cur.imageOffloadMinCount, cur.imageOffloadMinCount, 1, 32),
+    kvGateEnabled: p.kvGateEnabled !== undefined ? !!p.kvGateEnabled : cur.kvGateEnabled,
+    kvPressureBypassRatio: clampRatio(p.kvPressureBypassRatio !== undefined ? p.kvPressureBypassRatio : cur.kvPressureBypassRatio, cur.kvPressureBypassRatio, 0.20, 0.70),
+    kvMaxBreakEvenSteps: clampInt(p.kvMaxBreakEvenSteps !== undefined ? p.kvMaxBreakEvenSteps : cur.kvMaxBreakEvenSteps, cur.kvMaxBreakEvenSteps, 1, 30),
+    kvBypassNoiseTokens: clampInt(p.kvBypassNoiseTokens !== undefined ? p.kvBypassNoiseTokens : cur.kvBypassNoiseTokens, cur.kvBypassNoiseTokens, 12000, 120000),
+    drainBulkOnPrune: p.drainBulkOnPrune !== undefined ? !!p.drainBulkOnPrune : cur.drainBulkOnPrune,
+  };
+  const root = resolveDataRoot(bridgeDir);
+  fs.mkdirSync(root, { recursive: true });
+  const cfgPath = path.join(root, "pruner.json");
+  fs.writeFileSync(cfgPath, JSON.stringify(next, null, 2) + "\n");
+  _prunerCfgCache.set(root, { sig: statSig(cfgPath), val: next });
+  return { ...next, toolClassOverrides: { ...next.toolClassOverrides } };
+}
+
+function measureBlocksChars(blocks) {
+  let chars = 0;
+  if (typeof blocks === "string") return Array.from(blocks).length;
+  if (!Array.isArray(blocks)) return 0;
+  for (const b of blocks) {
+    if (b && b.type === "text" && typeof b.text === "string") {
+      chars += Array.from(b.text).length;
+    }
+  }
+  return chars;
+}
+
+function measureBlocksTokens(blocks) {
+  if (typeof blocks === "string") return estimateTokens(blocks);
+  if (!Array.isArray(blocks)) return 0;
+  let tok = 0;
+  for (const b of blocks) {
+    if (b && b.type === "text" && typeof b.text === "string") {
+      tok += estimateTokens(b.text);
+    }
+  }
+  return tok;
+}
+
+function blocksToPlainText(blocks) {
+  if (typeof blocks === "string") return blocks;
+  if (!Array.isArray(blocks)) return "";
+  const parts = [];
+  for (const b of blocks) {
+    if (b && b.type === "text" && typeof b.text === "string") parts.push(b.text);
+  }
+  return parts.join("\n");
+}
+
+function blocksContainMarker(blocks) {
+  const hasAny = (s) => s.includes(CL_PRUNE_MARKER_PREFIX)
+    || s.includes(LEGACY_PRUNE_MARKER_PREFIX)
+    || s.includes(DSH_PRUNE_MARKER);
+  if (typeof blocks === "string") {
+    return hasAny(blocks);
+  }
+  if (!Array.isArray(blocks)) return false;
+  for (const b of blocks) {
+    if (b && b.type === "text" && typeof b.text === "string") {
+      if (hasAny(b.text)) return true;
+    }
+  }
+  return false;
+}
+
+function replaceTextInBlocks(blocks, nextText) {
+  if (typeof blocks === "string") return nextText;
+  if (!Array.isArray(blocks)) return [{ type: "text", text: nextText }];
+  const out = [];
+  let replaced = false;
+  for (const b of blocks) {
+    if (b && b.type === "text" && typeof b.text === "string") {
+      if (!replaced) {
+        out.push({ ...b, text: nextText });
+        replaced = true;
+      }
+      continue;
+    }
+    out.push(b);
+  }
+  if (!replaced) out.unshift({ type: "text", text: nextText });
+  return out;
+}
+
+const PLAN_ARTIFACT_BASENAME_RE = /^(?:plan|spec|tasks?|todo|roadmap|design|checklist|implementation[_-]?plan|milestone|architecture|prd|rfc)(?:[._-][a-z0-9_-]+)?\.(?:md|mdx|txt|org|rst)$/i;
+const PLAN_ARTIFACT_DIR_RE = /(?:^|\/)(?:\.?plans?|specs?|rfcs?|roadmaps?)\/[^/]+\.(?:md|mdx|txt)$/i;
+const HIGH_SIGNAL_TOOL_RE = /(?:grep|ripgrep|\brg\b|find|glob|search|diff|edit|write|patch|test|lint|typecheck|check|diag|ask[_-]?user|question|approve|workitem|attention|mode[_-]?status|board[_-]?plan|board[_-]?task|recall|(?:^|[._:/-])skills?(?:$|[._:/-]))/i;
+const HIGH_SIGNAL_TEXT_RE = /(?:TypeError:|ReferenceError:|SyntaxError:|AssertionError|ERR_[A-Z_]+|Traceback \(most recent|^\s*FAIL\s+|FAILED|panic:|Exception:)/m;
+
+function extractFilePathFromCallInput(input) {
+  if (!input || typeof input !== "object") return "";
+  const cand = input.Path ?? input.path ?? input.file_path ?? input.filePath ?? input.TargetFile ?? input.filename ?? input.file ?? input.uri ?? "";
+  return typeof cand === "string" ? cand.trim() : "";
+}
+
+const READ_TOOL_NAME_RE = /^(?:read(?:_file)?|view_file(?:_outline)?|view_code_item|open_file|get_file|file_read|cat|read_resource)$/i;
+const READ_TOOL_SUFFIX_RE = /(?:^|[_.:/-])(?:read|view)[_.-]?file$/i;
+
+export function normalizeReReadPath(raw) {
+  let s = String(raw || "").trim().replace(/\\/g, "/");
+  if (!s) return "";
+  s = s.replace(/^\.\//, "").replace(/\/+$/, "");
+  return s;
+}
+
+function isReadFileToolName(name) {
+  const n = String(name || "").trim();
+  if (!n) return false;
+  return READ_TOOL_NAME_RE.test(n) || READ_TOOL_SUFFIX_RE.test(n);
+}
+
+/**
+ * 在最近 maxWindowSteps（默认 3 步）内扫描会话表面新增的 assistant 读文件调用，
+ * 检测是否命中刚刚被轮内瘦身截断的同一文件路径（False-Prune / Re-read Miss 闭环检测）。
+ */
+export function detectReReadMisses(session, trackedEntries, currentStep, maxWindowSteps = 3) {
+  if (!session || !Array.isArray(trackedEntries) || trackedEntries.length === 0) {
+    return { hits: [], remaining: [] };
+  }
+  const stepNum = Number(currentStep);
+  let nodes = [];
+  try { nodes = Array.from((session.surface && session.surface.nodes) || []); } catch { nodes = []; }
+  const eventAt = (seq) => { try { return session.eventAt(seq); } catch { return undefined; } };
+  const remaining = [];
+  const hits = [];
+
+  for (const entry of trackedEntries) {
+    if (!entry || !entry.remainingPaths || entry.remainingPaths.size === 0) continue;
+    if (Number.isFinite(stepNum) && Number.isFinite(entry.pruneStep)) {
+      const stepDelta = stepNum - entry.pruneStep;
+      // 跨轮 step 重置（stepDelta < 0）或超出观察窗口（stepDelta > maxWindowSteps）时立即过期，防止把新轮正常读文件误判为上轮误杀
+      if (stepDelta < 0 || stepDelta > maxWindowSteps) continue;
+    }
+    const scanAfter = Number(entry.lastScannedSeq) || Number(entry.pruneMaxSeq) || 0;
+    let maxSeen = scanAfter;
+    for (const seq of nodes) {
+      if (seq <= scanAfter) continue;
+      if (seq > maxSeen) maxSeen = seq;
+      const ev = eventAt(seq);
+      if (!ev || ev.type !== "assistant/message") continue;
+      const calls = extractToolCallsFromEvent(ev);
+      for (const call of calls) {
+        if (!isReadFileToolName(call.name)) continue;
+        const norm = normalizeReReadPath(extractFilePathFromCallInput(call.input));
+        if (norm && entry.remainingPaths.has(norm)) {
+          entry.remainingPaths.delete(norm);
+          hits.push({ checkpointId: entry.checkpointId, path: norm, seq, step: stepNum });
+        }
+      }
+    }
+    entry.lastScannedSeq = maxSeen;
+    if (entry.remainingPaths.size > 0) remaining.push(entry);
+  }
+  return { hits, remaining };
+}
+
+function looksLikePlanDocumentText(text) {
+  const s = String(text || "");
+  if (s.length < 300) return false;
+  const sample = s.slice(0, 12000);
+  const headings = sample.match(/^#{1,3}\s+\S+/gm) || [];
+  if (headings.length < 2) return false;
+  const checkboxes = sample.match(/^\s*(?:[-*]|\d+\.)\s*\[[ xX/\-~]\]\s+\S+/gm) || [];
+  return checkboxes.length >= 3;
+}
+
+/**
+ * Classify a consumed `tool/result` event into one of 4 semantic tiers:
+ *   EXECUTION_STATE | PLAN_ARTIFACT | HIGH_SIGNAL | BULK
+ */
+export function classifyToolResult({ toolName = "", filePath = "", text = "", overrides = null } = {}) {
+  const name = String(toolName || "").trim();
+  const fp = String(filePath || "").trim().replace(/\\/g, "/");
+  const customClass = resolveToolClassOverride(name, overrides);
+  if (customClass) {
+    return TOOL_CLASS[customClass] || TOOL_CLASS.BULK;
+  }
+  if (isExecutionToolName(name)) {
+    return TOOL_CLASS.EXECUTION_STATE;
+  }
+  if (fp) {
+    const base = fp.split("/").pop() || "";
+    if (PLAN_ARTIFACT_BASENAME_RE.test(base) || PLAN_ARTIFACT_DIR_RE.test(fp)) {
+      return TOOL_CLASS.PLAN_ARTIFACT;
+    }
+  }
+  if (looksLikePlanDocumentText(text)) {
+    return TOOL_CLASS.PLAN_ARTIFACT;
+  }
+  if (HIGH_SIGNAL_TOOL_RE.test(name) || HIGH_SIGNAL_TEXT_RE.test(String(text || "").slice(0, 6000))) {
+    return TOOL_CLASS.HIGH_SIGNAL;
+  }
+  return TOOL_CLASS.BULK;
+}
+
+/**
+ * Compact 1-line replacement for a superseded `EXECUTION_STATE` snapshot (`tool/result`),
+ * reclaiming redundant full-plan JSON while preserving callId and provenance seq pointer.
+ */
+export function pruneSupersededExecutionContent(blocks, seq, opts = {}) {
+  if (blocksContainMarker(blocks)) return null;
+  const origTok = measureBlocksTokens(blocks);
+  const minTok = Math.max(40, Number(opts.minTokens) || 120);
+  if (origTok < minTok) return null;
+  const totalChars = measureBlocksChars(blocks);
+  const latestHint = Number.isFinite(Number(opts.latestSeq)) ? ` → 最新 seq=${opts.latestSeq}` : "";
+  const toolHint = opts.toolName ? ` (${opts.toolName})` : "";
+  const estSaved = Math.max(1, origTok - 28);
+  const marker = `${CL_PRUNE_MARKER_PREFIX} · 已覆盖旧计划快照${toolHint} · 原始 seq=${seq}${latestHint} · 省 ~${estSaved} tok]`;
+  const content = replaceTextInBlocks(blocks, marker);
+  const afterTok = measureBlocksTokens(content);
+  if (afterTok >= origTok) return null;
+  return {
+    content,
+    charsBefore: totalChars,
+    charsAfter: measureBlocksChars(content),
+    origTok,
+    afterTok,
+    strategy: "superseded-execution",
+  };
+}
+
+/**
+ * Structure-preserving outline compression for `PLAN_ARTIFACT` documents (`plan.md`, `spec.md`, etc.):
+ * preserves `#..###` headings + unchecked `- [ ]`/`- [/]` items + compact header context under `maxTokens` (default 800 tok).
+ */
+export function summarizePlanArtifactContent(blocks, seq, cfg = DEFAULT_PRUNER_CONFIG, meta = {}) {
+  if (blocksContainMarker(blocks)) return null;
+  const thresholdTok = resolveThresholdTokensFromObj(cfg, DEFAULT_PRUNER_CONFIG.thresholdTokens);
+  const origTok = measureBlocksTokens(blocks);
+  if (origTok <= thresholdTok) return null;
+
+  const maxTokens = Math.max(200, Number(cfg.planArtifactMaxTokens) || DEFAULT_PRUNER_CONFIG.planArtifactMaxTokens);
+  const totalChars = measureBlocksChars(blocks);
+  const plain = blocksToPlainText(blocks);
+  const rawLines = plain.split("\n");
+
+  const headings = [];
+  const openChecks = [];
+  let doneCheckCount = 0;
+  for (const ln of rawLines) {
+    const trimmed = ln.trim();
+    if (!trimmed) continue;
+    if (/^#{1,3}\s+\S+/.test(trimmed)) {
+      headings.push(trimmed.length > 120 ? trimmed.slice(0, 119) + "…" : trimmed);
+      continue;
+    }
+    const chk = trimmed.match(/^(?:[-*]|\d+\.)\s*\[([ xX/\-~])\]\s+(.+)$/);
+    if (chk) {
+      if (chk[1] === "x" || chk[1] === "X" || chk[1] === "-" || chk[1] === "~") {
+        doneCheckCount += 1;
+      } else {
+        const item = `- [${chk[1]}] ${chk[2]}`;
+        openChecks.push(item.length > 140 ? item.slice(0, 139) + "…" : item);
+      }
+    }
+  }
+
+  const label = meta && meta.filePath ? ` (${meta.filePath.split("/").pop()})` : "";
+  const outlineLines = [];
+  const leadLines = rawLines.map((l) => l.trim()).filter(Boolean).slice(0, 2);
+  if (headings.length) {
+    outlineLines.push("【章节结构】");
+    for (const h of headings.slice(0, 24)) outlineLines.push("  " + h);
+  } else if (leadLines.length) {
+    outlineLines.push("【文档首部】");
+    for (const l of leadLines) outlineLines.push("  " + (l.length > 140 ? l.slice(0, 139) + "…" : l));
+  }
+  if (openChecks.length || doneCheckCount > 0) {
+    outlineLines.push(`【未完成任务项】（已完成 ${doneCheckCount} 项，待完成 ${openChecks.length} 项）`);
+    for (const c of openChecks.slice(0, 24)) outlineLines.push("  " + c);
+  }
+
+  const headerStub = `${CL_PRUNE_MARKER_PREFIX} · 计划文档纲要${label} · 原始 seq=${seq} · 省 ~${Math.max(1, origTok - maxTokens)} tok · 完整文档可按需重读]`;
+  const kept = [headerStub];
+  const bodyBudget = Math.max(120, maxTokens);
+  for (const ln of outlineLines) {
+    const candidate = kept.concat(ln).join("\n");
+    if (estimateTokens(candidate) <= bodyBudget) {
+      kept.push(ln);
+    } else {
+      break;
+    }
+  }
+  const preliminary = kept.join("\n");
+  const afterTokEst = estimateTokens(preliminary);
+  if (afterTokEst >= Math.floor(origTok * 0.78)) return null;
+
+  const actualSaved = Math.max(1, origTok - afterTokEst);
+  kept[0] = `${CL_PRUNE_MARKER_PREFIX} · 计划文档纲要${label} · 原始 seq=${seq} · 省 ~${actualSaved} tok · 完整文档可按需重读]`;
+  const outText = kept.join("\n");
+  const content = replaceTextInBlocks(blocks, outText);
+  const afterTok = measureBlocksTokens(content);
+  if (afterTok >= origTok) return null;
+  return {
+    content,
+    charsBefore: totalChars,
+    charsAfter: measureBlocksChars(content),
+    origTok,
+    afterTok,
+    strategy: "plan-outline",
+  };
+}
+
+/** 按分语言 Token 门槛判定 + Unicode 码点安全切分头尾并插入带原始 seq 指针的瘦身标记。 */
+export function pruneToolContent(blocks, seq, cfg = DEFAULT_PRUNER_CONFIG) {
+  const thresholdTok = resolveThresholdTokensFromObj(cfg, DEFAULT_PRUNER_CONFIG.thresholdTokens);
+  const headChars = Number(cfg.headChars) || DEFAULT_PRUNER_CONFIG.headChars;
+  const tailChars = Number(cfg.tailChars) || DEFAULT_PRUNER_CONFIG.tailChars;
+  if (blocksContainMarker(blocks)) return null;
+
+  const totalChars = measureBlocksChars(blocks);
+  const origTok = measureBlocksTokens(blocks);
+  if (origTok <= thresholdTok) return null;
+
+  const estAfterChars = headChars + tailChars + 64;
+  if (estAfterChars >= totalChars * 0.85) return null;
+  const estAfterTok = Math.max(1, Math.round(origTok * (estAfterChars / Math.max(1, totalChars))));
+  const savedTok = Math.max(1, origTok - estAfterTok);
+  const marker = `\n\n${CL_PRUNE_MARKER_PREFIX} · 原始 seq=${seq} · 省 ~${savedTok} tok · 完整日志已留档可按需重读]\n\n`;
+
+  if (typeof blocks === "string") {
+    const pts = Array.from(blocks);
+    const out = pts.slice(0, headChars).join("") + marker + pts.slice(Math.max(headChars, pts.length - tailChars)).join("");
+    const afterChars = Array.from(out).length;
+    if (afterChars >= totalChars) return null;
+    return { content: out, charsBefore: totalChars, charsAfter: afterChars, origTok, afterTok: estimateTokens(out), strategy: "head-tail" };
+  }
+
+  if (!Array.isArray(blocks)) return null;
+  const removedStart = headChars;
+  const removedEnd = totalChars - tailChars;
+  const pruned = [];
+  let consumed = 0;
+  let markerInserted = false;
+
+  for (const block of blocks) {
+    if (!block || block.type !== "text" || typeof block.text !== "string") {
+      pruned.push(block);
+      continue;
+    }
+    const pts = Array.from(block.text);
+    const bStart = consumed;
+    const bEnd = bStart + pts.length;
+    const hEnd = Math.min(pts.length, Math.max(0, removedStart - bStart));
+    const tStart = Math.min(pts.length, Math.max(0, removedEnd - bStart));
+    const intersects = bStart < removedEnd && bEnd > removedStart;
+    const insMarker = (intersects && !markerInserted) ? marker : "";
+    if (insMarker) markerInserted = true;
+    const text = pts.slice(0, hEnd).join("") + insMarker + pts.slice(tStart).join("");
+    if (text.length > 0) pruned.push({ ...block, text });
+    consumed = bEnd;
+  }
+
+  if (!markerInserted) return null;
+  const afterChars = measureBlocksChars(pruned);
+  if (afterChars >= totalChars) return null;
+  return {
+    content: pruned,
+    charsBefore: totalChars,
+    charsAfter: afterChars,
+    origTok,
+    afterTok: measureBlocksTokens(pruned),
+    strategy: "head-tail",
+  };
+}
+
+function extractToolContent(session, ev) {
+  if (session && typeof session.deriveEventMessage === "function") {
+    try {
+      const msg = session.deriveEventMessage(ev);
+      if (msg && msg.content !== undefined) return { kind: "derived", message: msg, content: msg.content };
+    } catch { /* fallback */ }
+  }
+  const d = (ev && ev.data) || {};
+  if (d.message && d.message.content !== undefined) {
+    return { kind: "data-message", message: d.message, content: d.message.content };
+  }
+  if (d.content !== undefined) {
+    return { kind: "data-content", message: null, content: d.content };
+  }
+  return null;
+}
+
+function getToolResultSourceMeta(ev, extracted) {
+  const msg = (extracted && extracted.message) || (ev && ev.data && ev.data.message) || {};
+  const src = msg.source || (ev && ev.data && ev.data.source) || {};
+  const toolName = String(src.toolName ?? src.name ?? (ev && ev.data && ev.data.toolName) ?? msg.toolName ?? "").trim();
+  const callId = String(src.callId ?? src.toolCallId ?? (ev && ev.data && ev.data.callId) ?? msg.callId ?? "").trim();
+  return { toolName, callId };
+}
+
+/**
+ * 扫描活会话表面，找出所有满足 5 重安全不变量的候选 tool/result（纯只读探测）。
+ */
+export function selectPrunableToolResults(session, cfg = DEFAULT_PRUNER_CONFIG) {
+  const c = { ...DEFAULT_PRUNER_CONFIG, ...(cfg || {}) };
+  const empty = {
+    candidates: [],
+    reclaimableTokens: 0,
+    surfaceTokens: 0,
+    suffixFrom: [],
+    protectedPlanCount: 0,
+    supersededCount: 0,
+    planArtifactCount: 0,
+  };
+  let nodes = [];
+  try { nodes = Array.from((session && session.surface && session.surface.nodes) || []); } catch { return empty; }
+  if (!nodes.length) return empty;
+
+  const eventAt = (seq) => { try { return session.eventAt(seq); } catch { return undefined; } };
+  const deriveMessage = (session && typeof session.deriveEventMessage === "function")
+    ? (e) => session.deriveEventMessage(e) : null;
+  const evs = nodes.map(eventAt);
+
+  const overrides = (c.toolClassOverrides && typeof c.toolClassOverrides === "object") ? c.toolClassOverrides : null;
+  let lastAsstIdx = -1;
+  let hasExecTool = false;
+  const toolIndices = [];
+  const callById = new Map();
+  const nodeTokens = new Array(evs.length).fill(0);
+  let surfaceTokens = 0;
+  for (let i = 0; i < evs.length; i++) {
+    const e = evs[i];
+    if (!e) continue;
+    const d = e.data || {};
+    const msgC = (d.message && d.message.content) ?? d.content ?? d.text ?? "";
+    const nt = measureBlocksTokens(msgC);
+    nodeTokens[i] = nt;
+    surfaceTokens += nt;
+    if (e.type === "assistant/message") {
+      lastAsstIdx = i;
+      const calls = extractToolCallsFromEvent(e);
+      for (const call of calls) {
+        if (call.id) callById.set(call.id, { ...call, seq: nodes[i] });
+        if (!hasExecTool && isExecutionToolName(call.name, overrides)) hasExecTool = true;
+      }
+    } else if (e.type === "tool/result") {
+      toolIndices.push(i);
+      if (!hasExecTool) {
+        const src = (e.data && ((e.data.message && e.data.message.source) || e.data.source)) || null;
+        if (src && isExecutionToolName(src.toolName || src.name, overrides)) hasExecTool = true;
+      }
+    }
+  }
+  const suffixFrom = new Array(evs.length).fill(0);
+  let runSuffix = 0;
+  for (let i = evs.length - 1; i >= 0; i--) {
+    runSuffix += nodeTokens[i];
+    suffixFrom[i] = runSuffix;
+  }
+  if (lastAsstIdx < 0 || toolIndices.length <= c.keepRecentToolResults) {
+    return { ...empty, surfaceTokens, suffixFrom };
+  }
+
+  const protectPlans = c.executionPlanProtect !== false;
+  const emergencyPressure = Number.isFinite(Number(c.pressureRatio)) && Number(c.pressureRatio) >= 0.78;
+  const execState = (protectPlans && hasExecTool)
+    ? reduceExecutionState(nodes, eventAt, { deriveMessage, toolClassOverrides: overrides })
+    : null;
+  const supersededSeqSet = new Set((execState && Array.isArray(execState.supersededSeqs)) ? execState.supersededSeqs : []);
+  const supersededCallIds = new Set();
+  if (protectPlans && supersededSeqSet.size > 0) {
+    for (const [cid, info] of callById.entries()) {
+      if (supersededSeqSet.has(info.seq)) supersededCallIds.add(cid);
+    }
+  }
+
+  const protectedCutoffIdx = toolIndices[toolIndices.length - c.keepRecentToolResults];
+  const candidates = [];
+  let reclaimableTokens = 0;
+  let protectedPlanCount = 0;
+  let supersededCount = 0;
+  let planArtifactCount = 0;
+
+  for (let pos = 0; pos < toolIndices.length; pos++) {
+    const idx = toolIndices[pos];
+    if (idx >= protectedCutoffIdx) break;
+    if (idx >= lastAsstIdx) break;
+    const seq = nodes[idx];
+    const ev = evs[idx];
+    const extracted = extractToolContent(session, ev);
+    if (!extracted) continue;
+
+    const srcMeta = getToolResultSourceMeta(ev, extracted);
+    const callInfo = srcMeta.callId ? callById.get(srcMeta.callId) : null;
+    const toolName = srcMeta.toolName || (callInfo && callInfo.name) || "";
+    const filePath = callInfo ? extractFilePathFromCallInput(callInfo.input) : "";
+    const plainText = blocksToPlainText(extracted.content);
+    const toolClass = classifyToolResult({ toolName, filePath, text: plainText, overrides });
+
+    let pruned = null;
+    if (protectPlans && toolClass === TOOL_CLASS.EXECUTION_STATE) {
+      const isSuperseded = supersededSeqSet.has(seq)
+        || (srcMeta.callId && supersededCallIds.has(srcMeta.callId));
+      if (!isSuperseded) {
+        protectedPlanCount += 1;
+        continue;
+      }
+      pruned = pruneSupersededExecutionContent(extracted.content, seq, {
+        toolName,
+        latestSeq: execState && execState.latestSeq,
+      });
+      if (!pruned) continue;
+      supersededCount += 1;
+    } else if (protectPlans && !emergencyPressure && toolClass === TOOL_CLASS.PLAN_ARTIFACT) {
+      pruned = summarizePlanArtifactContent(extracted.content, seq, c, { filePath });
+      if (!pruned) continue;
+      planArtifactCount += 1;
+    } else {
+      pruned = pruneToolContent(extracted.content, seq, c);
+      if (!pruned) continue;
+    }
+
+    const savedTok = Math.max(0, pruned.origTok - pruned.afterTok);
+    if (savedTok <= 0) continue;
+    const stepAge = toolIndices.length - 1 - pos;
+    const score = computeCandidateUtility({ toolClass, strategy: pruned.strategy, stepAge });
+    reclaimableTokens += savedTok;
+    candidates.push({
+      seq,
+      nodeIdx: idx,
+      ev,
+      extracted,
+      pruned,
+      savedTok,
+      toolClass,
+      toolName,
+      filePath,
+      stepAge,
+      utility: score.utility,
+      wSem: score.wSem,
+      wAge: score.wAge,
+    });
+  }
+
+  candidates.sort((a, b) => (a.utility - b.utility) || (a.seq - b.seq));
+
+  return {
+    candidates,
+    reclaimableTokens,
+    surfaceTokens,
+    suffixFrom,
+    protectedPlanCount,
+    supersededCount,
+    planArtifactCount,
+  };
+}
+
+/**
+ * Host-agnostic batch selection + dual-hysteresis waterline + KV prefix-cost ROI gate.
+ * Given the output of `selectPrunableToolResults(session, cfg)`, decides whether to prune now
+ * and returns the exact ordered subset of candidates to replace.
+ */
+export function planPruneBatch(sel, cfg = DEFAULT_PRUNER_CONFIG) {
+  const c = { ...DEFAULT_PRUNER_CONFIG, ...(cfg || {}) };
+  const candidates = Array.isArray(sel && sel.candidates) ? sel.candidates : [];
+  const reclaimableTokens = Number(sel && sel.reclaimableTokens) || 0;
+  const protectedPlanCount = Number(sel && sel.protectedPlanCount) || 0;
+  const supersededCount = Number(sel && sel.supersededCount) || 0;
+  const planArtifactCount = Number(sel && sel.planArtifactCount) || 0;
+
+  if (!candidates.length) {
+    return { shouldPrune: false, reason: "no-candidates", selected: [], protectedPlanCount, supersededCount, planArtifactCount };
+  }
+  if (reclaimableTokens < c.triggerNoiseTokens) {
+    return {
+      shouldPrune: false,
+      reason: "below-batch-threshold",
+      selected: [],
+      candidateCount: candidates.length,
+      reclaimableTokens,
+      protectedPlanCount,
+      supersededCount,
+      planArtifactCount,
+    };
+  }
+
+  const hasCacheHit = c.cacheHitRatio !== null && c.cacheHitRatio !== undefined && Number.isFinite(Number(c.cacheHitRatio));
+  const cacheHitRatio = hasCacheHit ? Math.max(0, Math.min(1, Number(c.cacheHitRatio))) : null;
+  const warmKvActive = c.kvGateEnabled !== false && cacheHitRatio !== null && cacheHitRatio >= KV_WARM_HIT_THRESHOLD;
+
+  const bulkRatio = Math.max(0, Math.min(0.8, Number(c.waterlineBulkRatio ?? DEFAULT_PRUNER_CONFIG.waterlineBulkRatio)));
+  const hvRatio = Math.max(bulkRatio, Math.min(0.9, Number(c.waterlineHighValueRatio ?? DEFAULT_PRUNER_CONFIG.waterlineHighValueRatio)));
+  const bulkWaterline = (warmKvActive && c.drainBulkOnPrune !== false) ? 0 : Math.round(c.triggerNoiseTokens * bulkRatio);
+  const hvWaterline = Math.round(c.triggerNoiseTokens * hvRatio);
+  const selected = [];
+  let remainingNoise = reclaimableTokens;
+  let stoppedAtWaterline = false;
+  let activeWaterlineTarget = bulkWaterline;
+
+  for (const item of candidates) {
+    const isSuperseded = item.pruned && item.pruned.strategy === "superseded-execution";
+    const isHighValue = item.toolClass === TOOL_CLASS.HIGH_SIGNAL || item.toolClass === TOOL_CLASS.PLAN_ARTIFACT;
+    const targetLine = isHighValue ? hvWaterline : bulkWaterline;
+    if (!isSuperseded && selected.length > 0 && remainingNoise <= targetLine) {
+      stoppedAtWaterline = true;
+      activeWaterlineTarget = targetLine;
+      break;
+    }
+    selected.push(item);
+    remainingNoise = Math.max(0, remainingNoise - item.savedTok);
+  }
+
+  if (warmKvActive && selected.length > 0) {
+    const pRatio = Number.isFinite(Number(c.pressureRatio)) ? Number(c.pressureRatio) : null;
+    const elasticScale = computeWindowElasticScale(c.contextWindow || DEFAULT_CONTEXT_WINDOW);
+    const selectedSaved = selected.reduce((acc, it) => acc + it.savedTok, 0);
+    const minWarmBatch = Math.round(Math.max(c.triggerNoiseTokens * 2, 24000) * elasticScale);
+    const atEmergencyWall = pRatio !== null && pRatio >= 0.75;
+    const pressureBypass = pRatio !== null && pRatio >= Number(c.kvPressureBypassRatio ?? DEFAULT_PRUNER_CONFIG.kvPressureBypassRatio)
+      && (atEmergencyWall || selectedSaved >= minWarmBatch);
+    const effBypassNoise = Math.round(Number(c.kvBypassNoiseTokens ?? DEFAULT_PRUNER_CONFIG.kvBypassNoiseTokens) * elasticScale);
+    const noiseBypass = selectedSaved >= effBypassNoise;
+    const lowWaterlineHold = pRatio !== null && pRatio < 0.25 && selectedSaved < effBypassNoise * 1.5;
+    if (!pressureBypass && (!noiseBypass || lowWaterlineHold)) {
+      const minNodeIdx = selected.reduce((mn, it) => (Number.isInteger(it.nodeIdx) && it.nodeIdx < mn ? it.nodeIdx : mn), Infinity);
+      const suffixAtFirst = (Number.isFinite(minNodeIdx) && Array.isArray(sel.suffixFrom) && minNodeIdx < sel.suffixFrom.length)
+        ? sel.suffixFrom[minNodeIdx]
+        : (Number(sel.surfaceTokens) || 0);
+      const invalidatedSuffixTokens = Math.max(0, suffixAtFirst - selectedSaved);
+      const roi = evaluateKvMutationRoi({
+        invalidatedSuffixTokens,
+        savedTokens: selectedSaved,
+        distillCostTokens: 0,
+        cacheHitRatio,
+        isPrune: true,
+      });
+      const maxBe = Math.max(1, Number(c.kvMaxBreakEvenSteps ?? DEFAULT_PRUNER_CONFIG.kvMaxBreakEvenSteps));
+      if (roi.breakEvenSteps > maxBe || lowWaterlineHold) {
+        return {
+          shouldPrune: false,
+          reason: "kv-prefix-deferred",
+          selected: [],
+          kvDeferred: true,
+          kvBreakEvenSteps: roi.breakEvenSteps,
+          invalidatedSuffixTokens,
+          candidateCount: candidates.length,
+          reclaimableTokens,
+          protectedPlanCount,
+          supersededCount,
+          planArtifactCount,
+        };
+      }
+    }
+  }
+
+  return {
+    shouldPrune: selected.length > 0,
+    reason: selected.length > 0 ? "ready" : "no-candidates",
+    selected,
+    stoppedAtWaterline,
+    waterlineTargetTokens: activeWaterlineTarget,
+    remainingNoiseAfter: remainingNoise,
+    deferredCount: Math.max(0, candidates.length - selected.length),
+    deferredHighValueCount: candidates.slice(selected.length).filter(
+      (it) => it.toolClass === TOOL_CLASS.HIGH_SIGNAL || it.toolClass === TOOL_CLASS.PLAN_ARTIFACT
+    ).length,
+    protectedPlanCount,
+    supersededCount,
+    planArtifactCount,
+  };
+}
+
+export default {
+  CL_PRUNE_MARKER_PREFIX,
+  RESIDO_PRUNE_MARKER_PREFIX,
+  LEGACY_PRUNE_MARKER_PREFIX,
+  TOOL_CLASS,
+  PRUNER_SEMANTIC_WEIGHTS,
+  DEFAULT_PRUNER_CONFIG,
+  computeCandidateUtility,
+  readPrunerConfig,
+  writePrunerConfig,
+  classifyToolResult,
+  pruneSupersededExecutionContent,
+  summarizePlanArtifactContent,
+  normalizeReReadPath,
+  detectReReadMisses,
+  pruneToolContent,
+  selectPrunableToolResults,
+  planPruneBatch,
+};

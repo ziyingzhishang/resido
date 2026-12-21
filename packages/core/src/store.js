@@ -265,7 +265,7 @@ const NEG_POLARITY_RE = /(?:严禁|禁止|不得|绝不|不要|不可|不允许|
 const POS_POLARITY_RE = /(?:允许|必须|采用|使用|开启|启用|保留|allow(?:ed)?|must\s+(?!not)|always|enable(?:d)?|require(?:d)?)/i;
 const REPLACE_CUE_RE = /(?:instead\s+of|rather\s+than|replaces?|replacing|migrate[sd]?\s+from|switch(?:ed)?\s+(?:from|to)|替代|取代|改用|改为|替换|迁移自|不再使用)/i;
 const VALUE_TOKEN_RE = /\b(?:tls\s*v?\d+(?:\.\d+)*|v\d+(?:\.\d+)+|\d+(?:\.\d+)?(?:ms|sec|s|min|m|h|d|kb|mb|gb|tb|rpm|qps|rps|%|k)?)\b/gi;
-const DATE_OR_LINE_NOISE_RE = /\b\d{4}[-/]\d{1,2}[-/]\d{1,2}(?:[t ]\d{1,2}:\d{2}(?::\d{2})?z?)?\b|\b\d{1,2}:\d{2}(?::\d{2})?\b|(?<=\.[a-z0-9]{1,5}):\d+(?:-\d+)?\b|\bline\s+\d+\b|\bl\d+(?:-l?\d+)?\b/gi;
+const DATE_OR_LINE_NOISE_RE = /\b\d{4}[-/]\d{1,2}[-/]\d{1,2}(?:[t ]\d{1,2}:\d{2}(?::\d{2})?z?)?\b|\b\d{1,2}:\d{2}(?::\d{2})?\b|(?<=\.(?:js|mjs|cjs|ts|tsx|jsx|py|go|rs|java|kt|c|cc|cpp|h|hpp|rb|php|sh|zsh|md|mdx|json|ya?ml|toml|sql|css|scss|html|xml|txt|log)):(\d+(?:-\d+)?)\b|\bline\s+\d+\b|\bl\d+(?:-l?\d+)?\b/gi;
 const IDENT_TOKEN_RE = /[a-z][a-z0-9_./:-]{2,36}/gi;
 
 function extractConflictFeatures(text) {

@@ -1799,6 +1799,12 @@ export function createDistiller(opts) {
     }
   }
 
+  function trackInflight(promise) {
+    inflight.add(promise);
+    promise.finally(() => inflight.delete(promise));
+    return promise;
+  }
+
   /** G2 执行臂入口（gate 有据 suboptimal → 换页重排；deadline=2s 硬预算）。
    *  Phase 1 防失忆：若为 constitution/mustKeep 丢失且表面已有 Checkpoint，走 <15ms 零 LLM 原地重渲染（forceApplyMemories）；
    *  否则不盲折未蒸馏新对话，由 refreshPipeline 延后异步走完整 LLM 蒸馏。 */
@@ -1810,12 +1816,12 @@ export function createDistiller(opts) {
       && crit.redundancy !== false && crit.focus !== false);
     const snap0 = collectSnapshot(session, { seq: null, data: {} }, {}, pressureFn);
     const snap = { triggerSource, triggerBasis, pressure: snap0.pressure };
-    return refreshPipeline(
+    return trackInflight(refreshPipeline(
       session, snap, triggerBasis,
       (opts && opts.deadline) || null,
       (opts && opts.abortSignal) || null,
       isGuardRepair ? { forceApplyMemories: true } : {},
-    );
+    ));
   }
 
   /** 面板人工触发入口：mode="distill"（立即 LLM 蒸馏换页）| mode="apply-memories"（立刻将已编辑记忆应用到当前会话）。 */
@@ -1823,10 +1829,10 @@ export function createDistiller(opts) {
     const mode = opts && opts.mode === "apply-memories" ? "apply-memories" : "distill";
     const snap0 = collectSnapshot(session, { seq: null, data: {} }, {}, pressureFn);
     const snap = { triggerSource: "panel", triggerBasis: mode, pressure: snap0.pressure };
-    return refreshPipeline(session, snap, mode, null, null, {
+    return trackInflight(refreshPipeline(session, snap, mode, null, null, {
       forceApplyMemories: mode === "apply-memories",
       bypassMinInterval: true,
-    });
+    }));
   }
 
   /** 按 checkpointId 回滚至该次换页前状态：

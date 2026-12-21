@@ -110,15 +110,18 @@ export function registerTools(ctx, config) {
 
   const bridgeDir = (config && config.bridgeDir) || defaultBridgeDir();
   const getStore = () => openStore(bridgeDir);
+  const canonicalPath = (p) => {
+    const abs = path.resolve(String(p || ""));
+    try { return fs.realpathSync(abs); } catch {}
+    const parent = path.dirname(abs);
+    if (parent === abs) return abs;
+    return path.join(canonicalPath(parent), path.basename(abs));
+  };
   const resolveAllowedSessionFile = (rawPath) => {
     const allowedRootRaw = (config && config.sessionsRoot) || defaultSessionsRoot();
-    const allowedRoot = (() => {
-      try { return fs.realpathSync(allowedRootRaw); } catch { return path.resolve(allowedRootRaw); }
-    })();
-    const resolvedFile = (() => {
-      try { return fs.realpathSync(rawPath); } catch { return path.resolve(rawPath); }
-    })();
-    if (resolvedFile !== allowedRoot && !resolvedFile.startsWith(allowedRoot + path.sep)) {
+    const allowedRoot = canonicalPath(allowedRootRaw);
+    const resolvedFile = canonicalPath(rawPath);
+    if (!resolvedFile.startsWith(allowedRoot + path.sep)) {
       return { ok: false, error: "会话文件路径越界，拒绝读取（仅允许访问 sessionsRoot 目录内会话文件）" };
     }
     return { ok: true, resolvedFile };

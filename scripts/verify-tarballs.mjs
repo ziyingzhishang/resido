@@ -37,6 +37,7 @@ function runPnpm(args, cwd) {
     cwd,
     stdio: "pipe",
     encoding: "utf8",
+    shell: process.platform === "win32" && cmd === "pnpm",
   });
   if (res.status !== 0) {
     throw new Error(`pnpm ${args.join(" ")} failed (exit=${res.status}):\n${res.stdout}\n${res.stderr}`);
@@ -70,20 +71,21 @@ try {
   }
 
   console.log("\n[2] Installing tarballs into isolated /tmp consumer project...");
+  const toFileUrl = (p) => `file:${String(p).replace(/\\/g, "/")}`;
   const consumerPkg = {
     name: "resido-tarball-consumer",
     private: true,
     type: "module",
     dependencies: {
-      "@resido/core": `file:${tarballs["@resido/core"]}`,
-      "@resido/mcp": `file:${tarballs["@resido/mcp"]}`,
-      "@resido/dsh": `file:${tarballs["@resido/dsh"]}`,
+      "@resido/core": toFileUrl(tarballs["@resido/core"]),
+      "@resido/mcp": toFileUrl(tarballs["@resido/mcp"]),
+      "@resido/dsh": toFileUrl(tarballs["@resido/dsh"]),
     },
   };
   fs.writeFileSync(path.join(appDir, "package.json"), JSON.stringify(consumerPkg, null, 2) + "\n");
   fs.writeFileSync(
     path.join(appDir, "pnpm-workspace.yaml"),
-    `overrides:\n  '@resido/core': 'file:${tarballs["@resido/core"]}'\n`,
+    `overrides:\n  '@resido/core': '${toFileUrl(tarballs["@resido/core"])}'\n`,
   );
   runPnpm(["install", "--offline", "--ignore-scripts"], appDir);
   console.log("  ✓ Isolated consumer install succeeded");
@@ -94,6 +96,7 @@ try {
     import fs from "node:fs";
     import path from "node:path";
     import * as core from "@resido/core";
+    import * as corePruner from "@resido/core/pruner";
     import * as dsh from "@resido/dsh";
     import * as dshCore from "@resido/dsh/core";
     import { createRequire } from "node:module";
@@ -101,10 +104,17 @@ try {
     assert.equal(typeof core.openStore, "function", "@resido/core openStore");
     assert.equal(typeof core.renderWorkingSet, "function", "@resido/core renderWorkingSet");
     assert.equal(typeof core.evaluateSnrTrigger, "function", "@resido/core evaluateSnrTrigger");
+    assert.equal(typeof corePruner.selectPrunableToolResults, "function", "@resido/core/pruner selectPrunableToolResults");
+    assert.equal(typeof corePruner.planPruneBatch, "function", "@resido/core/pruner planPruneBatch");
+    assert.equal(typeof corePruner.classifyToolResult, "function", "@resido/core/pruner classifyToolResult");
     assert.equal(typeof dsh.apply, "function", "@resido/dsh apply");
     assert.equal(typeof dshCore.apply, "function", "@resido/dsh/core apply");
 
     const req = createRequire(import.meta.url);
+    const coreRoot = path.dirname(req.resolve("@resido/core/package.json"));
+    const mcpRoot = path.dirname(req.resolve("@resido/mcp/package.json"));
+    assert.ok(fs.existsSync(path.join(coreRoot, "types", "index.d.ts")), "missing @resido/core types/index.d.ts");
+    assert.ok(fs.existsSync(path.join(mcpRoot, "types", "index.d.ts")), "missing @resido/mcp types/index.d.ts");
     const dshPkgPath = req.resolve("@resido/dsh/package.json");
     const dshRoot = path.dirname(dshPkgPath);
     for (const rel of ["client.js", "icon.svg", "cordis.patch.yml", "locale/en.json", "locale/zh.json", "core/locale/en.json"]) {
@@ -112,7 +122,7 @@ try {
     }
     const clientSrc = fs.readFileSync(path.join(dshRoot, "client.js"), "utf8");
     assert.ok(clientSrc.includes('id: "@resido/dsh"') && clientSrc.includes("CL_LOCALES"), "client.js has @resido/dsh id & 5-language locales");
-    console.log("  ✓ @resido/core + @resido/dsh + all Cordis/i18n assets verified");
+    console.log("  ✓ @resido/core (+ /pruner + .d.ts) + @resido/mcp (.d.ts) + @resido/dsh + all Cordis/i18n assets verified");
   `;
   const impRes = spawnSync(process.execPath, ["--input-type=module", "-e", verifyScript], {
     cwd: appDir,
@@ -121,12 +131,15 @@ try {
   assert.equal(impRes.status, 0, "Isolated import verification failed");
 
   console.log("\n[4] Verifying isolated @resido/mcp CLI binary over stdio...");
-  const mcpShim = path.join(appDir, "node_modules", ".bin", "resido-mcp");
-  assert.ok(fs.existsSync(mcpShim), "missing .bin/resido-mcp shim");
+  const mcpShimUnix = path.join(appDir, "node_modules", ".bin", "resido-mcp");
+  const mcpShimWin = path.join(appDir, "node_modules", ".bin", "resido-mcp.cmd");
+  assert.ok(fs.existsSync(mcpShimUnix) || fs.existsSync(mcpShimWin), "missing .bin/resido-mcp shim");
   const mcpBin = path.join(appDir, "node_modules", "@resido", "mcp", "bin", "resido-mcp.mjs");
-  const verRes = spawnSync(process.execPath, [mcpBin, "--version"], { encoding: "utf8" });
+  const verDbGuard = path.join(tmpDir, "should-not-exist-on-version.db");
+  const verRes = spawnSync(process.execPath, [mcpBin, "--version", "--db", verDbGuard], { encoding: "utf8" });
   assert.equal(verRes.status, 0, `resido-mcp --version failed: ${verRes.stderr}`);
   assert.ok(verRes.stdout.includes("@resido/mcp"), `unexpected version output: ${verRes.stdout}`);
+  assert.ok(!fs.existsSync(verDbGuard), "resido-mcp --version must NOT fall through and create a SQLite DB");
 
   const dbPath = path.join(tmpDir, "isolated.db");
   const mcpOk = await new Promise((resolve, reject) => {

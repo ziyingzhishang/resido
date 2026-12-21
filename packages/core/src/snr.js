@@ -443,10 +443,12 @@ export function extractEventUsage(ev) {
   const cRead = cacheReadRaw || 0;
   const cWrite = cacheWriteRaw || 0;
   const hasCacheField = cacheReadRaw !== null || cacheWriteRaw !== null;
-  const hasAnthropicExclusiveField = u.cacheReadTokens != null || u.cache_read_tokens != null
+  const isAiSdkV6Inclusive = !!(u.inputTokenDetails && typeof u.inputTokenDetails === "object");
+  const hasAnthropicExclusiveField = !isAiSdkV6Inclusive && (
+    u.cacheReadTokens != null || u.cache_read_tokens != null
     || u.cacheReadInputTokens != null || u.cache_read_input_tokens != null
-    || (u.inputTokenDetails && u.inputTokenDetails.cacheReadTokens != null)
-    || cWrite > 0;
+    || cWrite > 0
+  );
 
   let promptTokens = 0;
   if (tot > 0 && tot >= out) {

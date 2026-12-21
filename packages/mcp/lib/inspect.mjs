@@ -439,7 +439,8 @@ function isMemoryInInspectScope(mem, projectKey, sessionId) {
   if (!mem) return false;
   if (mem.scope === "global") return true;
   if (mem.scope === "project") {
-    return !projectKey || !mem.projectKey || mem.projectKey === projectKey;
+    if (projectKey) return !!(mem.projectKey && mem.projectKey === projectKey);
+    return true;
   }
   if (mem.scope === "session") {
     return !sessionId || mem.sessionId === sessionId;
@@ -454,13 +455,14 @@ export function startInspectWebServer(opts = {}) {
   const host = "127.0.0.1";
   const port = Number.isInteger(Number(opts.port)) && Number(opts.port) >= 0 ? Number(opts.port) : 0;
   const dbPath = String(opts.dbPath || process.env.RESIDO_DB || DEFAULT_DB_PATH);
-  const scopeProjectKey = opts.projectKey ? normalizeProjectKey(opts.projectKey) : null;
-  const scopeSessionId = opts.sessionId ? String(opts.sessionId).trim() : "";
+  const rawProject = opts.projectKey || process.env.RESIDO_PROJECT || "";
+  const scopeProjectKey = rawProject ? normalizeProjectKey(rawProject) : null;
+  const scopeSessionId = String(opts.sessionId || process.env.RESIDO_SESSION || "").trim();
 
   const server = http.createServer((req, res) => {
     try {
       const hostHdr = String((req.headers && req.headers.host) || "").trim();
-      if (hostHdr && !LOCAL_HOST_RE.test(hostHdr)) {
+      if (!hostHdr || !LOCAL_HOST_RE.test(hostHdr)) {
         res.writeHead(403, { ...SECURITY_HEADERS, "content-type": "application/json; charset=utf-8" });
         res.end(JSON.stringify({ ok: false, error: "Forbidden host header (DNS rebinding protection)" }));
         return;
@@ -503,8 +505,14 @@ export function startInspectWebServer(opts = {}) {
             res.end(JSON.stringify({ ok: false, error: "Not found" }));
             return;
           }
+          const scopedLineage = {
+            current: lineage.current,
+            ancestors: (lineage.ancestors || []).filter((m) => isMemoryInInspectScope(m, scopeProjectKey, scopeSessionId)),
+            descendants: (lineage.descendants || []).filter((m) => isMemoryInInspectScope(m, scopeProjectKey, scopeSessionId)),
+            chain: (lineage.chain || []).filter((m) => isMemoryInInspectScope(m, scopeProjectKey, scopeSessionId)),
+          };
           res.writeHead(200, { ...SECURITY_HEADERS, "content-type": "application/json; charset=utf-8" });
-          res.end(JSON.stringify({ ok: true, lineage }));
+          res.end(JSON.stringify({ ok: true, lineage: scopedLineage }));
         } finally {
           try { store.close(); } catch { /* ignore */ }
         }

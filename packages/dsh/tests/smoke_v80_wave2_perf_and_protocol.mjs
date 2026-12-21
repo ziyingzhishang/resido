@@ -33,6 +33,7 @@ import {
 } from "../lib/pruner.js";
 import { readRecallConfig, writeRecallConfig } from "../lib/recall.js";
 import { openStore, detectMemoryConflict } from "../lib/store.js";
+import { registerV2Routes } from "../lib/v2_api.js";
 
 let passed = 0;
 function ok(cond, msg) {
@@ -273,6 +274,38 @@ try {
     );
     ok(clientCode.includes("scheduleHoverRedraw") && clientCode.includes("const byBucket = new Map()"),
       "client.js 已同步包含 Wave 2B Canvas rAF 节流与 O(N) 时间桶去重");
+  }
+
+  // =========================================================================
+  // 9. Wave 2.1: 软链 sessionsRoot 内不存在文件返回 404（非 403），目录本身返回 403
+  // =========================================================================
+  console.log("\n[9] v2_api.js: 软链 sessionsRoot 路径围栏（内缺返回 404，目录自身返回 403）");
+  {
+    const realSessRoot = path.join(tmpDir, "real-sessions");
+    const linkSessRoot = path.join(tmpDir, "link-sessions");
+    fs.mkdirSync(realSessRoot, { recursive: true });
+    fs.symlinkSync(realSessRoot, linkSessRoot);
+    const store = openStore(bridgeDir);
+    const routes = new Map();
+    registerV2Routes(
+      { connection: { fetch: { register: (s) => { routes.set(s.path, s); return () => {}; } } }, sessions: { list: () => [] }, llm: null },
+      { bridgeDir, config: {}, store, sessionsRoot: linkSessRoot },
+    );
+    const insideMissing = await routes.get("/api/resido/v2/actions").fetch(new Request("http://local/api/resido/v2/actions", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ action: "adopt-cold", filePath: path.join(linkSessRoot, "ws1", "missing.jsonl") }),
+    }));
+    ok(insideMissing.status === 404,
+      `软链 sessionsRoot 内不存在路径规范化后返回 404 而非 403 (status=${insideMissing.status})`);
+    const rootDirSelf = await routes.get("/api/resido/v2/actions").fetch(new Request("http://local/api/resido/v2/actions", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ action: "adopt-cold", filePath: linkSessRoot }),
+    }));
+    ok(rootDirSelf.status === 403,
+      `传入 sessionsRoot 目录本身返回 403 (status=${rootDirSelf.status})`);
+    store.close();
   }
 } finally {
   fs.rmSync(tmpDir, { recursive: true, force: true });

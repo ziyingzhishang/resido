@@ -36,7 +36,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - **Dynamic Token Tail Window, `skill` Protection & Custom Tool Overrides (`@resido/core`, `@resido/dsh`)**:
   - Added `resolveDynamicKeepTurns` (`tailTokenBudget`, default `24,000 × elasticScale`, `0` = fixed turns): contracts `2→1` when a heavy penultimate turn exceeds budget and expands `2→3` for lightweight conversational turns while leaving early cold-start sessions untouched.
   - Added default `HIGH_SIGNAL` protection for `skill` tools, persisted `waterlineBulkRatio` / `waterlineHighValueRatio` / `toolClassOverrides` (exact + `*` wildcard, flowing into both `pruner.js` and Tier 0.5 `reduceExecutionState`), and exposed all controls in 5-language Settings UI.
-- **Regression Coverage (`smoke_v73`–`smoke_v80` + extended `smoke_mcp`)**: Expanded CI to **39/39 passing suites** plus automated public & LongMemEval benchmark gates and isolated CLI tarball checks.
+- **Host-Agnostic `@resido/core/pruner`, TypeScript `.d.ts` & Tri-Platform CI (`@resido/core`, `@resido/mcp`, `@resido/dsh`)**:
+  - Extracted the pure 4-tier semantic pruner (`TOOL_CLASS`, `classifyToolResult`, `computeCandidateUtility`, `selectPrunableToolResults`, `planPruneBatch`, `summarizePlanArtifactContent`, `detectReReadMisses`) from `@resido/dsh` into `@resido/core/pruner` (zero breaking change; DSH `lib/pruner.js` now re-exports core algorithms and retains only host writeback/middleware).
+  - Shipped lightweight `.d.ts` TypeScript declarations for `@resido/core` and `@resido/mcp` (`types/index.d.ts`), upgraded `scripts/run-tests.mjs` to auto-discover `packages/*/tests/smoke_*.mjs`, and expanded `.github/workflows/ci.yml` to a 3-OS matrix (`ubuntu-latest`, `macos-latest`, `windows-latest`).
+- **Regression Coverage (`core/smoke_core_pruner` + `smoke_v73`–`smoke_v80` + extended `smoke_mcp`)**: Expanded CI to **40/40 passing suites** plus automated public & LongMemEval benchmark gates and isolated CLI/tarball checks.
 
 ### Fixed & Hardened
 - **Core Storage, Algorithms & Query Performance (`@resido/core`)**:

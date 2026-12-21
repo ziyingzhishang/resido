@@ -19,8 +19,12 @@
   "bugs": {
     "url": "https://github.com/ziyingzhishang/resido/issues"
   },
+  "types": "./types/index.d.ts",
   "exports": {
-    ".": "./src/index.js",
+    ".": {
+      "types": "./types/index.d.ts",
+      "default": "./src/index.js"
+    },
     "./paths": "./src/paths.js",
     "./tokens": "./src/tokens.js",
     "./media": "./src/media.js",
@@ -32,10 +36,15 @@
     "./snr": "./src/snr.js",
     "./llm-distill": "./src/llm_distill.js",
     "./recall": "./src/recall.js",
+    "./pruner": {
+      "types": "./types/index.d.ts",
+      "default": "./src/pruner.js"
+    },
     "./package.json": "./package.json"
   },
   "files": [
     "src/",
+    "types/",
     "README.md",
     "README.zh-CN.md",
     "LICENSE"

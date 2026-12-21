@@ -1771,9 +1771,14 @@ export function registerV2Routes(ctx, opts) {
           const sid = String((body && body.sessionId) || "").trim();
           let filePath = String((body && body.filePath) || "").trim();
           const allowedRootRaw = sessionsRoot || defaultSessionsRoot();
-          const allowedRoot = (() => {
-            try { return fs.realpathSync(allowedRootRaw); } catch { return path.resolve(allowedRootRaw); }
-          })();
+          const canonicalPath = (p) => {
+            const abs = path.resolve(String(p || ""));
+            try { return fs.realpathSync(abs); } catch {}
+            const parent = path.dirname(abs);
+            if (parent === abs) return abs;
+            return path.join(canonicalPath(parent), path.basename(abs));
+          };
+          const allowedRoot = canonicalPath(allowedRootRaw);
           if (!filePath && sid) {
             const cands = discoverColdSessions({ sessionsRoot, store: null, limit: 200 });
             const hit = cands.find((c) => c.sessionId === sid);
@@ -1782,11 +1787,9 @@ export function registerV2Routes(ctx, opts) {
           if (!filePath) {
             return json({ ok: false, error: "未找到指定的历史会话文件: " + (sid || "(空)") }, 404);
           }
-          // 路径围栏（先于存在性探测执行，杜绝跨目录文件存在性侧信道与任意文件读取）
-          const resolvedFile = (() => {
-            try { return fs.realpathSync(filePath); } catch { return path.resolve(filePath); }
-          })();
-          if (resolvedFile !== allowedRoot && !resolvedFile.startsWith(allowedRoot + path.sep)) {
+          // 路径围栏（先于存在性探测执行，且对不存在路径递归规范化祖先软链，杜绝跨目录探测与 macOS /var→/private/var 误判）
+          const resolvedFile = canonicalPath(filePath);
+          if (!resolvedFile.startsWith(allowedRoot + path.sep)) {
             return json({ ok: false, error: "会话文件路径越界，拒绝读取" }, 403);
           }
           if (!fs.existsSync(resolvedFile)) {

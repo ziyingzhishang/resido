@@ -74,6 +74,7 @@ export function runUserPromptHook(opts = {}) {
     const projectKey = normalizeProjectKey(rawCwd);
     const sessionId = String(opts.sessionId || payload.session_id || payload.sessionId || process.env.RESIDO_SESSION || "default");
 
+    let res = null;
     const store = openHookStore(dbPath, { readOnly: true });
     try {
       const cfg = {
@@ -85,67 +86,68 @@ export function runUserPromptHook(opts = {}) {
           ? Number(opts.minScore)
           : 0.30,
       };
-      const res = evaluatePushRecall({
+      res = evaluatePushRecall({
         store,
         session: { id: sessionId, header: { cwd: projectKey } },
         sessionId,
         cue: prompt,
         config: cfg,
       });
-
-      if (!res || !res.injected || !res.recallText) {
-        return {
-          ok: true,
-          injected: false,
-          reason: (res && res.skipReason) || "no-hit",
-          checkMs: (res && res.checkMs) || 0,
-          output: null,
-        };
-      }
-
-      try {
-        const hitItems = (res.items || []).map((it) => ({
-          id: it.id,
-          slot: it.slot,
-          scope: it.scope,
-          score: it.score,
-        }));
-        const rwStore = openHookStore(dbPath, { readOnly: false });
-        try {
-          if (typeof rwStore.recordRecallEvent === "function") {
-            rwStore.recordRecallEvent({
-              sessionId,
-              cue: prompt.slice(0, 160),
-              candidateCount: Number(res.candidateCount) || 0,
-              hitCount: hitItems.length,
-              items: hitItems,
-              injectedTokens: Number(res.injectedTokens) || 0,
-              checkMs: Number(res.checkMs) || 0,
-            });
-          }
-        } finally {
-          try { rwStore.close(); } catch { /* ignore */ }
-        }
-      } catch {
-        /* fail-soft telemetry */
-      }
-
-      return {
-        ok: true,
-        injected: true,
-        itemCount: (res.items || []).length,
-        injectedTokens: Number(res.injectedTokens) || 0,
-        checkMs: Number(res.checkMs) || 0,
-        output: {
-          hookSpecificOutput: {
-            hookEventName: "UserPromptSubmit",
-            additionalContext: res.recallText,
-          },
-        },
-      };
     } finally {
+      // Close read-only handle BEFORE opening a read-write connection to avoid same-thread WAL lock contention
       try { store.close(); } catch { /* ignore */ }
     }
+
+    if (!res || !res.injected || !res.recallText) {
+      return {
+        ok: true,
+        injected: false,
+        reason: (res && res.skipReason) || "no-hit",
+        checkMs: (res && res.checkMs) || 0,
+        output: null,
+      };
+    }
+
+    try {
+      const hitItems = (res.items || []).map((it) => ({
+        id: it.id,
+        slot: it.slot,
+        scope: it.scope,
+        score: it.score,
+      }));
+      const rwStore = openHookStore(dbPath, { readOnly: false });
+      try {
+        if (typeof rwStore.recordRecallEvent === "function") {
+          rwStore.recordRecallEvent({
+            sessionId,
+            cue: prompt.slice(0, 160),
+            candidateCount: Number(res.candidateCount) || 0,
+            hitCount: hitItems.length,
+            items: hitItems,
+            injectedTokens: Number(res.injectedTokens) || 0,
+            checkMs: Number(res.checkMs) || 0,
+          });
+        }
+      } finally {
+        try { rwStore.close(); } catch { /* ignore */ }
+      }
+    } catch {
+      /* fail-soft telemetry */
+    }
+
+    return {
+      ok: true,
+      injected: true,
+      itemCount: (res.items || []).length,
+      injectedTokens: Number(res.injectedTokens) || 0,
+      checkMs: Number(res.checkMs) || 0,
+      output: {
+        hookSpecificOutput: {
+          hookEventName: "UserPromptSubmit",
+          additionalContext: res.recallText,
+        },
+      },
+    };
   } catch (err) {
     return {
       ok: true,
@@ -250,7 +252,11 @@ export function shellQuoteIfNeeded(p, platform = process.platform) {
     if (/[%"]/.test(s)) {
       throw new Error("Unsupported shell metacharacter (% or \") in Windows hook path");
     }
-    return /[\s&|<>^();!]/.test(s) ? `"${s}"` : s;
+    if (/[\s&|<>^();!,=]/.test(s)) {
+      const safeWin = s.replace(/(\\+)$/, "$1$1");
+      return `"${safeWin}"`;
+    }
+    return s;
   }
   if (/^[A-Za-z0-9_./:@+-]+$/.test(s)) return s;
   return "'" + s.replace(/'/g, "'\\''") + "'";

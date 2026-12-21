@@ -7,11 +7,15 @@
   "engines": {
     "node": ">=24.0.0"
   },
+  "types": "./types/index.d.ts",
   "bin": {
     "resido-mcp": "./bin/resido-mcp.mjs"
   },
   "exports": {
-    ".": "./lib/server.mjs",
+    ".": {
+      "types": "./types/index.d.ts",
+      "default": "./lib/server.mjs"
+    },
     "./handlers": "./lib/handlers.mjs",
     "./hooks": "./lib/hooks.mjs",
     "./inspect": "./lib/inspect.mjs",
@@ -21,6 +25,7 @@
   "files": [
     "bin/",
     "lib/",
+    "types/",
     "README.md",
     "README.zh-CN.md",
     "LICENSE"

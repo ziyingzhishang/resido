@@ -91,7 +91,8 @@ export function apply(ctx, config) {
   const v2Enabled = effectiveV2Switch(bridgeDir, config || {});
 
   try {
-    sharedStore = openStore(bridgeDir);
+    // 使用独立连接（bypassSingleton）以免插件热重载时旧实例延迟 dispose 关闭新实例复用的全局单例
+    sharedStore = openStore(bridgeDir, { bypassSingleton: true });
   } catch (e) {
     ctx.logger?.warn?.("resido: v2 SQLite store open failed: %s", e);
   }

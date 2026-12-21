@@ -154,7 +154,9 @@ export function createResidoMcpServer(opts = {}) {
   }
 
   function startStdio(input = process.stdin, output = process.stdout) {
+    let stopped = false;
     const safeWrite = (frame) => {
+      if (stopped) return;
       try {
         if (!output.destroyed && output.writable !== false) {
           output.write(frame);
@@ -188,7 +190,6 @@ export function createResidoMcpServer(opts = {}) {
     const onEnd = () => {
       try { handlers.close(); } catch { /* ignore */ }
     };
-    let stopped = false;
     const stop = () => {
       if (stopped) return;
       stopped = true;
