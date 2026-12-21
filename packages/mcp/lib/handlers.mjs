@@ -1,10 +1,11 @@
 /**
  * Resido MCP Tool, Resource, and Prompt Handlers.
  *
- * Directly backed by Resido's pure Node 24 + built-in node:sqlite (Schema v10)
+ * Directly backed by Resido's pure Node 24 + built-in node:sqlite (Schema v12)
  * attention-budget governance engine (`@resido/core`).
  */
 import crypto from "node:crypto";
+import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import {
@@ -30,6 +31,7 @@ import {
 import {
   estimateTokens,
   computeKvAwareRoi,
+  evaluateKvMutationRoi,
 } from "@resido/core/tokens";
 import {
   inspectEventMedia,
@@ -43,6 +45,15 @@ import {
   countExecutionItems,
   ensureExecutionStateMaterialized,
 } from "@resido/core/execution";
+
+export const MCP_VERSION = (() => {
+  try {
+    const pkg = JSON.parse(fs.readFileSync(new URL("../package.json", import.meta.url), "utf8"));
+    return String(pkg.version || "0.5.0");
+  } catch {
+    return "0.5.0";
+  }
+})();
 
 export const DEFAULT_DB_PATH = path.join(os.homedir(), ".resido", "resido.db");
 
@@ -199,6 +210,7 @@ export const TOOLS = Object.freeze([
         min_noise_tokens: { type: "integer", minimum: 100, description: "Minimum reclaimable noise floor in tokens (default: 5000)." },
         max_shadow_images: { type: "integer", minimum: 1, maximum: 32, description: "Active image soft cap inside foldable span (default: 4)." },
         keep_recent_tool_images: { type: "integer", minimum: 0, maximum: 16, description: "Recent tool screenshots to keep intact when suggesting step-level pixel offload (default: 2)." },
+        cache_hit_ratio: { type: "number", minimum: 0, maximum: 1, description: "Optional observed prompt-cache hit ratio (0..1) for KV-aware deferral and break-even ROI estimation." },
         session_id: { type: "string" },
       },
       additionalProperties: false,
@@ -270,8 +282,8 @@ export const TOOLS = Object.freeze([
   {
     name: "resido_status",
     description:
-      "Inspect Resido SQLite database health, Schema v11 statistics (incl. auto_vacuum & freelist), constitutional invariant counts, " +
-      "project isolation scope, latest checkpoint, recall summary, and KV-aware ROI metrics.",
+      "Inspect Resido SQLite database health, Schema v12 closed-loop telemetry (snrAfterStats, reReadMisses, auto_vacuum & freelist), " +
+      "constitutional invariant counts, project isolation scope, latest checkpoint, recall summary, and KV-aware ROI metrics.",
     inputSchema: {
       type: "object",
       properties: {
@@ -706,6 +718,10 @@ export function createResidoMcpHandlers(opts = {}) {
       ...(args.max_shadow_images != null ? { maxShadowImages: Number(args.max_shadow_images) } : {}),
     };
 
+    const cacheHitRatio = (args.cache_hit_ratio != null && Number.isFinite(Number(args.cache_hit_ratio)))
+      ? Math.max(0, Math.min(1, Number(args.cache_hit_ratio)))
+      : null;
+
     const res = evaluateSnrTrigger({
       nodes,
       eventAt,
@@ -713,6 +729,7 @@ export function createResidoMcpHandlers(opts = {}) {
       lastCheckpointAt,
       pressureTokens: totalTokens,
       contextWindow: args.context_window != null ? Number(args.context_window) : null,
+      ...(cacheHitRatio !== null ? { cacheHitRatio } : {}),
       config: cfg,
     });
     const mediaOffload = selectOffloadableToolImagesFromEvents(nodes, eventAt, {
@@ -721,6 +738,17 @@ export function createResidoMcpHandlers(opts = {}) {
     const executionState = reduceExecutionState(nodes, eventAt, {
       shadowedSeqs: res.shadow ? res.shadow.shadowedSeqs : null,
     });
+    const spanTokens = Number(res.metrics && (res.metrics.totalFoldTokens ?? res.metrics.spanTokens)) || 0;
+    const savedEst = Math.max(0, spanTokens - 1200);
+    const kvMutationRoi = spanTokens > 0
+      ? evaluateKvMutationRoi({
+          invalidatedSuffixTokens: Math.max(0, totalTokens - spanTokens),
+          savedTokens: savedEst,
+          distillCostTokens: Math.min(8000, Math.round(spanTokens * 0.25)) + 600,
+          cacheHitRatio,
+          isPrune: false,
+        })
+      : null;
 
     return {
       shouldTrigger: res.shouldTrigger,
@@ -738,6 +766,7 @@ export function createResidoMcpHandlers(opts = {}) {
       deadzoneSuppressed: res.deadzoneSuppressed,
       kvDeferred: res.kvDeferred,
       kvBreakEvenSteps: res.kvBreakEvenSteps,
+      kvMutationRoi,
       effectiveThresholds: res.effectiveThresholds,
       executionState,
       metrics: res.metrics,
@@ -867,9 +896,14 @@ export function createResidoMcpHandlers(opts = {}) {
     const latestCk = store.getLatestCheckpoint(sessionId, "applied");
     const recallSummary = store.getRecallSummary(sessionId);
     const active = store.listMemories({ sessionId, projectKey, includeShared: true, status: "active", limit: 300 });
+    const analytics = typeof store.getCockpitAnalytics === "function"
+      ? store.getCockpitAnalytics({ range: "all", sessionId, projectKey })
+      : null;
+    const ckKpi = (analytics && analytics.checkpoints) || {};
     return {
       engine: "resido-mcp",
-      version: "0.3.0",
+      version: MCP_VERSION,
+      schemaVersion: dbStats.schemaVersion,
       dbPath,
       sessionId,
       projectKey,
@@ -878,6 +912,13 @@ export function createResidoMcpHandlers(opts = {}) {
       sessionActiveMemories: active.length,
       sessionLockedCount: active.filter((m) => m.userLocked).length,
       sessionAutoProtectedCount: active.filter((m) => !m.userLocked && m.autoProtected).length,
+      closedLoop: {
+        snrBeforeStats: (analytics && analytics.snrBeforeStats) || null,
+        snrAfterStats: (analytics && analytics.snrAfterStats) || null,
+        reReadMisses: Number(ckKpi.reReadMisses) || 0,
+        reReadMissRate: ckKpi.reReadMissRate ?? null,
+        prunedItems: Number(ckKpi.prunedItems) || 0,
+      },
       latestCheckpoint: latestCk
         ? {
             id: latestCk.id,
@@ -885,6 +926,8 @@ export function createResidoMcpHandlers(opts = {}) {
             distillMode: latestCk.distillMode,
             beforeTokens: latestCk.beforeTokens,
             afterTokens: latestCk.afterTokens,
+            snrBefore: latestCk.snrBefore ?? null,
+            snrAfter: latestCk.snrAfter ?? null,
             createdAt: latestCk.createdAt,
           }
         : null,

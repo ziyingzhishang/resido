@@ -12,7 +12,7 @@
  *      Intra-Turn Pruner + Image Offload, and FTS5 Push Recall.
  *
  * Usage:
- *   node eval/public_bench.mjs [--traces <path>] [--no-ablation] [--no-report] [--json]
+ *   node eval/public_bench.mjs [--traces <path>] [--no-ablation] [--no-report] [--json] [--assert]
  */
 import fs from "node:fs";
 import os from "node:os";
@@ -64,6 +64,7 @@ function parseArgs(argv) {
     ablation: true,
     noReport: false,
     json: false,
+    assert: false,
   };
   for (let i = 2; i < argv.length; i++) {
     const a = argv[i];
@@ -71,6 +72,7 @@ function parseArgs(argv) {
     else if (a === "--no-ablation") out.ablation = false;
     else if (a === "--no-report") out.noReport = true;
     else if (a === "--json") out.json = true;
+    else if (a === "--assert") out.assert = true;
   }
   return out;
 }
@@ -1180,6 +1182,7 @@ function main() {
 
   if (args.json) {
     console.log(JSON.stringify(armSummaries, null, 2));
+    if (args.assert) verifyPublicBenchAssertions(armSummaries);
     return;
   }
 
@@ -1198,6 +1201,39 @@ function main() {
       `Rec=${fmtPct(a.recallRate).padStart(5)} | RR-Miss=${a.reReadMisses}/${a.reReadChecks}`
     );
   }
+  if (args.assert) verifyPublicBenchAssertions(armSummaries);
+}
+
+function verifyPublicBenchAssertions(armSummaries) {
+  const byId = new Map(armSummaries.map((a) => [a.armId, a]));
+  const raw = byId.get("raw-full");
+  const official = byId.get("official-50%-wall");
+  const legacy = byId.get("resido-v0.6-legacy");
+  const full = byId.get("resido-v0.5");
+  if (!raw || !official || !legacy || !full) {
+    console.error("[ASSERT FAIL] Missing expected benchmark arms.");
+    process.exit(1);
+  }
+  const checks = [
+    ["PCR === 100%", full.pcr === 1, `got ${fmtPct(full.pcr)}`],
+    ["CSR === 100%", full.csr === 1, `got ${fmtPct(full.csr)}`],
+    ["Recall@4 === 100%", full.recallRate === 1, `got ${fmtPct(full.recallRate)}`],
+    ["Re-read Misses === 0", full.reReadMisses === 0, `got ${full.reReadMisses}/${full.reReadChecks}`],
+    ["User image preserved", full.userImagePreserved === true, `got ${full.userImagePreserved}`],
+    ["KV Hit Rate >= 60%", full.kvHitRate >= 0.60, `got ${fmtPct(full.kvHitRate)}`],
+    ["Wall Hits < Raw", full.wallHits < raw.wallHits, `got ${full.wallHits} vs raw ${raw.wallHits}`],
+    ["DeepSeek-V3 $ < Raw", full.costsUsd["deepseek-v3"] < raw.costsUsd["deepseek-v3"], `${fmtUsd(full.costsUsd["deepseek-v3"])} vs ${fmtUsd(raw.costsUsd["deepseek-v3"])}`],
+    ["GPT-4.1 $ < Raw", full.costsUsd["gpt-4.1"] < raw.costsUsd["gpt-4.1"], `${fmtUsd(full.costsUsd["gpt-4.1"])} vs ${fmtUsd(raw.costsUsd["gpt-4.1"])}`],
+    ["Sonnet-4 $ < official-50%-wall", full.costsUsd["claude-sonnet-4"] < official.costsUsd["claude-sonnet-4"], `${fmtUsd(full.costsUsd["claude-sonnet-4"])} vs ${fmtUsd(official.costsUsd["claude-sonnet-4"])}`],
+    ["Sonnet-4 $ < resido-v0.6-legacy", full.costsUsd["claude-sonnet-4"] < legacy.costsUsd["claude-sonnet-4"], `${fmtUsd(full.costsUsd["claude-sonnet-4"])} vs ${fmtUsd(legacy.costsUsd["claude-sonnet-4"])}`],
+  ];
+  const failures = checks.filter(([, ok]) => !ok);
+  if (failures.length) {
+    console.error(`[ASSERT FAIL] ${failures.length}/${checks.length} public_bench regression gates breached:`);
+    for (const [name, , detail] of failures) console.error(`  ✗ ${name} (${detail})`);
+    process.exit(1);
+  }
+  console.log(`[ASSERT PASS] public_bench: ${checks.length}/${checks.length} regression gates passed.`);
 }
 
 main();

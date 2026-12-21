@@ -1,7 +1,7 @@
 # `@resido/mcp`
 
 > **Zero-dependency Model Context Protocol (MCP) server for attention-budget context governance.**  
-> Backed by `@resido/core` (**Node.js ≥ 24 + built-in `node:sqlite`**, `Schema v11`, `WAL + FTS5`).  
+> Backed by `@resido/core` (**Node.js ≥ 24 + built-in `node:sqlite`**, `Schema v12`, `WAL + FTS5`).  
 > [Main Docs](https://github.com/ziyingzhishang/resido#readme) · [简体中文 README](./README.zh-CN.md) · [Core Kernel (`@resido/core`)](https://www.npmjs.com/package/@resido/core) · [DSH Plugin (`@resido/dsh`)](https://www.npmjs.com/package/@resido/dsh)
 
 ---
@@ -55,6 +55,17 @@ npx -y @resido/mcp --help
 
 ```bash
 claude mcp add resido -- npx -y @resido/mcp --db ~/.resido/resido.db
+
+# Optional: preview & apply automatic Claude Code lifecycle hooks (UserPromptSubmit Push Recall + PreCompact Tier 0/0.5 guardrail)
+npx -y @resido/mcp init --client claude-code --dry-run
+npx -y @resido/mcp init --client claude-code --apply
+```
+
+#### Cursor Rules Integration
+
+```bash
+npx -y @resido/mcp init --client cursor --dry-run
+npx -y @resido/mcp init --client cursor --apply
 ```
 
 ### 3. CLI Options & Environment Variables
@@ -91,9 +102,15 @@ claude mcp add resido -- npx -y @resido/mcp --db ~/.resido/resido.db
 | `resido_recall` | Hybrid FTS5 + CJK substring + semantic tag recall across active and archived pools, hiding superseded rules and updating Bayesian citation feedback. |
 | `resido_evolve` | Delta v2 memory evolution: atomically supersede an outdated rule (`supersedes_id`) or inspect full ancestor/descendant lineage (`mode="lineage"`). |
 | `resido_govern` | Lock, unlock, unprotect, resolve, archive, delete, restore memories, `undo` last curation, or `rollback_checkpoint` (restores SQLite memory while preserving post-fold manual locks, returning logical `preFoldSeq` & `rollbackKind`). |
-| `resido_snr_check` | Run Resido's `<1 ms`, zero-LLM Foldable-Span SNR & 3-Arm Cold-Start Trigger probe on text or **multimodal** transcripts (OpenAI / Anthropic / MCP / DSH image blocks), counting vision tokens and returning structured `mediaOffload` advice for stale tool screenshots. |
+| `resido_snr_check` | Run Resido's `<1 ms`, zero-LLM Foldable-Span SNR & 3-Arm Cold-Start Trigger probe on text or **multimodal** transcripts (OpenAI / Anthropic / MCP / DSH image blocks), with optional `cache_hit_ratio` → SSOT `kvMutationRoi` break-even advice, Tier 0.5 `executionState` extraction, and `mediaOffload` advice for stale tool screenshots. |
 | `resido_fold` | Atomically commit a structured Delta/Slot fold checkpoint with pre-fold reversible `memories_snapshot_json`, optional logical `pre_fold_seq` (`rollbackKind="logical"`, zero host-log copying), and KV-aware ROI accounting. |
-| `resido_status` | Inspect Schema v11 DB health, invariant counts, latest checkpoint, and recall summary. |
+| `resido_status` | Inspect Schema v12 DB health, closed-loop telemetry (`snrAfterStats`, `reReadMisses`, `reReadMissRate`), invariant counts, latest checkpoint, and recall summary. |
+
+### Lifecycle Hook & Init CLI Subcommands (Zero Dependencies, Strictly Fail-Soft)
+
+- `resido-mcp hook user-prompt` — Claude Code `UserPromptSubmit` hook: reads stdin JSON, runs `<3 ms` FTS5 + CJK Push Recall, and returns `hookSpecificOutput.additionalContext` only on hits (exits `0` silently on miss or error).
+- `resido-mcp hook pre-compact` — Claude Code `PreCompact` hook: renders a bounded Tier 0 + Tier 0.5 guardrail snapshot right before host compaction.
+- `resido-mcp init --client claude-code|cursor [--dry-run|--apply]` — Defaults to `--dry-run` preview; `--apply` atomically merges into `.claude/settings.local.json` (preserving all existing hooks) or writes `.cursor/rules/resido.mdc`.
 
 ### 3 Resources
 

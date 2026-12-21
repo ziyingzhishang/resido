@@ -1,7 +1,7 @@
 # `@resido/mcp`
 
 > **零外部依赖的 Model Context Protocol（MCP）注意力预算上下文治理服务端。**  
-> 由 `@resido/core`（**Node.js ≥ 24 + 内置 `node:sqlite`**，`Schema v11`，`WAL + FTS5`）直接驱动。  
+> 由 `@resido/core`（**Node.js ≥ 24 + 内置 `node:sqlite`**，`Schema v12`，`WAL + FTS5`）直接驱动。  
 > [English README](./README.md) · [项目主页](https://github.com/ziyingzhishang/resido/blob/main/README.zh-CN.md) · [Core (`@resido/core`)](https://www.npmjs.com/package/@resido/core) · [DSH (`@resido/dsh`)](https://www.npmjs.com/package/@resido/dsh)
 
 ---
@@ -55,6 +55,17 @@ npx -y @resido/mcp --help
 
 ```bash
 claude mcp add resido -- npx -y @resido/mcp --db ~/.resido/resido.db
+
+# 可选：预览并原子写入 Claude Code 自动生命周期钩子（UserPromptSubmit 主动召回 + PreCompact Tier 0/0.5 护栏）
+npx -y @resido/mcp init --client claude-code --dry-run
+npx -y @resido/mcp init --client claude-code --apply
+```
+
+#### Cursor Rules 一键接入
+
+```bash
+npx -y @resido/mcp init --client cursor --dry-run
+npx -y @resido/mcp init --client cursor --apply
 ```
 
 ### 3. CLI 参数与环境变量
@@ -91,9 +102,15 @@ claude mcp add resido -- npx -y @resido/mcp --db ~/.resido/resido.db
 | `resido_recall` | FTS5 + 中文子串 + 语义标签混合召回（覆盖活跃与归档池），屏蔽已被替代旧规并更新贝叶斯引用反馈。 |
 | `resido_evolve` | Delta v2 记忆演化：原子替代旧规则（`supersedes_id`）或查询完整祖先/后代演化链（`mode="lineage"`）。 |
 | `resido_govern` | 锁定/解锁/解除自动保护/已解决/归档/删除/恢复、`undo` 上次修订或 `rollback_checkpoint` 原子回滚（保留换页后人工锁定项并返回逻辑 `preFoldSeq` 与 `rollbackKind`）。 |
-| `resido_snr_check` | 在纯文本或**多模态**对话轨迹（兼容 OpenAI / Anthropic / MCP / DSH 图片块）上运行 `<1 ms` 零 LLM 的可折叠区间 SNR 与冷启探测，计入视觉 Token 并输出历史工具截图的 `mediaOffload` 卸载建议。 |
+| `resido_snr_check` | 在纯文本或**多模态**对话轨迹（兼容 OpenAI / Anthropic / MCP / DSH 图片块）上运行 `<1 ms` 零 LLM 的可折叠区间 SNR 与冷启探测，支持传入 `cache_hit_ratio` 输出唯一真源 `kvMutationRoi` 回本建议、提取 Tier 0.5 `executionState`，并输出历史工具截图的 `mediaOffload` 卸载建议。 |
 | `resido_fold` | 原子提交结构化 Delta/槽位换页点，自动留存换页前可逆快照、可选逻辑 `pre_fold_seq`（`rollbackKind="logical"`，零宿主日志拷贝）与 KV Cache ROI 核算。 |
-| `resido_status` | 查看 Schema v11 数据库健康度、受保护条目计数、最近换页与召回汇总。 |
+| `resido_status` | 查看 Schema v12 数据库健康度、闭环遥测（`snrAfterStats`、`reReadMisses`、`reReadMissRate`）、受保护条目计数、最近换页与召回汇总。 |
+
+### 生命周期钩子与 `init` 一键接入子命令（零外部依赖、严格 Fail-Soft）
+
+- `resido-mcp hook user-prompt` — Claude Code `UserPromptSubmit` 钩子：读取 stdin JSON，`<3 ms` 运行 FTS5 + 中文主动召回，仅命中时输出 `hookSpecificOutput.additionalContext`（未命中或异常静默退出 `0`）。
+- `resido-mcp hook pre-compact` — Claude Code `PreCompact` 钩子：在宿主压缩前自动渲染有界 Tier 0 + Tier 0.5 护栏快照，防止关键硬约束与执行计划被 prose 摘要冲掉。
+- `resido-mcp init --client claude-code|cursor [--dry-run|--apply]` — 默认 `--dry-run` 预览；加 `--apply` 后原子合并写入 `.claude/settings.local.json`（保留用户已有配置与钩子）或生成 `.cursor/rules/resido.mdc`。
 
 ### 3 个资源（Resources）
 

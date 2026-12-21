@@ -1,14 +1,17 @@
 #!/usr/bin/env node
 /**
- * Resido MCP Server CLI (stdio JSON-RPC 2.0, zero external dependencies, Node 24+).
+ * Resido MCP Server & Lifecycle Hook CLI (pure Node 24+, zero external dependencies).
  *
  * Usage:
  *   resido-mcp [--db ~/.resido/resido.db] [--project /path/to/repo] [--session default] [--budget 2500]
+ *   resido-mcp hook user-prompt [--db <path>] [--project <dir>] [--session <id>]
+ *   resido-mcp hook pre-compact [--db <path>] [--project <dir>] [--session <id>] [--budget <tokens>]
+ *   resido-mcp init --client <claude-code|cursor> [--dry-run|--apply] [--cwd <dir>] [--db <path>]
  */
 import os from "node:os";
 import path from "node:path";
 
-// Suppress harmless Node 24 ExperimentalWarning for built-in node:sqlite so MCP stdio stderr stays clean.
+// Suppress harmless Node 24 ExperimentalWarning for built-in node:sqlite so MCP stdio & hook stderr stay clean.
 const _origEmitWarning = process.emitWarning.bind(process);
 process.emitWarning = (warning, ...args) => {
   const name = (warning && typeof warning === "object" && warning.name)
@@ -19,9 +22,14 @@ process.emitWarning = (warning, ...args) => {
   return _origEmitWarning(warning, ...args);
 };
 
-const [{ createResidoMcpServer, SERVER_INFO }, { DEFAULT_DB_PATH }] = await Promise.all([
+const [
+  { createResidoMcpServer, SERVER_INFO },
+  { DEFAULT_DB_PATH },
+  { runUserPromptHook, runPreCompactHook, runInitCommand },
+] = await Promise.all([
   import("../lib/server.mjs"),
   import("../lib/handlers.mjs"),
+  import("../lib/hooks.mjs"),
 ]);
 
 function expandHome(p) {
@@ -32,13 +40,21 @@ function expandHome(p) {
 }
 
 function parseArgs(argv) {
-  const opts = {};
+  const opts = { positionals: [] };
   for (let i = 0; i < argv.length; i += 1) {
     const a = argv[i];
     if (a === "-h" || a === "--help") {
       opts.help = true;
     } else if (a === "-v" || a === "--version") {
       opts.version = true;
+    } else if (a === "--dry-run") {
+      opts.dryRun = true;
+      opts.apply = false;
+    } else if (a === "--apply") {
+      opts.apply = true;
+      opts.dryRun = false;
+    } else if (a === "--json") {
+      opts.json = true;
     } else if (a === "--db" && argv[i + 1]) {
       opts.dbPath = expandHome(argv[++i]);
     } else if (a.startsWith("--db=")) {
@@ -47,6 +63,14 @@ function parseArgs(argv) {
       opts.projectKey = expandHome(argv[++i]);
     } else if (a.startsWith("--project=")) {
       opts.projectKey = expandHome(a.slice(10));
+    } else if (a === "--cwd" && argv[i + 1]) {
+      opts.cwd = expandHome(argv[++i]);
+    } else if (a.startsWith("--cwd=")) {
+      opts.cwd = expandHome(a.slice(6));
+    } else if (a === "--client" && argv[i + 1]) {
+      opts.client = argv[++i];
+    } else if (a.startsWith("--client=")) {
+      opts.client = a.slice(9);
     } else if (a === "--session" && argv[i + 1]) {
       opts.sessionId = argv[++i];
     } else if (a.startsWith("--session=")) {
@@ -55,12 +79,59 @@ function parseArgs(argv) {
       opts.maxTokens = Number(argv[++i]);
     } else if (a.startsWith("--budget=")) {
       opts.maxTokens = Number(a.slice(9));
+    } else if (!a.startsWith("-")) {
+      opts.positionals.push(a);
     }
   }
   return opts;
 }
 
+function readAllStdin(timeoutMs = 2000) {
+  return new Promise((resolve) => {
+    if (process.stdin.isTTY) {
+      resolve("");
+      return;
+    }
+    const chunks = [];
+    let settled = false;
+    const done = () => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      resolve(Buffer.concat(chunks).toString("utf8"));
+    };
+    const timer = setTimeout(done, timeoutMs);
+    process.stdin.on("data", (c) => chunks.push(Buffer.isBuffer(c) ? c : Buffer.from(c)));
+    process.stdin.on("end", done);
+    process.stdin.on("error", done);
+  });
+}
+
+function printHelp() {
+  process.stdout.write(
+    `${SERVER_INFO.name} v${SERVER_INFO.version} — Attention-budget context governance MCP server\n\n` +
+    `Usage:\n` +
+    `  resido-mcp [options]                                  Start stdio JSON-RPC 2.0 MCP server\n` +
+    `  resido-mcp hook user-prompt [options]                 Claude Code UserPromptSubmit push-recall hook (fail-soft)\n` +
+    `  resido-mcp hook pre-compact [options]                 Claude Code PreCompact Tier 0/0.5 guardrail hook (fail-soft)\n` +
+    `  resido-mcp init --client <claude-code|cursor> [opts]  Preview (--dry-run, default) or --apply client hook/rule setup\n\n` +
+    `Options:\n` +
+    `  --db <path>       SQLite database path (default: $RESIDO_DB or ${DEFAULT_DB_PATH})\n` +
+    `  --project <dir>   Project workspace key for strict isolation (default: $RESIDO_PROJECT or cwd)\n` +
+    `  --session <id>    Default session ID (default: $RESIDO_SESSION or "default")\n` +
+    `  --budget <tokens> Default working-set token cap (default: $RESIDO_BUDGET or 2500)\n` +
+    `  --client <name>   Client target for init: claude-code | cursor\n` +
+    `  --cwd <dir>       Target workspace directory for init (default: current directory)\n` +
+    `  --dry-run         Preview init output without writing files (default)\n` +
+    `  --apply           Atomically merge/write client config during init\n` +
+    `  --json            Emit structured JSON result for init\n` +
+    `  -v, --version     Print server version\n` +
+    `  -h, --help        Show this help\n`,
+  );
+}
+
 const opts = parseArgs(process.argv.slice(2));
+const cmd = opts.positionals[0] || "";
 
 if (opts.version) {
   process.stdout.write(`${SERVER_INFO.name} ${SERVER_INFO.version}\n`);
@@ -68,18 +139,7 @@ if (opts.version) {
 }
 
 if (opts.help) {
-  process.stdout.write(
-    `${SERVER_INFO.name} v${SERVER_INFO.version} — Attention-budget context governance MCP server\n\n` +
-    `Usage:\n` +
-    `  resido-mcp [options]\n\n` +
-    `Options:\n` +
-    `  --db <path>       SQLite database path (default: $RESIDO_DB or ${DEFAULT_DB_PATH})\n` +
-    `  --project <dir>   Project workspace key for strict isolation (default: $RESIDO_PROJECT or cwd)\n` +
-    `  --session <id>    Default session ID (default: $RESIDO_SESSION or "default")\n` +
-    `  --budget <tokens> Default working-set token cap (default: $RESIDO_BUDGET or 2500)\n` +
-    `  -v, --version     Print server version\n` +
-    `  -h, --help        Show this help\n`,
-  );
+  printHelp();
   process.exit(0);
 }
 
@@ -89,6 +149,61 @@ if (!Number.isFinite(major) || major < 24) {
   process.exit(1);
 }
 
+// ── Subcommand: hook <user-prompt|pre-compact> (strictly fail-soft, exit 0) ──
+if (cmd === "hook") {
+  const hookKind = opts.positionals[1] || "";
+  const stdinText = await readAllStdin();
+  let res = null;
+  if (hookKind === "user-prompt") {
+    res = runUserPromptHook({
+      stdinText,
+      dbPath: opts.dbPath,
+      projectKey: opts.projectKey,
+      sessionId: opts.sessionId,
+      maxTokens: opts.maxTokens,
+    });
+  } else if (hookKind === "pre-compact") {
+    res = runPreCompactHook({
+      stdinText,
+      dbPath: opts.dbPath,
+      projectKey: opts.projectKey,
+      sessionId: opts.sessionId,
+      maxTokens: opts.maxTokens,
+    });
+  }
+  if (res && res.output) {
+    process.stdout.write(JSON.stringify(res.output) + "\n");
+  }
+  process.exit(0);
+}
+
+// ── Subcommand: init --client <claude-code|cursor> [--dry-run|--apply] ───────
+if (cmd === "init") {
+  try {
+    const res = runInitCommand({
+      client: opts.client || opts.positionals[1] || "",
+      cwd: opts.cwd || process.cwd(),
+      dbPath: opts.dbPath,
+      apply: Boolean(opts.apply),
+    });
+    if (opts.json) {
+      process.stdout.write(JSON.stringify(res, null, 2) + "\n");
+    } else {
+      const actionLabel = res.applied
+        ? "Applied"
+        : (res.alreadyConfigured ? "Already configured (no changes needed)" : "Dry-run preview (pass --apply to write)");
+      process.stdout.write(`[resido-mcp init] client=${res.client} target=${res.targetPath}\n`);
+      process.stdout.write(`[resido-mcp init] status=${actionLabel}\n\n`);
+      process.stdout.write(res.preview);
+    }
+    process.exit(0);
+  } catch (err) {
+    process.stderr.write(`[resido-mcp init] ${String((err && err.message) || err)}\n`);
+    process.exit(1);
+  }
+}
+
+// ── Default Mode: stdio JSON-RPC 2.0 MCP Server ──────────────────────────────
 const server = createResidoMcpServer(opts);
 const handle = server.startStdio(process.stdin, process.stdout);
 

@@ -14,7 +14,7 @@
  *  10. resido_govern(undo), resources/read, prompts/get, and resido_status
  */
 import assert from "node:assert/strict";
-import { spawn } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -393,8 +393,10 @@ try {
     "prompts/get resido-distill generates M1..Mn Strict 6-Slot Schema v2 Delta catalog from live SQLite memories");
 
   const status = await client.callTool("resido_status", {});
-  ok(status.engine === "resido-mcp" && status.sessionActiveMemories >= 2 && status.stats.autoVacuum === 2,
-    `resido_status reports Schema v11 telemetry & autoVacuum=INCREMENTAL (active=${status.sessionActiveMemories}, locked=${status.sessionLockedCount})`);
+  ok(status.engine === "resido-mcp" && status.version === "0.5.0" && status.schemaVersion === 12
+     && status.sessionActiveMemories >= 2 && status.stats.autoVacuum === 2
+     && status.closedLoop && typeof status.closedLoop.reReadMisses === "number",
+    `resido_status reports v0.5.0 Schema v12 closed-loop telemetry & autoVacuum=INCREMENTAL (active=${status.sessionActiveMemories}, locked=${status.sessionLockedCount})`);
 
   // ── 9. v0.7 Tier 0.5 execution_plan across resido_snr_check / resido_fold / resido_workset ──
   console.log("\n[9] v0.7 Tier 0.5 execution_plan & elastic SNR telemetry");
@@ -447,8 +449,133 @@ try {
     && wsPlan.executionState && wsPlan.executionState.hasPlan && wsPlan.executionState.counts.inProgress === 1,
   "resido_workset inherits persisted Tier 0.5 execution plan from latest checkpoint");
 
+  // ── 10. v0.5.0 KV-aware resido_snr_check + Lifecycle Hooks & Init CLI ──────
+  console.log("\n[10] v0.5.0 KV-aware resido_snr_check + Claude Code/Cursor hook & init CLI");
+  const snrWarm = await client.callTool("resido_snr_check", {
+    context_window: 128000,
+    cache_hit_ratio: 0.85,
+    min_noise_tokens: 1500,
+    messages: [
+      { role: "user", content: "Analyze worker timeout logs" },
+      { role: "tool", content: bigDump },
+      { role: "assistant", content: "Timeout localized." },
+      { role: "user", content: "Check queue metrics" },
+      { role: "tool", content: bigDump.replace(/worker_/g, "queue_") },
+      { role: "assistant", content: "Queue checked." },
+      { role: "user", content: "Implement retry backoff" },
+      { role: "assistant", content: "Writing patch." },
+      { role: "user", content: "Verify build" },
+    ],
+  });
+  const snrCold = await client.callTool("resido_snr_check", {
+    context_window: 128000,
+    cache_hit_ratio: 0,
+    min_noise_tokens: 1500,
+    messages: [
+      { role: "user", content: "Analyze worker timeout logs" },
+      { role: "tool", content: bigDump },
+      { role: "assistant", content: "Timeout localized." },
+      { role: "user", content: "Check queue metrics" },
+      { role: "tool", content: bigDump.replace(/worker_/g, "queue_") },
+      { role: "assistant", content: "Queue checked." },
+      { role: "user", content: "Implement retry backoff" },
+      { role: "assistant", content: "Writing patch." },
+      { role: "user", content: "Verify build" },
+    ],
+  });
+  ok(snrWarm.kvMutationRoi && snrWarm.kvMutationRoi.warmCache === true && snrWarm.kvMutationRoi.rebuildPenalty > 0
+     && snrCold.kvMutationRoi && snrCold.kvMutationRoi.warmCache === false && snrCold.kvMutationRoi.rebuildPenalty === 0,
+    `resido_snr_check computes SSOT kvMutationRoi (warm penalty=${snrWarm.kvMutationRoi?.rebuildPenalty}, cold penalty=${snrCold.kvMutationRoi?.rebuildPenalty})`);
+
   const stderrOut = await client.close();
   ok(stderrOut.trim() === "", `MCP server kept stderr clean with zero unexpected errors`);
+
+  // CLI: hook user-prompt (hit, miss, fail-soft malformed stdin)
+  const hookHit = spawnSync(process.execPath, [BIN, "hook", "user-prompt", "--db", dbPath], {
+    input: JSON.stringify({ prompt: "请检查 node:sqlite 和 Python 子进程 约束", cwd: projA, session_id: "ses_mcp_1" }),
+    encoding: "utf8",
+  });
+  assert.equal(hookHit.status, 0, `hook user-prompt hit failed: ${hookHit.stderr}`);
+  const hookHitJson = JSON.parse(hookHit.stdout.trim());
+  ok(hookHitJson.hookSpecificOutput?.hookEventName === "UserPromptSubmit"
+     && hookHitJson.hookSpecificOutput.additionalContext.includes("<resido-recall>")
+     && hookHitJson.hookSpecificOutput.additionalContext.includes("node:sqlite"),
+    "CLI hook user-prompt emits Claude Code UserPromptSubmit additionalContext on FTS5/CJK hit");
+
+  const hookMiss = spawnSync(process.execPath, [BIN, "hook", "user-prompt", "--db", dbPath], {
+    input: JSON.stringify({ prompt: "ok", cwd: projA, session_id: "ses_mcp_1" }),
+    encoding: "utf8",
+  });
+  ok(hookMiss.status === 0 && hookMiss.stdout.trim() === "" && hookMiss.stderr.trim() === "",
+    "CLI hook user-prompt stays silent (exit 0) on trivial prompt miss");
+
+  const hookBad = spawnSync(process.execPath, [BIN, "hook", "user-prompt", "--db", dbPath], {
+    input: "{malformed-json",
+    encoding: "utf8",
+  });
+  ok(hookBad.status === 0 && hookBad.stdout.trim() === "" && hookBad.stderr.trim() === "",
+    "CLI hook user-prompt is strictly fail-soft (exit 0) on malformed stdin");
+
+  // CLI: hook pre-compact (preserves Tier 0 + Tier 0.5 execution plan)
+  const hookPre = spawnSync(process.execPath, [BIN, "hook", "pre-compact", "--db", dbPath], {
+    input: JSON.stringify({ cwd: projA, session_id: "ses_mcp_plan_v07" }),
+    encoding: "utf8",
+  });
+  assert.equal(hookPre.status, 0, `hook pre-compact failed: ${hookPre.stderr}`);
+  const hookPreJson = JSON.parse(hookPre.stdout.trim());
+  ok(hookPreJson.hookSpecificOutput?.hookEventName === "PreCompact"
+     && hookPreJson.hookSpecificOutput.additionalContext.includes("<resido-precompact-guardrail>")
+     && hookPreJson.hookSpecificOutput.additionalContext.includes("〔当前执行计划〕"),
+    "CLI hook pre-compact emits Tier 0/0.5 guardrail envelope for PreCompact");
+
+  // CLI: init --client claude-code (--dry-run, --apply preserving existing hooks, idempotent re-run)
+  const claudeDir = path.join(projA, ".claude");
+  const claudeSettingsPath = path.join(claudeDir, "settings.local.json");
+  fs.mkdirSync(claudeDir, { recursive: true });
+  fs.writeFileSync(claudeSettingsPath, JSON.stringify({
+    permissions: { allow: ["Bash(npm test)"] },
+    hooks: {
+      UserPromptSubmit: [{ hooks: [{ type: "command", command: "echo user-custom-hook" }] }],
+    },
+  }, null, 2) + "\n", "utf8");
+
+  const initDry = spawnSync(process.execPath, [BIN, "init", "--client", "claude-code", "--cwd", projA, "--json"], {
+    encoding: "utf8",
+  });
+  assert.equal(initDry.status, 0, `init claude-code dry-run failed: ${initDry.stderr}`);
+  const initDryJson = JSON.parse(initDry.stdout);
+  const afterDryDisk = JSON.parse(fs.readFileSync(claudeSettingsPath, "utf8"));
+  ok(initDryJson.mode === "dry-run" && initDryJson.applied === false && afterDryDisk.hooks.UserPromptSubmit.length === 1,
+    "CLI init defaults to --dry-run and does not mutate disk");
+
+  const initApply = spawnSync(process.execPath, [BIN, "init", "--client", "claude-code", "--cwd", projA, "--apply", "--json"], {
+    encoding: "utf8",
+  });
+  assert.equal(initApply.status, 0, `init claude-code apply failed: ${initApply.stderr}`);
+  const initApplyJson = JSON.parse(initApply.stdout);
+  const afterApplyDisk = JSON.parse(fs.readFileSync(claudeSettingsPath, "utf8"));
+  ok(initApplyJson.applied === true
+     && afterApplyDisk.permissions.allow[0] === "Bash(npm test)"
+     && afterApplyDisk.hooks.UserPromptSubmit.length === 2
+     && afterApplyDisk.hooks.UserPromptSubmit[0].hooks[0].command === "echo user-custom-hook"
+     && afterApplyDisk.hooks.PreCompact.length === 1,
+    "CLI init --client claude-code --apply merges hooks non-destructively while preserving user settings");
+
+  const initAgain = spawnSync(process.execPath, [BIN, "init", "--client", "claude-code", "--cwd", projA, "--apply", "--json"], {
+    encoding: "utf8",
+  });
+  const initAgainJson = JSON.parse(initAgain.stdout);
+  ok(initAgain.status === 0 && initAgainJson.alreadyConfigured === true && initAgainJson.applied === false,
+    "CLI init --client claude-code --apply is strictly idempotent on re-run");
+
+  // CLI: init --client cursor (--dry-run + --apply)
+  const initCursor = spawnSync(process.execPath, [BIN, "init", "--client", "cursor", "--cwd", projA, "--apply", "--json"], {
+    encoding: "utf8",
+  });
+  assert.equal(initCursor.status, 0, `init cursor apply failed: ${initCursor.stderr}`);
+  const cursorRulePath = path.join(projA, ".cursor", "rules", "resido.mdc");
+  ok(fs.existsSync(cursorRulePath) && fs.readFileSync(cursorRulePath, "utf8").includes("resido_workset"),
+    "CLI init --client cursor --apply generates .cursor/rules/resido.mdc");
 } finally {
   fs.rmSync(tmpDir, { recursive: true, force: true });
 }

@@ -8,9 +8,23 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ---
 
-## [0.5.0] - 2026-12-17 (Staging / Pre-Publish)
+## [0.5.0] - 2026-12-21 (Staging / Pre-Publish)
 
 ### Added
+- **Schema v12 Closed-Loop Telemetry & Re-Read Miss Detection (`@resido/core/store`, `@resido/dsh`, `@resido/mcp`)**:
+  - Idempotent **SQLite Schema v12** migration adding `snr_after`, `re_read_misses`, and `re_read_targets_json` to `checkpoints`, plus `recordReReadMiss` and `snrAfterStats` (`count`, `avgAfter`, `avgDelta`, `positiveRate`) in `getCockpitAnalytics`.
+  - Wired post-fold SNR measurement in `distill.js` and automatic re-read miss attribution in `pruner.js` (`detectReReadMiss`) when an agent re-reads a path that was pruned in the same session.
+  - Surfaced real `ΔSNR` lift and Re-read Miss warnings directly in the Global & Single-Session DSH Cockpit across all 5 locales (`zh-CN`, `en`, `zh-HK`, `zh-TW`, `ja`).
+- **Unified KV-Aware Pruner Prefix-Cost Gate (`@resido/core/tokens`, `@resido/core/snr`, `@resido/dsh`)**:
+  - Added SSOT `evaluateKvMutationRoi` (`KV_COLD_HIT_THRESHOLD = 0.05`, `KV_WARM_HIT_THRESHOLD = 0.50`, `KV_WARM_REBUILD_SLOPE = 0.65`) and 6-step `recentPeakCacheHitRatio` tracking in `measureSurfaceUsage`.
+  - Upgraded `pruner.js` with an intra-turn KV prefix-cost gate (`kvGateEnabled: true`, `kvPressureBypassRatio: 0.45`, `kvBreakEvenCap: 4.5`) plus warm-KV single-sweep BULK drain to stop mid-cache thrashing on high-cache-write models, and exposed the `kvGateEnabled` toggle in 5-language Settings UI.
+- **Public Zero-PII Reproducible Benchmarks & CI Regression Gates (`eval/public_bench.mjs`, `eval/longmem_bench.mjs`)**:
+  - Added 8 zero-PII multi-turn engineering traces (`eval/fixtures/public_traces.json`) with exact step-by-step Longest-Common-Prefix KV billing across DeepSeek-V3 / Claude Sonnet 4 / GPT-4.1, 5 baseline arms, and 5 single-module ablations (`npm run bench:public`).
+  - Added LongMemEval-compatible 60-question benchmark (`eval/fixtures/longmem_mini_60.json`, `npm run bench:longmem`) supporting both deterministic `--offline-oracle` and `--live --out <path>` evaluation.
+  - Wired `--assert` regression gates for both `bench:public` and `bench:longmem` directly into `.github/workflows/ci.yml`.
+- **`@resido/mcp` v0.5 Parity, Lifecycle Push Hooks & One-Command `init` CLI (`@resido/mcp`)**:
+  - Upgraded `resido_status` to Schema v12 closed-loop telemetry (`snrAfterStats`, `reReadMisses`, `reReadMissRate`) and extended `resido_snr_check` with optional `cache_hit_ratio` + SSOT `kvMutationRoi` advice.
+  - Added zero-dependency fail-soft CLI subcommands: `resido-mcp hook user-prompt` (Claude Code `UserPromptSubmit` `<3 ms` FTS5 Push Recall), `resido-mcp hook pre-compact` (Claude Code `PreCompact` Tier 0/0.5 snapshot), and `resido-mcp init --client claude-code|cursor [--dry-run|--apply]` for non-destructive setup.
 - **Sub-Turn Async Pre-Distillation (`@resido/dsh`)**:
   - Added non-blocking exact-prefix pre-distillation (`maybeSubTurnPreDistill` + `matchSubTurnPre`) triggered at `0.68×` noise / `0.72×` volume thresholds without holding the `activeSessions` lock, coalescing in-flight requests and snapping formal `sub-turn` folds to the verified balanced prefix for near-instant (`<50 ms`) handoff with zero information loss.
   - Fixed `maybeSubTurnRefresh` pre-check so composite `subturn-early-storm` (`step 6..11`) is no longer short-circuited by `subTurnMinStep (12)`.
@@ -21,7 +35,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - **Dynamic Token Tail Window, `skill` Protection & Custom Tool Overrides (`@resido/core`, `@resido/dsh`)**:
   - Added `resolveDynamicKeepTurns` (`tailTokenBudget`, default `24,000 × elasticScale`, `0` = fixed turns): contracts `2→1` when a heavy penultimate turn exceeds budget and expands `2→3` for lightweight conversational turns while leaving early cold-start sessions untouched.
   - Added default `HIGH_SIGNAL` protection for `skill` tools, persisted `waterlineBulkRatio` / `waterlineHighValueRatio` / `toolClassOverrides` (exact + `*` wildcard, flowing into both `pruner.js` and Tier 0.5 `reduceExecutionState`), and exposed all controls in 5-language Settings UI.
-- **Regression Coverage (`smoke_v73`–`smoke_v75`)**: Expanded CI to **34/34 passing suites**.
+- **Regression Coverage (`smoke_v73`–`smoke_v77` + extended `smoke_mcp`)**: Expanded CI to **36/36 passing suites** plus automated public & LongMemEval benchmark gates.
 
 ---
 

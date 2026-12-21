@@ -1170,9 +1170,19 @@
                         h("span", { className: "ck-mono", style: { fontWeight: 600, color: "var(--cl-ink)", flex: "none" } }, fmtTok(tr.savedTokens))),
                       h("div", { className: "ck2-bar" },
                         h("div", { className: "ck2-bar-fill", style: { width: `${Math.max(6, Math.round((tr.savedTokens / trigMax) * 100))}%`, background: trigColors[i % trigColors.length] } }))))),
-              h("div", { className: "ck2-diag-ft" },
-                h("span", null, "Delta ", h("b", { style: { color: "var(--cl-ink)" } }, `${deltaPct}%`)),
-                h("span", null, "跳过 ", h("b", { style: { color: "var(--cl-ink)" } }, fmtNum(ck.skipped || 0))))),
+              (() => {
+                const snrAfter = (data && data.snrAfterStats) || {};
+                const snrDeltaStr = snrAfter.avgDelta != null
+                  ? `${snrAfter.avgDelta >= 0 ? "+" : ""}${Math.round(Number(snrAfter.avgDelta) * 100)}pp`
+                  : "—";
+                const rrGlobal = Number(ck.reReadMisses) || 0;
+                return h("div", { className: "ck2-diag-ft" },
+                  h("span", null, "Delta ", h("b", { style: { color: "var(--cl-ink)" } }, `${deltaPct}%`)),
+                  h("span", { title: t("ck2.snrLiftLabel") }, t("ck2.snrLiftLabel") + " ", h("b", { className: "ck-mono", style: { color: snrAfter.avgDelta != null && snrAfter.avgDelta > 0 ? "var(--cl-ok)" : "var(--cl-ink)" } }, snrDeltaStr)),
+                  rrGlobal > 0
+                    ? h("span", { style: { color: "var(--cl-warn)" } }, `⚠ ${t("sc.reReadMissPill", { n: rrGlobal })}`)
+                    : h("span", null, "跳过 ", h("b", { style: { color: "var(--cl-ink)" } }, fmtNum(ck.skipped || 0))));
+              })()),
 
             // 3.2 守门 6 判据（逐行绿/橙圆点清单）
             h("div", { className: "ck2-diag" },
@@ -2149,16 +2159,26 @@
                         recallOff ? t("common.disabled") : `采 ${(stages.recall && stages.recall.cited) || 0}/${(stages.recall && stages.recall.injected) || 0} · +${(stages.recall && stages.recall.avgInjectedTokens) || 0} tok`)),
                     h("div", { className: "sc-stage-sub" },
                       h("span", null, t("ck2.diagRecallSub", { inj: (stages.recall && stages.recall.injected) || 0, cited: (stages.recall && stages.recall.cited) || 0 })))),
-                  // ③ 轮内工具瘦身
-                  h("div", { className: "sc-stage" },
-                    h("div", { className: "sc-stage-top" },
-                      h("span", { className: "sc-stage-lhs" },
-                        h("span", { className: "sc-stage-title" }, t("sc.stagePrune")),
-                        prunerOff ? h("span", { className: "clv2-pill sc-stage-pill", style: { opacity: 0.72 } }, t("common.disabled")) : null),
-                      h("span", { className: "ck-mono sc-stage-rhs", style: { fontSize: 11.5, color: prunerOff ? "var(--cl-ink3)" : "var(--cl-cyan)" } },
-                        prunerOff ? t("common.disabled") : `累计 ${(stages.prune && stages.prune.passes) || 0} 次`)),
-                    h("div", { className: "sc-stage-sub" },
-                      h("span", null, `已减负 ${fmtTok((stages.prune && stages.prune.savedTokens) || 0)} tok · 均耗 ${(stages.prune && stages.prune.avgMs) || 0}ms`))),
+                  // ③ 轮内工具瘦身（含 Schema v12 3 步滑窗回读误杀闭环观测）
+                  (() => {
+                    const prStage = stages.prune || {};
+                    const rrMiss = Number(prStage.reReadMisses) || 0;
+                    const rrPct = prStage.reReadMissRate != null ? `${Math.round(Number(prStage.reReadMissRate) * 100)}%` : "—";
+                    const rrSuffix = !prunerOff && (Number(prStage.passes) || 0) > 0
+                      ? (rrMiss > 0 ? ` · ${t("sc.reReadMissSub", { n: rrMiss, pct: rrPct })}` : ` · ${t("sc.reReadZero")}`)
+                      : "";
+                    return h("div", { className: "sc-stage" + (!prunerOff && rrMiss > 0 ? " warn" : "") },
+                      h("div", { className: "sc-stage-top" },
+                        h("span", { className: "sc-stage-lhs" },
+                          h("span", { className: "sc-stage-title" }, t("sc.stagePrune")),
+                          prunerOff
+                            ? h("span", { className: "clv2-pill sc-stage-pill", style: { opacity: 0.72 } }, t("common.disabled"))
+                            : (rrMiss > 0 ? h("span", { className: "clv2-pill sc-stage-pill warn" }, `⚠ ${t("sc.reReadMissPill", { n: rrMiss })}`) : null)),
+                        h("span", { className: "ck-mono sc-stage-rhs", style: { fontSize: 11.5, color: prunerOff ? "var(--cl-ink3)" : "var(--cl-cyan)" } },
+                          prunerOff ? t("common.disabled") : `累计 ${prStage.passes || 0} 次`)),
+                      h("div", { className: "sc-stage-sub" },
+                        h("span", null, `已减负 ${fmtTok(prStage.savedTokens || 0)} tok · 均耗 ${prStage.avgMs || 0}ms${rrSuffix}`)));
+                  })(),
                   // ④ 主动换页就绪度（真实反映关闭态 / 轮次模式 / SNR 触发原因 / 容量余量，杜绝自相矛盾）
                   (() => {
                     const pageSub = trigOff

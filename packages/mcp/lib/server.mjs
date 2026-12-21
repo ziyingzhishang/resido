@@ -15,11 +15,11 @@ import {
   encodeFrame,
   createStdioFrameParser,
 } from "./protocol.mjs";
-import { createResidoMcpHandlers } from "./handlers.mjs";
+import { createResidoMcpHandlers, MCP_VERSION } from "./handlers.mjs";
 
 export const SERVER_INFO = Object.freeze({
   name: "@resido/mcp",
-  version: "0.3.0",
+  version: MCP_VERSION,
 });
 
 export const SUPPORTED_PROTOCOL_VERSIONS = new Set([

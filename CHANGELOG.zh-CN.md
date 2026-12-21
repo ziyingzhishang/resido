@@ -8,9 +8,23 @@
 
 ---
 
-## [0.5.0] - 2026-12-17（待真机验证后发公网）
+## [0.5.0] - 2026-12-21（待真机验证后发公网）
 
 ### 新增（Added）
+- **Schema v12 闭环遥测与误杀回读检测（`@resido/core/store`、`@resido/dsh`、`@resido/mcp`）**：
+  - 幂等升级 **SQLite Schema v12**，在 `checkpoints` 表新增 `snr_after`、`re_read_misses` 与 `re_read_targets_json`，并在 `getCockpitAnalytics` 聚合输出 `snrAfterStats`（实测 `ΔSNR` 均值与正向率）及回读误杀率。
+  - 在 `distill.js` 自动记录折叠后实测 `snr_after`，在 `pruner.js` 自动归因同会话已被瘦身文件的回读误杀（`detectReReadMiss` / `recordReReadMiss`）。
+  - 在全局驾驶舱与单会话驾驶舱同步呈现真实 `ΔSNR` 回升与回读误杀告警（5 语言齐平）。
+- **统一 KV-Aware 瘦身前缀成本门控（`@resido/core/tokens`、`@resido/core/snr`、`@resido/dsh`）**：
+  - 在 `@resido/core/tokens` 新增唯一真源 `evaluateKvMutationRoi`（`KV_COLD_HIT_THRESHOLD = 0.05`、`KV_WARM_HIT_THRESHOLD = 0.50`、`KV_WARM_REBUILD_SLOPE = 0.65`），并在 `measureSurfaceUsage` 新增近 6 步 `recentPeakCacheHitRatio` 峰值追踪。
+  - 升级 `pruner.js` 接入轮内 KV 前缀门控（`kvGateEnabled: true`、`kvPressureBypassRatio: 0.45`、`kvBreakEvenCap: 4.5`）及热缓存单趟 BULK 排空，根治高缓存写入溢价模型上的中段震荡，并在 5 语言策略设置页开放 `kvGateEnabled` 开关。
+- **公开零隐私可复现基准与 CI 回归门禁（`eval/public_bench.mjs`、`eval/longmem_bench.mjs`）**：
+  - 新增 8 条零 PII 多轮工程轨迹（`eval/fixtures/public_traces.json`），采用逐推理步精确最长公共前缀（LCP）KV 计费仿真，完整覆盖 DeepSeek-V3 / Claude Sonnet 4 / GPT-4.1 三套价目、5 条基线对照臂与 5 组单模块消融（`npm run bench:public`）。
+  - 新增兼容 LongMemEval-S 的 60 题标准化长记忆基准（`eval/fixtures/longmem_mini_60.json`，`npm run bench:longmem`），支持零成本 `--offline-oracle` 与真模型 `--live --out <path>` 评估。
+  - 为两套基准新增 `--assert` 回归断言门禁并接入 `.github/workflows/ci.yml`。
+- **`@resido/mcp` v0.5 齐平、生命周期自动钩子与一键 `init` CLI（`@resido/mcp`）**：
+  - 升级 `resido_status` 输出 Schema v12 闭环遥测（`snrAfterStats`、`reReadMisses`、`reReadMissRate`），并在 `resido_snr_check` 新增可选 `cache_hit_ratio` 与唯一真源 `kvMutationRoi` 建议。
+  - 新增零外部依赖、严格 Fail-Soft 的 CLI 子命令：`resido-mcp hook user-prompt`（Claude Code `UserPromptSubmit` `<3 ms` FTS5 主动召回）、`resido-mcp hook pre-compact`（Claude Code `PreCompact` Tier 0/0.5 快照护栏）以及 `resido-mcp init --client claude-code|cursor [--dry-run|--apply]` 非破坏式接入命令。
 - **超长单轮 `sub-turn` 异步预蒸馏（`@resido/dsh`）**：
   - 新增 `maybeSubTurnPreDistill` 与精确前缀复用（`matchSubTurnPre`）：单轮噪声达 `0.68×` 门槛时在后台非阻塞预热（不持有 `activeSessions` 锁、不阻塞 `pruner.js`），正式触发时自动合流在途请求并将折叠区间精确收敛至已平衡前缀，实现零信息丢失的 `<50 ms` 秒级换页。
   - 修复 `maybeSubTurnRefresh` 前置步数门槛，恢复 `step 6..11` 复合 `subturn-early-storm` 提前止暴生效。
@@ -21,7 +35,7 @@
 - **跨轮动态 Token 尾窗、`skill` 保护与自定义工具语义覆盖（`@resido/core`、`@resido/dsh`）**：
   - 新增 `resolveDynamicKeepTurns`（`tailTokenBudget` 默认 `24,000 × elasticScale`，设为 `0` 退回固定轮数）：倒数第 2 轮为巨轮时自动收缩 `2→1`、连续轻量短对话自动扩展 `2→3`，不越权干预冷启 A/C 边界。
   - 将 `skill` 工具纳入默认 `HIGH_SIGNAL` 保护，持久化 `waterlineBulkRatio` / `waterlineHighValueRatio` 与支持 `*` 通配符的 `toolClassOverrides`（同步贯通 `pruner.js` 与 Tier 0.5 `reduceExecutionState`），并同步至 5 语言策略设置页。
-- **回归验收扩展（`smoke_v73`–`smoke_v75`）**：全仓回归扩展至 **34/34 套件全绿**。
+- **回归验收扩展（`smoke_v73`–`smoke_v77` + 扩展 `smoke_mcp`）**：全仓回归扩展至 **36/36 套件全绿**，并接入公开基准与 LongMemEval 回归门禁。
 
 ---
 

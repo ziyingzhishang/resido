@@ -24,8 +24,8 @@
  *                                scores actual model answers.
  *
  * Usage:
- *   node eval/longmem_bench.mjs --offline-oracle
- *   node eval/longmem_bench.mjs --dataset /path/to/longmemeval_s.json --limit 100 --live
+ *   node eval/longmem_bench.mjs --offline-oracle [--assert]
+ *   node eval/longmem_bench.mjs --dataset /path/to/longmemeval_s.json --limit 100 --live --out eval/reports/longmem_live_v0.5
  */
 import fs from "node:fs";
 import os from "node:os";
@@ -61,6 +61,8 @@ function parseArgs(argv) {
     timeoutMs: Number(process.env.RESIDO_EVAL_TIMEOUT_MS) || 60000,
     noReport: false,
     json: false,
+    assert: false,
+    outBase: "",
   };
   for (let i = 2; i < argv.length; i++) {
     const a = argv[i];
@@ -73,6 +75,8 @@ function parseArgs(argv) {
     else if (a === "--model" && argv[i + 1]) out.model = argv[++i];
     else if (a === "--no-report") out.noReport = true;
     else if (a === "--json") out.json = true;
+    else if (a === "--assert") out.assert = true;
+    else if (a === "--out" && argv[i + 1]) out.outBase = path.resolve(argv[++i]);
   }
   if (!out.live && !out.offlineOracle) out.offlineOracle = true;
   return out;
@@ -568,11 +572,14 @@ async function main() {
   const dsLabel = path.relative(repoRoot, args.dataset) || path.basename(args.dataset);
 
   if (!args.noReport) {
-    fs.mkdirSync(REPORT_DIR, { recursive: true });
+    const base = args.outBase
+      ? args.outBase.replace(/\.(md|json)$/i, "")
+      : path.join(REPORT_DIR, "longmem_bench_v0.5");
+    fs.mkdirSync(path.dirname(base), { recursive: true });
     const md = renderReport(dsLabel, mode, summary);
-    fs.writeFileSync(path.join(REPORT_DIR, "longmem_bench_v0.5.md"), md, "utf8");
+    fs.writeFileSync(`${base}.md`, md, "utf8");
     fs.writeFileSync(
-      path.join(REPORT_DIR, "longmem_bench_v0.5.json"),
+      `${base}.json`,
       JSON.stringify({ generatedAt: new Date().toISOString(), mode, dataset: dsLabel, ...summary }, null, 2) + "\n",
       "utf8"
     );
@@ -580,6 +587,7 @@ async function main() {
 
   if (args.json) {
     console.log(JSON.stringify(summary, null, 2));
+    if (args.assert) verifyLongMemAssertions(summary, args.live);
     return;
   }
 
@@ -594,6 +602,35 @@ async function main() {
       `TotalTok=${(a.totalPromptTokens / 1000).toFixed(1).padStart(6)}k`
     );
   }
+  if (args.assert) verifyLongMemAssertions(summary, args.live);
+}
+
+function verifyLongMemAssertions(summary, isLive) {
+  const full = summary.arms["full-context"];
+  const res = summary.arms["resido"];
+  if (!full || !res) {
+    console.error("[ASSERT FAIL] Missing expected longmem_bench arms.");
+    process.exit(1);
+  }
+  const checks = isLive
+    ? [
+        ["Resido CleanAcc >= Full-Context", res.cleanAccuracy >= full.cleanAccuracy, `${fmtPct(res.cleanAccuracy)} vs ${fmtPct(full.cleanAccuracy)}`],
+        ["Resido Stale Exposure <= Full-Context", res.staleDriftRate <= full.staleDriftRate, `${fmtPct(res.staleDriftRate)} vs ${fmtPct(full.staleDriftRate)}`],
+        ["Resido Prompt Tokens < 20% of Full", res.totalPromptTokens < full.totalPromptTokens * 0.20, `${res.totalPromptTokens} vs ${full.totalPromptTokens}`],
+      ]
+    : [
+        ["Resido Answer Recall === 100%", res.answerRecall === 1, `got ${fmtPct(res.answerRecall)}`],
+        ["Resido Clean Accuracy === 100%", res.cleanAccuracy === 1, `got ${fmtPct(res.cleanAccuracy)}`],
+        ["Resido Stale Exposure === 0%", res.staleHits === 0, `got ${res.staleHits}/${res.staleChecks}`],
+        ["Resido Prompt Tokens < 15% of Full", res.totalPromptTokens < full.totalPromptTokens * 0.15, `${res.totalPromptTokens} vs ${full.totalPromptTokens}`],
+      ];
+  const failures = checks.filter(([, ok]) => !ok);
+  if (failures.length) {
+    console.error(`[ASSERT FAIL] ${failures.length}/${checks.length} longmem_bench regression gates breached:`);
+    for (const [name, , detail] of failures) console.error(`  ✗ ${name} (${detail})`);
+    process.exit(1);
+  }
+  console.log(`[ASSERT PASS] longmem_bench: ${checks.length}/${checks.length} regression gates passed.`);
 }
 
 main().catch((err) => {

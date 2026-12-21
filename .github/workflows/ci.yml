@@ -38,3 +38,9 @@ jobs:
 
       - name: Run offline QA rubric oracle (zero API cost)
         run: npm run eval:offline
+
+      - name: Run public KV-cache & ablation benchmark regression gate
+        run: npm run bench:public -- --no-report --assert
+
+      - name: Run LongMemEval standardized offline benchmark regression gate
+        run: npm run bench:longmem -- --no-report --assert

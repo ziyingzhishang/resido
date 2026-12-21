@@ -13,6 +13,7 @@
   "exports": {
     ".": "./lib/server.mjs",
     "./handlers": "./lib/handlers.mjs",
+    "./hooks": "./lib/hooks.mjs",
     "./protocol": "./lib/protocol.mjs",
     "./package.json": "./package.json"
   },
