@@ -36,10 +36,11 @@
 - **跨轮动态 Token 尾窗、`skill` 保护与自定义工具语义覆盖（`@resido/core`、`@resido/dsh`）**：
   - 新增 `resolveDynamicKeepTurns`（`tailTokenBudget` 默认 `24,000 × elasticScale`，设为 `0` 退回固定轮数）：倒数第 2 轮为巨轮时自动收缩 `2→1`、连续轻量短对话自动扩展 `2→3`，不越权干预冷启 A/C 边界。
   - 将 `skill` 工具纳入默认 `HIGH_SIGNAL` 保护，持久化 `waterlineBulkRatio` / `waterlineHighValueRatio` 与支持 `*` 通配符的 `toolClassOverrides`（同步贯通 `pruner.js` 与 Tier 0.5 `reduceExecutionState`），并同步至 5 语言策略设置页。
-- **宿主无关 `@resido/core/pruner`、TypeScript `.d.ts` 与三平台 CI 矩阵（`@resido/core`、`@resido/mcp`、`@resido/dsh`）**：
-  - 将 4 级语义水线瘦身纯算法（`TOOL_CLASS`、`classifyToolResult`、`computeCandidateUtility`、`selectPrunableToolResults`、`planPruneBatch`、`summarizePlanArtifactContent`、`detectReReadMisses`）从 `@resido/dsh` 抽离至 `@resido/core/pruner`（零破坏兼容，DSH `lib/pruner.js` 仅保留宿主写回与中间件薄壳）。
+- **宿主无关 `@resido/core/pruner` 与 `@resido/core/transcript`、叶子模块解耦、TypeScript `.d.ts` 与三平台 CI 矩阵（`@resido/core`、`@resido/mcp`、`@resido/dsh`）**：
+  - 将 4 级语义水线瘦身纯算法抽离至 `@resido/core/pruner`，并将 OpenAI/Anthropic/MCP 通用消息归一化（`normalizeTranscriptMessages`、`extractEventPlainText`）抽离至 `@resido/core/transcript`（`@resido/mcp` 直接复用）。
+  - 沿无环单向叶子边界低风险拆分核心大文件（全部公开 API 100% 兼容）：`store.js` → `store_conflict.js` + `store_maintenance.js` + `store_analytics.js`，`distill.js` → `distill_storage.js`，`v2_api.js` → `v2_pulse.js`。
   - 为 `@resido/core` 与 `@resido/mcp` 补齐轻量化 `.d.ts` 类型声明（`types/index.d.ts`），升级 `scripts/run-tests.mjs` 自动发现全仓多包 `smoke_*.mjs` 测试，并将 `.github/workflows/ci.yml` 升级为 `ubuntu-latest` / `macos-latest` / `windows-latest` 三平台矩阵。
-- **回归验收扩展（`core/smoke_core_pruner` + `smoke_v73`–`smoke_v80` + 扩展 `smoke_mcp`）**：全仓回归扩展至 **40/40 套件全绿**，并接入公开基准、LongMemEval 回归门禁与隔离 tarball CLI/类型声明校验。
+- **回归验收扩展（`core/smoke_core_pruner` + `core/smoke_core_transcript` + `smoke_v73`–`smoke_v80` + 扩展 `smoke_mcp`）**：全仓回归扩展至 **41/41 套件全绿**，并接入公开基准、LongMemEval 回归门禁与隔离 tarball CLI/类型声明校验。
 
 ### 修复与加固（Fixed & Hardened）
 - **核心存储、算法边界与查询性能（`@resido/core`）**：

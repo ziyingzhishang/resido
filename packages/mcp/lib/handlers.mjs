@@ -46,6 +46,7 @@ import {
   countExecutionItems,
   ensureExecutionStateMaterialized,
 } from "@resido/core/execution";
+import { normalizeTranscriptMessages } from "@resido/core/transcript";
 
 export const MCP_VERSION = (() => {
   try {
@@ -337,65 +338,7 @@ export const PROMPTS = Object.freeze([
 ]);
 
 function mapTranscriptToEvents(messages) {
-  const events = new Map();
-  const nodes = [];
-  let seq = 1;
-  let openToolCalls = 0;
-
-  const pushEv = (ev) => {
-    const rec = { seq, ...ev };
-    events.set(seq, rec);
-    nodes.push(seq);
-    seq += 1;
-  };
-
-  for (const m of messages || []) {
-    if (!m || typeof m !== "object") continue;
-    const role = String(m.role || "user");
-    const rawContent = Array.isArray(m.content) ? m.content : String(m.content || "");
-    if (role === "system") {
-      pushEv({ type: "system/message", data: { content: rawContent } });
-    } else if (role === "tool") {
-      // Ensure tool/result events are paired with a preceding assistant tool-call so
-      // selectShadowSpan's tool-call pairing balance (cum === 0) holds for plain chat transcripts.
-      if (openToolCalls <= 0) {
-        pushEv({
-          type: "assistant/message",
-          data: { message: { content: [{ type: "tool-call", name: String(m.tool_name || "tool") }] } },
-        });
-        openToolCalls += 1;
-      }
-      pushEv({
-        type: "tool/result",
-        data: {
-          source: { kind: "tool", toolName: String(m.tool_name || ""), callId: String(m.call_id || "") },
-          content: rawContent,
-        },
-      });
-      openToolCalls -= 1;
-    } else if (role === "assistant") {
-      const toolCalls = Array.isArray(m.tool_calls) ? m.tool_calls : [];
-      const blocks = Array.isArray(rawContent)
-        ? [...rawContent]
-        : (rawContent ? [{ type: "text", text: rawContent }] : []);
-      for (const tc of toolCalls) {
-        blocks.push({ type: "tool-call", name: String((tc && tc.name) || "tool"), input: tc && tc.input });
-        openToolCalls += 1;
-      }
-      pushEv({
-        type: "assistant/message",
-        data: blocks.length ? { content: rawContent, message: { content: blocks } } : { content: rawContent },
-      });
-    } else {
-      const source = m.is_checkpoint
-        ? { kind: "compact-checkpoint", compactionId: "resido-mcp", provider: "resido" }
-        : m.is_host_injection
-          ? { kind: "runtime-context", form: "host-injection" }
-          : { kind: "user" };
-      pushEv({ type: "user/message", data: { source, content: rawContent } });
-    }
-  }
-  return { nodes, eventAt: (s) => events.get(s) };
+  return normalizeTranscriptMessages(messages);
 }
 
 function buildExecutionStateFromPlanArg(rawPlan) {

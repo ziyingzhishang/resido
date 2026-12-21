@@ -198,6 +198,15 @@ export function planPruneBatch(sel: Record<string, unknown>, cfg?: Record<string
 export function normalizeReReadPath(raw: string): string;
 export function detectReReadMisses(session: unknown, trackedEntries: Array<Record<string, unknown>>, currentStep: number, maxWindowSteps?: number): { hits: Array<Record<string, unknown>>; remaining: Array<Record<string, unknown>> };
 
+// transcript.js (Wave 3B host-agnostic chat transcript adapter)
+export function extractEventPlainText(ev: unknown): string;
+export function normalizeTranscriptMessages(messages?: Array<Record<string, unknown>>): {
+  nodes: number[];
+  eventAt: (seq: number) => Record<string, unknown> | undefined;
+  events: Map<number, Record<string, unknown>>;
+  session: { surface: { nodes: number[] }; eventAt: (seq: number) => Record<string, unknown> | undefined };
+};
+
 // execution.js, compact.js, media.js, paths.js
 export function reduceExecutionState(nodes: number[], eventAt: (seq: number) => unknown, opts?: Record<string, unknown>): Record<string, unknown>;
 export function extractExecutionStateFromWorkingSet(workingSetText: string): Record<string, unknown>;

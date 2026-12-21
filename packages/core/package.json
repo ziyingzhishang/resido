@@ -40,6 +40,10 @@
       "types": "./types/index.d.ts",
       "default": "./src/pruner.js"
     },
+    "./transcript": {
+      "types": "./types/index.d.ts",
+      "default": "./src/transcript.js"
+    },
     "./package.json": "./package.json"
   },
   "files": [

@@ -97,6 +97,7 @@ try {
     import path from "node:path";
     import * as core from "@resido/core";
     import * as corePruner from "@resido/core/pruner";
+    import * as coreTranscript from "@resido/core/transcript";
     import * as dsh from "@resido/dsh";
     import * as dshCore from "@resido/dsh/core";
     import { createRequire } from "node:module";
@@ -107,6 +108,10 @@ try {
     assert.equal(typeof corePruner.selectPrunableToolResults, "function", "@resido/core/pruner selectPrunableToolResults");
     assert.equal(typeof corePruner.planPruneBatch, "function", "@resido/core/pruner planPruneBatch");
     assert.equal(typeof corePruner.classifyToolResult, "function", "@resido/core/pruner classifyToolResult");
+    assert.equal(typeof coreTranscript.normalizeTranscriptMessages, "function", "@resido/core/transcript normalizeTranscriptMessages");
+    assert.equal(typeof coreTranscript.extractEventPlainText, "function", "@resido/core/transcript extractEventPlainText");
+    const normCheck = coreTranscript.normalizeTranscriptMessages([{ role: "user", content: "ping" }]);
+    assert.equal(normCheck.nodes.length, 1, "@resido/core/transcript runtime smoke");
     assert.equal(typeof dsh.apply, "function", "@resido/dsh apply");
     assert.equal(typeof dshCore.apply, "function", "@resido/dsh/core apply");
 
