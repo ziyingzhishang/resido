@@ -7,7 +7,7 @@ import path from "node:path";
 import { openStore } from "../lib/store.js";
 import { readMustKeep, resolveSessionCwdFromProjCache } from "../lib/mustkeep.js";
 import { renderWorkingSet } from "../lib/workset.js";
-import { readColdSessionDigestAsync, adoptColdSessionFile } from "../lib/cold_sessions.js";
+import { readColdSessionDigestAsync, adoptColdSessionFile, defaultSessionsRoot } from "../lib/cold_sessions.js";
 import { resolveDataRoot, defaultBridgeDir } from "./paths.js";
 
 export function gateState(bridgeDir) {
@@ -110,6 +110,19 @@ export function registerTools(ctx, config) {
 
   const bridgeDir = (config && config.bridgeDir) || defaultBridgeDir();
   const getStore = () => openStore(bridgeDir);
+  const resolveAllowedSessionFile = (rawPath) => {
+    const allowedRootRaw = (config && config.sessionsRoot) || defaultSessionsRoot();
+    const allowedRoot = (() => {
+      try { return fs.realpathSync(allowedRootRaw); } catch { return path.resolve(allowedRootRaw); }
+    })();
+    const resolvedFile = (() => {
+      try { return fs.realpathSync(rawPath); } catch { return path.resolve(rawPath); }
+    })();
+    if (resolvedFile !== allowedRoot && !resolvedFile.startsWith(allowedRoot + path.sep)) {
+      return { ok: false, error: "会话文件路径越界，拒绝读取（仅允许访问 sessionsRoot 目录内会话文件）" };
+    }
+    return { ok: true, resolvedFile };
+  };
 
   const tools = {
     resido_status: {
@@ -184,10 +197,13 @@ export function registerTools(ctx, config) {
         }
         lines.push(`守门判定：${gs.checks} 次（optimal=${gs.optimal}, suboptimal=${gs.suboptimal}, avg=${gs.avgMs}ms）`);
         lines.push(`自动召回：注入 ${rs.injectedCount || 0} 次，命中条目 ${rs.totalHits || 0} 条`);
-        if (!cks.length && isPath && fs.existsSync(rawSession)) {
-          const dg = await readColdSessionDigestAsync(rawSession, { maxEvents: 12000 });
-          if (dg.ok) {
-            lines.push(`磁盘冷会话概况：${dg.totalEvents} 条事件 / ${dg.realTurns} 轮真人对话 / ${dg.toolResults} 条工具返回（尚未入库，可用 resido_ingest 导入）`);
+        if (!cks.length && isPath) {
+          const fence = resolveAllowedSessionFile(rawSession);
+          if (fence.ok && fs.existsSync(fence.resolvedFile)) {
+            const dg = await readColdSessionDigestAsync(fence.resolvedFile, { maxEvents: 12000 });
+            if (dg.ok) {
+              lines.push(`磁盘冷会话概况：${dg.totalEvents} 条事件 / ${dg.realTurns} 轮真人对话 / ${dg.toolResults} 条工具返回（尚未入库，可用 resido_ingest 导入）`);
+            }
           }
         }
         return { text: lines.join("\n") };
@@ -279,9 +295,11 @@ export function registerTools(ctx, config) {
       execute: async (a) => {
         const denied = toolGate(bridgeDir, a.session);
         if (denied) return denied;
+        const fence = resolveAllowedSessionFile(String(a.session || "").trim());
+        if (!fence.ok) return { text: `〔resido_ingest 失败〕${fence.error}` };
         const llm = ctx && (ctx.llm ?? (typeof ctx.get === "function" && ctx.get("llm")));
         const res = await adoptColdSessionFile({
-          filePath: a.session,
+          filePath: fence.resolvedFile,
           store: getStore(),
           llm,
           bridgeDir,

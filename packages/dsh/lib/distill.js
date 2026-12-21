@@ -2668,8 +2668,13 @@ export function createDistiller(opts) {
     return activeSessions.has(String(sid || ""));
   }
 
+  /** 查询是否存在任意在途异步改写（供插件 dispose 判断同步还是延后关闭 SQLite）。 */
+  function hasInflight() {
+    return inflight.size > 0 || activeSessions.size > 0;
+  }
+
   return {
-    onSessionEvent, rewrite, drain, mine,
+    onSessionEvent, rewrite, drain, hasInflight, mine,
     isSessionDistilling, maybePreDistill, maybeSubTurnPreDistill, maybeSubTurnRefresh, adoptExistingSession,
     triggerRefresh, manualRefresh, rollbackCheckpoint,
   };

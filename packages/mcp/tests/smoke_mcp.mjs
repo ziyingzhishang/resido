@@ -16,11 +16,14 @@
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
 import fs from "node:fs";
+import http from "node:http";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
+import { openStore } from "@resido/core/store";
 import { createStdioFrameParser, encodeFrame } from "../lib/protocol.mjs";
+import { startInspectWebServer } from "../lib/inspect.mjs";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const BIN = path.resolve(HERE, "../bin/resido-mcp.mjs");
@@ -177,7 +180,7 @@ try {
 
   // ── 4. Strict Project Isolation ────────────────────────────────────────────
   console.log("\n[4] Strict project_key workspace isolation");
-  await client.callTool("resido_remember", {
+  const projBMem = await client.callTool("resido_remember", {
     slot: "constraint",
     scope: "project",
     project_key: projB,
@@ -215,6 +218,39 @@ try {
   const recIds = rec.items.map((x) => x.id);
   ok(recIds.includes(evolved.created.id) && !recIds.includes(oldDec.memory.id),
     "resido_recall surfaces evolved memory and automatically hides superseded predecessor");
+  ok(rec.items.length >= 1 && rec.items.every((x) => typeof x.score === "number" && Number.isFinite(x.score) && x.score > 0),
+    `resido_recall computes finite positive scores (no NaN, top=${rec.items[0]?.score})`);
+
+  // Unrelated query must return 0 items (no searchRecallPool unconditional fallback pollution) and NOT inflate recallHits
+  const beforeUnrelatedHits = evolved.created.recallHits || 0;
+  const recUnrelated = await client.callTool("resido_recall", {
+    query: "quantum_photonics_zeta_99999_unrelated",
+    project_key: projA,
+  });
+  ok(recUnrelated.count === 0 && recUnrelated.items.length === 0,
+    "resido_recall returns 0 items for unrelated queries without fallback pollution");
+  const checkAfterUnrelated = await client.callTool("resido_evolve", {
+    mode: "lineage",
+    memory_id: evolved.created.id,
+    project_key: projA,
+  });
+  ok((checkAfterUnrelated.current.recallHits || 0) === beforeUnrelatedHits + 1,
+    "unrelated resido_recall does not inflate recallHits on non-matching memories");
+
+  // Cross-project IDOR enforcement on resido_evolve & resido_govern
+  const idorEvolve = await client.request("tools/call", {
+    name: "resido_evolve",
+    arguments: { mode: "lineage", memory_id: projBMem.memory.id, project_key: projA },
+  });
+  ok(idorEvolve.result?.isError === true && String(idorEvolve.result?.content?.[0]?.text || "").includes("Access denied"),
+    "resido_evolve blocks cross-project lineage IDOR");
+
+  const idorGovern = await client.request("tools/call", {
+    name: "resido_govern",
+    arguments: { action: "delete", memory_id: projBMem.memory.id, project_key: projA },
+  });
+  ok(idorGovern.result?.isError === true && String(idorGovern.result?.content?.[0]?.text || "").includes("Access denied"),
+    "resido_govern blocks cross-project mutation IDOR");
 
   const recCjk = await client.callTool("resido_recall", {
     query: "Python 子进程",
@@ -487,6 +523,25 @@ try {
      && snrCold.kvMutationRoi && snrCold.kvMutationRoi.warmCache === false && snrCold.kvMutationRoi.rebuildPenalty === 0,
     `resido_snr_check computes SSOT kvMutationRoi (warm penalty=${snrWarm.kvMutationRoi?.rebuildPenalty}, cold penalty=${snrCold.kvMutationRoi?.rebuildPenalty})`);
 
+  // Cross-session project conflict hint via resido_remember (non-destructive)
+  const projPortOld = await client.callTool("resido_remember", {
+    session_id: "ses_proj_a_old",
+    project_key: projA,
+    scope: "project",
+    slot: "decision",
+    content: "Internal metrics listener port is 9090",
+  });
+  const projPortNew = await client.callTool("resido_remember", {
+    session_id: "ses_proj_a_new",
+    project_key: projA,
+    scope: "project",
+    slot: "decision",
+    content: "Internal metrics listener port is 8443",
+  });
+  ok(Array.isArray(projPortNew.conflictCandidates) && projPortNew.conflictCandidates.some((c) => c.id === projPortOld.memory.id && c.reason === "value-mismatch")
+     && typeof projPortNew.conflictHint === "string" && projPortNew.conflictHint.includes("resido_evolve"),
+    "resido_remember surfaces non-destructive cross-session conflictCandidates + conflictHint");
+
   const stderrOut = await client.close();
   ok(stderrOut.trim() === "", `MCP server kept stderr clean with zero unexpected errors`);
 
@@ -501,6 +556,18 @@ try {
      && hookHitJson.hookSpecificOutput.additionalContext.includes("<resido-recall>")
      && hookHitJson.hookSpecificOutput.additionalContext.includes("node:sqlite"),
     "CLI hook user-prompt emits Claude Code UserPromptSubmit additionalContext on FTS5/CJK hit");
+
+  // Verify hook user-prompt actually recorded hitCount > 0 in SQLite recall_events (readOnly probe)
+  {
+    const roStore = openStore(null, { dataRoot: path.dirname(dbPath), dbPath, readOnly: true });
+    try {
+      const rs = roStore.getRecallSummary("ses_mcp_1");
+      ok((rs.injectedCount || 0) >= 1 && (rs.totalHits || 0) >= 1,
+        `CLI hook user-prompt persists non-zero recall_events telemetry (injected=${rs.injectedCount}, hits=${rs.totalHits})`);
+    } finally {
+      roStore.close();
+    }
+  }
 
   const hookMiss = spawnSync(process.execPath, [BIN, "hook", "user-prompt", "--db", dbPath], {
     input: JSON.stringify({ prompt: "ok", cwd: projA, session_id: "ses_mcp_1" }),
@@ -576,6 +643,81 @@ try {
   const cursorRulePath = path.join(projA, ".cursor", "rules", "resido.mdc");
   ok(fs.existsSync(cursorRulePath) && fs.readFileSync(cursorRulePath, "utf8").includes("resido_workset"),
     "CLI init --client cursor --apply generates .cursor/rules/resido.mdc");
+
+  // CLI: init shell-safe POSIX single-quoting for metacharacter --db path
+  const metacharCwd = path.join(tmpDir, "proj-metachar");
+  fs.mkdirSync(metacharCwd, { recursive: true });
+  const metacharDb = "/tmp/$(id);whoami/resido.db";
+  const initSafe = spawnSync(process.execPath, [BIN, "init", "--client", "claude-code", "--cwd", metacharCwd, "--db", metacharDb, "--json"], {
+    encoding: "utf8",
+  });
+  assert.equal(initSafe.status, 0, `init metachar dry-run failed: ${initSafe.stderr}`);
+  const initSafeJson = JSON.parse(initSafe.stdout);
+  const previewCfg = JSON.parse(initSafeJson.preview);
+  const cmdStr = String(previewCfg.hooks?.UserPromptSubmit?.[0]?.hooks?.[0]?.command || "");
+  ok(cmdStr.includes(`'${metacharDb}'`) && !cmdStr.includes(`"${metacharDb}"`),
+    "CLI init quotes --db with POSIX single quotes to prevent $()/backtick shell expansion");
+
+  // ── 11. CLI inspect (--json, terminal, and read-only 127.0.0.1 --web) ────
+  console.log("\n[11] CLI resido-mcp inspect (terminal, --json, and read-only 127.0.0.1 --web)");
+  const inspJsonRun = spawnSync(process.execPath, [BIN, "inspect", "--db", dbPath, "--project", projA, "--json"], {
+    encoding: "utf8",
+  });
+  assert.equal(inspJsonRun.status, 0, `inspect --json failed: ${inspJsonRun.stderr}`);
+  const inspJson = JSON.parse(inspJsonRun.stdout);
+  ok(inspJson.exists === true && inspJson.db.schemaVersion === 12
+     && Array.isArray(inspJson.conflicts) && inspJson.conflicts.length >= 1
+     && Array.isArray(inspJson.activeMemories) && inspJson.activeMemories.length >= 2,
+    `CLI inspect --json reports Schema v12 health, active memories, and ${inspJson.conflicts.length} conflict(s)`);
+
+  const inspTermRun = spawnSync(process.execPath, [BIN, "inspect", "--db", dbPath, "--project", projA], {
+    encoding: "utf8",
+  });
+  ok(inspTermRun.status === 0 && inspTermRun.stdout.includes("Resido Inspect") && inspTermRun.stdout.includes("Potential Project Conflicts"),
+    "CLI inspect renders readable terminal diagnostic report");
+
+  const web = await startInspectWebServer({ dbPath, projectKey: projA, port: 0 });
+  try {
+    ok(web.host === "127.0.0.1" && web.url.startsWith("http://127.0.0.1:"), `inspect --web binds strictly to 127.0.0.1 (${web.url})`);
+    const htmlResp = await fetch(web.url);
+    const htmlText = await htmlResp.text();
+    ok(htmlResp.status === 200 && htmlText.includes("Resido Inspect") && htmlText.includes("Potential Cross-Session Project Conflicts"),
+      "inspect --web serves read-only HTML viewer on GET /");
+    ok(htmlResp.headers.get("x-frame-options") === "DENY"
+       && String(htmlResp.headers.get("content-security-policy") || "").includes("default-src 'none'")
+       && String(htmlResp.headers.get("content-security-policy") || "").includes("frame-ancestors 'none'"),
+      "inspect --web sets X-Frame-Options: DENY and strict Content-Security-Policy headers");
+    const apiResp = await fetch(`${web.url}api/inspect`);
+    const apiData = await apiResp.json();
+    ok(apiResp.status === 200 && apiData.exists === true && apiData.conflicts.length >= 1,
+      "inspect --web serves live JSON snapshot on GET /api/inspect");
+    const linResp = await fetch(`${web.url}api/lineage?id=${encodeURIComponent(evolved.created.id)}`);
+    const linData = await linResp.json();
+    ok(linResp.status === 200 && linData.ok === true && linData.lineage.chain.length === 2,
+      "inspect --web serves supersedes_id evolution chain on GET /api/lineage");
+    const linCrossResp = await fetch(`${web.url}api/lineage?id=${encodeURIComponent(projBMem.memory.id)}`);
+    ok(linCrossResp.status === 404,
+      "inspect --web blocks cross-project /api/lineage IDOR with HTTP 404 (anti-enumeration)");
+    const rebindStatus = await new Promise((resolve, reject) => {
+      const req = http.request({
+        hostname: "127.0.0.1",
+        port: web.port,
+        path: "/api/inspect",
+        method: "GET",
+        headers: { Host: "evil.example.com" },
+      }, (res) => {
+        res.resume();
+        resolve(res.statusCode);
+      });
+      req.on("error", reject);
+      req.end();
+    });
+    ok(rebindStatus === 403, "inspect --web rejects DNS-rebinding Host header with HTTP 403");
+    const postResp = await fetch(`${web.url}api/inspect`, { method: "POST" });
+    ok(postResp.status === 405, "inspect --web rejects non-GET requests (strictly read-only)");
+  } finally {
+    await web.close();
+  }
 } finally {
   fs.rmSync(tmpDir, { recursive: true, force: true });
 }

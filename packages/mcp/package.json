@@ -14,6 +14,7 @@
     ".": "./lib/server.mjs",
     "./handlers": "./lib/handlers.mjs",
     "./hooks": "./lib/hooks.mjs",
+    "./inspect": "./lib/inspect.mjs",
     "./protocol": "./lib/protocol.mjs",
     "./package.json": "./package.json"
   },

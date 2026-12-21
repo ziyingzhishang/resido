@@ -98,7 +98,7 @@ npx -y @resido/mcp init --client cursor --apply
 | Tool | Purpose |
 |---|---|
 | `resido_workset` | Render a deterministic Strict 6-Slot Schema v2 working set (`≤ max_tokens`, per-slot cardinality caps) plus structured `schema` JSON (`goal`, `constraints`, `decisions`, `verified_state`, `open_questions`, `next_action`), exempting Tier-0a (`user_locked`) and Tier-0b (`auto_protected`) invariants. |
-| `resido_remember` | Store a typed slot (`goal`, `constraint`, `decision`, `verified_state`/`progress`, `open_questions`/`open_issue`, `next_action`/`next_step`, `note`) with automatic secret redaction, project isolation, and Turn-1 hard-constraint auto-protection. |
+| `resido_remember` | Store a typed slot (`goal`, `constraint`, `decision`, `verified_state`/`progress`, `open_questions`/`open_issue`, `next_action`/`next_step`, `note`) with automatic secret redaction, project isolation, Turn-1 hard-constraint auto-protection, and read-only cross-session `conflictCandidates` hints (never silently overwrites existing rules). |
 | `resido_recall` | Hybrid FTS5 + CJK substring + semantic tag recall across active and archived pools, hiding superseded rules and updating Bayesian citation feedback. |
 | `resido_evolve` | Delta v2 memory evolution: atomically supersede an outdated rule (`supersedes_id`) or inspect full ancestor/descendant lineage (`mode="lineage"`). |
 | `resido_govern` | Lock, unlock, unprotect, resolve, archive, delete, restore memories, `undo` last curation, or `rollback_checkpoint` (restores SQLite memory while preserving post-fold manual locks, returning logical `preFoldSeq` & `rollbackKind`). |
@@ -111,6 +111,7 @@ npx -y @resido/mcp init --client cursor --apply
 - `resido-mcp hook user-prompt` — Claude Code `UserPromptSubmit` hook: reads stdin JSON, runs `<3 ms` FTS5 + CJK Push Recall, and returns `hookSpecificOutput.additionalContext` only on hits (exits `0` silently on miss or error).
 - `resido-mcp hook pre-compact` — Claude Code `PreCompact` hook: renders a bounded Tier 0 + Tier 0.5 guardrail snapshot right before host compaction.
 - `resido-mcp init --client claude-code|cursor [--dry-run|--apply]` — Defaults to `--dry-run` preview; `--apply` atomically merges into `.claude/settings.local.json` (preserving all existing hooks) or writes `.cursor/rules/resido.mdc`.
+- `resido-mcp inspect [--db <path>] [--project <dir>] [--json] [--web [--port <n>]]` — Read-only local diagnostic CLI (terminal summary or `--json`) and optional single-page browser viewer strictly bound to `127.0.0.1` showing DB health, Tier-0 invariants, cross-session project conflicts, `supersedes_id` evolution lineage, and closed-loop telemetry.
 
 ### 3 Resources
 
@@ -129,7 +130,6 @@ npx -y @resido/mcp init --client cursor --apply
 
 - **Streamable HTTP / SSE transport**: Optional remote server mode alongside zero-config stdio for shared team workspaces.
 - **MCP sampling integration**: Optional client-delegated distillation so `resido_fold` can auto-distill transcripts when the host supports MCP sampling.
-- **Multi-workspace dashboard CLI**: Lightweight `npx @resido/mcp inspect` TUI/web viewer for browsing local SQLite memories and lineage outside DSH.
 
 ---
 

@@ -7,6 +7,7 @@
  *   resido-mcp hook user-prompt [--db <path>] [--project <dir>] [--session <id>]
  *   resido-mcp hook pre-compact [--db <path>] [--project <dir>] [--session <id>] [--budget <tokens>]
  *   resido-mcp init --client <claude-code|cursor> [--dry-run|--apply] [--cwd <dir>] [--db <path>]
+ *   resido-mcp inspect [--db <path>] [--project <dir>] [--session <id>] [--json] [--web [--port <n>]]
  */
 import os from "node:os";
 import path from "node:path";
@@ -26,10 +27,12 @@ const [
   { createResidoMcpServer, SERVER_INFO },
   { DEFAULT_DB_PATH },
   { runUserPromptHook, runPreCompactHook, runInitCommand },
+  { collectInspectSnapshot, formatInspectTerminal, startInspectWebServer },
 ] = await Promise.all([
   import("../lib/server.mjs"),
   import("../lib/handlers.mjs"),
   import("../lib/hooks.mjs"),
+  import("../lib/inspect.mjs"),
 ]);
 
 function expandHome(p) {
@@ -55,6 +58,12 @@ function parseArgs(argv) {
       opts.dryRun = false;
     } else if (a === "--json") {
       opts.json = true;
+    } else if (a === "--web") {
+      opts.web = true;
+    } else if (a === "--port" && argv[i + 1]) {
+      opts.port = Number(argv[++i]);
+    } else if (a.startsWith("--port=")) {
+      opts.port = Number(a.slice(7));
     } else if (a === "--db" && argv[i + 1]) {
       opts.dbPath = expandHome(argv[++i]);
     } else if (a.startsWith("--db=")) {
@@ -114,7 +123,8 @@ function printHelp() {
     `  resido-mcp [options]                                  Start stdio JSON-RPC 2.0 MCP server\n` +
     `  resido-mcp hook user-prompt [options]                 Claude Code UserPromptSubmit push-recall hook (fail-soft)\n` +
     `  resido-mcp hook pre-compact [options]                 Claude Code PreCompact Tier 0/0.5 guardrail hook (fail-soft)\n` +
-    `  resido-mcp init --client <claude-code|cursor> [opts]  Preview (--dry-run, default) or --apply client hook/rule setup\n\n` +
+    `  resido-mcp init --client <claude-code|cursor> [opts]  Preview (--dry-run, default) or --apply client hook/rule setup\n` +
+    `  resido-mcp inspect [options]                          Inspect local SQLite DB (CLI summary, --json, or --web on 127.0.0.1)\n\n` +
     `Options:\n` +
     `  --db <path>       SQLite database path (default: $RESIDO_DB or ${DEFAULT_DB_PATH})\n` +
     `  --project <dir>   Project workspace key for strict isolation (default: $RESIDO_PROJECT or cwd)\n` +
@@ -124,7 +134,9 @@ function printHelp() {
     `  --cwd <dir>       Target workspace directory for init (default: current directory)\n` +
     `  --dry-run         Preview init output without writing files (default)\n` +
     `  --apply           Atomically merge/write client config during init\n` +
-    `  --json            Emit structured JSON result for init\n` +
+    `  --web             Launch read-only local browser viewer (127.0.0.1 only) for inspect\n` +
+    `  --port <n>        Local port for inspect --web (default: 0 = auto-assign)\n` +
+    `  --json            Emit structured JSON result for init / inspect\n` +
     `  -v, --version     Print server version\n` +
     `  -h, --help        Show this help\n`,
   );
@@ -203,13 +215,54 @@ if (cmd === "init") {
   }
 }
 
-// ── Default Mode: stdio JSON-RPC 2.0 MCP Server ──────────────────────────────
-const server = createResidoMcpServer(opts);
-const handle = server.startStdio(process.stdin, process.stdout);
+// ── Subcommand: inspect [--json] [--web [--port <n>]] (read-only) ────────────
+if (cmd === "inspect") {
+  if (opts.web) {
+    try {
+      const handle = await startInspectWebServer({
+        dbPath: opts.dbPath,
+        projectKey: opts.projectKey,
+        sessionId: opts.sessionId,
+        port: opts.port != null ? opts.port : 0,
+      });
+      process.stdout.write(`[resido-mcp inspect] Read-only local viewer running at ${handle.url} (Ctrl+C to stop)\n`);
+      const stopWeb = async () => {
+        await handle.close();
+        process.exit(0);
+      };
+      process.on("SIGINT", stopWeb);
+      process.on("SIGTERM", stopWeb);
+    } catch (err) {
+      process.stderr.write(`[resido-mcp inspect] ${String((err && err.message) || err)}\n`);
+      process.exit(1);
+    }
+  } else {
+    try {
+      const snap = collectInspectSnapshot({
+        dbPath: opts.dbPath,
+        projectKey: opts.projectKey,
+        sessionId: opts.sessionId,
+      });
+      if (opts.json) {
+        process.stdout.write(JSON.stringify(snap, null, 2) + "\n");
+      } else {
+        process.stdout.write(formatInspectTerminal(snap));
+      }
+      process.exit(0);
+    } catch (err) {
+      process.stderr.write(`[resido-mcp inspect] ${String((err && err.message) || err)}\n`);
+      process.exit(1);
+    }
+  }
+} else {
+  // ── Default Mode: stdio JSON-RPC 2.0 MCP Server ────────────────────────────
+  const server = createResidoMcpServer(opts);
+  const handle = server.startStdio(process.stdin, process.stdout);
 
-const shutdown = () => {
-  handle.stop();
-  process.exit(0);
-};
-process.on("SIGINT", shutdown);
-process.on("SIGTERM", shutdown);
+  const shutdown = () => {
+    handle.stop();
+    process.exit(0);
+  };
+  process.on("SIGINT", shutdown);
+  process.on("SIGTERM", shutdown);
+}

@@ -23,6 +23,7 @@ import {
 } from "@resido/core/workset";
 import {
   computeFeedbackMultiplier,
+  extractCueTokens,
 } from "@resido/core/recall";
 import {
   evaluateSnrTrigger,
@@ -539,11 +540,60 @@ export function createResidoMcpHandlers(opts = {}) {
     if (!lock && slot === "constraint" && looksLikeHardConstraint(safeContent)) {
       finalMem = store.updateMemory(created.id, { autoProtected: true, recordLog: false });
     }
+    const conflictCandidates = typeof store.findProjectMemoryConflicts === "function"
+      ? store.findProjectMemoryConflicts(finalMem, {
+          projectKey,
+          sessionId,
+          excludeId: finalMem.id,
+          includeSession: true,
+          limit: 3,
+        })
+      : [];
     return {
       ok: true,
       secretRedacted: redacted,
       memory: summarizeMemory(finalMem),
+      conflictCandidates,
+      ...(conflictCandidates.length > 0
+        ? {
+            conflictHint:
+              `Detected ${conflictCandidates.length} potentially conflicting active memory item(s) in this workspace. ` +
+              `Nothing was overwritten automatically; call resido_evolve(mode="supersede", memory_id="<old_id>", content=...) if the new rule supersedes an older one.`,
+          }
+        : {}),
     };
+  }
+
+  function assertMemoryScopeAccess(mem, { sessionId, projectKey }) {
+    if (!mem) return;
+    if (mem.scope === "project" && projectKey && mem.projectKey && mem.projectKey !== projectKey) {
+      throw new Error(`Access denied: memory ${mem.id} belongs to another project`);
+    }
+    if (mem.scope === "session" && sessionId && mem.sessionId && mem.sessionId !== sessionId) {
+      throw new Error(`Access denied: memory ${mem.id} belongs to another session`);
+    }
+  }
+
+  function matchesQueryCue(mem, cueTok) {
+    const contentLower = String((mem && mem.content) || "").toLowerCase();
+    const tagsLower = Array.isArray(mem && mem.tags)
+      ? mem.tags.map((t) => String(t || "").toLowerCase()).filter(Boolean)
+      : [];
+    const hay = tagsLower.length ? `${contentLower} ${tagsLower.join(" ")}` : contentLower;
+    if (!hay.trim()) return false;
+    for (const id of cueTok.identifiers) {
+      if (hay.includes(id)) return true;
+    }
+    for (const bg of cueTok.cjkBigrams) {
+      if (hay.includes(bg)) return true;
+    }
+    for (const tg of tagsLower) {
+      if (tg.length >= 2 && cueTok.rawLower.includes(tg)) return true;
+    }
+    if (!cueTok.identifiers.size && !cueTok.cjkBigrams.size && cueTok.rawLower.length >= 2) {
+      return hay.includes(cueTok.rawLower);
+    }
+    return false;
   }
 
   function handleRecall(args = {}) {
@@ -561,10 +611,14 @@ export function createResidoMcpHandlers(opts = {}) {
     const activeAll = store.listMemories({ sessionId, projectKey, includeShared: true, status: "active", limit: 300 });
     const supersededIds = getSupersededIds(activeAll);
 
+    const cueTok = extractCueTokens(safeQuery);
     const activeHits = store.searchMemories(safeQuery, { sessionId, projectKey, limit });
-    const poolHits = includeArchived
+    const rawPoolHits = includeArchived
       ? store.searchRecallPool(safeQuery, { sessionId, projectKey, limit })
       : [];
+    // searchRecallPool falls back to recent rows when FTS/LIKE has zero matches;
+    // enforce lexical/tag cue relevance so unrelated queries never return or inflate recall_hits.
+    const poolHits = rawPoolHits.filter((m) => matchesQueryCue(m, cueTok));
 
     const byId = new Map();
     for (const m of [...activeHits, ...poolHits]) {
@@ -578,10 +632,11 @@ export function createResidoMcpHandlers(opts = {}) {
     const now = Date.now();
     const ranked = [...byId.values()]
       .map((m) => {
-        const fb = computeFeedbackMultiplier(m, now);
+        const fbRaw = computeFeedbackMultiplier(m, now);
+        const fb = Number.isFinite(fbRaw) ? fbRaw : 1.0;
         const tierBoost = m.userLocked ? 1.5 : m.autoProtected ? 1.25 : 1.0;
         const statusBoost = m.status === "active" ? 1.1 : 1.0;
-        return { mem: m, score: Number((fb.multiplier * tierBoost * statusBoost).toFixed(4)) };
+        return { mem: m, score: Number((fb * tierBoost * statusBoost).toFixed(4)) };
       })
       .sort((a, b) => b.score - a.score)
       .slice(0, limit);
@@ -605,10 +660,12 @@ export function createResidoMcpHandlers(opts = {}) {
     const mode = String((args && args.mode) || "supersede");
     const memoryId = String((args && args.memory_id) || "").trim();
     if (!memoryId) throw new Error("memory_id is required");
+    const { sessionId, projectKey } = resolveScope(args);
 
     if (mode === "lineage") {
       const lin = store.getMemoryLineage(memoryId);
       if (!lin) throw new Error(`Memory not found: ${memoryId}`);
+      assertMemoryScopeAccess(lin.current, { sessionId, projectKey });
       return {
         mode: "lineage",
         current: summarizeMemory(lin.current),
@@ -618,10 +675,13 @@ export function createResidoMcpHandlers(opts = {}) {
       };
     }
 
+    const prev = store.getMemory(memoryId);
+    if (!prev) throw new Error(`Memory not found: ${memoryId}`);
+    assertMemoryScopeAccess(prev, { sessionId, projectKey });
+
     const rawContent = String((args && args.content) || "").trim();
     if (!rawContent) throw new Error("content is required when mode=supersede");
     const safeContent = redactSecrets(rawContent);
-    const { sessionId, projectKey } = resolveScope(args);
     const res = store.supersedeMemory(memoryId, {
       content: safeContent,
       slot: args.slot ? normalizeSlotName(args.slot, args.slot) : undefined,
@@ -643,10 +703,10 @@ export function createResidoMcpHandlers(opts = {}) {
 
   function handleGovern(args = {}) {
     const action = String((args && args.action) || "").trim();
-    const { sessionId } = resolveScope(args);
+    const { sessionId, projectKey } = resolveScope(args);
 
     if (action === "undo") {
-      return store.undoLastCuration(args.session_id ? sessionId : null);
+      return store.undoLastCuration(sessionId);
     }
 
     if (action === "rollback_checkpoint") {
@@ -658,6 +718,10 @@ export function createResidoMcpHandlers(opts = {}) {
         ckId = ck.id;
       } else {
         ck = store.getCheckpoint(ckId);
+        if (!ck) return { restored: false, reason: "checkpoint-not-found", checkpointId: ckId };
+        if (ck.sessionId && sessionId && ck.sessionId !== sessionId) {
+          throw new Error(`Access denied: checkpoint ${ckId} belongs to another session`);
+        }
       }
       const res = store.restoreSessionMemoriesSnapshot(ckId);
       if (res && res.restored) {
@@ -684,6 +748,9 @@ export function createResidoMcpHandlers(opts = {}) {
     };
     const patch = patchMap[action];
     if (!patch) throw new Error(`Unsupported govern action: ${action}`);
+    const target = store.getMemory(memoryId);
+    if (!target) throw new Error(`Memory not found: ${memoryId}`);
+    assertMemoryScopeAccess(target, { sessionId, projectKey });
     const updated = store.updateMemory(memoryId, patch);
     return { ok: true, action, memory: summarizeMemory(updated) };
   }
@@ -900,6 +967,9 @@ export function createResidoMcpHandlers(opts = {}) {
       ? store.getCockpitAnalytics({ range: "all", sessionId, projectKey })
       : null;
     const ckKpi = (analytics && analytics.checkpoints) || {};
+    const projectConflicts = typeof store.listProjectConflicts === "function"
+      ? store.listProjectConflicts({ projectKey, sessionId, limit: 10 })
+      : [];
     return {
       engine: "resido-mcp",
       version: MCP_VERSION,
@@ -912,6 +982,7 @@ export function createResidoMcpHandlers(opts = {}) {
       sessionActiveMemories: active.length,
       sessionLockedCount: active.filter((m) => m.userLocked).length,
       sessionAutoProtectedCount: active.filter((m) => !m.userLocked && m.autoProtected).length,
+      projectConflictsCount: projectConflicts.length,
       closedLoop: {
         snrBeforeStats: (analytics && analytics.snrBeforeStats) || null,
         snrAfterStats: (analytics && analytics.snrAfterStats) || null,

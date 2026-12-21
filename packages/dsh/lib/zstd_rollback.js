@@ -296,6 +296,13 @@ export function restoreFromTailBackup({ filePath, tailBackupPath, truncateOffset
   }
   const fd = fs.openSync(filePath, "r+");
   try {
+    const curSize = fs.fstatSync(fd).size;
+    if (offset > curSize) {
+      return {
+        ok: false,
+        error: `truncateOffset(${offset}) 大于当前文件体积(${curSize})，拒绝零填充破坏 Zstd 帧`,
+      };
+    }
     fs.ftruncateSync(fd, offset);
     fs.writeSync(fd, tail, 0, tail.length, offset);
     fs.fsyncSync(fd);

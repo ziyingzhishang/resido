@@ -353,6 +353,10 @@ export function parseExecutionStateFromCheckpointText(text) {
 
   let completedSummaryCount = 0;
   let totalHint = 0;
+  let inProgressHint = 0;
+  let blockedHint = 0;
+  let pendingHint = 0;
+  let foldedRemainingHint = 0;
   let sourceToolName = "checkpoint";
   const items = [];
   for (let i = 1; i < sectionLines.length; i++) {
@@ -362,8 +366,19 @@ export function parseExecutionStateFromCheckpointText(text) {
     if (progMatch) {
       completedSummaryCount = Math.max(completedSummaryCount, Number(progMatch[1]) || 0);
       totalHint = Math.max(totalHint, Number(progMatch[2]) || 0);
+      const ipMatch = ln.match(/进行中\s*(\d+)/);
+      if (ipMatch) inProgressHint = Math.max(inProgressHint, Number(ipMatch[1]) || 0);
+      const blkMatch = ln.match(/阻塞\s*(\d+)/);
+      if (blkMatch) blockedHint = Math.max(blockedHint, Number(blkMatch[1]) || 0);
+      const pendMatch = ln.match(/待办\s*(\d+)/);
+      if (pendMatch) pendingHint = Math.max(pendingHint, Number(pendMatch[1]) || 0);
       const srcMatch = ln.match(/来源:\s*([^,，）)]+)/);
       if (srcMatch && srcMatch[1]) sourceToolName = srcMatch[1].trim();
+      continue;
+    }
+    const foldedMatch = ln.match(/另有\s*(\d+)\s*项未完成/);
+    if (foldedMatch) {
+      foldedRemainingHint = Math.max(foldedRemainingHint, Number(foldedMatch[1]) || 0);
       continue;
     }
     const itemMatch = ln.match(/^[-*]\s*\[(进行中|阻塞|待办|已完成|已取消|in_progress|blocked|pending|completed|cancelled)\]\s+(.+)$/i);
@@ -387,6 +402,10 @@ export function parseExecutionStateFromCheckpointText(text) {
     items,
     completedSummaryCount,
     totalHint,
+    inProgressHint,
+    blockedHint,
+    pendingHint,
+    foldedRemainingHint,
   };
 }
 
@@ -484,6 +503,10 @@ export function extractExecutionUpdateFromEvent(ev, seq, opts = {}) {
         items: parsed.items,
         completedSummaryCount: parsed.completedSummaryCount || 0,
         totalHint: parsed.totalHint || 0,
+        inProgressHint: parsed.inProgressHint || 0,
+        blockedHint: parsed.blockedHint || 0,
+        pendingHint: parsed.pendingHint || 0,
+        foldedRemainingHint: parsed.foldedRemainingHint || 0,
       };
     }
     return null;
@@ -682,8 +705,25 @@ export function reduceExecutionState(nodes, eventAt, opts = {}) {
   const listedCompleted = current.items.filter((it) => it.status === "completed").length;
   const extraCompleted = Math.max(0, (current.completedSummaryCount || 0) - listedCompleted);
   const counts = countExecutionItems(current.items, extraCompleted);
+  // 绝不把预算折叠的未完成任务或已取消任务伪造为 completed：按摘要/折叠计数如实归入 pending / cancelled
+  if (current.inProgressHint && current.inProgressHint > counts.inProgress) {
+    counts.inProgress = current.inProgressHint;
+  }
+  if (current.blockedHint && current.blockedHint > counts.blocked) {
+    counts.blocked = current.blockedHint;
+  }
+  const extraPending = Math.max(
+    0,
+    (current.pendingHint || 0) - counts.pending,
+    current.foldedRemainingHint || 0,
+  );
+  if (extraPending > 0) {
+    counts.pending += extraPending;
+  }
+  counts.remaining = counts.inProgress + counts.blocked + counts.pending;
+  counts.total = counts.remaining + counts.completed + counts.cancelled;
   if (current.totalHint && current.totalHint > counts.total) {
-    counts.completed += (current.totalHint - counts.total);
+    counts.cancelled += (current.totalHint - counts.total);
     counts.total = current.totalHint;
   }
 
@@ -760,8 +800,24 @@ export function extractExecutionStateFromWorkingSet(workingSetText) {
   const listedCompleted = parsed.items.filter((it) => it.status === "completed").length;
   const extraCompleted = Math.max(0, (parsed.completedSummaryCount || 0) - listedCompleted);
   const counts = countExecutionItems(parsed.items, extraCompleted);
+  if (parsed.inProgressHint && parsed.inProgressHint > counts.inProgress) {
+    counts.inProgress = parsed.inProgressHint;
+  }
+  if (parsed.blockedHint && parsed.blockedHint > counts.blocked) {
+    counts.blocked = parsed.blockedHint;
+  }
+  const extraPending = Math.max(
+    0,
+    (parsed.pendingHint || 0) - counts.pending,
+    parsed.foldedRemainingHint || 0,
+  );
+  if (extraPending > 0) {
+    counts.pending += extraPending;
+  }
+  counts.remaining = counts.inProgress + counts.blocked + counts.pending;
+  counts.total = counts.remaining + counts.completed + counts.cancelled;
   if (parsed.totalHint && parsed.totalHint > counts.total) {
-    counts.completed += (parsed.totalHint - counts.total);
+    counts.cancelled += (parsed.totalHint - counts.total);
     counts.total = parsed.totalHint;
   }
   return {

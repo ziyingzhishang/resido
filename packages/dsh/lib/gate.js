@@ -19,6 +19,12 @@ import { readTriggerConfig, DEFAULT_SNR_CONFIG } from "./snr.js";
 // 守门预算高水位与 workset.js 单一真源（SSOT）对齐：Tier 1..7 软帽 + Tier 0/0.5 固定护栏余量
 const WORKSET_GATE_HIGH_CAP = DEFAULT_WORKSET_MAX_TOKENS + 1500;
 const GATE_FOCUS_EXIT_THRESHOLD = 0.45;
+const FALLBACK_RULES = Object.freeze({
+  low: DEFAULT_WORKSET_MAX_TOKENS,
+  high: WORKSET_GATE_HIGH_CAP,
+  keep: DEFAULT_SNR_CONFIG.keepRecentTurns,
+  exit: GATE_FOCUS_EXIT_THRESHOLD,
+});
 
 /** 判据口径单一真源：预算带对齐 workset.js，近轮保护数实时读取 trigger.keepRecentTurns（fail-soft 回退默认 2 轮）。 */
 function defaultRules(bridgeDir) {

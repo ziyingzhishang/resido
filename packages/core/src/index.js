@@ -1,6 +1,6 @@
 /**
  * @resido/core — Host-agnostic attention-budget context governance kernel.
- * Pure Node.js >= 24 + built-in node:sqlite (Schema v10, WAL + FTS5), zero external runtime dependencies.
+ * Pure Node.js >= 24 + built-in node:sqlite (Schema v12, WAL + FTS5), zero external runtime dependencies.
  */
 export * from "./paths.js";
 export * from "./tokens.js";

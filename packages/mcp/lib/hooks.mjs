@@ -35,9 +35,15 @@ function resolveHookDbPath(opts = {}) {
   return String(opts.dbPath || process.env.RESIDO_DB || DEFAULT_DB_PATH);
 }
 
-function openHookStore(dbPath) {
+function openHookStore(dbPath, opts = {}) {
   const dataRoot = dbPath === ":memory:" ? os.tmpdir() : path.dirname(path.resolve(dbPath));
-  return openStore(null, { dataRoot, dbPath });
+  return openStore(null, {
+    dataRoot,
+    dbPath,
+    autoMigrate: false,
+    bypassSingleton: true,
+    readOnly: opts.readOnly === true,
+  });
 }
 
 /**
@@ -68,7 +74,7 @@ export function runUserPromptHook(opts = {}) {
     const projectKey = normalizeProjectKey(rawCwd);
     const sessionId = String(opts.sessionId || payload.session_id || payload.sessionId || process.env.RESIDO_SESSION || "default");
 
-    const store = openHookStore(dbPath);
+    const store = openHookStore(dbPath, { readOnly: true });
     try {
       const cfg = {
         ...DEFAULT_RECALL_CONFIG,
@@ -98,16 +104,27 @@ export function runUserPromptHook(opts = {}) {
       }
 
       try {
-        if (typeof store.recordRecallEvent === "function") {
-          store.recordRecallEvent({
-            sessionId,
-            cue: prompt.slice(0, 160),
-            channel: "mcp-hook",
-            candidateCount: Number(res.candidateCount) || 0,
-            hitIds: (res.items || []).map((it) => it.id),
-            injectedTokens: Number(res.injectedTokens) || 0,
-            checkMs: Number(res.checkMs) || 0,
-          });
+        const hitItems = (res.items || []).map((it) => ({
+          id: it.id,
+          slot: it.slot,
+          scope: it.scope,
+          score: it.score,
+        }));
+        const rwStore = openHookStore(dbPath, { readOnly: false });
+        try {
+          if (typeof rwStore.recordRecallEvent === "function") {
+            rwStore.recordRecallEvent({
+              sessionId,
+              cue: prompt.slice(0, 160),
+              candidateCount: Number(res.candidateCount) || 0,
+              hitCount: hitItems.length,
+              items: hitItems,
+              injectedTokens: Number(res.injectedTokens) || 0,
+              checkMs: Number(res.checkMs) || 0,
+            });
+          }
+        } finally {
+          try { rwStore.close(); } catch { /* ignore */ }
         }
       } catch {
         /* fail-soft telemetry */
@@ -160,7 +177,7 @@ export function runPreCompactHook(opts = {}) {
     const sessionId = String(opts.sessionId || payload.session_id || payload.sessionId || process.env.RESIDO_SESSION || "default");
     const maxTokens = Math.max(400, Math.min(4000, Number(opts.maxTokens) || Math.min(1800, DEFAULT_WORKSET_MAX_TOKENS)));
 
-    const store = openHookStore(dbPath);
+    const store = openHookStore(dbPath, { readOnly: true });
     try {
       const memories = store.listMemories({
         sessionId,
@@ -223,10 +240,20 @@ export function runPreCompactHook(opts = {}) {
   }
 }
 
-function shellQuoteIfNeeded(p) {
+export function shellQuoteIfNeeded(p, platform = process.platform) {
   const s = String(p || "");
   if (!s) return "";
-  return /[\s"'$`\\]/.test(s) ? JSON.stringify(s) : s;
+  if (/[\0\r\n]/.test(s)) {
+    throw new Error("Invalid control character in hook path argument");
+  }
+  if (platform === "win32") {
+    if (/[%"]/.test(s)) {
+      throw new Error("Unsupported shell metacharacter (% or \") in Windows hook path");
+    }
+    return /[\s&|<>^();!]/.test(s) ? `"${s}"` : s;
+  }
+  if (/^[A-Za-z0-9_./:@+-]+$/.test(s)) return s;
+  return "'" + s.replace(/'/g, "'\\''") + "'";
 }
 
 function buildHookCommand(subcmd, dbPath) {

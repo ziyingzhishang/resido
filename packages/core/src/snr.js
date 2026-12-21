@@ -906,6 +906,7 @@ export function evaluateSubTurnTrigger(opts) {
     contextWindow = null,
     pressureTokens = null,
     lastSubTurnAt = 0,
+    preserveSeqs = null,
     now = Date.now(),
   } = opts || {};
   const cfg = { ...DEFAULT_SNR_CONFIG, ...(config || {}) };
@@ -927,6 +928,7 @@ export function evaluateSubTurnTrigger(opts) {
     retainTailSteps: isEarlyProbe ? Math.min(cfg.subTurnRetainSteps, 3) : cfg.subTurnRetainSteps,
     minFoldSteps: isEarlyProbe ? 3 : Math.max(4, Math.min(6, cfg.subTurnRetainSteps)),
     protectUserTurnImages: cfg.protectUserTurnImages !== false,
+    preserveSeqs,
   });
   if (!shadow) {
     return { shouldTrigger: false, reason: isEarlyProbe ? "below-min-step" : "no-subturn-span", shadow: null, metrics: null };

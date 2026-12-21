@@ -98,7 +98,7 @@ npx -y @resido/mcp init --client cursor --apply
 | 工具 | 作用 |
 |---|---|
 | `resido_workset` | 渲染预算封顶、带单槽基数帽的严格 6 槽 Schema v2 工作集（`≤ max_tokens`）并返回结构化 `schema` JSON（`goal` / `constraints` / `decisions` / `verified_state` / `open_questions` / `next_action`），自动豁免 Tier-0a/0b 宪法不变量。 |
-| `resido_remember` | 写入结构化语义槽位（支持 `goal` / `constraint` / `decision` / `verified_state`（`progress`） / `open_questions`（`open_issue`） / `next_action`（`next_step`） / `note`），自带密钥脱敏、项目隔离与首轮硬约束自动保护。 |
+| `resido_remember` | 写入结构化语义槽位（支持 `goal` / `constraint` / `decision` / `verified_state`（`progress`） / `open_questions`（`open_issue`） / `next_action`（`next_step`） / `note`），自带密钥脱敏、项目隔离、首轮硬约束自动保护，以及只读跨会话 `conflictCandidates` 冲突提示（绝不静默覆盖旧规则）。 |
 | `resido_recall` | FTS5 + 中文子串 + 语义标签混合召回（覆盖活跃与归档池），屏蔽已被替代旧规并更新贝叶斯引用反馈。 |
 | `resido_evolve` | Delta v2 记忆演化：原子替代旧规则（`supersedes_id`）或查询完整祖先/后代演化链（`mode="lineage"`）。 |
 | `resido_govern` | 锁定/解锁/解除自动保护/已解决/归档/删除/恢复、`undo` 上次修订或 `rollback_checkpoint` 原子回滚（保留换页后人工锁定项并返回逻辑 `preFoldSeq` 与 `rollbackKind`）。 |
@@ -111,6 +111,7 @@ npx -y @resido/mcp init --client cursor --apply
 - `resido-mcp hook user-prompt` — Claude Code `UserPromptSubmit` 钩子：读取 stdin JSON，`<3 ms` 运行 FTS5 + 中文主动召回，仅命中时输出 `hookSpecificOutput.additionalContext`（未命中或异常静默退出 `0`）。
 - `resido-mcp hook pre-compact` — Claude Code `PreCompact` 钩子：在宿主压缩前自动渲染有界 Tier 0 + Tier 0.5 护栏快照，防止关键硬约束与执行计划被 prose 摘要冲掉。
 - `resido-mcp init --client claude-code|cursor [--dry-run|--apply]` — 默认 `--dry-run` 预览；加 `--apply` 后原子合并写入 `.claude/settings.local.json`（保留用户已有配置与钩子）或生成 `.cursor/rules/resido.mdc`。
+- `resido-mcp inspect [--db <path>] [--project <dir>] [--json] [--web [--port <n>]]` — 只读本地诊断命令（默认终端摘要或 `--json`），加 `--web` 启动仅监听 `127.0.0.1` 的零依赖单页浏览器视图，可视化查看 DB 健康度、Tier-0 约束、跨会话冲突、`supersedes_id` 演化血缘链与闭环遥测。
 
 ### 3 个资源（Resources）
 
@@ -129,7 +130,6 @@ npx -y @resido/mcp init --client cursor --apply
 
 - **Streamable HTTP / SSE 传输模式**：在零配置 Stdio 之外可选支持远程服务端形态，便于团队共享项目工作记忆。
 - **MCP Sampling 集成**：宿主支持 MCP Sampling 时，`resido_fold` 可自动委托客户端模型完成增量蒸馏。
-- **独立轻量工作台 CLI**：提供 `npx @resido/mcp inspect` 命令行/本地网页视图，脱离 DSH 也能可视化管理本地记忆库与演化链。
 
 ---
 

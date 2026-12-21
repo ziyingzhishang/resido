@@ -354,7 +354,7 @@ console.log("\n[6] core/tools.js 纯 SQLite 零 Python 执行");
     tools: { register: (t) => { registered.set(t.name, t); return () => {}; } },
     llm: null,
   };
-  registerTools(fakeToolCtx, { bridgeDir: bridge });
+  registerTools(fakeToolCtx, { bridgeDir: bridge, sessionsRoot: coldRoot });
 
   const rep = await registered.get("resido_report").execute({ session: "session-iter9-auto" });
   ok(rep && typeof rep.text === "string" && rep.text.includes("engine=v2-sqlite") && rep.text.includes("自动保护"),

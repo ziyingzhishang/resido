@@ -40,22 +40,22 @@
 
 ## 当前已取得的进展
 
-Resido 核心引擎已在 **DeepSeek Harness（DSH）** 真实生产环境中完成 **v0.5.0 / v0.8（Pruner KV 前缀重建门控、Schema v12 实测 `snr_after` 与 3 步回读误杀闭环遥测、动态尾窗、全局 SSOT 设置治理、执行状态 Tier 0.5、语义双档水线瘦身、窗口弹性 SNR + 多模态与零拷贝回滚）** 落地，同时提供面向通用 AI Agent 的**零依赖 Stdio MCP Server（`@resido/mcp`）**，并在 GitHub Actions CI 中通过 **36 套自动化回归套件（`smoke_v44`–`smoke_v77` + `smoke_mcp`）** 与零 PII 公开可复现基准（`npm run bench:public`、`npm run bench:longmem`）验证：
+Resido 核心引擎已在 **DeepSeek Harness（DSH）** 真实生产环境中完成 **v0.5.0 / v0.8（Pruner KV 前缀重建门控、Schema v12 实测 `snr_after` 与 3 步回读误杀闭环遥测、跨会话项目记忆冲突提示、动态尾窗、全局 SSOT 设置治理、执行状态 Tier 0.5、语义双档水线瘦身、窗口弹性 SNR + 多模态与零拷贝回滚）** 落地，同时提供面向通用 AI Agent 的**零依赖 Stdio MCP Server + 生命周期钩子与 `inspect` 诊断 CLI（`@resido/mcp`）**，并在 GitHub Actions CI 中通过 **37 套自动化回归套件（`smoke_v44`–`smoke_v78` + `smoke_mcp`）** 与零 PII 公开可复现基准（`npm run bench:public`、`npm run bench:longmem`）验证：
 
 | 模块 | 当前状态 | 已落地并验证的能力 |
 |---|---|---|
-| **有界单库原生存储底座** | ✅ 已完成 | 纯 Node 24 + 内置 `node:sqlite`（**Schema v11**，`WAL + FTS5`、新库默认 `PRAGMA auto_vacuum = INCREMENTAL` + 非阻塞 `incremental_vacuum(128)`、`checkpoints` 分级载荷瘦身、30 天僵死会话自动归档、`30/project_key` 项目活跃帽、`curation_log` 30 天衰减、自动 WAL TRUNCATE 与逻辑锚点 `pre_fold_seq` / `rollback_kind`）。旧版 v1 Python（`cl.py`）已正式退役，运行时零外部 npm 依赖。 |
+| **有界单库原生存储底座** | ✅ 已完成 | 纯 Node 24 + 内置 `node:sqlite`（**Schema v12**，`WAL + FTS5`、新库默认 `PRAGMA auto_vacuum = INCREMENTAL` + 非阻塞 `incremental_vacuum(128)`、`checkpoints` 分级载荷瘦身、30 天僵死会话自动归档、`30/project_key` 项目活跃帽、`curation_log` 30 天衰减、自动 WAL TRUNCATE、逻辑锚点 `pre_fold_seq` / `rollback_kind`，以及闭环 `snr_after` / `re_read_misses` 与只读跨会话项目冲突提示）。旧版 v1 Python（`cl.py`）已正式退役，运行时零外部 npm 依赖。 |
 | **执行状态 Tier 0.5 与语义水线瘦身** | ✅ 已完成 | 宿主无关 `@resido/core/execution` 将 `todo_write` / `update_plan` / `update_steps` 快照幂等归约为独立预算的 **Tier 0.5 `〔当前执行计划〕`**（`≤600 tok`、先物化后清理硬不变量、全完成 1 周期自动退役，真实 763 步会话 `PCR 19.6% → 100.0%`）；4 级工具语义瘦身采用分语言 `thresholdTokens`、`PLAN_ARTIFACT` 章节纲要（`≤800 tok`）、`superseded` 旧快照安全回收与 $W_{\mathrm{sem}}\!\times\!W_{\mathrm{age}}$ 二因子双档滞回水线止损。 |
 | **窗口弹性 SNR 与 KV 回本门控** | ✅ 已完成 | 零 LLM（`<1 ms`）三臂无状态触发器（`snr-degraded` / `snr-coldstart` / `capacity-ceiling`）、**200k 锚点零回归窗口弹性缩放**（400k–1M 最高 `2.2×`）、超大窗 `<18%` 有界低水位静默（`LP-FTR → 0%`）、软性 KV 回本延迟门控、`(step≥6 ∧ span≥35k)` 复合早期 `sub-turn` 止暴、视觉 Token 计量（`maxShadowImages=4`）与助手空窗后台预蒸馏。 |
 | **跨 LLM 多模态图片治理** | ✅ 已完成 | 宿主无关 `@resido/core/media` 归一化器（兼容 DSH / Anthropic / OpenAI / MCP + 512×512 瓦片视觉 Token 估算）；轮内步级批量原生 `image/offload` 卸载已消费旧 `tool/result` 截图（保近 `2` 张）；当轮 `user/message` 参考图硬保护（`protectUserTurnImages=true`）；蒸馏与溯源保留 `[图片: ... · ref=...]` 占位符。 |
 | **严格 6 槽 Schema v2 与 Delta v2 演化链** | ✅ 已完成 | 强制抽取 6 槽结构化工作集（`goal`[1] / `constraints`[≤6] / `decisions`[≤5] / `verified_state`[≤5] / `open_questions`[≤5] / `next_action`[1]），配单槽硬基数帽、结构化 `schema` JSON 输出、`officialMode="structured-schema"` 防散文默认策略，以及增量 `keep / drop / replace / retire / add` + `supersedes_id` 协议（`M1..Mn`），消除僵尸决策与 `<70%` 超时盲折。 |
-| **分语言 Token 计量与 KV ROI** | ✅ 已完成 | O(N) 按字符族加权估算（`lib/tokens.js`：CJK `0.68` / ASCII `0.25` / 代码 `0.35` / Emoji 代理对）+ 捕获真实 LLM `usage`（含 `cachedInputTokens`）落库 Schema v9–v11，驾驶舱直接核算 KV 前缀重建折损、3 步净省与回本步数。 |
+| **分语言 Token 计量与 KV ROI** | ✅ 已完成 | O(N) 按字符族加权估算（`lib/tokens.js`：CJK `0.68` / ASCII `0.25` / 代码 `0.35` / Emoji 代理对）+ 捕获真实 LLM `usage`（含 `cachedInputTokens`）落库 Schema v9–v12，统一核算 KV 前缀重建回本模型（`evaluateKvMutationRoi`）、3 步净省与回本步数。 |
 | **宪法不变量与亚毫秒守门** | ✅ 已完成 | Tier 0a（`user_locked` 不可覆盖）+ Tier 0b 零干预 `auto_protected` + 跨 ≥3 轮自动晋升 `scope='project'` 并严格绑定 `project_key`（异项目串味率 **0.0%**）；6 判据出站守门均值 **~1 ms**。 |
 | **全平台零拷贝可逆回滚** | ✅ 已完成 | 换页热路径 **0 字节文件拷贝**（默认 `rollbackMode="zero-copy"`，跨 macOS / Linux / Windows 生效），仅落库 `memories_snapshot_json` + `pre_fold_seq`；回滚时由纯 Node 24 `zstd_rollback.js` 执行 Fail-Closed Zstd 帧截断（含 200 ms 写缓冲混帧外科拆分）并留存极小 `.tail.zstd` 差分备份（75.54 MB 真机副本实测 **`23.2 ms` / `303.2 KB` / `-99.61%`**），同步原子还原记忆态（保留换页后人工锁定项）；自动清理孤儿 `latest-*.json` / 遗留 v1 文件并轮转 `audit.jsonl`（`>2 MB` → `512 KB`）。 |
 | **引用反馈加权三通道 Push 召回** | ✅ 已完成 | 零 LLM（`1–2 ms`）FTS5 + CJK 2-gram + 语义 `tags` 检索（`direct` / `focus-augmented` / `tool-discovery`），兼容 DSH claimed-batch 契约，自动屏蔽已被替代旧规，引入 `recall_hits`/`recall_cites` 贝叶斯平滑反馈加权与落库前密钥自动脱敏（`[REDACTED]`）。 |
-| **通用 MCP Server（`@resido/mcp`）** | ✅ 已完成 | 零外部依赖 JSON-RPC 2.0 Stdio MCP Server（依赖 `@resido/core`，兼容 `2024-11-05` & `2025-03-26`，同时支持 NDJSON 与 `Content-Length`），暴露 **8 个 `resido_*` 工具**（全面支持 **Tier 0.5 `execution_plan`**、弹性 SNR 与 KV 门控遥测、Schema v2 规范槽位别名、多模态 `mediaOffload` 建议及 `pre_fold_seq` 锚点）、**3 个 `resido://` 资源与 2 个 Prompt 模板**，60 秒接入 Claude Code / Cursor / Codex CLI / Antigravity。 |
+| **通用 MCP Server（`@resido/mcp`）** | ✅ 已完成 | 零外部依赖 JSON-RPC 2.0 Stdio MCP Server（依赖 `@resido/core`，兼容 `2024-11-05` & `2025-03-26`，同时支持 NDJSON 与 `Content-Length`），暴露 **8 个 `resido_*` 工具**（全面支持 Schema v12 闭环遥测、`kvMutationRoi`、跨会话 `conflictCandidates`、**Tier 0.5 `execution_plan`**、Schema v2 槽位别名、多模态 `mediaOffload` 及 `pre_fold_seq`）、**3 个 `resido://` 资源与 2 个 Prompt 模板**，并内置零依赖 **`hook`（`user-prompt` / `pre-compact`）、`init`（`claude-code` / `cursor`）与 `inspect [--json|--web]`** CLI 子命令。 |
 | **DSH 双态 5 语言工作台（`@resido/dsh`）** | ✅ 已完成 | 前端拆分为 `src/client/01..08.js` 自动构建 `client.js`（带 SHA-256 `src-manifest`），内置完整 **5 语言国际化（`zh-CN` / `en` / `zh-HK` / `zh-TW` / `ja`，每语种 1,170 键）**，11 条带 CSRF/Origin 守卫的 `/api/resido/v2/*` 路由，Tier 0.5 活跃执行计划只读区、驾驶舱低水位静默/KV 延迟防假告警、Token 化语义瘦身交互模拟器与窗口弹性高阶开关，7 个纯 SQLite Agent 工具（`resido_*`），子代理 Push-First 继承与宿主指令只读镜像。 |
-| **公网 npm 三包发布（`@resido/*`）** | ✅ 就绪（`0.5.0`） | `@resido/core`、`@resido/mcp`、`@resido/dsh`（零第三方运行时依赖），CI 内置 **36/36 测试套件**与 `/tmp` 隔离 tarball 安装验证门禁（`npm run pack:verify`）。 |
+| **公网 npm 三包发布（`@resido/*`）** | ✅ 就绪（`0.5.0`） | `@resido/core`、`@resido/mcp`、`@resido/dsh`（零第三方运行时依赖），CI 内置 **37/37 测试套件**、公开基准 `--assert` 门禁与 `/tmp` 隔离 tarball 安装验证门禁（`npm run pack:verify`）。 |
 
 ---
 
@@ -114,7 +114,7 @@ Resido 只在受保护的 `system` 与最近 `keepRecentTurns` 真人轮之外�
 
 ## 60 秒接入任意 AI Agent（标准 MCP Server）
 
-通过已发布的 **`@resido/mcp`**，只需 **Node.js ≥ 24**、无需克隆代码，即可将 **Claude Code / Cursor / Codex CLI / Windsurf / Antigravity** 直接接入 Resido 的 Schema v11 单库引擎：
+通过已发布的 **`@resido/mcp`**，只需 **Node.js ≥ 24**、无需克隆代码，即可将 **Claude Code / Cursor / Codex CLI / Windsurf / Antigravity** 直接接入 Resido 的 Schema v12 单库引擎：
 
 #### Claude Code CLI 一键添加
 

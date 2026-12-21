@@ -21,6 +21,7 @@ import { createIntraTurnPruner } from "./lib/pruner.js";
 import { createSubagentGovernor } from "./lib/subagent.js";
 import { resolveSessionCwdFromProjCache } from "./lib/mustkeep.js";
 import { createLiveMemorySync } from "./lib/live_sync.js";
+import { isCheckpointEvent } from "./lib/compact.js";
 import { registerTools } from "./core/tools.js";
 
 export const inject = ["connection", "sessions", "agents", "sessionProjections", "llm", "sessionQuery"];
@@ -38,7 +39,13 @@ function titleDir() {
 function readSessionTitle(sid) {
   const dir = titleDir();
   if (!dir || !sid) return "";
-  const f = path.join(dir, String(sid) + ".json");
+  const sidStr = String(sid).trim();
+  if (!sidStr || sidStr.includes("/") || sidStr.includes("\\") || sidStr.includes("..") || sidStr.includes("\0")) {
+    return "";
+  }
+  const baseDir = path.resolve(dir);
+  const f = path.resolve(baseDir, sidStr + ".json");
+  if (!f.startsWith(baseDir + path.sep)) return "";
   try {
     const st = fs.statSync(f);
     if (st.size > TITLE_MAX_BYTES) return "";
@@ -316,12 +323,13 @@ export function apply(ctx, config) {
           try {
             if (!session || !event) return;
             const t = event.type;
-            if (t !== "turn/end" && t !== "assistant/message" && t !== "compaction/checkpoint" && t !== "compaction/prune") return;
+            const isCk = isCheckpointEvent(event) || t === "compaction/checkpoint";
+            if (t !== "turn/end" && t !== "assistant/message" && !isCk && t !== "compaction/prune") return;
             const sid = String(session.id || session.sessionId || "");
             if (!sid) return;
             const nowMs = Date.now();
             let snapHint = null;
-            if ((nowMs - (lastSnapAt.get(sid) || 0)) >= SNAP_MIN_MS || t === "compaction/checkpoint" || t === "compaction/prune") {
+            if ((nowMs - (lastSnapAt.get(sid) || 0)) >= SNAP_MIN_MS || isCk || t === "compaction/prune") {
               if (lastSnapAt.size >= 512 && !lastSnapAt.has(sid)) {
                 const oldest = lastSnapAt.keys().next().value;
                 if (oldest !== undefined) lastSnapAt.delete(oldest);
@@ -374,8 +382,26 @@ export function apply(ctx, config) {
     try { gateRef?.flush?.(); } catch {}
     setPluginGate("off");
     for (const d of effects) { try { d(); } catch {} }
-    try { sharedStore?.walCheckpoint?.("PASSIVE"); } catch {}
-    try { sharedStore?.close?.(); } catch {}
+    const closeStore = () => {
+      try { sharedStore?.walCheckpoint?.("PASSIVE"); } catch {}
+      try { sharedStore?.close?.(); } catch {}
+    };
+    if (distillerRef && typeof distillerRef.drain === "function"
+        && typeof distillerRef.hasInflight === "function" && distillerRef.hasInflight()) {
+      let timer = null;
+      Promise.race([
+        distillerRef.drain(),
+        new Promise((resolve) => {
+          timer = setTimeout(resolve, 3000);
+          timer.unref?.();
+        }),
+      ]).finally(() => {
+        if (timer) clearTimeout(timer);
+        closeStore();
+      });
+    } else {
+      closeStore();
+    }
     ctx.logger?.info?.("resido: 插件开关=关闭（治理总闸 off）");
   };
 }

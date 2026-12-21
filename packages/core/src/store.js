@@ -249,6 +249,168 @@ export function looksLikeHardConstraint(text) {
   return /(严禁|禁止|不得|绝不|必须|务必|红线|铁律|不可覆盖|不可绕过|零容忍|MUST NOT|NEVER|FORBIDDEN)/i.test(s);
 }
 
+const CONFLICT_STOPWORDS = new Set([
+  "the", "and", "for", "with", "that", "this", "from", "are", "was", "were", "have", "has",
+  "had", "not", "but", "can", "will", "just", "all", "any", "use", "uses", "using", "used",
+  "must", "should", "always", "never", "instead", "replace", "replaced", "rule", "rules",
+  "system", "project", "service", "default", "config", "setting", "settings", "layer",
+  "enable", "enabled", "disable", "disabled", "allow", "allowed", "require", "required",
+  "avoid", "forbidden", "keep", "only", "new", "old", "per", "for", "into", "over", "under",
+  "禁止", "严禁", "不得", "绝不", "必须", "务必", "允许", "不要", "不可", "使用", "采用",
+  "改用", "替代", "取代", "支持", "默认", "配置", "所有", "项目", "系统", "进行", "保持",
+  "方案", "规则", "约束", "要求", "确保", "避免", "需要", "已经", "不再", "改为", "作为",
+]);
+
+const NEG_POLARITY_RE = /(?:严禁|禁止|不得|绝不|不要|不可|禁用|放弃|移除|取消|淘汰|不再使用|must\s+not|never|forbidden|do\s+not|don't|disallow|ban\b|deprecated)/i;
+const POS_POLARITY_RE = /(?:允许|必须|采用|使用|开启|启用|保留|allow(?:ed)?|must\s+(?!not)|always|enable(?:d)?|require(?:d)?)/i;
+const REPLACE_CUE_RE = /(?:instead\s+of|rather\s+than|replaces?|replacing|migrate[sd]?\s+from|switch(?:ed)?\s+(?:from|to)|替代|取代|改用|改为|替换|迁移自|不再使用)/i;
+const VALUE_TOKEN_RE = /\b(?:tls\s*v?\d+(?:\.\d+)*|v\d+(?:\.\d+)+|\d+(?:\.\d+)?(?:ms|sec|s|min|m|h|d|kb|mb|gb|tb|rpm|qps|rps|%|k)?)\b/gi;
+const IDENT_TOKEN_RE = /[a-z][a-z0-9_./:-]{2,36}/gi;
+
+function extractConflictFeatures(text) {
+  const raw = String(text || "").trim();
+  const lower = raw.toLowerCase();
+
+  // Extract explicit numeric/version/port/duration values
+  const values = new Set();
+  for (const m of lower.match(VALUE_TOKEN_RE) || []) {
+    const clean = m.replace(/\s+/g, "").trim();
+    if (clean && !/^(?:v?0|1)$/.test(clean)) values.add(clean);
+  }
+
+  // Extract Latin/code identifiers & split compound words
+  const idents = new Set();
+  for (const m of lower.match(IDENT_TOKEN_RE) || []) {
+    const clean = m.replace(/^[./:-]+|[./:-]+$/g, "");
+    if (clean.length < 3 || CONFLICT_STOPWORDS.has(clean) || values.has(clean)) continue;
+    idents.add(clean);
+    for (const part of clean.split(/[/.:_-]+/)) {
+      if (part.length >= 3 && !CONFLICT_STOPWORDS.has(part) && !values.has(part) && !/^\d+$/.test(part)) {
+        idents.add(part);
+      }
+    }
+  }
+
+  // Extract meaningful CJK 2-grams (excluding generic stopwords)
+  const cjk = new Set();
+  const hanRuns = raw.match(/[\p{Script=Han}]{2,}/gu) || [];
+  for (const run of hanRuns) {
+    for (let i = 0; i + 1 < run.length; i++) {
+      const bg = run.slice(i, i + 2);
+      if (!CONFLICT_STOPWORDS.has(bg)) cjk.add(bg);
+    }
+  }
+
+  const isNeg = NEG_POLARITY_RE.test(raw);
+  const isPos = !isNeg && POS_POLARITY_RE.test(raw);
+  const hasReplaceCue = REPLACE_CUE_RE.test(raw);
+  return { raw, lower, values, idents, cjk, isNeg, isPos, hasReplaceCue };
+}
+
+/**
+ * 确定性跨会话项目记忆冲突探测器（零 LLM、零外部依赖、<0.1 ms）。
+ * 仅做“识别 + 解释”绝不静默覆盖；用于向 Agent / UI 暴露候选冲突并建议调用 `supersedeMemory` / `resido_evolve`。
+ */
+export function detectMemoryConflict(textA, textB, opts = {}) {
+  const noHit = { conflict: false, confidence: 0, reason: null, sharedAnchors: [], details: "" };
+  const a = cleanContent(textA, 400);
+  const b = cleanContent(textB, 400);
+  if (!a || !b) return noHit;
+  const na = normKey(a);
+  const nb = normKey(b);
+  if (!na || !nb || na === nb) return noHit;
+
+  const slotA = opts.slotA ? normalizeSlotName(opts.slotA, opts.slotA) : "";
+  const slotB = opts.slotB ? normalizeSlotName(opts.slotB, opts.slotB) : "";
+  const sameSlot = !slotA || !slotB || slotA === slotB;
+  const crossConstraintDecision = (slotA === "constraint" && slotB === "decision") || (slotA === "decision" && slotB === "constraint");
+  if (!sameSlot && !crossConstraintDecision) return noHit;
+
+  const fa = extractConflictFeatures(a);
+  const fb = extractConflictFeatures(b);
+
+  const sharedIdents = [...fa.idents].filter((x) => fb.idents.has(x));
+  const sharedCjk = [...fa.cjk].filter((x) => fb.cjk.has(x));
+  const sharedAnchors = [...sharedIdents, ...sharedCjk].slice(0, 8);
+
+  const totalA = fa.idents.size + fa.cjk.size;
+  const totalB = fb.idents.size + fb.cjk.size;
+  const minSubj = Math.min(totalA, totalB);
+  if (minSubj === 0 || sharedAnchors.length === 0) return noHit;
+
+  const subjContainment = (sharedIdents.length + sharedCjk.length) / Math.max(1, minSubj);
+  const subjUnion = (totalA + totalB) - (sharedIdents.length + sharedCjk.length);
+  const subjJaccard = subjUnion > 0 ? (sharedIdents.length + sharedCjk.length) / subjUnion : 0;
+  const hasStrongSubject = (sharedIdents.length >= 2 || sharedCjk.length >= 2 || (sharedIdents.length >= 1 && sharedCjk.length >= 1))
+    && (subjContainment >= 0.34 || subjJaccard >= 0.22);
+
+  // 1) 数值 / 端口 / 版本 / 时长分歧（例如 9090 vs 8443、TLSv1.2 vs TLSv1.3、5000ms vs 2500ms）
+  if (fa.values.size > 0 && fb.values.size > 0 && (hasStrongSubject || (sharedAnchors.length >= 2 && subjContainment >= 0.30))) {
+    const onlyA = [...fa.values].filter((v) => !fb.values.has(v));
+    const onlyB = [...fb.values].filter((v) => !fa.values.has(v));
+    if (onlyA.length > 0 && onlyB.length > 0) {
+      const conf = Number(Math.min(0.96, 0.68 + subjContainment * 0.28).toFixed(2));
+      return {
+        conflict: true,
+        confidence: conf,
+        reason: "value-mismatch",
+        sharedAnchors,
+        details: `values differ (${onlyA.slice(0, 2).join(",")} vs ${onlyB.slice(0, 2).join(",")})`,
+      };
+    }
+  }
+
+  // 2) 肯定/否定极性反转（例如 允许 vs 严禁）
+  const oppositePolarity = (fa.isNeg && fb.isPos) || (fa.isPos && fb.isNeg);
+  if (oppositePolarity && (hasStrongSubject || (sharedIdents.length >= 1 && subjContainment >= 0.35))) {
+    const conf = Number(Math.min(0.95, 0.70 + subjContainment * 0.25).toFixed(2));
+    return {
+      conflict: true,
+      confidence: conf,
+      reason: "polarity-mismatch",
+      sharedAnchors,
+      details: "opposite allow/prohibit polarity on shared subject",
+    };
+  }
+
+  // 3) 显式替代声明（例如 "SQLite WAL instead of Redis" / "改用 NATS 替代 RabbitMQ"）
+  if ((fa.hasReplaceCue || fb.hasReplaceCue) && (hasStrongSubject || (sharedIdents.length >= 1 && subjContainment >= 0.28))) {
+    const distinctA = [...fa.idents].filter((x) => !fb.idents.has(x));
+    const distinctB = [...fb.idents].filter((x) => !fa.idents.has(x));
+    if (distinctA.length > 0 || distinctB.length > 0) {
+      const conf = Number(Math.min(0.92, 0.66 + subjContainment * 0.25).toFixed(2));
+      return {
+        conflict: true,
+        confidence: conf,
+        reason: "explicit-replacement",
+        sharedAnchors,
+        details: "explicit supersession phrasing overlaps existing active rule",
+      };
+    }
+  }
+
+  // 4) 同槽位高主题重合 + 双方各自引入独立技术栈/实体（例如 Redis vs SQLite、RabbitMQ vs NATS）
+  if (sameSlot && hasStrongSubject) {
+    const sim = memorySimilarity(a, b);
+    if (!sim.nearDup && subjContainment >= 0.42) {
+      const distinctA = [...fa.idents].filter((x) => !fb.idents.has(x) && x.length >= 4);
+      const distinctB = [...fb.idents].filter((x) => !fa.idents.has(x) && x.length >= 4);
+      if (distinctA.length >= 1 && distinctB.length >= 1) {
+        const conf = Number(Math.min(0.84, 0.55 + subjContainment * 0.25).toFixed(2));
+        return {
+          conflict: true,
+          confidence: conf,
+          reason: "subject-divergence",
+          sharedAnchors,
+          details: `divergent entities (${distinctA.slice(0, 2).join(",")} vs ${distinctB.slice(0, 2).join(",")})`,
+        };
+      }
+    }
+  }
+
+  return noHit;
+}
+
 /** 高置信度密钥/访问令牌脱敏（防止用户粘贴的 npm/GitHub/OpenAI/GCP/AWS/Slack/Bearer 凭证落库明文）。 */
 const SECRET_TOKEN_RE = /\b(?:npm_[A-Za-z0-9]{16,}|gh[pou]_[A-Za-z0-9_]{20,}|github_pat_[A-Za-z0-9_]{20,}|sk-(?:proj-|live-|test-|ant-api\d+-)?[A-Za-z0-9_-]{20,}|AIza[0-9A-Za-z_-]{20,}|AKIA[0-9A-Z]{16}|xox[baprs]-[0-9A-Za-z-]{16,})\b/g;
 const BEARER_TOKEN_RE = /\b(Bearer\s+)[A-Za-z0-9._~+/=-]{20,}/gi;
@@ -416,23 +578,30 @@ export function resolveDefaultDbPath(root) {
 export function openStore(bridgeDir, opts = {}) {
   const root = opts.dataRoot || resolveDataRoot(bridgeDir);
   const dbPath = opts.dbPath || resolveDefaultDbPath(root);
+  const readOnly = opts.readOnly === true;
+  const bypassSingleton = readOnly || opts.bypassSingleton === true;
   const key = dbPath === ":memory:" ? (":memory:" + crypto.randomUUID()) : path.resolve(dbPath);
-  if (dbPath !== ":memory:" && _stores.has(key)) return _stores.get(key);
+  if (!bypassSingleton && dbPath !== ":memory:" && _stores.has(key)) return _stores.get(key);
 
-  if (dbPath !== ":memory:") fs.mkdirSync(path.dirname(dbPath), { recursive: true });
-  const db = new DatabaseSync(dbPath);
-  // 对全新空库默认开启 INCREMENTAL auto_vacuum（须在首页创建前执行），后续由 pruneRetention 非阻塞逐页回收磁盘空间
-  try {
-    const pcRow = db.prepare("PRAGMA page_count;").get();
-    if (Number(pcRow && pcRow.page_count) === 0) {
-      db.exec("PRAGMA auto_vacuum = INCREMENTAL;");
-    }
-  } catch { /* ignore */ }
-  db.exec("PRAGMA journal_mode = WAL;");
-  db.exec("PRAGMA synchronous = NORMAL;");
+  if (!readOnly && dbPath !== ":memory:") fs.mkdirSync(path.dirname(dbPath), { recursive: true });
+  const db = readOnly
+    ? new DatabaseSync(dbPath, { readOnly: true })
+    : new DatabaseSync(dbPath);
+  // 必须在任何可能争锁的 PRAGMA（尤其是 journal_mode=WAL）与 DDL 之前第一时间设置 busy_timeout
   db.exec("PRAGMA busy_timeout = 5000;");
-  db.exec("PRAGMA foreign_keys = ON;");
-  db.exec(SCHEMA_SQL);
+  if (!readOnly) {
+    // 对全新空库默认开启 INCREMENTAL auto_vacuum（须在首页创建前执行），后续由 pruneRetention 非阻塞逐页回收磁盘空间
+    try {
+      const pcRow = db.prepare("PRAGMA page_count;").get();
+      if (Number(pcRow && pcRow.page_count) === 0) {
+        db.exec("PRAGMA auto_vacuum = INCREMENTAL;");
+      }
+    } catch { /* ignore */ }
+    db.exec("PRAGMA journal_mode = WAL;");
+    db.exec("PRAGMA synchronous = NORMAL;");
+    db.exec("PRAGMA foreign_keys = ON;");
+    db.exec(SCHEMA_SQL);
+  }
 
   function inTx(fn) {
     db.exec("BEGIN IMMEDIATE;");
@@ -455,8 +624,8 @@ export function openStore(bridgeDir, opts = {}) {
       .run(String(k), String(v));
   }
 
-  // 在线无损迁移：为 checkpoints 补齐 snr_before 与 pressure_ratio_before 列（向后兼容旧库，不触碰 FTS5）
-  (function ensureCheckpointSnrCols() {
+  // 在线无损迁移（readOnly 模式严格跳过任何 DDL/写入）
+  if (!readOnly) (function ensureCheckpointSnrCols() {
     const ckCols = db.prepare("PRAGMA table_info(checkpoints)").all().map((r) => r.name);
     if (!ckCols.includes("snr_before")) {
       db.exec("ALTER TABLE checkpoints ADD COLUMN snr_before REAL;");
@@ -467,7 +636,7 @@ export function openStore(bridgeDir, opts = {}) {
   })();
 
   // Schema v5 在线无损迁移：为 memories 补齐 tags 列并重建包含 tags 的 FTS5 索引与触发器
-  (function ensureSchemaV5() {
+  if (!readOnly) (function ensureSchemaV5() {
     const cols = db.prepare("PRAGMA table_info(memories)").all().map((r) => r.name);
     if (!cols.includes("tags")) {
       db.exec("ALTER TABLE memories ADD COLUMN tags TEXT NOT NULL DEFAULT '';");
@@ -506,7 +675,7 @@ export function openStore(bridgeDir, opts = {}) {
   })();
 
   // Schema v6/v7 在线无损迁移（Iter 9/10A）：仅在 schema_version 严格小于目标版本时单次执行，绝不在重启时重复回填或复活已 unprotect 条目
-  (function ensureSchemaV6() {
+  if (!readOnly) (function ensureSchemaV6() {
     const cols = db.prepare("PRAGMA table_info(memories)").all().map((r) => r.name);
     if (!cols.includes("auto_protected")) {
       db.exec("ALTER TABLE memories ADD COLUMN auto_protected INTEGER NOT NULL DEFAULT 0;");
@@ -689,7 +858,7 @@ export function openStore(bridgeDir, opts = {}) {
   }
 
   function createMemory(input) {
-    const content = cleanContent(input && input.content, 400);
+    const content = redactSecrets(cleanContent(input && input.content, 400));
     if (!content) throw new Error("记忆正文不能为空");
     const rawSlot = normalizeSlotName(input && input.slot, "");
     const slot = VALID_SLOTS.has(rawSlot) ? rawSlot : "constraint";
@@ -722,7 +891,7 @@ export function openStore(bridgeDir, opts = {}) {
   function supersedeMemory(oldId, input = {}) {
     const old = getMemory(oldId);
     if (!old) throw new Error("被替代的记忆条目不存在: " + oldId);
-    const content = cleanContent(input && input.content, 400);
+    const content = redactSecrets(cleanContent(input && input.content, 400));
     if (!content) throw new Error("新记忆正文不能为空");
     const rawSlot = normalizeSlotName(input && input.slot, "");
     const slot = VALID_SLOTS.has(rawSlot) ? rawSlot : old.slot;
@@ -807,7 +976,7 @@ export function openStore(bridgeDir, opts = {}) {
     const cur = getMemory(id);
     if (!cur) throw new Error("记忆条目不存在: " + id);
     const p = patch && typeof patch === "object" ? patch : {};
-    const nextContent = p.content !== undefined ? cleanContent(p.content, 400) : cur.content;
+    const nextContent = p.content !== undefined ? redactSecrets(cleanContent(p.content, 400)) : cur.content;
     if (!nextContent) throw new Error("记忆正文不能为空");
     const nextSlot = p.slot !== undefined && VALID_SLOTS.has(p.slot) ? p.slot : cur.slot;
     const nextScope = p.scope !== undefined && VALID_SCOPES.has(p.scope) ? p.scope : cur.scope;
@@ -848,9 +1017,10 @@ export function openStore(bridgeDir, opts = {}) {
   }
 
   function undoLastCuration(sessionId = null) {
+    // 跳过不可逆的 rollback_restore 审计记录，避免一次换页回滚永久阻塞后续正常人工修订撤销
     const row = sessionId
-      ? db.prepare("SELECT * FROM curation_log WHERE session_id = ? ORDER BY id DESC LIMIT 1").get(String(sessionId))
-      : db.prepare("SELECT * FROM curation_log ORDER BY id DESC LIMIT 1").get();
+      ? db.prepare("SELECT * FROM curation_log WHERE session_id = ? AND op != 'rollback_restore' ORDER BY id DESC LIMIT 1").get(String(sessionId))
+      : db.prepare("SELECT * FROM curation_log WHERE op != 'rollback_restore' ORDER BY id DESC LIMIT 1").get();
     if (!row) return { ok: false, reason: "nothing-to-undo" };
     const log = hydrateCuration(row);
     return inTx(() => {
@@ -1293,7 +1463,7 @@ export function openStore(bridgeDir, opts = {}) {
 
     const incoming = [];
     const pushItem = (slot, text, seqs, tags) => {
-      const c = cleanContent(text, 300);
+      const c = redactSecrets(cleanContent(text, 300));
       if (!c) return;
       incoming.push({
         slot,
@@ -1391,7 +1561,7 @@ export function openStore(bridgeDir, opts = {}) {
           if (!sameSession && !sameProject) continue;
 
           const targetSlot = VALID_SLOTS.has(rep.slot) ? rep.slot : old.slot;
-          const newContent = cleanContent(rep.content ?? rep.text, 400);
+          const newContent = redactSecrets(cleanContent(rep.content ?? rep.text, 400));
           if (!newContent || normKey(newContent) === normKey(old.content)) continue;
           const newKey = targetSlot + ":" + normKey(newContent);
           if (seenIn.has(newKey)) continue;
@@ -1668,11 +1838,12 @@ export function openStore(bridgeDir, opts = {}) {
            source_seqs=excluded.source_seqs, checkpoint_id=excluded.checkpoint_id,
            supersedes_id=excluded.supersedes_id, updated_at=excluded.updated_at`
       );
-      const checkLock = db.prepare("SELECT user_locked FROM memories WHERE id = ?");
+      const checkLock = db.prepare("SELECT user_locked, content, updated_at FROM memories WHERE id = ?");
       for (const s of snapRows) {
         if (!s || !s.id) continue;
         const cur = checkLock.get(s.id);
-        if (cur && cur.user_locked && !s.user_locked) {
+        // 严格保护换页后人工锁定项（含：换页后新锁定的项，或原本已锁定且在换页后又被人工编辑修改正文的项）
+        if (cur && cur.user_locked && (!s.user_locked || cur.content !== s.content)) {
           skippedUserLocked += 1;
           continue;
         }
@@ -3288,6 +3459,119 @@ export function openStore(bridgeDir, opts = {}) {
     return result;
   }
 
+  /**
+   * 跨会话项目记忆冲突候选查询（纯只读，绝不静默修改或覆盖任何记忆）。
+   * 严格按 project_key 隔离，仅扫描同项目活跃 project 记忆（可选包含同会话 session 记忆）。
+   */
+  function findProjectMemoryConflicts(candidate = {}, opts = {}) {
+    const content = cleanContent(candidate && candidate.content, 400);
+    if (!content) return [];
+    const slot = normalizeSlotName(candidate && candidate.slot, "constraint");
+    const pk = normalizeProjectKey(opts.projectKey ?? candidate.projectKey ?? candidate.cwd);
+    const sid = String(opts.sessionId || candidate.sessionId || "").trim();
+    const excludeId = String(opts.excludeId || candidate.id || "").trim();
+    const includeSession = opts.includeSession === true;
+    const lim = Math.max(1, Math.min(20, Number(opts.limit) || 5));
+
+    const pool = [];
+    if (pk) {
+      const projRows = db.prepare(
+        "SELECT * FROM memories WHERE status = 'active' AND scope = 'project' AND project_key = ? ORDER BY user_locked DESC, updated_at DESC LIMIT 120"
+      ).all(pk).map(hydrateMemory);
+      pool.push(...projRows);
+    }
+    if (includeSession && sid) {
+      const sessRows = db.prepare(
+        "SELECT * FROM memories WHERE status = 'active' AND scope = 'session' AND session_id = ? ORDER BY user_locked DESC, updated_at DESC LIMIT 80"
+      ).all(sid).map(hydrateMemory);
+      pool.push(...sessRows);
+    }
+
+    const seen = new Set();
+    const hits = [];
+    for (const m of pool) {
+      if (!m || seen.has(m.id)) continue;
+      seen.add(m.id);
+      if (excludeId && m.id === excludeId) continue;
+      if (m.supersedesId && excludeId && m.supersedesId === excludeId) continue;
+      const res = detectMemoryConflict(m.content, content, { slotA: m.slot, slotB: slot });
+      if (!res.conflict) continue;
+      hits.push({
+        id: m.id,
+        slot: m.slot,
+        scope: m.scope,
+        sessionId: m.sessionId,
+        projectKey: m.projectKey,
+        userLocked: m.userLocked,
+        autoProtected: m.autoProtected,
+        content: m.content,
+        reason: res.reason,
+        confidence: res.confidence,
+        sharedAnchors: res.sharedAnchors,
+        details: res.details,
+      });
+    }
+    hits.sort((x, y) => (y.confidence - x.confidence) || ((y.userLocked ? 1 : 0) - (x.userLocked ? 1 : 0)));
+    return hits.slice(0, lim);
+  }
+
+  /**
+   * 列出当前项目/会话下全部活跃记忆之间的潜在冲突对（纯只读，<1 ms，供工作台与 MCP inspect 展示）。
+   */
+  function listProjectConflicts(opts = {}) {
+    const pk = normalizeProjectKey(opts.projectKey ?? opts.cwd);
+    const sid = opts.sessionId ? String(opts.sessionId).trim() : "";
+    const lim = Math.max(1, Math.min(30, Number(opts.limit) || 10));
+
+    let rows = [];
+    if (sid) {
+      const sf = sharedScopeFilter("", pk);
+      rows = db.prepare(
+        `SELECT rowid AS _rowid, * FROM memories WHERE status = 'active' AND (session_id = ? OR ${sf.sql})
+         ORDER BY user_locked DESC, updated_at DESC, rowid DESC LIMIT 120`
+      ).all(sid, ...sf.params).map((r) => ({ ...hydrateMemory(r), _rowid: Number(r._rowid) || 0 }));
+    } else if (pk) {
+      rows = db.prepare(
+        `SELECT rowid AS _rowid, * FROM memories WHERE status = 'active' AND scope = 'project' AND project_key = ?
+         ORDER BY user_locked DESC, updated_at DESC, rowid DESC LIMIT 120`
+      ).all(pk).map((r) => ({ ...hydrateMemory(r), _rowid: Number(r._rowid) || 0 }));
+    } else {
+      rows = db.prepare(
+        `SELECT rowid AS _rowid, * FROM memories WHERE status = 'active' AND scope = 'project'
+         ORDER BY updated_at DESC, rowid DESC LIMIT 120`
+      ).all().map((r) => ({ ...hydrateMemory(r), _rowid: Number(r._rowid) || 0 }));
+    }
+
+    const pairs = [];
+    for (let i = 0; i < rows.length; i++) {
+      const a = rows[i];
+      if (!a) continue;
+      for (let j = i + 1; j < rows.length; j++) {
+        const b = rows[j];
+        if (!b) continue;
+        // 若两项分属不同项目，严禁跨项目配对
+        if (a.scope === "project" && b.scope === "project" && a.projectKey && b.projectKey && a.projectKey !== b.projectKey) {
+          continue;
+        }
+        const res = detectMemoryConflict(a.content, b.content, { slotA: a.slot, slotB: b.slot });
+        if (!res.conflict) continue;
+        const aIsOlder = (a.createdAt < b.createdAt) || (a.createdAt === b.createdAt && a._rowid <= b._rowid);
+        const oldM = aIsOlder ? a : b;
+        const newM = aIsOlder ? b : a;
+        pairs.push({
+          reason: res.reason,
+          confidence: res.confidence,
+          sharedAnchors: res.sharedAnchors,
+          details: res.details,
+          older: { id: oldM.id, slot: oldM.slot, scope: oldM.scope, sessionId: oldM.sessionId, content: oldM.content, userLocked: oldM.userLocked },
+          newer: { id: newM.id, slot: newM.slot, scope: newM.scope, sessionId: newM.sessionId, content: newM.content, userLocked: newM.userLocked },
+        });
+      }
+    }
+    pairs.sort((x, y) => y.confidence - x.confidence);
+    return pairs.slice(0, lim);
+  }
+
   function stats() {
     const memActive = db.prepare("SELECT COUNT(*) AS n FROM memories WHERE status = 'active'").get().n;
     const memLocked = db.prepare("SELECT COUNT(*) AS n FROM memories WHERE status = 'active' AND user_locked = 1").get().n;
@@ -3412,6 +3696,8 @@ export function openStore(bridgeDir, opts = {}) {
     createMemory,
     supersedeMemory,
     getMemoryLineage,
+    findProjectMemoryConflicts,
+    listProjectConflicts,
     updateMemory,
     undoLastCuration,
     listMemories,
@@ -3457,10 +3743,10 @@ export function openStore(bridgeDir, opts = {}) {
     close,
   };
 
-  if (opts.autoMigrate !== false && dbPath !== ":memory:") {
+  if (!readOnly && opts.autoMigrate !== false && dbPath !== ":memory:") {
     migrateFromV1();
   }
-  if (dbPath !== ":memory:") _stores.set(key, api);
+  if (!bypassSingleton && dbPath !== ":memory:") _stores.set(key, api);
   return api;
 }
 
@@ -3478,6 +3764,7 @@ export default {
   looksLikeHardConstraint,
   redactSecrets,
   memorySimilarity,
+  detectMemoryConflict,
   VALID_SLOTS,
   VALID_SCOPES,
   VALID_STATUSES,

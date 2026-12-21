@@ -22,9 +22,10 @@
   - 新增 8 条零 PII 多轮工程轨迹（`eval/fixtures/public_traces.json`），采用逐推理步精确最长公共前缀（LCP）KV 计费仿真，完整覆盖 DeepSeek-V3 / Claude Sonnet 4 / GPT-4.1 三套价目、5 条基线对照臂与 5 组单模块消融（`npm run bench:public`）。
   - 新增兼容 LongMemEval-S 的 60 题标准化长记忆基准（`eval/fixtures/longmem_mini_60.json`，`npm run bench:longmem`），支持零成本 `--offline-oracle` 与真模型 `--live --out <path>` 评估。
   - 为两套基准新增 `--assert` 回归断言门禁并接入 `.github/workflows/ci.yml`。
-- **`@resido/mcp` v0.5 齐平、生命周期自动钩子与一键 `init` CLI（`@resido/mcp`）**：
-  - 升级 `resido_status` 输出 Schema v12 闭环遥测（`snrAfterStats`、`reReadMisses`、`reReadMissRate`），并在 `resido_snr_check` 新增可选 `cache_hit_ratio` 与唯一真源 `kvMutationRoi` 建议。
-  - 新增零外部依赖、严格 Fail-Soft 的 CLI 子命令：`resido-mcp hook user-prompt`（Claude Code `UserPromptSubmit` `<3 ms` FTS5 主动召回）、`resido-mcp hook pre-compact`（Claude Code `PreCompact` Tier 0/0.5 快照护栏）以及 `resido-mcp init --client claude-code|cursor [--dry-run|--apply]` 非破坏式接入命令。
+- **`@resido/mcp` v0.5 齐平、跨会话冲突提示、生命周期钩子与 `init` / `inspect` CLI（`@resido/core`、`@resido/mcp`、`@resido/dsh`）**：
+  - 升级 `resido_status` 输出 Schema v12 闭环遥测（`snrAfterStats`、`reReadMisses`、`reReadMissRate`、`projectConflictsCount`），并在 `resido_snr_check` 新增可选 `cache_hit_ratio` 与唯一真源 `kvMutationRoi` 建议。
+  - 在 `@resido/core/store` 新增零 LLM 跨会话项目记忆冲突探测器（`detectMemoryConflict` / `findProjectMemoryConflicts` / `listProjectConflicts`），在 `resido_remember` 返回只读 `conflictCandidates` / `conflictHint` 并在 `/api/resido/v2/workspace` 透出 `projectConflicts`（绝不静默覆盖旧规则）。
+  - 新增零外部依赖、严格 Fail-Soft 的 CLI 子命令：`resido-mcp hook user-prompt`（Claude Code `UserPromptSubmit` `<3 ms` FTS5 主动召回）、`resido-mcp hook pre-compact`（Claude Code `PreCompact` Tier 0/0.5 快照护栏）、`resido-mcp init --client claude-code|cursor [--dry-run|--apply]` 非破坏式接入，以及 `resido-mcp inspect [--json] [--web [--port <n>]]`（终端诊断摘要 + 仅监听 `127.0.0.1` 的只读单页浏览器视图）。
 - **超长单轮 `sub-turn` 异步预蒸馏（`@resido/dsh`）**：
   - 新增 `maybeSubTurnPreDistill` 与精确前缀复用（`matchSubTurnPre`）：单轮噪声达 `0.68×` 门槛时在后台非阻塞预热（不持有 `activeSessions` 锁、不阻塞 `pruner.js`），正式触发时自动合流在途请求并将折叠区间精确收敛至已平衡前缀，实现零信息丢失的 `<50 ms` 秒级换页。
   - 修复 `maybeSubTurnRefresh` 前置步数门槛，恢复 `step 6..11` 复合 `subturn-early-storm` 提前止暴生效。
@@ -35,7 +36,12 @@
 - **跨轮动态 Token 尾窗、`skill` 保护与自定义工具语义覆盖（`@resido/core`、`@resido/dsh`）**：
   - 新增 `resolveDynamicKeepTurns`（`tailTokenBudget` 默认 `24,000 × elasticScale`，设为 `0` 退回固定轮数）：倒数第 2 轮为巨轮时自动收缩 `2→1`、连续轻量短对话自动扩展 `2→3`，不越权干预冷启 A/C 边界。
   - 将 `skill` 工具纳入默认 `HIGH_SIGNAL` 保护，持久化 `waterlineBulkRatio` / `waterlineHighValueRatio` 与支持 `*` 通配符的 `toolClassOverrides`（同步贯通 `pruner.js` 与 Tier 0.5 `reduceExecutionState`），并同步至 5 语言策略设置页。
-- **回归验收扩展（`smoke_v73`–`smoke_v77` + 扩展 `smoke_mcp`）**：全仓回归扩展至 **36/36 套件全绿**，并接入公开基准与 LongMemEval 回归门禁。
+- **回归验收扩展（`smoke_v73`–`smoke_v79` + 扩展 `smoke_mcp`）**：全仓回归扩展至 **38/38 套件全绿**，并接入公开基准、LongMemEval 回归门禁与隔离 tarball CLI 校验。
+
+### 修复与加固（Fixed & Hardened）
+- **核心存储与状态语义（`@resido/core`）**：将 `PRAGMA busy_timeout = 5000` 提前至建库首条 PRAGMA/DDL 之前；新增真正的 `readOnly: true` / `bypassSingleton` 连接隔离；在全部 4 条 SQLite 记忆写入/更新路径统一接入 `redactSecrets()`；修复快照回滚误覆写换页后对 `user_locked` 记忆的手工修订；修复 `undoLastCuration` 被 `rollback_restore` 审计行永久卡死的问题；补通 `evaluateSubTurnTrigger` 的 `preserveSeqs` 透传（兼容 `Array` 与 `Set`）；修复 `execution.js` 将折叠未完成项虚报为 `completed` 的计数偏差。
+- **MCP 安全、召回排序与遥测（`@resido/mcp`）**：修复 `resido_recall` 误读 `computeFeedbackMultiplier` 为对象导致的 `NaN` 排序与无关查询污染 `recallHits` 问题；在 `resido_evolve` 与 `resido_govern` 强制执行 `project_key` / `session_id` 越权隔离（阻断跨项目/跨会话 IDOR）；修复 `hook user-prompt` 写入 `recall_events` 的字段错配；加固 `init` CLI `--db` 路径的 POSIX/Windows 安全转义；加固 `inspect --web`（真只读库连接、本地 `Host` DNS Rebinding 防护 `403`、`X-Frame-Options`/`CSP` 安全头、属性 XSS 转义及 `/api/lineage` 作用域防枚举 `404`）。
+- **DSH 运行时安全与缓存一致性（`@resido/dsh`）**：在 `gate.js` 补齐 `FALLBACK_RULES` 避免回退抛 `ReferenceError`；将 `cockpitCache` 提升至 `registerV2Routes` 顶部并在全部写接口即刻失效（移除只读 `GET /source` 的误清）；在 `/v2/cockpit` 补全 `snrAfterStats` 透传；将 `adopt-cold` 的 `403` 路径围栏前置到 `404` 存在性探测之前；在 `resido_ingest`/`resido_report` 补齐 `sessionsRoot` 路径围栏；修复 `pulseCollector` 与 `index.js` 对真实 `compact-checkpoint` 事件与 `shadowedTokenCount` 的识别；加固 `readSessionTitle` 防路径穿越；插件 `dispose` 在存在在途异步蒸馏时延后关闭 SQLite；`restoreFromTailBackup` 拒绝越界 `truncateOffset` 防止零填充破坏 Zstd 帧。
 
 ---
 

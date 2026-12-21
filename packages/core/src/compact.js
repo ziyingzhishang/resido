@@ -233,9 +233,11 @@ export function resolveDynamicKeepTurns(events, turnStarts, opts = {}) {
 export function selectShadowSpan(nodes, eventAt, opts = {}) {
   const baseKeep = Number.isInteger(opts.keepRecentTurns) && opts.keepRecentTurns > 0
     ? opts.keepRecentTurns : 2;
+  const rawPreserve = Array.isArray(opts.preserveSeqs)
+    ? opts.preserveSeqs
+    : (opts.preserveSeqs && typeof opts.preserveSeqs[Symbol.iterator] === "function" ? [...opts.preserveSeqs] : []);
   const preserve = new Set(
-    (Array.isArray(opts.preserveSeqs) ? opts.preserveSeqs : [])
-      .map((s) => Number(s)).filter((s) => Number.isFinite(s)));
+    rawPreserve.map((s) => Number(s)).filter((s) => Number.isFinite(s)));
   if (!Array.isArray(nodes) || nodes.length === 0) return null;
 
   const events = nodes.map((s) => eventAt(s));
@@ -376,9 +378,11 @@ export function selectSubTurnShadowSpan(nodes, eventAt, opts = {}) {
   const retainTailTokens = Math.max(2000, Number(opts.retainTailTokens) || 16000);
   const minFoldSteps = Math.max(2, Number(opts.minFoldSteps) || 6);
   const protectUserTurnImages = opts.protectUserTurnImages !== false;
+  const rawPreserve = Array.isArray(opts.preserveSeqs)
+    ? opts.preserveSeqs
+    : (opts.preserveSeqs && typeof opts.preserveSeqs[Symbol.iterator] === "function" ? [...opts.preserveSeqs] : []);
   const preserve = new Set(
-    (Array.isArray(opts.preserveSeqs) ? opts.preserveSeqs : [])
-      .map((s) => Number(s)).filter((s) => Number.isFinite(s)));
+    rawPreserve.map((s) => Number(s)).filter((s) => Number.isFinite(s)));
   if (!Array.isArray(nodes) || nodes.length < 6) return null;
 
   const events = nodes.map((s) => eventAt(s));

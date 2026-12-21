@@ -562,7 +562,7 @@ export function createLivePulseCollector(opts = {}) {
       if (!sid) return;
       const now = Date.now();
       const evType = String((event && event.type) || "");
-      const isPage = evType === "compaction/checkpoint";
+      const isPage = isCheckpointEvent(event) || evType === "compaction/checkpoint";
       const isPrune = evType === "compaction/prune";
       const evKind = isPage ? "page" : isPrune ? "prune" : (evType === "turn/end" || evType === "assistant/message") ? "step" : null;
       if (!evKind) return;
@@ -584,7 +584,11 @@ export function createLivePulseCollector(opts = {}) {
       })();
       if (!snap) return;
 
-      const deltaTokens = Math.max(0, Math.round(Number((event && (event.savedTokens || event.deltaTokens)) || 0)));
+      const deltaTokens = Math.max(0, Math.round(Number(
+        (event && event.data && event.data.shadowedTokenCount)
+        ?? (event && (event.savedTokens ?? event.deltaTokens))
+        ?? 0
+      )));
       const nb = snap.noiseBreakdown && typeof snap.noiseBreakdown === "object" ? snap.noiseBreakdown : null;
       const snapNoise = snap.noiseTokens != null
         ? snap.noiseTokens
@@ -1000,6 +1004,7 @@ export function registerV2Routes(ctx, opts) {
     return false;
   }
 
+  const cockpitCache = new Map(); // key -> { ts, text }（所有写接口即刻失效，避免 2s 内读到旧聚合态）
   const disposers = [];
   const registerOne = (spec) => {
     const origFetch = spec && spec.fetch;
@@ -1290,6 +1295,13 @@ export function registerV2Routes(ctx, opts) {
         const promotionSuggestions = (sid && typeof store.getPromotionSuggestions === "function")
           ? store.getPromotionSuggestions(sid)
           : [];
+        const projectConflicts = (typeof store.listProjectConflicts === "function")
+          ? store.listProjectConflicts({
+              projectKey: liveCwd || (sid ? store.getSessionProjectKey(sid) : null) || undefined,
+              sessionId: sid || undefined,
+              limit: 10,
+            })
+          : [];
 
         // Phase 3：为携带 supersedesId 的活跃记忆附带被替代旧版摘要（零额外 N+1 HTTP 请求）
         const enrichedMemories = (memories || []).map((m) => {
@@ -1310,6 +1322,7 @@ export function registerV2Routes(ctx, opts) {
           recallSummary,
           recentRecalls,
           promotionSuggestions,
+          projectConflicts,
           hostInstructions,
           liveSyncStatus,
           mustKeep: mk,
@@ -1367,6 +1380,7 @@ export function registerV2Routes(ctx, opts) {
           scopes: [scope],
           projectKeys: [projectKey],
         });
+        cockpitCache.clear();
         return json({ ok: true, memory, sync });
       } catch (e) {
         return json({ ok: false, error: String((e && e.message) || e) }, 400);
@@ -1410,6 +1424,7 @@ export function registerV2Routes(ctx, opts) {
             scopes: [prev && prev.scope, res.created && res.created.scope].filter(Boolean),
             projectKeys: [prev && prev.projectKey, res.created && res.created.projectKey].filter(Boolean),
           });
+          cockpitCache.clear();
           return json({ ok: true, memory: res.created, superseded: res.superseded, sync });
         }
         let patch = {};
@@ -1444,6 +1459,7 @@ export function registerV2Routes(ctx, opts) {
           scopes: [prev && prev.scope, memory && memory.scope].filter(Boolean),
           projectKeys: [prev && prev.projectKey, memory && memory.projectKey].filter(Boolean),
         });
+        cockpitCache.clear();
         return json({ ok: true, memory, sync });
       } catch (e) {
         return json({ ok: false, error: String((e && e.message) || e) }, 400);
@@ -1471,6 +1487,7 @@ export function registerV2Routes(ctx, opts) {
             scopes,
             projectKeys: pks,
           });
+          cockpitCache.clear();
           return json({ ...res, sync });
         }
         return json(res);
@@ -1514,7 +1531,6 @@ export function registerV2Routes(ctx, opts) {
             tokens: estimateWorksetTokens(txt),
           });
         }
-        cockpitCache.clear();
         return json({ ok: true, live: true, items });
       } catch (e) {
         return json({ ok: false, error: String((e && e.message) || e) }, 500);
@@ -1704,6 +1720,7 @@ export function registerV2Routes(ctx, opts) {
             return json({ ok: false, error: "换页器未就绪" }, 503);
           }
           const r = await dist.manualRefresh(sess, { mode: action === "apply-memories" ? "apply-memories" : "distill" });
+          cockpitCache.clear();
           return json({ ok: !!r.applied, ...r });
         }
         if (action === "rollback") {
@@ -1719,10 +1736,12 @@ export function registerV2Routes(ctx, opts) {
             force: !!(body && body.force),
             memoriesOnly: !!(body && body.memoriesOnly),
           });
+          cockpitCache.clear();
           return json(res, res && res.code === "session-live" ? 409 : 200);
         }
         if (action === "prune") {
           store.pruneRetention();
+          cockpitCache.clear();
           return json({
             ok: true,
             maintenance: typeof store.previewMaintenance === "function" ? store.previewMaintenance() : null,
@@ -1731,6 +1750,7 @@ export function registerV2Routes(ctx, opts) {
         }
         if (action === "prune-noise") {
           const res = typeof store.pruneNoiseLogs === "function" ? store.pruneNoiseLogs() : { totalDeleted: 0 };
+          cockpitCache.clear();
           return json({
             ok: true,
             ...res,
@@ -1740,6 +1760,7 @@ export function registerV2Routes(ctx, opts) {
         }
         if (action === "prune-snapshots") {
           const res = pruneSnapshotsNative(bridgeDir);
+          cockpitCache.clear();
           return json({
             ok: true,
             ...res,
@@ -1758,15 +1779,18 @@ export function registerV2Routes(ctx, opts) {
             const hit = cands.find((c) => c.sessionId === sid);
             if (hit) filePath = hit.filePath;
           }
-          if (!filePath || !fs.existsSync(filePath)) {
-            return json({ ok: false, error: "未找到指定的历史会话文件: " + (sid || filePath || "(空)") }, 404);
+          if (!filePath) {
+            return json({ ok: false, error: "未找到指定的历史会话文件: " + (sid || "(空)") }, 404);
           }
-          // 路径围栏：只允许读取 sessionsRoot 目录内的会话文件，杜绝任意文件读取/路径穿越
+          // 路径围栏（先于存在性探测执行，杜绝跨目录文件存在性侧信道与任意文件读取）
           const resolvedFile = (() => {
             try { return fs.realpathSync(filePath); } catch { return path.resolve(filePath); }
           })();
           if (resolvedFile !== allowedRoot && !resolvedFile.startsWith(allowedRoot + path.sep)) {
             return json({ ok: false, error: "会话文件路径越界，拒绝读取" }, 403);
+          }
+          if (!fs.existsSync(resolvedFile)) {
+            return json({ ok: false, error: "未找到指定的历史会话文件: " + (sid || filePath) }, 404);
           }
           const llm = ctx && (ctx.llm ?? (typeof ctx.get === "function" && ctx.get("llm")));
           const res = await adoptColdSessionFile({
@@ -1779,12 +1803,12 @@ export function registerV2Routes(ctx, opts) {
             promoteProject: body && body.promoteProject !== undefined ? !!body.promoteProject : true,
             dryRun: !!(body && body.dryRun),
           });
+          cockpitCache.clear();
           return json({
             ...res,
             dbStats: store.stats(),
           });
         }
-        cockpitCache.clear();
         return json({ ok: false, error: "不支持的动作: " + action }, 400);
       } catch (e) {
         return json({ ok: false, error: String((e && e.message) || e) }, 500);
@@ -1793,7 +1817,6 @@ export function registerV2Routes(ctx, opts) {
   });
 
   // 9. GET/POST /api/contextledger/v2/settings — 统一策略与模型配置
-  const cockpitCache = new Map(); // key -> { ts, text }（保存设置时即刻失效，避免 2s 内读到旧 engineStatus）
   reg({
     path: "/api/resido/v2/settings",
     methods: ["GET", "HEAD", "POST"],
@@ -2167,6 +2190,7 @@ export function registerV2Routes(ctx, opts) {
           multiTurn: analytics.multiTurn || null,
           ...(analytics.sessionDetail ? { sessionDetail: analytics.sessionDetail } : {}),
           snrBeforeStats: analytics.snrBeforeStats,
+          snrAfterStats: analytics.snrAfterStats || null,
           triggerDist: analytics.triggerDist,
           distillModes: analytics.distillModes,
           skipReasons: analytics.skipReasons,

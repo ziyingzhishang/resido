@@ -157,6 +157,30 @@ try {
   assert.ok(mcpOk);
   console.log("  ✓ Isolated @resido/mcp binary passed stdio handshake & tools/list (8 tools)");
 
+  // Verify isolated CLI subcommands (init --dry-run, hook user-prompt fail-soft, inspect --json)
+  const initDryRes = spawnSync(process.execPath, [mcpBin, "init", "--client", "claude-code", "--cwd", appDir, "--json"], {
+    encoding: "utf8",
+  });
+  assert.equal(initDryRes.status, 0, `isolated init --dry-run failed: ${initDryRes.stderr}`);
+  const initDryJson = JSON.parse(initDryRes.stdout);
+  assert.equal(initDryJson.mode, "dry-run");
+  assert.equal(initDryJson.applied, false);
+
+  const hookRes = spawnSync(process.execPath, [mcpBin, "hook", "user-prompt", "--db", dbPath], {
+    input: JSON.stringify({ prompt: "hello", cwd: appDir, session_id: "pack-test" }),
+    encoding: "utf8",
+  });
+  assert.equal(hookRes.status, 0, `isolated hook user-prompt failed: ${hookRes.stderr}`);
+
+  const inspRes = spawnSync(process.execPath, [mcpBin, "inspect", "--db", dbPath, "--project", appDir, "--json"], {
+    encoding: "utf8",
+  });
+  assert.equal(inspRes.status, 0, `isolated inspect --json failed: ${inspRes.stderr}`);
+  const inspJson = JSON.parse(inspRes.stdout);
+  assert.equal(inspJson.exists, true);
+  assert.equal(inspJson.db.schemaVersion, 12);
+  console.log("  ✓ Isolated @resido/mcp CLI subcommands verified (init --dry-run, hook user-prompt, inspect --json)");
+
   console.log("\n✅ ALL 3 TARBALLS PASSED ISOLATED PACKAGING & RUNTIME VERIFICATION.");
 } finally {
   fs.rmSync(tmpDir, { recursive: true, force: true });
