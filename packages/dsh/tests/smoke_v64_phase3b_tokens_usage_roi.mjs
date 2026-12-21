@@ -62,8 +62,9 @@ try {
   ok(u2 && u2.inputTokens === 3000 && u2.outputTokens === 500 && u2.cachedInputTokens === 1500,
     "支持 OpenAI snake_case + prompt_tokens_details.cached_tokens");
   const u3 = extractStreamUsage({ type: "finish", reason: { kind: "stop", usage: { input_tokens: 2800, output_tokens: 310, cache_read_input_tokens: 900 } } });
-  ok(u3 && u3.inputTokens === 2800 && u3.outputTokens === 310 && u3.cachedInputTokens === 900,
-    "支持 Anthropic cache_read_input_tokens 嵌套在 finish.reason.usage");
+  // Anthropic Messages API 官方规范：input_tokens 为未命中部分，总输入 = input_tokens(2800) + cache_read_input_tokens(900) = 3700
+  ok(u3 && u3.inputTokens === 3700 && u3.outputTokens === 310 && u3.cachedInputTokens === 900,
+    "支持 Anthropic cache_read_input_tokens 嵌套在 finish.reason.usage（additive 总输入=3700）");
   const u4 = extractStreamUsage({
     type: "finish",
     usage: { inputTokens: 805, outputTokens: 282, totalTokens: 73628, cacheReadTokens: 72541 },

@@ -59,6 +59,22 @@ console.log("\n[1] JSON-RPC 2.0 stdio framing (NDJSON & Content-Length & multi-b
   ok(got.length === 2, `parsed both NDJSON and Content-Length frames (${got.length})`);
   ok(got[0].framing === "ndjson" && got[0].m.params.note === "注意力预算测试", "NDJSON multi-byte UTF-8 reassembled cleanly");
   ok(got[1].framing === "content-length" && got[1].m.params.note === "宪法不变量", "Content-Length multi-byte UTF-8 reassembled cleanly");
+
+  // Wave 2 protocol hardening: Content-Type header before Content-Length + maxBufferBytes cap
+  const gotCt = [];
+  const parseErrs = [];
+  const parser2 = createStdioFrameParser({
+    maxBufferBytes: 4096,
+    onMessage: (msg, framing) => gotCt.push({ msg, framing }),
+    onParseError: (err) => parseErrs.push(err),
+  });
+  const ctBody = JSON.stringify({ jsonrpc: "2.0", id: 9, method: "ping" });
+  parser2.push(`Content-Type: application/vscode-jsonrpc; charset=utf-8\r\nContent-Length: ${Buffer.byteLength(ctBody)}\r\n\r\n${ctBody}`);
+  ok(gotCt.length === 1 && gotCt[0].msg.id === 9 && gotCt[0].framing === "content-length",
+    "protocol parser supports Content-Type header preceding Content-Length");
+  parser2.push("x".repeat(5000));
+  ok(parseErrs.length >= 1 && /exceeds max frame limit/i.test(parseErrs[0].message),
+    "protocol parser enforces maxBufferBytes cap against unbounded memory growth");
 }
 
 // ── 2. Real Subprocess MCP Client Harness ────────────────────────────────────
@@ -150,6 +166,14 @@ try {
   const toolNames = listTools.result.tools.map((t) => t.name);
   ok(toolNames.length === 8 && toolNames.includes("resido_workset") && toolNames.includes("resido_snr_check") && toolNames.includes("resido_fold"),
     `tools/list exposes all 8 resido_* tools (${toolNames.join(", ")})`);
+
+  // Wave 2 MCP spec compliance: unknown tool -> -32602, unknown resource -> -32002
+  const unknownToolResp = await client.request("tools/call", { name: "nonexistent_tool", arguments: {} });
+  ok(unknownToolResp.error && unknownToolResp.error.code === -32602,
+    "tools/call returns JSON-RPC -32602 (INVALID_PARAMS) for unknown tool");
+  const unknownResResp = await client.request("resources/read", { uri: "resido://does-not-exist" });
+  ok(unknownResResp.error && unknownResResp.error.code === -32002,
+    "resources/read returns JSON-RPC -32002 (RESOURCE_NOT_FOUND) for unknown URI");
 
   // ── 3. resido_remember + Tier-0a/0b + Secret Redaction ─────────────────────
   console.log("\n[3] resido_remember: Tier-0a/0b constitutional invariants & secret redaction");
@@ -718,6 +742,11 @@ try {
   } finally {
     await web.close();
   }
+
+  // CLI: unknown subcommand exits immediately with status 1 instead of hanging as stdio server
+  const badSub = spawnSync(process.execPath, [BIN, "bogus-subcommand"], { encoding: "utf8", timeout: 5000 });
+  ok(badSub.status === 1 && badSub.stderr.includes("Unknown subcommand: bogus-subcommand"),
+    "CLI rejects unknown subcommand immediately with exit 1 instead of hanging");
 } finally {
   fs.rmSync(tmpDir, { recursive: true, force: true });
 }

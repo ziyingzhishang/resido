@@ -360,11 +360,12 @@ function buildArmMessages(arm, scenario, task) {
     { role: "system", content: sys },
     { role: "user", content: "<compacted-summary>\n" + scenario.clWorkset + "\n</compacted-summary>" },
     ...scenario.recentTail.map((m) => ({ role: m.role, content: m.text })),
-    { role: "user", content: task.question },
   ];
   if (recall.injected && recall.recallText) {
+    // 召回块放在用户问题之前，符合真实 runtime-context 注入顺序且避免 --offline-oracle 剔除末条问题时误删召回块
     msgs.push({ role: "user", content: recall.recallText });
   }
+  msgs.push({ role: "user", content: task.question });
   return { messages: msgs, recall };
 }
 
@@ -571,8 +572,12 @@ async function main() {
       const recall = Array.isArray(built) ? null : built.recall;
       const joinedPrompt = messages.map((m) => m.content).join("\n");
       const estPromptTok = estimateTokens(joinedPrompt);
+      // --offline-oracle 仅评估「发给模型的历史上下文」，严格排除末条用户题干，杜绝题干关键词自匹配虚假通过
+      const contextWithoutQuestion = messages.length > 1
+        ? messages.slice(0, -1).map((m) => m.content).join("\n")
+        : joinedPrompt;
 
-      let evaluatedText = joinedPrompt;
+      let evaluatedText = contextWithoutQuestion;
       let promptTokens = estPromptTok;
       let completionTokens = 0;
       let latencyMs = 0;

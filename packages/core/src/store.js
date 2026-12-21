@@ -261,19 +261,21 @@ const CONFLICT_STOPWORDS = new Set([
   "方案", "规则", "约束", "要求", "确保", "避免", "需要", "已经", "不再", "改为", "作为",
 ]);
 
-const NEG_POLARITY_RE = /(?:严禁|禁止|不得|绝不|不要|不可|禁用|放弃|移除|取消|淘汰|不再使用|must\s+not|never|forbidden|do\s+not|don't|disallow|ban\b|deprecated)/i;
+const NEG_POLARITY_RE = /(?:严禁|禁止|不得|绝不|不要|不可|不允许|不启用|禁用|放弃|移除|取消|淘汰|不再使用|must\s+not|never|forbidden|do\s+not|don't|disallow|disable(?:d)?|ban\b|deprecated)/i;
 const POS_POLARITY_RE = /(?:允许|必须|采用|使用|开启|启用|保留|allow(?:ed)?|must\s+(?!not)|always|enable(?:d)?|require(?:d)?)/i;
 const REPLACE_CUE_RE = /(?:instead\s+of|rather\s+than|replaces?|replacing|migrate[sd]?\s+from|switch(?:ed)?\s+(?:from|to)|替代|取代|改用|改为|替换|迁移自|不再使用)/i;
 const VALUE_TOKEN_RE = /\b(?:tls\s*v?\d+(?:\.\d+)*|v\d+(?:\.\d+)+|\d+(?:\.\d+)?(?:ms|sec|s|min|m|h|d|kb|mb|gb|tb|rpm|qps|rps|%|k)?)\b/gi;
+const DATE_OR_LINE_NOISE_RE = /\b\d{4}[-/]\d{1,2}[-/]\d{1,2}(?:[t ]\d{1,2}:\d{2}(?::\d{2})?z?)?\b|\b\d{1,2}:\d{2}(?::\d{2})?\b|(?<=\.[a-z0-9]{1,5}):\d+(?:-\d+)?\b|\bline\s+\d+\b|\bl\d+(?:-l?\d+)?\b/gi;
 const IDENT_TOKEN_RE = /[a-z][a-z0-9_./:-]{2,36}/gi;
 
 function extractConflictFeatures(text) {
   const raw = String(text || "").trim();
   const lower = raw.toLowerCase();
 
-  // Extract explicit numeric/version/port/duration values
+  // Extract explicit numeric/version/port/duration values (excluding dates, timestamps, and file line numbers)
+  const valueScanText = lower.replace(DATE_OR_LINE_NOISE_RE, " ");
   const values = new Set();
-  for (const m of lower.match(VALUE_TOKEN_RE) || []) {
+  for (const m of valueScanText.match(VALUE_TOKEN_RE) || []) {
     const clean = m.replace(/\s+/g, "").trim();
     if (clean && !/^(?:v?0|1)$/.test(clean)) values.add(clean);
   }
@@ -326,8 +328,8 @@ export function detectMemoryConflict(textA, textB, opts = {}) {
   const crossConstraintDecision = (slotA === "constraint" && slotB === "decision") || (slotA === "decision" && slotB === "constraint");
   if (!sameSlot && !crossConstraintDecision) return noHit;
 
-  const fa = extractConflictFeatures(a);
-  const fb = extractConflictFeatures(b);
+  const fa = (opts && opts.featA) || extractConflictFeatures(a);
+  const fb = (opts && opts.featB) || extractConflictFeatures(b);
 
   const sharedIdents = [...fa.idents].filter((x) => fb.idents.has(x));
   const sharedCjk = [...fa.cjk].filter((x) => fb.cjk.has(x));
@@ -589,6 +591,7 @@ export function openStore(bridgeDir, opts = {}) {
     : new DatabaseSync(dbPath);
   // 必须在任何可能争锁的 PRAGMA（尤其是 journal_mode=WAL）与 DDL 之前第一时间设置 busy_timeout
   db.exec("PRAGMA busy_timeout = 5000;");
+  db.exec("PRAGMA temp_store = MEMORY;");
   if (!readOnly) {
     // 对全新空库默认开启 INCREMENTAL auto_vacuum（须在首页创建前执行），后续由 pruneRetention 非阻塞逐页回收磁盘空间
     try {
@@ -751,6 +754,10 @@ export function openStore(bridgeDir, opts = {}) {
       if (!ckCols12.has("re_read_targets_json")) db.exec("ALTER TABLE checkpoints ADD COLUMN re_read_targets_json TEXT");
       setMeta("schema_version", "12");
     }
+    // 幂等补齐性能复合索引（不升 Schema 版本，兼容所有存量库并消除回滚/撤销/清理全表扫描）
+    db.exec("CREATE INDEX IF NOT EXISTS idx_memories_checkpoint ON memories(checkpoint_id)");
+    db.exec("CREATE INDEX IF NOT EXISTS idx_curation_session_id ON curation_log(session_id, id DESC)");
+    db.exec("CREATE INDEX IF NOT EXISTS idx_gate_verdict_ts ON gate_events(verdict, created_at)");
   })();
 
   function escapeLike(s) {
@@ -1211,7 +1218,7 @@ export function openStore(bridgeDir, opts = {}) {
       } catch { /* FTS 容错 → LIKE 兜底 */ }
     }
 
-    // 2) CJK / 子串 LIKE 检索（精准命中中文短语、路径片段与语义检索标签 tags）
+    // 2) CJK / 子串 LIKE 检索（拆分 session 与 shared 两分支 UNION ALL，确保命中各自复合索引而非全库扫表）
     const likeTerms = (terms.length ? terms : raw.split(/[\s,，。；;？?!！:：/]+/))
       .map((t) => String(t || "").trim())
       .filter((t) => t.length >= 2)
@@ -1219,10 +1226,23 @@ export function openStore(bridgeDir, opts = {}) {
     if (out.length < lim && likeTerms.length) {
       for (const term of likeTerms) {
         const pat = "%" + escapeLike(term) + "%";
-        const sql = `SELECT m.* FROM memories m
-                     WHERE ${poolWhere} AND (m.content LIKE ? ESCAPE '\\' OR m.tags LIKE ? ESCAPE '\\')
-                     ORDER BY m.user_locked DESC, m.updated_at DESC LIMIT ?`;
-        const rows = db.prepare(sql).all(...poolParams, pat, pat, lim - out.length);
+        const remain = lim - out.length;
+        const sql = sid
+          ? `SELECT * FROM (
+               SELECT m.* FROM memories m
+               WHERE m.session_id = ? AND m.scope = 'session' AND m.status IN ('archived', 'resolved')
+                 AND ${notSuperseded} AND (m.content LIKE ? ESCAPE '\\' OR m.tags LIKE ? ESCAPE '\\')
+               UNION ALL
+               SELECT m.* FROM memories m
+               WHERE ${sf.sql} AND m.status = 'active'
+                 AND (m.content LIKE ? ESCAPE '\\' OR m.tags LIKE ? ESCAPE '\\')
+             ) ORDER BY user_locked DESC, updated_at DESC LIMIT ?`
+          : `SELECT m.* FROM memories m
+             WHERE ${poolWhere} AND (m.content LIKE ? ESCAPE '\\' OR m.tags LIKE ? ESCAPE '\\')
+             ORDER BY m.user_locked DESC, m.updated_at DESC LIMIT ?`;
+        const rows = sid
+          ? db.prepare(sql).all(sid, pat, pat, ...sf.params, pat, pat, remain)
+          : db.prepare(sql).all(...poolParams, pat, pat, remain);
         pushRows(rows);
         if (out.length >= lim) break;
       }
@@ -1230,10 +1250,21 @@ export function openStore(bridgeDir, opts = {}) {
 
     // 3) 若候选池规模较小且尚未凑满，补充最近归档/共享记忆交由上层细粒度 2-gram 精排
     if (out.length < Math.min(lim, 12)) {
-      const sql = `SELECT m.* FROM memories m
-                   WHERE ${poolWhere}
-                   ORDER BY m.user_locked DESC, m.updated_at DESC LIMIT ?`;
-      const rows = db.prepare(sql).all(...poolParams, Math.min(lim - out.length, 16));
+      const cap = Math.min(lim - out.length, 16);
+      const sql = sid
+        ? `SELECT * FROM (
+             SELECT m.* FROM memories m
+             WHERE m.session_id = ? AND m.scope = 'session' AND m.status IN ('archived', 'resolved') AND ${notSuperseded}
+             UNION ALL
+             SELECT m.* FROM memories m
+             WHERE ${sf.sql} AND m.status = 'active'
+           ) ORDER BY user_locked DESC, updated_at DESC LIMIT ?`
+        : `SELECT m.* FROM memories m
+           WHERE ${poolWhere}
+           ORDER BY m.user_locked DESC, m.updated_at DESC LIMIT ?`;
+      const rows = sid
+        ? db.prepare(sql).all(sid, ...sf.params, cap)
+        : db.prepare(sql).all(...poolParams, cap);
       pushRows(rows);
     }
 
@@ -1293,6 +1324,7 @@ export function openStore(bridgeDir, opts = {}) {
     if ((Number(ev && ev.hitCount) || 0) > 0 && items.length > 0) {
       recordMemoryRecallOutcome({ hitIds: items.map((x) => x && x.id).filter(Boolean), now });
     }
+    maybeTickLogMaintenance();
     return hydrateRecallEvent(db.prepare("SELECT * FROM recall_events WHERE id = ?").get(id));
   }
 
@@ -1317,7 +1349,7 @@ export function openStore(bridgeDir, opts = {}) {
       params.push(Number(filter.beforeTs));
     }
     const where = conds.length ? ("WHERE " + conds.join(" AND ")) : "";
-    const lim = Math.max(1, Math.min(200, Number(filter.limit) || 50));
+    const lim = Math.max(1, Math.min(1000, Number(filter.limit) || 50));
     return db.prepare(`SELECT * FROM recall_events ${where} ORDER BY created_at DESC, rowid DESC LIMIT ?`)
       .all(...params, lim).map(hydrateRecallEvent);
   }
@@ -1994,7 +2026,7 @@ export function openStore(bridgeDir, opts = {}) {
       conds.push("status != 'skipped'");
     }
     const where = conds.length ? ("WHERE " + conds.join(" AND ")) : "";
-    const lim = Math.max(1, Math.min(200, Number(opts.limit) || 50));
+    const lim = Math.max(1, Math.min(1000, Number(opts.limit) || 50));
     const rows = db.prepare(`SELECT * FROM checkpoints ${where} ORDER BY created_at DESC, rowid DESC LIMIT ?`)
       .all(...params, lim);
     return rows.map(hydrateCheckpoint);
@@ -2022,6 +2054,7 @@ export function openStore(bridgeDir, opts = {}) {
       Number(ev && ev.checkMs) || 0,
       now,
     );
+    maybeTickLogMaintenance();
   }
 
   function listGateEvents(opts = {}) {
@@ -2038,7 +2071,7 @@ export function openStore(bridgeDir, opts = {}) {
       conds.push("verdict NOT IN ('optimal', 'optimal_agg')");
     }
     const where = conds.length ? ("WHERE " + conds.join(" AND ")) : "";
-    const lim = Math.max(1, Math.min(200, Number(opts.limit) || 50));
+    const lim = Math.max(1, Math.min(1000, Number(opts.limit) || 50));
     const rows = db.prepare(`SELECT * FROM gate_events ${where} ORDER BY created_at DESC, id DESC LIMIT ?`)
       .all(...params, lim);
     return rows.map(hydrateGateEvent);
@@ -2307,9 +2340,20 @@ export function openStore(bridgeDir, opts = {}) {
   }
 
   let _writeCounter = 0;
+  let _logEventCounter = 0;
   let _lastMaintainAt = Date.now();
   const AUTO_MAINTAIN_WRITES = 150;
+  const AUTO_MAINTAIN_LOG_EVENTS = 500;
   const AUTO_MAINTAIN_MS = 30 * 60 * 1000;
+
+  /** 非换页高频事件（gate_events / recall_events）低频触发维护检查，防止永不换页的长会话日志无界膨胀。 */
+  function maybeTickLogMaintenance() {
+    _logEventCounter += 1;
+    if (_logEventCounter >= AUTO_MAINTAIN_LOG_EVENTS) {
+      _logEventCounter = 0;
+      maybeAutoMaintain(false);
+    }
+  }
 
   /** 主动压缩 WAL 到主库文件（防止长驻进程下 ledger.db-wal 持续膨胀至主库数十倍）。 */
   function walCheckpoint(mode = "TRUNCATE") {
@@ -3542,6 +3586,8 @@ export function openStore(bridgeDir, opts = {}) {
       ).all().map((r) => ({ ...hydrateMemory(r), _rowid: Number(r._rowid) || 0 }));
     }
 
+    // 预提取每条活跃记忆的冲突特征（N 次而非 N*(N-1) 次，120 条记忆下减少 ~100× 正则计算）
+    const feats = rows.map((r) => (r ? extractConflictFeatures(cleanContent(r.content, 400)) : null));
     const pairs = [];
     for (let i = 0; i < rows.length; i++) {
       const a = rows[i];
@@ -3553,7 +3599,12 @@ export function openStore(bridgeDir, opts = {}) {
         if (a.scope === "project" && b.scope === "project" && a.projectKey && b.projectKey && a.projectKey !== b.projectKey) {
           continue;
         }
-        const res = detectMemoryConflict(a.content, b.content, { slotA: a.slot, slotB: b.slot });
+        const res = detectMemoryConflict(a.content, b.content, {
+          slotA: a.slot,
+          slotB: b.slot,
+          featA: feats[i],
+          featB: feats[j],
+        });
         if (!res.conflict) continue;
         const aIsOlder = (a.createdAt < b.createdAt) || (a.createdAt === b.createdAt && a._rowid <= b._rowid);
         const oldM = aIsOlder ? a : b;

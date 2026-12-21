@@ -225,19 +225,37 @@ function clampNum(v, fallback, lo, hi) {
   return Math.max(lo, Math.min(hi, n));
 }
 
+const _recallCfgCache = new Map();
+function statSig(p) {
+  try {
+    const st = fs.statSync(p, { bigint: true });
+    return `${st.mtimeNs}:${st.size}:${st.ino}`;
+  } catch {
+    return "missing";
+  }
+}
+
 export function readRecallConfig(bridgeDir) {
   const root = resolveDataRoot(bridgeDir);
+  const cfgPath = path.join(root, "recall.json");
+  const sig = statSig(cfgPath);
+  const hit = _recallCfgCache.get(root);
+  if (hit && hit.sig === sig) return { ...hit.val };
+
   let j = {};
   try {
-    j = JSON.parse(fs.readFileSync(path.join(root, "recall.json"), "utf8")) || {};
+    j = JSON.parse(fs.readFileSync(cfgPath, "utf8")) || {};
   } catch { j = {}; }
-  return {
+  const val = {
     enabled: j.enabled !== false,
     maxItems: Math.round(clampNum(j.maxItems, DEFAULT_RECALL_CONFIG.maxItems, 1, 10)),
     maxTokens: Math.round(clampNum(j.maxTokens, DEFAULT_RECALL_CONFIG.maxTokens, 100, 2000)),
     minScore: clampNum(j.minScore, DEFAULT_RECALL_CONFIG.minScore, 0.10, 0.90),
     dedupeThreshold: clampNum(j.dedupeThreshold, DEFAULT_RECALL_CONFIG.dedupeThreshold, 0.30, 0.98),
   };
+  if (_recallCfgCache.size >= 64) _recallCfgCache.clear();
+  _recallCfgCache.set(root, { sig, val });
+  return { ...val };
 }
 
 export function writeRecallConfig(bridgeDir, patch) {
@@ -252,8 +270,10 @@ export function writeRecallConfig(bridgeDir, patch) {
   };
   const root = resolveDataRoot(bridgeDir);
   fs.mkdirSync(root, { recursive: true });
-  fs.writeFileSync(path.join(root, "recall.json"), JSON.stringify(next, null, 2) + "\n");
-  return next;
+  const cfgPath = path.join(root, "recall.json");
+  fs.writeFileSync(cfgPath, JSON.stringify(next, null, 2) + "\n");
+  _recallCfgCache.set(root, { sig: statSig(cfgPath), val: next });
+  return { ...next };
 }
 
 /** 抽取有区分度的英文/符号标识符与中文 2-gram（零依赖、亚毫秒）。 */

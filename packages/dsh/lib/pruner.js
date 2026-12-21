@@ -118,11 +118,27 @@ function resolveThresholdTokensFromObj(obj, fallbackTok = DEFAULT_PRUNER_CONFIG.
   return fallbackTok;
 }
 
+const _prunerCfgCache = new Map();
+function statSig(p) {
+  try {
+    const st = fs.statSync(p, { bigint: true });
+    return `${st.mtimeNs}:${st.size}:${st.ino}`;
+  } catch {
+    return "missing";
+  }
+}
+
 export function readPrunerConfig(bridgeDir) {
   const root = resolveDataRoot(bridgeDir);
+  const cfgPath = path.join(root, "pruner.json");
+  const sig = statSig(cfgPath);
+  const hit = _prunerCfgCache.get(root);
+  if (hit && hit.sig === sig) {
+    return { ...hit.val, toolClassOverrides: { ...hit.val.toolClassOverrides } };
+  }
   let j = {};
   try {
-    j = JSON.parse(fs.readFileSync(path.join(root, "pruner.json"), "utf8")) || {};
+    j = JSON.parse(fs.readFileSync(cfgPath, "utf8")) || {};
   } catch { j = {}; }
   const thresholdTokens = resolveThresholdTokensFromObj(j, DEFAULT_PRUNER_CONFIG.thresholdTokens);
   const thresholdChars = (j.thresholdChars !== undefined && j.thresholdTokens === undefined)
@@ -133,7 +149,7 @@ export function readPrunerConfig(bridgeDir) {
     waterlineBulkRatio,
     clampRatio(j.waterlineHighValueRatio, DEFAULT_PRUNER_CONFIG.waterlineHighValueRatio, 0.25, 0.85)
   );
-  return {
+  const val = {
     enabled: j.enabled !== false,
     minStep: clampInt(j.minStep, DEFAULT_PRUNER_CONFIG.minStep, 2, 30),
     keepRecentToolResults: clampInt(j.keepRecentToolResults, DEFAULT_PRUNER_CONFIG.keepRecentToolResults, 1, 16),
@@ -158,6 +174,9 @@ export function readPrunerConfig(bridgeDir) {
     kvBypassNoiseTokens: clampInt(j.kvBypassNoiseTokens, DEFAULT_PRUNER_CONFIG.kvBypassNoiseTokens, 12000, 120000),
     drainBulkOnPrune: j.drainBulkOnPrune !== false,
   };
+  if (_prunerCfgCache.size >= 64) _prunerCfgCache.clear();
+  _prunerCfgCache.set(root, { sig, val });
+  return { ...val, toolClassOverrides: { ...val.toolClassOverrides } };
 }
 
 export function writePrunerConfig(bridgeDir, patch) {
@@ -204,8 +223,10 @@ export function writePrunerConfig(bridgeDir, patch) {
   };
   const root = resolveDataRoot(bridgeDir);
   fs.mkdirSync(root, { recursive: true });
-  fs.writeFileSync(path.join(root, "pruner.json"), JSON.stringify(next, null, 2) + "\n");
-  return next;
+  const cfgPath = path.join(root, "pruner.json");
+  fs.writeFileSync(cfgPath, JSON.stringify(next, null, 2) + "\n");
+  _prunerCfgCache.set(root, { sig: statSig(cfgPath), val: next });
+  return { ...next, toolClassOverrides: { ...next.toolClassOverrides } };
 }
 
 function measureBlocksChars(blocks) {
@@ -321,8 +342,10 @@ export function detectReReadMisses(session, trackedEntries, currentStep, maxWind
 
   for (const entry of trackedEntries) {
     if (!entry || !entry.remainingPaths || entry.remainingPaths.size === 0) continue;
-    if (Number.isFinite(stepNum) && Number.isFinite(entry.pruneStep) && (stepNum - entry.pruneStep) > maxWindowSteps) {
-      continue;
+    if (Number.isFinite(stepNum) && Number.isFinite(entry.pruneStep)) {
+      const stepDelta = stepNum - entry.pruneStep;
+      // 跨轮 step 重置（stepDelta < 0）或超出观察窗口（stepDelta > maxWindowSteps）时立即过期，防止把新轮正常读文件误判为上轮误杀
+      if (stepDelta < 0 || stepDelta > maxWindowSteps) continue;
     }
     const scanAfter = Number(entry.lastScannedSeq) || Number(entry.pruneMaxSeq) || 0;
     let maxSeen = scanAfter;
@@ -1048,11 +1071,19 @@ export function createIntraTurnPruner(opts) {
       const cfg = readPrunerConfig(bridgeDir);
       if (!cfg.enabled && !cfg.imageOffloadEnabled) return next();
       const step = Number(payload && payload.step);
-      if (!Number.isFinite(step) || step < cfg.minStep) return next();
-      if (gateStateFn(bridgeDir) !== "on") return next();
-
       const session = payload && payload.agent && payload.agent.session;
       const sid = String((session && (session.id || session.sessionId)) || "");
+      if (!Number.isFinite(step) || step < cfg.minStep) {
+        // 新轮起始（step < minStep）自动清理上轮遗留的 Re-read 追踪项，避免跨轮 step 归零后误判
+        if (sid && Number.isFinite(step) && recentPrunesBySid.has(sid)) {
+          const prev = recentPrunesBySid.get(sid);
+          const kept = prev.filter((e) => e && Number.isFinite(e.pruneStep) && step >= e.pruneStep && (step - e.pruneStep) <= 3);
+          if (kept.length > 0) recentPrunesBySid.set(sid, kept);
+          else recentPrunesBySid.delete(sid);
+        }
+        return next();
+      }
+      if (gateStateFn(bridgeDir) !== "on") return next();
       if (!sid || isInternalSystemSession(session)) return next();
       // v0.5 闭环误杀检测：检查过去 3 步内被瘦身的文件路径是否在本步前被模型重新读取（Re-read Miss）
       const tracked = recentPrunesBySid.get(sid);

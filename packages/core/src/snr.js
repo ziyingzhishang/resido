@@ -102,6 +102,16 @@ function fingerprintText(txt) {
   return `${bucket}:${head}|${tail}`;
 }
 
+const _triggerCfgCache = new Map();
+function statSig(p) {
+  try {
+    const st = fs.statSync(p, { bigint: true });
+    return `${st.mtimeNs}:${st.size}:${st.ino}`;
+  } catch {
+    return "missing";
+  }
+}
+
 /**
  * 读取触发策略配置：优先 data/trigger.json；若无则兼容读取 data/cadence.json。
  * - v2 生产默认（defaultMode="snr"）：若仅存在旧 cadence.json 且未显式声明 mode="turns"，自动升格为 mode="snr"（沿用其 enabled）；
@@ -110,14 +120,21 @@ function fingerprintText(txt) {
 export function readTriggerConfig(bridgeDir, opts = {}) {
   const defaultMode = opts && opts.defaultMode === "turns" ? "turns" : "snr";
   const root = resolveDataRoot(bridgeDir);
+  const trigPath = path.join(root, "trigger.json");
+  const cadPath = path.join(root, "cadence.json");
+  const cacheKey = `${root}|${defaultMode}`;
+  const sig = `${statSig(trigPath)}|${statSig(cadPath)}`;
+  const hit = _triggerCfgCache.get(cacheKey);
+  if (hit && hit.sig === sig) return { ...hit.val };
+
   let raw = null;
   let source = "default";
   try {
-    raw = JSON.parse(fs.readFileSync(path.join(root, "trigger.json"), "utf8"));
+    raw = JSON.parse(fs.readFileSync(trigPath, "utf8"));
     source = "trigger.json";
   } catch {
     try {
-      raw = JSON.parse(fs.readFileSync(path.join(root, "cadence.json"), "utf8"));
+      raw = JSON.parse(fs.readFileSync(cadPath, "utf8"));
       source = "cadence.json";
     } catch {
       raw = null;
@@ -130,7 +147,7 @@ export function readTriggerConfig(bridgeDir, opts = {}) {
   } else if (source === "cadence.json" && defaultMode === "turns") {
     mode = "turns";
   }
-  return {
+  const val = {
     source,
     enabled: j.enabled !== false,
     mode,
@@ -166,6 +183,9 @@ export function readTriggerConfig(bridgeDir, opts = {}) {
     kvPrefixMinTokens: Math.round(clampNum(j.kvPrefixMinTokens, DEFAULT_SNR_CONFIG.kvPrefixMinTokens, 8000, 200000)),
     kvBreakEvenMaxTurns: clampNum(j.kvBreakEvenMaxTurns, DEFAULT_SNR_CONFIG.kvBreakEvenMaxTurns, 1, 20),
   };
+  if (_triggerCfgCache.size >= 64) _triggerCfgCache.clear();
+  _triggerCfgCache.set(cacheKey, { sig, val });
+  return { ...val };
 }
 
 /** 持久化触发策略到 data/trigger.json（并同步 enabled/turns 到 data/cadence.json 以维持兼容读口径）。 */
@@ -209,14 +229,20 @@ export function writeTriggerConfig(bridgeDir, patch) {
   };
   const root = resolveDataRoot(bridgeDir);
   fs.mkdirSync(root, { recursive: true });
-  fs.writeFileSync(path.join(root, "trigger.json"), JSON.stringify(next, null, 2) + "\n");
+  const trigPath = path.join(root, "trigger.json");
+  const cadPath = path.join(root, "cadence.json");
+  fs.writeFileSync(trigPath, JSON.stringify(next, null, 2) + "\n");
   // 同步写 cadence.json，保证旧监控读口一致
-  fs.writeFileSync(path.join(root, "cadence.json"), JSON.stringify({
+  fs.writeFileSync(cadPath, JSON.stringify({
     enabled: next.enabled,
     mode: next.mode,
     turns: next.turns,
   }, null, 2) + "\n");
-  return { source: "trigger.json", ...next };
+  const out = { source: "trigger.json", ...next };
+  const sig = `${statSig(trigPath)}|${statSig(cadPath)}`;
+  _triggerCfgCache.set(`${root}|snr`, { sig, val: out });
+  _triggerCfgCache.set(`${root}|turns`, { sig, val: out });
+  return { ...out };
 }
 
 /** 对给定的可折叠区间 shadowedSeqs 逐节点做确定性信号/噪声拆解（O(N)，零 LLM）。 */
@@ -395,14 +421,21 @@ export function extractEventUsage(ev) {
     const n = Number(v);
     return (Number.isFinite(n) && n >= 0) ? Math.round(n) : null;
   };
-  const inputRaw = num(u.inputTokens ?? u.promptTokens ?? u.prompt_tokens ?? u.input_tokens);
-  const outputRaw = num(u.outputTokens ?? u.completionTokens ?? u.completion_tokens ?? u.output_tokens);
+  const inputRaw = num(u.inputTokens ?? u.promptTokens ?? u.prompt_tokens ?? u.input_tokens ?? (u.prompt && u.prompt.tokens));
+  const outputRaw = num(u.outputTokens ?? u.completionTokens ?? u.completion_tokens ?? u.output_tokens ?? (u.completion && u.completion.tokens));
   const totalRaw = num(u.totalTokens ?? u.total_tokens);
   const cacheReadRaw = num(
-    u.cacheReadTokens ?? u.cachedInputTokens ?? u.cache_read_input_tokens
+    u.cacheReadTokens ?? u.cachedInputTokens ?? u.cachedTokens ?? u.cacheReadInputTokens
+    ?? u.cached_input_tokens ?? u.cache_read_tokens ?? u.cached_tokens ?? u.cache_read_input_tokens
+    ?? (u.promptTokensDetails && u.promptTokensDetails.cachedTokens)
     ?? (u.prompt_tokens_details && u.prompt_tokens_details.cached_tokens)
+    ?? (u.inputTokenDetails && u.inputTokenDetails.cacheReadTokens)
   );
-  const cacheWriteRaw = num(u.cacheWriteTokens ?? u.cacheCreationTokens ?? u.cache_creation_input_tokens);
+  const cacheWriteRaw = num(
+    u.cacheWriteTokens ?? u.cacheCreationTokens ?? u.cacheCreationInputTokens
+    ?? u.cache_creation_tokens ?? u.cache_write_tokens ?? u.cache_creation_input_tokens
+    ?? (u.inputTokenDetails && u.inputTokenDetails.cacheWriteTokens)
+  );
 
   const inp = inputRaw || 0;
   const out = outputRaw || 0;
@@ -410,6 +443,10 @@ export function extractEventUsage(ev) {
   const cRead = cacheReadRaw || 0;
   const cWrite = cacheWriteRaw || 0;
   const hasCacheField = cacheReadRaw !== null || cacheWriteRaw !== null;
+  const hasAnthropicExclusiveField = u.cacheReadTokens != null || u.cache_read_tokens != null
+    || u.cacheReadInputTokens != null || u.cache_read_input_tokens != null
+    || (u.inputTokenDetails && u.inputTokenDetails.cacheReadTokens != null)
+    || cWrite > 0;
 
   let promptTokens = 0;
   if (tot > 0 && tot >= out) {
@@ -424,7 +461,7 @@ export function extractEventUsage(ev) {
       promptTokens = Math.max(promptFromTotal, inp, cRead);
     }
   } else if (inp > 0 || cRead > 0 || cWrite > 0) {
-    if (cRead > 0 && inp < cRead) {
+    if (hasAnthropicExclusiveField || (cRead > 0 && inp < cRead)) {
       promptTokens = inp + cRead + cWrite;
     } else {
       promptTokens = inp + cWrite;
@@ -452,11 +489,24 @@ export function measureSurfaceUsage(nodes, eventAt) {
   if (!Array.isArray(nodes) || nodes.length === 0 || typeof eventAt !== "function") {
     return { found: false, seq: null, promptTokens: 0, deltaTokens: 0, totalTokens: 0, cacheReadTokens: 0, cacheHitRatio: null, recentPeakCacheHitRatio: null };
   }
+  // 找出当前 surface 上最新一次换页 checkpoint 的 seq：
+  // 换页保留的旧尾轮 assistant/message 其 seq < latestCheckpointSeq，携带的是换页前旧账，不可误采信为换页后占用。
+  let latestCheckpointSeq = -1;
+  for (let i = nodes.length - 1; i >= 0; i--) {
+    const seq = Number(nodes[i]);
+    const ev = eventAt(nodes[i]);
+    if (ev && isCheckpointEvent(ev) && Number.isFinite(seq) && seq > latestCheckpointSeq) {
+      latestCheckpointSeq = seq;
+    }
+  }
   let latest = null;
   let recentPeak = null;
   let usageSeen = 0;
   for (let i = nodes.length - 1; i >= 0; i--) {
     const seq = nodes[i];
+    if (latestCheckpointSeq >= 0 && Number.isFinite(Number(seq)) && Number(seq) < latestCheckpointSeq) {
+      continue;
+    }
     const ev = eventAt(seq);
     if (!ev || ev.type !== "assistant/message") continue;
     const u = extractEventUsage(ev);
@@ -704,7 +754,7 @@ export function evaluateSnrTrigger(opts) {
   // 软性 KV Cache 回本门控（v0.5 升级：统一调用 tokens.js evaluateKvMutationRoi 单一真源，并纳入蒸馏成本与热缓存冷启保护）
   const evalKvDeferral = (optsKv = {}) => {
     const allowColdStart = !!(optsKv && optsKv.allowColdStart);
-    if (cfg.elasticWindowEnabled === false || cfg.kvRoiGateEnabled === false) return null;
+    if (cfg.kvRoiGateEnabled === false) return null;
     if ((!allowColdStart && coldStart) || hitCeilingCap || hitImageCap) return null;
     // 若实测厂商明确未启用 Prompt Cache（cacheHitRatio < 5%），不存在缓存重建损失，不延后换页
     if (effectiveCacheHitRatio !== null && effectiveCacheHitRatio < 0.05) {
@@ -712,6 +762,7 @@ export function evaluateSnrTrigger(opts) {
     }
     const prefixTok = Number(pressureTokens) || 0;
     const minPrefix = Math.max(8000, Number(cfg.kvPrefixMinTokens) || DEFAULT_SNR_CONFIG.kvPrefixMinTokens);
+    const maxBreakEven = Math.max(1, Number(cfg.kvBreakEvenMaxTurns) || DEFAULT_SNR_CONFIG.kvBreakEvenMaxTurns);
     // 冷启热缓存护栏：显式观测到热缓存（>= 50%）且处于低水位（r < 25%）时，保护热缓存不被小噪声击穿（大窗按 elasticScale 放宽绝对穿透帽）
     if (allowColdStart && coldStart) {
       const isWarmCold = effectiveCacheHitRatio !== null && effectiveCacheHitRatio >= 0.50;
@@ -736,7 +787,7 @@ export function evaluateSnrTrigger(opts) {
           rebuildPenalty: roiCold.rebuildPenalty,
           perTurnSavings: Math.max(1, metrics.totalFoldTokens - cpEstCold),
           cacheHitRatio: effectiveCacheHitRatio,
-          defer: true,
+          defer: roiCold.breakEvenSteps > Math.min(1.5, maxBreakEven),
         };
       }
     }

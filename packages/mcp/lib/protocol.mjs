@@ -16,7 +16,10 @@ export const RPC_ERR = Object.freeze({
   METHOD_NOT_FOUND: -32601,
   INVALID_PARAMS: -32602,
   INTERNAL_ERROR: -32603,
+  RESOURCE_NOT_FOUND: -32002,
 });
+
+export const MAX_FRAME_BYTES = 16 * 1024 * 1024; // 16 MiB 防 OOM 上限
 
 export function makeResult(id, result) {
   return { jsonrpc: JSONRPC_VERSION, id, result };
@@ -42,9 +45,10 @@ export function encodeFrame(payload, framing = "ndjson") {
  * Invokes `onMessage(msg, framing)` for every complete JSON-RPC message and
  * `onParseError(err, framing)` if a frame cannot be parsed as JSON.
  */
-export function createStdioFrameParser({ onMessage, onParseError } = {}) {
+export function createStdioFrameParser({ onMessage, onParseError, maxBufferBytes = MAX_FRAME_BYTES } = {}) {
   let buf = Buffer.alloc(0);
   let lastFraming = "ndjson";
+  const maxBytes = Math.max(4096, Number(maxBufferBytes) || MAX_FRAME_BYTES);
 
   function tryConsumeContentLength() {
     // Trim leading blank CR/LF between framed messages
@@ -54,7 +58,7 @@ export function createStdioFrameParser({ onMessage, onParseError } = {}) {
     if (buf.length === 0) return false;
 
     const headPreview = buf.subarray(0, Math.min(buf.length, 32)).toString("ascii");
-    if (!/^content-length:/i.test(headPreview)) return false;
+    if (!/^(?:content-length|content-type):/i.test(headPreview)) return false;
 
     let sepIdx = buf.indexOf("\r\n\r\n");
     let sepLen = 4;
@@ -72,6 +76,11 @@ export function createStdioFrameParser({ onMessage, onParseError } = {}) {
       return true;
     }
     const contentLen = Number(m[1]);
+    if (!Number.isSafeInteger(contentLen) || contentLen < 0 || contentLen > maxBytes) {
+      buf = Buffer.alloc(0);
+      onParseError?.(new Error(`Content-Length ${contentLen} exceeds max frame limit (${maxBytes} bytes)`), "content-length");
+      return false;
+    }
     const bodyStart = sepIdx + sepLen;
     if (buf.length < bodyStart + contentLen) return false; // Wait for full body
 
@@ -106,16 +115,21 @@ export function createStdioFrameParser({ onMessage, onParseError } = {}) {
 
   function push(chunk) {
     const b = Buffer.isBuffer(chunk) ? chunk : Buffer.from(String(chunk), "utf8");
+    if (buf.length + b.length > maxBytes) {
+      buf = Buffer.alloc(0);
+      onParseError?.(new Error(`Incoming stdio buffer exceeds max frame limit (${maxBytes} bytes)`), lastFraming);
+      return;
+    }
     buf = buf.length === 0 ? b : Buffer.concat([buf, b]);
     while (buf.length > 0) {
-      // Check if buffer starts with Content-Length header (after optional whitespace)
+      // Check if buffer starts with Content-Length or Content-Type header (after optional whitespace)
       let i = 0;
       while (i < buf.length && (buf[i] === 0x0d || buf[i] === 0x0a)) i += 1;
       const preview = buf.subarray(i, Math.min(buf.length, i + 16)).toString("ascii");
-      if (/^content-length:/i.test(preview)) {
+      if (/^(?:content-length|content-type):/i.test(preview)) {
         if (!tryConsumeContentLength()) break;
       } else if (/^content-/i.test(preview) && buf.indexOf(0x0a, i) === -1) {
-        // Possible partial "Content-Length:" prefix — wait for more bytes
+        // Possible partial "Content-Length:" / "Content-Type:" prefix — wait for more bytes
         break;
       } else {
         if (!tryConsumeNdjson()) break;

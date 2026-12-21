@@ -582,8 +582,10 @@ function isDistillSwitchExplicitlyOff(bridgeDir) {
 }
 
 /** 会话 id → 会话文件路径（~/.dsh/sessions/<ws>/<id>/session.v4.jsonl.zstd）；找不到=null。
- * 进程内正命中缓存：避免每次 agent/pre-step 与 session/event 都同步遍历 ~/.dsh/sessions。 */
+ * 进程内正/负命中缓存（正命中封顶 512，负命中 TTL 3s 封顶 256）：避免每次 agent/pre-step 与 session/event 都同步遍历 ~/.dsh/sessions。 */
 const _sessionFileCache = new Map();
+const _sessionFileNegCache = new Map();
+const SESSION_FILE_NEG_TTL_MS = 3000;
 export function defaultSessionFile(id) {
   const key = String(id || "");
   if (!key) return null;
@@ -594,6 +596,10 @@ export function defaultSessionFile(id) {
     } catch { /* 失效重扫 */ }
     _sessionFileCache.delete(key);
   }
+  const negAt = _sessionFileNegCache.get(key);
+  if (negAt && (Date.now() - negAt) < SESSION_FILE_NEG_TTL_MS) {
+    return null;
+  }
   const root = path.join(os.homedir(), ".dsh", "sessions");
   const bare = key.replace(/^session-/, "");
   try {
@@ -602,12 +608,22 @@ export function defaultSessionFile(id) {
         if (!cand) continue;
         const p = path.join(root, d, cand, "session.v4.jsonl.zstd");
         if (fs.existsSync(p)) {
+          _sessionFileNegCache.delete(key);
+          if (_sessionFileCache.size >= 512) {
+            const oldest = _sessionFileCache.keys().next().value;
+            if (oldest !== undefined) _sessionFileCache.delete(oldest);
+          }
           _sessionFileCache.set(key, p);
           return p;
         }
       }
     }
   } catch { /* 视为不存在 */ }
+  if (_sessionFileNegCache.size >= 256) {
+    const oldest = _sessionFileNegCache.keys().next().value;
+    if (oldest !== undefined) _sessionFileNegCache.delete(oldest);
+  }
+  _sessionFileNegCache.set(key, Date.now());
   return null;
 }
 

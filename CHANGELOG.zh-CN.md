@@ -36,12 +36,21 @@
 - **跨轮动态 Token 尾窗、`skill` 保护与自定义工具语义覆盖（`@resido/core`、`@resido/dsh`）**：
   - 新增 `resolveDynamicKeepTurns`（`tailTokenBudget` 默认 `24,000 × elasticScale`，设为 `0` 退回固定轮数）：倒数第 2 轮为巨轮时自动收缩 `2→1`、连续轻量短对话自动扩展 `2→3`，不越权干预冷启 A/C 边界。
   - 将 `skill` 工具纳入默认 `HIGH_SIGNAL` 保护，持久化 `waterlineBulkRatio` / `waterlineHighValueRatio` 与支持 `*` 通配符的 `toolClassOverrides`（同步贯通 `pruner.js` 与 Tier 0.5 `reduceExecutionState`），并同步至 5 语言策略设置页。
-- **回归验收扩展（`smoke_v73`–`smoke_v79` + 扩展 `smoke_mcp`）**：全仓回归扩展至 **38/38 套件全绿**，并接入公开基准、LongMemEval 回归门禁与隔离 tarball CLI 校验。
+- **回归验收扩展（`smoke_v73`–`smoke_v80` + 扩展 `smoke_mcp`）**：全仓回归扩展至 **39/39 套件全绿**，并接入公开基准、LongMemEval 回归门禁与隔离 tarball CLI 校验。
 
 ### 修复与加固（Fixed & Hardened）
-- **核心存储与状态语义（`@resido/core`）**：将 `PRAGMA busy_timeout = 5000` 提前至建库首条 PRAGMA/DDL 之前；新增真正的 `readOnly: true` / `bypassSingleton` 连接隔离；在全部 4 条 SQLite 记忆写入/更新路径统一接入 `redactSecrets()`；修复快照回滚误覆写换页后对 `user_locked` 记忆的手工修订；修复 `undoLastCuration` 被 `rollback_restore` 审计行永久卡死的问题；补通 `evaluateSubTurnTrigger` 的 `preserveSeqs` 透传（兼容 `Array` 与 `Set`）；修复 `execution.js` 将折叠未完成项虚报为 `completed` 的计数偏差。
-- **MCP 安全、召回排序与遥测（`@resido/mcp`）**：修复 `resido_recall` 误读 `computeFeedbackMultiplier` 为对象导致的 `NaN` 排序与无关查询污染 `recallHits` 问题；在 `resido_evolve` 与 `resido_govern` 强制执行 `project_key` / `session_id` 越权隔离（阻断跨项目/跨会话 IDOR）；修复 `hook user-prompt` 写入 `recall_events` 的字段错配；加固 `init` CLI `--db` 路径的 POSIX/Windows 安全转义；加固 `inspect --web`（真只读库连接、本地 `Host` DNS Rebinding 防护 `403`、`X-Frame-Options`/`CSP` 安全头、属性 XSS 转义及 `/api/lineage` 作用域防枚举 `404`）。
-- **DSH 运行时安全与缓存一致性（`@resido/dsh`）**：在 `gate.js` 补齐 `FALLBACK_RULES` 避免回退抛 `ReferenceError`；将 `cockpitCache` 提升至 `registerV2Routes` 顶部并在全部写接口即刻失效（移除只读 `GET /source` 的误清）；在 `/v2/cockpit` 补全 `snrAfterStats` 透传；将 `adopt-cold` 的 `403` 路径围栏前置到 `404` 存在性探测之前；在 `resido_ingest`/`resido_report` 补齐 `sessionsRoot` 路径围栏；修复 `pulseCollector` 与 `index.js` 对真实 `compact-checkpoint` 事件与 `shadowedTokenCount` 的识别；加固 `readSessionTitle` 防路径穿越；插件 `dispose` 在存在在途异步蒸馏时延后关闭 SQLite；`restoreFromTailBackup` 拒绝越界 `truncateOffset` 防止零填充破坏 Zstd 帧。
+- **核心存储、算法边界与查询性能（`@resido/core`）**：
+  - 将 `PRAGMA busy_timeout = 5000` 提前至建库首条 PRAGMA/DDL 之前，开启 `PRAGMA temp_store = MEMORY`，新增真 `readOnly: true` / `bypassSingleton` 连接隔离，并在全部 4 条记忆写入/更新路径统一接入 `redactSecrets()`。
+  - 幂等补齐 3 个复合索引（`idx_memories_checkpoint`、`idx_curation_session_id`、`idx_gate_verdict_ts`），拆分 `searchRecallPool` 为命中复合索引的 `UNION ALL` 分支，预计算 `listProjectConflicts` 特征（正则计算降 ~100×），放宽列表查询上限至 `1000`，并在 `gate_events`/`recall_events` 上接入低频维护计数。
+  - 修复快照回滚保护换页后 `user_locked` 手工修订、`undoLastCuration` 跳过 `rollback_restore` 审计行、`evaluateSubTurnTrigger` 透传 `preserveSeqs`（兼容 `Array`/`Set`），以及 `execution.js` 不再将折叠未完成项虚报为 `completed`。
+  - 统一 `tokens.js` 与 `snr.js` 的 Anthropic additive `usage` 解析，修复 `measureSurfaceUsage` 排除换页前旧账（`seq < latestCheckpointSeq`），解耦 `kvRoiGateEnabled` 与 `elasticWindowEnabled` 并按回本步数门控冷启热缓存延迟，为 `trigger.json`/`recall.json` 接入纳秒级 `statSync` 写穿缓存，并补全 `detectMemoryConflict` 极性与日期/行号降噪。
+- **MCP 安全、协议规范与遥测（`@resido/mcp`）**：
+  - 修复 `resido_recall` `NaN` 排序与无关查询污染 `recallHits`，在 `resido_evolve`/`resido_govern` 强制执行 `project_key`/`session_id` 越权隔离，修复 `hook user-prompt` `recall_events` 落库，并加固 `init` CLI `--db` 安全转义与 `inspect --web`（`readOnly` 连接、`Host` DNS Rebinding 防护 `403`、`CSP`/`X-Frame-Options`、XSS 转义及 `/api/lineage` 防枚举 `404`）。
+  - 在 `protocol.mjs` 新增 16 MiB 帧/缓冲帽与 `Content-Type` 前置头兼容；在 `server.mjs` 补齐 `EPIPE` 容错、规范 JSON-RPC 错误码（`-32602`/`-32002`）及按协议版本输出 `structuredContent`；在 `bin/resido-mcp.mjs` 拒收未知子命令并保证大输出管道 flush 安全退出。
+- **DSH 运行时安全、前端渲染性能与评测纠偏（`@resido/dsh`、`eval/`）**：
+  - 补齐 `gate.js` `FALLBACK_RULES`，提升并打通全写接口 `cockpitCache.clear()`，在 `/v2/cockpit` 补全 `snrAfterStats` 透传，将 24H 分时查询限额由 `200` 放宽至 `1000`，将 `adopt-cold` `403` 路径围栏前置到 `404` 之前，并在 `resido_ingest`/`resido_report` 补齐 `sessionsRoot` 围栏。
+  - 修正 `pulseCollector` 与 `index.js` 对真实 `compact-checkpoint` 与 `shadowedTokenCount` 的识别，加固 `readSessionTitle` 防路径穿越，插件 `dispose` 存在在途异步蒸馏时延后关库，`restoreFromTailBackup` 拒绝越界 `truncateOffset`，修复 `pruner.js` 跨轮 `step` 归零导致的假误杀，并为 `pruner.json` 接入 `statSync` 写穿缓存与 `defaultSessionFile` 3s 负缓存。
+  - 为 `04-cockpit.js` Canvas 悬浮重绘接入 `requestAnimationFrame` 节流并将点集合并去重优化为线性时间桶 $O(N)$；修复 `eval/e2e_drift_eval.mjs` 与 `eval/live_llm_eval.mjs` 的离线切片 Bug，并在 `eval/longmem_bench.mjs` 显式区分 `--oracle-meta` 与 `--zero-meta` 模式。
 
 ---
 

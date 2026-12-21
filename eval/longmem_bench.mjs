@@ -62,6 +62,7 @@ function parseArgs(argv) {
     noReport: false,
     json: false,
     assert: false,
+    zeroMeta: false,
     outBase: "",
   };
   for (let i = 2; i < argv.length; i++) {
@@ -69,6 +70,8 @@ function parseArgs(argv) {
     if (a === "--dataset" && argv[i + 1]) out.dataset = path.resolve(argv[++i]);
     else if (a === "--live") out.live = true;
     else if (a === "--offline-oracle") out.offlineOracle = true;
+    else if (a === "--zero-meta") out.zeroMeta = true;
+    else if (a === "--oracle-meta") out.zeroMeta = false;
     else if (a === "--limit" && argv[i + 1]) out.limit = Math.max(1, Number(argv[++i]) || 0);
     else if (a === "--base-url" && argv[i + 1]) out.baseUrl = argv[++i];
     else if (a === "--api-key" && argv[i + 1]) out.apiKey = argv[++i];
@@ -133,7 +136,8 @@ function flattenSessions(item) {
  *   - Execution state transitions    -> Tier 0.5 structured executionState
  *   - Archived historical facts      -> FTS5 recall pool (status='archived')
  */
-function buildResidoContext(item, turns) {
+function buildResidoContext(item, turns, opts = {}) {
+  const useOracleMeta = opts.zeroMeta !== true;
   const store = openStore(os.tmpdir(), { dbPath: ":memory:", autoMigrate: false });
   const sid = `lme-${item.question_id}`;
   const activeByKey = new Map();
@@ -148,7 +152,7 @@ function buildResidoContext(item, turns) {
     const cleanText = t.content.replace(/\[log:[^\n]+\n?/g, "").trim();
     if (!cleanText || cleanText.length < 12) continue;
 
-    const m = t.meta || {};
+    const m = useOracleMeta ? (t.meta || {}) : {};
     // 3) Execution state / temporal milestone snapshot -> feed into real Tier 0.5 reduceExecutionState
     if (m.kind === "exec-state" && Array.isArray(m.items)) {
       const seq = execEvents.length + 1;
@@ -306,7 +310,7 @@ function buildResidoContext(item, turns) {
   };
 }
 
-function buildArmContexts(item) {
+function buildArmContexts(item, opts = {}) {
   const turns = flattenSessions(item);
 
   // 1) Full-Context
@@ -323,7 +327,7 @@ function buildArmContexts(item) {
   const naivePrompt = `${naiveSummary}\n\n${naiveTail}`;
 
   // 4) Resido
-  const resido = buildResidoContext(item, turns);
+  const resido = buildResidoContext(item, turns, opts);
 
   return {
     "full-context": { prompt: fullPrompt, tokens: estimateTokens(fullPrompt) },
@@ -533,7 +537,7 @@ function renderReport(datasetLabel, mode, summary) {
     "## 3. Why Resido Beats Even Full-Context on Knowledge Updates",
     `- **Prompt Reduction**: Resido reduces prompt token footprint by **-${tokSave}%** vs \`Full-Context\` (${(full.totalPromptTokens / 1000).toFixed(1)}k → ${(res.totalPromptTokens / 1000).toFixed(1)}k tok) while keeping **${fmtPct(res.answerRecall)}** answer evidence coverage.`,
     `- **Stale-Fact Hygiene**: On \`knowledge-update\` questions, \`Full-Context\` retains both the obsolete and updated values in the prompt (${fmtPct(full.staleDriftRate)} stale exposure), creating hallucination/drift risk; Resido's \`supersedeMemory()\` lineage archives the superseded value out of the active working set (**${fmtPct(res.staleDriftRate)}** stale exposure).`,
-    `- **Honest Scope Caveat**: \`--offline-oracle\` verifies deterministic context-assembly fidelity and stale-fact hygiene without LLM variance. For end-to-end generative grading across models (DeepSeek-V3 / Claude Sonnet 4 / GPT-4.1) or official LongMemEval-S (500 Qs), run with \`--live --dataset <path>\`.`,
+    `- **Honest Scope Caveat**: \`--offline-oracle\` verifies deterministic context-assembly fidelity and stale-fact hygiene without LLM variance. In \`oracle-meta\` mode (default CI), structured fixture metadata simulates an ideal structured distiller/MCP tool-call stream; pass \`--zero-meta\` to evaluate pure regex-only ingestion with zero metadata hints. For end-to-end generative grading across models or official LongMemEval-S (500 Qs), run with \`--live --dataset <path>\`.`,
     "",
     "---",
     "Reproduce anytime with: `npm run bench:longmem`.",
@@ -557,10 +561,11 @@ async function main() {
     process.exit(1);
   }
 
-  const mode = args.live ? `live (${args.model})` : "offline-oracle";
+  const metaTag = args.zeroMeta ? "zero-meta" : "oracle-meta";
+  const mode = args.live ? `live (${args.model}, ${metaTag})` : `offline-oracle, ${metaTag}`;
   const perItem = [];
   for (const item of items) {
-    const contexts = buildArmContexts(item);
+    const contexts = buildArmContexts(item, { zeroMeta: args.zeroMeta });
     const res = args.live
       ? await evaluateLiveItem(args, item, contexts)
       : evaluateOfflineItem(item, contexts);

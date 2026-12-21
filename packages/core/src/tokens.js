@@ -103,10 +103,13 @@ export function extractStreamUsage(chunk) {
       const distInclusive = Math.abs((rawIn + rawOut) - totalTokens);
       isExclusive = distExclusive < distInclusive;
     } else {
+      // Anthropic / DSH 显式 cache_read / cache_creation 字段始终为 exclusive（input_tokens 不含缓存读/写），
+      // 即使 cache_read <= input_tokens 且 cache_write === 0 也必须相加，避免少算 promptTokens 并虚高命中率。
       const hasExclusiveField = u.cacheReadTokens != null || u.cache_read_tokens != null
         || u.cacheReadInputTokens != null || u.cache_read_input_tokens != null
+        || (u.inputTokenDetails && u.inputTokenDetails.cacheReadTokens != null)
         || cacheWriteTokens > 0;
-      isExclusive = hasExclusiveField && (cachedInputTokens > rawIn || cacheWriteTokens > 0);
+      isExclusive = hasExclusiveField;
     }
   }
 

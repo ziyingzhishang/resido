@@ -142,15 +142,25 @@ function printHelp() {
   );
 }
 
+function writeAndExit(stream, text, code = 0) {
+  if (!text) {
+    process.exit(code);
+    return;
+  }
+  const ok = stream.write(text, () => process.exit(code));
+  if (ok) {
+    // Wait for write callback in case stdout is a pipe (>64KB chunk flush safety)
+    return;
+  }
+  stream.once("drain", () => process.exit(code));
+}
+
 const opts = parseArgs(process.argv.slice(2));
 const cmd = opts.positionals[0] || "";
 
 if (opts.version) {
-  process.stdout.write(`${SERVER_INFO.name} ${SERVER_INFO.version}\n`);
-  process.exit(0);
-}
-
-if (opts.help) {
+  writeAndExit(process.stdout, `${SERVER_INFO.name} ${SERVER_INFO.version}\n`, 0);
+} else if (opts.help) {
   printHelp();
   process.exit(0);
 }
@@ -184,13 +194,12 @@ if (cmd === "hook") {
     });
   }
   if (res && res.output) {
-    process.stdout.write(JSON.stringify(res.output) + "\n");
+    writeAndExit(process.stdout, JSON.stringify(res.output) + "\n", 0);
+  } else {
+    process.exit(0);
   }
-  process.exit(0);
-}
-
-// ── Subcommand: init --client <claude-code|cursor> [--dry-run|--apply] ───────
-if (cmd === "init") {
+} else if (cmd === "init") {
+  // ── Subcommand: init --client <claude-code|cursor> [--dry-run|--apply] ───────
   try {
     const res = runInitCommand({
       client: opts.client || opts.positionals[1] || "",
@@ -199,24 +208,21 @@ if (cmd === "init") {
       apply: Boolean(opts.apply),
     });
     if (opts.json) {
-      process.stdout.write(JSON.stringify(res, null, 2) + "\n");
+      writeAndExit(process.stdout, JSON.stringify(res, null, 2) + "\n", 0);
     } else {
       const actionLabel = res.applied
         ? "Applied"
         : (res.alreadyConfigured ? "Already configured (no changes needed)" : "Dry-run preview (pass --apply to write)");
-      process.stdout.write(`[resido-mcp init] client=${res.client} target=${res.targetPath}\n`);
-      process.stdout.write(`[resido-mcp init] status=${actionLabel}\n\n`);
-      process.stdout.write(res.preview);
+      const out = `[resido-mcp init] client=${res.client} target=${res.targetPath}\n`
+        + `[resido-mcp init] status=${actionLabel}\n\n`
+        + res.preview;
+      writeAndExit(process.stdout, out, 0);
     }
-    process.exit(0);
   } catch (err) {
-    process.stderr.write(`[resido-mcp init] ${String((err && err.message) || err)}\n`);
-    process.exit(1);
+    writeAndExit(process.stderr, `[resido-mcp init] ${String((err && err.message) || err)}\n`, 1);
   }
-}
-
-// ── Subcommand: inspect [--json] [--web [--port <n>]] (read-only) ────────────
-if (cmd === "inspect") {
+} else if (cmd === "inspect") {
+  // ── Subcommand: inspect [--json] [--web [--port <n>]] (read-only) ────────────
   if (opts.web) {
     try {
       const handle = await startInspectWebServer({
@@ -233,8 +239,7 @@ if (cmd === "inspect") {
       process.on("SIGINT", stopWeb);
       process.on("SIGTERM", stopWeb);
     } catch (err) {
-      process.stderr.write(`[resido-mcp inspect] ${String((err && err.message) || err)}\n`);
-      process.exit(1);
+      writeAndExit(process.stderr, `[resido-mcp inspect] ${String((err && err.message) || err)}\n`, 1);
     }
   } else {
     try {
@@ -243,17 +248,18 @@ if (cmd === "inspect") {
         projectKey: opts.projectKey,
         sessionId: opts.sessionId,
       });
-      if (opts.json) {
-        process.stdout.write(JSON.stringify(snap, null, 2) + "\n");
-      } else {
-        process.stdout.write(formatInspectTerminal(snap));
-      }
-      process.exit(0);
+      const out = opts.json ? (JSON.stringify(snap, null, 2) + "\n") : formatInspectTerminal(snap);
+      writeAndExit(process.stdout, out, 0);
     } catch (err) {
-      process.stderr.write(`[resido-mcp inspect] ${String((err && err.message) || err)}\n`);
-      process.exit(1);
+      writeAndExit(process.stderr, `[resido-mcp inspect] ${String((err && err.message) || err)}\n`, 1);
     }
   }
+} else if (cmd) {
+  writeAndExit(
+    process.stderr,
+    `[resido-mcp] Unknown subcommand: ${cmd}\nRun 'resido-mcp --help' for usage.\n`,
+    1,
+  );
 } else {
   // ── Default Mode: stdio JSON-RPC 2.0 MCP Server ────────────────────────────
   const server = createResidoMcpServer(opts);

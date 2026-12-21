@@ -658,11 +658,12 @@ async function evaluateArmQA(armName, scenario, armCtx, args) {
         { role: "system", content: sys },
         { role: "user", content: `<compacted-summary>\n${armCtx.finalWorkset}\n</compacted-summary>` },
         ...scenario.recentTail,
-        { role: "user", content: task.question },
       ];
       if (recallInjected && rec.recallText) {
+        // 召回块必须置于最终问题之前，既符合真实 runtime-context 注入顺序，也避免 --offline-mock 的 slice(0, -1) 误切召回块
         msgs.push({ role: "user", content: rec.recallText });
       }
+      msgs.push({ role: "user", content: task.question });
     }
 
     let answerText = "";

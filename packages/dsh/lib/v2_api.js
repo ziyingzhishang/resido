@@ -2263,7 +2263,7 @@ export function registerV2Routes(ctx, opts) {
     };
     try {
       if (store && typeof store.listCheckpoints === "function") {
-        for (const c of store.listCheckpoints({ sinceMs: originMs, limit: 200 })) {
+        for (const c of store.listCheckpoints({ sinceMs: originMs, limit: 1000 })) {
           const bi = idxOf(c && c.createdAt);
           if (bi < 0) continue;
           const b = buckets[bi];
@@ -2277,14 +2277,14 @@ export function registerV2Routes(ctx, opts) {
         }
       }
       if (store && typeof store.listRecallEvents === "function") {
-        for (const r of store.listRecallEvents({ sinceMs: originMs, limit: 200 })) {
+        for (const r of store.listRecallEvents({ sinceMs: originMs, limit: 1000 })) {
           const bi = idxOf(r && r.createdAt);
           if (bi < 0) continue;
           buckets[bi].recallTok += Math.max(0, Number(r.injectedTokens) || 0);
         }
       }
       if (store && typeof store.listGateEvents === "function") {
-        for (const g of store.listGateEvents({ sinceMs: originMs, limit: 200 })) {
+        for (const g of store.listGateEvents({ sinceMs: originMs, limit: 1000 })) {
           const bi = idxOf(g && g.createdAt);
           if (bi < 0) continue;
           const b = buckets[bi];
