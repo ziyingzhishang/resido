@@ -131,6 +131,9 @@ export const KV_PRUNE_PENALTY_COEF = 0.25;
 export const KV_REBUILD_BASE_COEF = 0.10;
 export const KV_REBUILD_HIT_WEIGHT = 0.35;
 export const KV_REBUILD_FALLBACK_COEF = 0.35;
+export const KV_WARM_HIT_THRESHOLD = 0.50;
+export const KV_COLD_HIT_THRESHOLD = 0.05;
+export const KV_WARM_REBUILD_SLOPE = 3.0;
 
 /** 在线 KV 重建惩罚系数单一真源（供 snr.js 门控与 tokens.js ROI 共享）：实测命中率驱动，无实测回退 0.35。 */
 export function computeKvRebuildCoef(cacheHitRatio) {
@@ -139,6 +142,51 @@ export function computeKvRebuildCoef(cacheHitRatio) {
     return KV_REBUILD_BASE_COEF + KV_REBUILD_HIT_WEIGHT * r;
   }
   return KV_REBUILD_FALLBACK_COEF;
+}
+
+/**
+ * 统一 KV Cache 前缀改写回本评估真源（供 snr.js 跨轮换页与 pruner.js 轮内瘦身共享）。
+ * - 显式测得 cacheHitRatio < 0.05（未启用 Prompt Cache）：重建惩罚 = 0，直接放行；
+ * - 显式测得热缓存（cacheHitRatio >= 0.50）：按 r × (1 + 3.0 × r^2) 折算真实缓存写/读倍损；
+ * - 无实测 cacheHitRatio（null/undefined）：回退既有保守系数 computeKvRebuildCoef(null)（0.35），保持旧契约零回归。
+ */
+export function evaluateKvMutationRoi({
+  invalidatedSuffixTokens = 0,
+  savedTokens = 0,
+  distillCostTokens = 0,
+  cacheHitRatio = null,
+  isPrune = false,
+} = {}) {
+  const suffix = Math.max(0, Number(invalidatedSuffixTokens) || 0);
+  const saved = Math.max(0, Number(savedTokens) || 0);
+  const distillCost = Math.max(0, Number(distillCostTokens) || 0);
+  const hasHit = cacheHitRatio !== null && cacheHitRatio !== undefined && Number.isFinite(Number(cacheHitRatio));
+  const hit = hasHit ? Math.max(0, Math.min(1, Number(cacheHitRatio))) : null;
+
+  if (hit !== null && hit < KV_COLD_HIT_THRESHOLD) {
+    const be = saved > 0 ? Number((distillCost / saved).toFixed(2)) : Infinity;
+    return { breakEvenSteps: be, rebuildPenalty: 0, effectiveCoef: 0, cacheHitRatio: hit, warmCache: false };
+  }
+
+  let effectiveCoef;
+  let warmCache = false;
+  if (hit !== null && hit >= KV_WARM_HIT_THRESHOLD) {
+    warmCache = true;
+    effectiveCoef = Number((hit * (1 + KV_WARM_REBUILD_SLOPE * hit * hit)).toFixed(4));
+  } else {
+    effectiveCoef = computeKvRebuildCoef(hit);
+  }
+  const baseFixed = isPrune ? 0 : 1200;
+  const rebuildPenalty = Math.round(effectiveCoef * suffix + baseFixed);
+  const totalCost = rebuildPenalty + distillCost;
+  const breakEvenSteps = saved > 0 ? Number((totalCost / saved).toFixed(2)) : Infinity;
+  return {
+    breakEvenSteps,
+    rebuildPenalty,
+    effectiveCoef,
+    cacheHitRatio: hit,
+    warmCache,
+  };
 }
 
 export function computeKvAwareRoi(params = {}) {
@@ -333,6 +381,7 @@ export default {
   estimateTokens,
   extractStreamUsage,
   computeKvRebuildCoef,
+  evaluateKvMutationRoi,
   computeKvAwareRoi,
   computeMultiTurnEventRoi,
   summarizeMultiTurnSavings,
@@ -341,6 +390,9 @@ export default {
   KV_REBUILD_BASE_COEF,
   KV_REBUILD_HIT_WEIGHT,
   KV_REBUILD_FALLBACK_COEF,
+  KV_WARM_HIT_THRESHOLD,
+  KV_COLD_HIT_THRESHOLD,
+  KV_WARM_REBUILD_SLOPE,
   DEFAULT_COUNTERFACTUAL_STEP_CAP,
   DEFAULT_PRUNE_STEP_CAP,
   DEFAULT_CACHE_HIT_RATE,

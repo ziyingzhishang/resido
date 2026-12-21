@@ -25,7 +25,8 @@ import { resolveDataRoot } from "../core/paths.js";
 import { gateState, sessionGateCheck } from "../core/tools.js";
 import { defaultSessionFile } from "./distill.js";
 import { isInternalSystemSession } from "./compact.js";
-import { estimateTokens } from "./tokens.js";
+import { estimateTokens, evaluateKvMutationRoi, KV_WARM_HIT_THRESHOLD } from "./tokens.js";
+import { measureSpanSnr, measureSurfaceUsage, computeWindowElasticScale, DEFAULT_CONTEXT_WINDOW } from "./snr.js";
 import { selectOffloadableToolImagesFromEvents, DEFAULT_MEDIA_OFFLOAD_CONFIG } from "./media.js";
 import {
   isExecutionToolName,
@@ -87,6 +88,11 @@ export const DEFAULT_PRUNER_CONFIG = Object.freeze({
   keepRecentToolImages: DEFAULT_MEDIA_OFFLOAD_CONFIG.keepRecentToolImages,   // v0.3：工具截图保留最近 2 张活跃帧
   imageOffloadMinTokens: DEFAULT_MEDIA_OFFLOAD_CONFIG.imageOffloadMinTokens, // v0.3：累计可省视觉 token >= 3,000 才批量卸载
   imageOffloadMinCount: DEFAULT_MEDIA_OFFLOAD_CONFIG.imageOffloadMinCount,   // v0.3：或累计旧截图 >= 3 张触发一次批量卸载
+  kvGateEnabled: true,             // v0.5：轮内 KV 前缀重建成本感知门控（低水位热缓存态下延后小批量改写）
+  kvPressureBypassRatio: 0.40,     // v0.5：窗口占用 >= 40% 时无条件穿透 KV 门控，优先防撞墙
+  kvMaxBreakEvenSteps: 3,          // v0.5：热缓存态下前缀后缀重建回本步数 > 3 步则延后攒批
+  kvBypassNoiseTokens: 36000,      // v0.5：单次可回收净噪声 >= 36,000 tok（按大窗弹性放大）时穿透 KV 延后一次性清仓
+  drainBulkOnPrune: true,          // v0.5：热缓存态下既已决定改写前缀，则单次清完低效用 BULK 防 2 步后再次击穿 KV
 });
 
 function clampInt(v, fallback, lo, hi) {
@@ -146,6 +152,11 @@ export function readPrunerConfig(bridgeDir) {
     keepRecentToolImages: clampInt(j.keepRecentToolImages, DEFAULT_PRUNER_CONFIG.keepRecentToolImages, 0, 16),
     imageOffloadMinTokens: clampInt(j.imageOffloadMinTokens, DEFAULT_PRUNER_CONFIG.imageOffloadMinTokens, 500, 50000),
     imageOffloadMinCount: clampInt(j.imageOffloadMinCount, DEFAULT_PRUNER_CONFIG.imageOffloadMinCount, 1, 32),
+    kvGateEnabled: j.kvGateEnabled !== false,
+    kvPressureBypassRatio: clampRatio(j.kvPressureBypassRatio, DEFAULT_PRUNER_CONFIG.kvPressureBypassRatio, 0.20, 0.70),
+    kvMaxBreakEvenSteps: clampInt(j.kvMaxBreakEvenSteps, DEFAULT_PRUNER_CONFIG.kvMaxBreakEvenSteps, 1, 30),
+    kvBypassNoiseTokens: clampInt(j.kvBypassNoiseTokens, DEFAULT_PRUNER_CONFIG.kvBypassNoiseTokens, 12000, 120000),
+    drainBulkOnPrune: j.drainBulkOnPrune !== false,
   };
 }
 
@@ -185,6 +196,11 @@ export function writePrunerConfig(bridgeDir, patch) {
     keepRecentToolImages: clampInt(p.keepRecentToolImages !== undefined ? p.keepRecentToolImages : cur.keepRecentToolImages, cur.keepRecentToolImages, 0, 16),
     imageOffloadMinTokens: clampInt(p.imageOffloadMinTokens !== undefined ? p.imageOffloadMinTokens : cur.imageOffloadMinTokens, cur.imageOffloadMinTokens, 500, 50000),
     imageOffloadMinCount: clampInt(p.imageOffloadMinCount !== undefined ? p.imageOffloadMinCount : cur.imageOffloadMinCount, cur.imageOffloadMinCount, 1, 32),
+    kvGateEnabled: p.kvGateEnabled !== undefined ? !!p.kvGateEnabled : cur.kvGateEnabled,
+    kvPressureBypassRatio: clampRatio(p.kvPressureBypassRatio !== undefined ? p.kvPressureBypassRatio : cur.kvPressureBypassRatio, cur.kvPressureBypassRatio, 0.20, 0.70),
+    kvMaxBreakEvenSteps: clampInt(p.kvMaxBreakEvenSteps !== undefined ? p.kvMaxBreakEvenSteps : cur.kvMaxBreakEvenSteps, cur.kvMaxBreakEvenSteps, 1, 30),
+    kvBypassNoiseTokens: clampInt(p.kvBypassNoiseTokens !== undefined ? p.kvBypassNoiseTokens : cur.kvBypassNoiseTokens, cur.kvBypassNoiseTokens, 12000, 120000),
+    drainBulkOnPrune: p.drainBulkOnPrune !== undefined ? !!p.drainBulkOnPrune : cur.drainBulkOnPrune,
   };
   const root = resolveDataRoot(bridgeDir);
   fs.mkdirSync(root, { recursive: true });
@@ -270,6 +286,77 @@ function extractFilePathFromCallInput(input) {
   if (!input || typeof input !== "object") return "";
   const cand = input.Path ?? input.path ?? input.file_path ?? input.filePath ?? input.TargetFile ?? input.filename ?? input.file ?? input.uri ?? "";
   return typeof cand === "string" ? cand.trim() : "";
+}
+
+const READ_TOOL_NAME_RE = /^(?:read(?:_file)?|view_file(?:_outline)?|view_code_item|open_file|get_file|file_read|cat|read_resource)$/i;
+const READ_TOOL_SUFFIX_RE = /(?:^|[_.:/-])(?:read|view)[_.-]?file$/i;
+
+export function normalizeReReadPath(raw) {
+  let s = String(raw || "").trim().replace(/\\/g, "/");
+  if (!s) return "";
+  s = s.replace(/^\.\//, "").replace(/\/+$/, "");
+  return s;
+}
+
+function isReadFileToolName(name) {
+  const n = String(name || "").trim();
+  if (!n) return false;
+  return READ_TOOL_NAME_RE.test(n) || READ_TOOL_SUFFIX_RE.test(n);
+}
+
+/**
+ * 在最近 maxWindowSteps（默认 3 步）内扫描会话表面新增的 assistant 读文件调用，
+ * 检测是否命中刚刚被轮内瘦身截断的同一文件路径（False-Prune / Re-read Miss 闭环检测）。
+ */
+export function detectReReadMisses(session, trackedEntries, currentStep, maxWindowSteps = 3) {
+  if (!session || !Array.isArray(trackedEntries) || trackedEntries.length === 0) {
+    return { hits: [], remaining: [] };
+  }
+  const stepNum = Number(currentStep);
+  let nodes = [];
+  try { nodes = Array.from((session.surface && session.surface.nodes) || []); } catch { nodes = []; }
+  const eventAt = (seq) => { try { return session.eventAt(seq); } catch { return undefined; } };
+  const remaining = [];
+  const hits = [];
+
+  for (const entry of trackedEntries) {
+    if (!entry || !entry.remainingPaths || entry.remainingPaths.size === 0) continue;
+    if (Number.isFinite(stepNum) && Number.isFinite(entry.pruneStep) && (stepNum - entry.pruneStep) > maxWindowSteps) {
+      continue;
+    }
+    const scanAfter = Number(entry.lastScannedSeq) || Number(entry.pruneMaxSeq) || 0;
+    let maxSeen = scanAfter;
+    for (const seq of nodes) {
+      if (seq <= scanAfter) continue;
+      if (seq > maxSeen) maxSeen = seq;
+      const ev = eventAt(seq);
+      if (!ev || ev.type !== "assistant/message") continue;
+      const calls = extractToolCallsFromEvent(ev);
+      for (const call of calls) {
+        if (!isReadFileToolName(call.name)) continue;
+        const norm = normalizeReReadPath(extractFilePathFromCallInput(call.input));
+        if (norm && entry.remainingPaths.has(norm)) {
+          entry.remainingPaths.delete(norm);
+          hits.push({ checkpointId: entry.checkpointId, path: norm, seq, step: stepNum });
+        }
+      }
+    }
+    entry.lastScannedSeq = maxSeen;
+    if (entry.remainingPaths.size > 0) remaining.push(entry);
+  }
+  return { hits, remaining };
+}
+
+function measureSessionSurfaceSnr(session) {
+  try {
+    const nodes = Array.from((session && session.surface && session.surface.nodes) || []);
+    if (!nodes.length) return null;
+    const evAt = (seq) => { try { return session.eventAt(seq); } catch { return undefined; } };
+    const m = measureSpanSnr(nodes, evAt);
+    return (m && Number.isFinite(Number(m.snr))) ? Number(m.snr) : null;
+  } catch {
+    return null;
+  }
 }
 
 function looksLikePlanDocumentText(text) {
@@ -518,6 +605,8 @@ export function selectPrunableToolResults(session, cfg = DEFAULT_PRUNER_CONFIG) 
   const empty = {
     candidates: [],
     reclaimableTokens: 0,
+    surfaceTokens: 0,
+    suffixFrom: [],
     protectedPlanCount: 0,
     supersededCount: 0,
     planArtifactCount: 0,
@@ -532,14 +621,21 @@ export function selectPrunableToolResults(session, cfg = DEFAULT_PRUNER_CONFIG) 
   const evs = nodes.map(eventAt);
 
   const overrides = (c.toolClassOverrides && typeof c.toolClassOverrides === "object") ? c.toolClassOverrides : null;
-  // 定位最后一条 assistant/message 的索引，并构建 callId -> tool-call 索引供语义分类使用
+  // 定位最后一条 assistant/message 的索引，并构建 callId -> tool-call 索引与单趟表面 Token 后缀和（供 KV 前缀击穿计量）
   let lastAsstIdx = -1;
   let hasExecTool = false;
   const toolIndices = [];
   const callById = new Map();
+  const nodeTokens = new Array(evs.length).fill(0);
+  let surfaceTokens = 0;
   for (let i = 0; i < evs.length; i++) {
     const e = evs[i];
     if (!e) continue;
+    const d = e.data || {};
+    const msgC = (d.message && d.message.content) ?? d.content ?? d.text ?? "";
+    const nt = measureBlocksTokens(msgC);
+    nodeTokens[i] = nt;
+    surfaceTokens += nt;
     if (e.type === "assistant/message") {
       lastAsstIdx = i;
       const calls = extractToolCallsFromEvent(e);
@@ -555,8 +651,14 @@ export function selectPrunableToolResults(session, cfg = DEFAULT_PRUNER_CONFIG) 
       }
     }
   }
+  const suffixFrom = new Array(evs.length).fill(0);
+  let runSuffix = 0;
+  for (let i = evs.length - 1; i >= 0; i--) {
+    runSuffix += nodeTokens[i];
+    suffixFrom[i] = runSuffix;
+  }
   if (lastAsstIdx < 0 || toolIndices.length <= c.keepRecentToolResults) {
-    return empty;
+    return { ...empty, surfaceTokens, suffixFrom };
   }
 
   const protectPlans = c.executionPlanProtect !== false;
@@ -629,6 +731,7 @@ export function selectPrunableToolResults(session, cfg = DEFAULT_PRUNER_CONFIG) 
     reclaimableTokens += savedTok;
     candidates.push({
       seq,
+      nodeIdx: idx,
       ev,
       extracted,
       pruned,
@@ -649,6 +752,8 @@ export function selectPrunableToolResults(session, cfg = DEFAULT_PRUNER_CONFIG) 
   return {
     candidates,
     reclaimableTokens,
+    surfaceTokens,
+    suffixFrom,
     protectedPlanCount,
     supersededCount,
     planArtifactCount,
@@ -700,10 +805,16 @@ export function pruneConsumedToolResults(session, cfg = DEFAULT_PRUNER_CONFIG) {
     };
   }
 
+  // 检测实时热 KV 缓存状态：仅当调用方透传实测 cacheHitRatio >= 0.50 且开启 kvGateEnabled 时启用热缓存单次清仓与重建门控
+  const hasCacheHit = c.cacheHitRatio !== null && c.cacheHitRatio !== undefined && Number.isFinite(Number(c.cacheHitRatio));
+  const cacheHitRatio = hasCacheHit ? Math.max(0, Math.min(1, Number(c.cacheHitRatio))) : null;
+  const warmKvActive = c.kvGateEnabled !== false && cacheHitRatio !== null && cacheHitRatio >= KV_WARM_HIT_THRESHOLD;
+
   // 双档滞回水线选择：优先清完 superseded 与低效用 BULK；剩余噪声落入保护水线后停止动用 HIGH_SIGNAL / PLAN_ARTIFACT
+  // v0.5：热缓存态下既已决定支付一次前缀重建成本，若 drainBulkOnPrune=true 则清空全部 BULK 避免 2 步后复燃再击穿 KV
   const bulkRatio = Math.max(0, Math.min(0.8, Number(c.waterlineBulkRatio ?? DEFAULT_PRUNER_CONFIG.waterlineBulkRatio)));
   const hvRatio = Math.max(bulkRatio, Math.min(0.9, Number(c.waterlineHighValueRatio ?? DEFAULT_PRUNER_CONFIG.waterlineHighValueRatio)));
-  const bulkWaterline = Math.round(c.triggerNoiseTokens * bulkRatio);
+  const bulkWaterline = (warmKvActive && c.drainBulkOnPrune !== false) ? 0 : Math.round(c.triggerNoiseTokens * bulkRatio);
   const hvWaterline = Math.round(c.triggerNoiseTokens * hvRatio);
   const selected = [];
   let remainingNoise = reclaimableTokens;
@@ -722,6 +833,55 @@ export function pruneConsumedToolResults(session, cfg = DEFAULT_PRUNER_CONFIG) {
     selected.push(item);
     remainingNoise = Math.max(0, remainingNoise - item.savedTok);
   }
+
+  // v0.5 轮内 KV 前缀重建成本门控：避免在低水位热缓存态下为小批量噪声击穿大段已热 KV 后缀，并在高压区防连续小批抖动
+  if (warmKvActive && selected.length > 0) {
+    const pRatio = Number.isFinite(Number(c.pressureRatio)) ? Number(c.pressureRatio) : null;
+    const elasticScale = computeWindowElasticScale(c.contextWindow || DEFAULT_CONTEXT_WINDOW);
+    const selectedSaved = selected.reduce((acc, it) => acc + it.savedTok, 0);
+    const minWarmBatch = Math.round(Math.max(c.triggerNoiseTokens * 2, 24000) * elasticScale);
+    const atEmergencyWall = pRatio !== null && pRatio >= 0.75;
+    const pressureBypass = pRatio !== null && pRatio >= Number(c.kvPressureBypassRatio ?? DEFAULT_PRUNER_CONFIG.kvPressureBypassRatio)
+      && (atEmergencyWall || selectedSaved >= minWarmBatch);
+    const effBypassNoise = Math.round(Number(c.kvBypassNoiseTokens ?? DEFAULT_PRUNER_CONFIG.kvBypassNoiseTokens) * elasticScale);
+    const noiseBypass = selectedSaved >= effBypassNoise;
+    // 在低水位（r < 25%）下，即便 noiseBypass 也不打穿热缓存（除非真逼近压力线或达到 1.5x 巨量噪声）
+    const lowWaterlineHold = pRatio !== null && pRatio < 0.25 && selectedSaved < effBypassNoise * 1.5;
+    if (!pressureBypass && (!noiseBypass || lowWaterlineHold)) {
+      const minNodeIdx = selected.reduce((mn, it) => (Number.isInteger(it.nodeIdx) && it.nodeIdx < mn ? it.nodeIdx : mn), Infinity);
+      const suffixAtFirst = (Number.isFinite(minNodeIdx) && Array.isArray(sel.suffixFrom) && minNodeIdx < sel.suffixFrom.length)
+        ? sel.suffixFrom[minNodeIdx]
+        : sel.surfaceTokens;
+      const invalidatedSuffixTokens = Math.max(0, suffixAtFirst - selectedSaved);
+      const roi = evaluateKvMutationRoi({
+        invalidatedSuffixTokens,
+        savedTokens: selectedSaved,
+        distillCostTokens: 0,
+        cacheHitRatio,
+        isPrune: true,
+      });
+      const maxBe = Math.max(1, Number(c.kvMaxBreakEvenSteps ?? DEFAULT_PRUNER_CONFIG.kvMaxBreakEvenSteps));
+      if (roi.breakEvenSteps > maxBe || lowWaterlineHold) {
+        return {
+          pruned: false,
+          reason: "kv-prefix-deferred",
+          count: 0,
+          candidateCount: candidates.length,
+          reclaimableTokens,
+          selectedSavedTokens: selectedSaved,
+          invalidatedSuffixTokens,
+          kvBreakEvenSteps: roi.breakEvenSteps,
+          protectedPlanCount,
+          supersededCount: sel.supersededCount,
+          planArtifactCount: sel.planArtifactCount,
+          savedTokens: 0,
+          beforeTokens: 0,
+          afterTokens: 0,
+          durationMs: Number((performance.now() - t0).toFixed(2)),
+        };
+      }
+    }
+  }
   const deferredCount = Math.max(0, candidates.length - selected.length);
   const deferredHighValueCount = candidates.slice(selected.length).filter(
     (it) => it.toolClass === TOOL_CLASS.HIGH_SIGNAL || it.toolClass === TOOL_CLASS.PLAN_ARTIFACT
@@ -733,6 +893,7 @@ export function pruneConsumedToolResults(session, cfg = DEFAULT_PRUNER_CONFIG) {
   let appliedSupersededCount = 0;
   let appliedPlanArtifactCount = 0;
   const prunedSeqs = [];
+  const prunedPathSet = new Set();
 
   for (const item of selected) {
     const { seq, ev, extracted, pruned } = item;
@@ -759,6 +920,8 @@ export function pruneConsumedToolResults(session, cfg = DEFAULT_PRUNER_CONFIG) {
       if (pruned.strategy === "superseded-execution") appliedSupersededCount += 1;
       if (pruned.strategy === "plan-outline") appliedPlanArtifactCount += 1;
       prunedSeqs.push(seq);
+      const normFp = normalizeReReadPath(item.filePath);
+      if (normFp) prunedPathSet.add(normFp);
     } catch {
       /* 单节点被宿主拒绝时 fail-soft 跳过，已提交节点仍合法一致 */
     }
@@ -768,12 +931,14 @@ export function pruneConsumedToolResults(session, cfg = DEFAULT_PRUNER_CONFIG) {
   const utilityRange = selected.length
     ? [selected[0].utility, selected[selected.length - 1].utility]
     : null;
+  const prunedPaths = [...prunedPathSet];
   return {
     pruned: count > 0,
     reason: count > 0 ? "applied" : "append-rejected",
     count,
     candidateCount: candidates.length,
     prunedSeqs,
+    prunedPaths,
     beforeTokens,
     afterTokens,
     savedTokens,
@@ -876,6 +1041,7 @@ export function createIntraTurnPruner(opts) {
 
   const lastPruneAtBySid = new Map();
   const lastImgOffloadAtBySid = new Map();
+  const recentPrunesBySid = new Map();
 
   async function middleware(payload, next) {
     try {
@@ -888,6 +1054,19 @@ export function createIntraTurnPruner(opts) {
       const session = payload && payload.agent && payload.agent.session;
       const sid = String((session && (session.id || session.sessionId)) || "");
       if (!sid || isInternalSystemSession(session)) return next();
+      // v0.5 闭环误杀检测：检查过去 3 步内被瘦身的文件路径是否在本步前被模型重新读取（Re-read Miss）
+      const tracked = recentPrunesBySid.get(sid);
+      if (tracked && tracked.length > 0) {
+        const det = detectReReadMisses(session, tracked, step, 3);
+        if (det.remaining.length > 0) recentPrunesBySid.set(sid, det.remaining);
+        else recentPrunesBySid.delete(sid);
+        if (det.hits.length > 0 && store && typeof store.recordReReadMiss === "function") {
+          for (const h of det.hits) {
+            try { store.recordReReadMiss(h.checkpointId, 1); } catch { /* ignore */ }
+          }
+          log(`intra-turn-prune: re-read miss detected sid=${sid.slice(0, 12)} count=${det.hits.length} paths=${det.hits.map((h) => h.path).join(",")}`);
+        }
+      }
       // Iter 5 串扰防护：若本会话正处于异步蒸馏/换页在途窗口，避让本步以免改写 shadow.shadowedSeqs 触发 surface-changed
       if (typeof isDistillActiveFn === "function" && isDistillActiveFn(sid)) return next();
 
@@ -899,14 +1078,69 @@ export function createIntraTurnPruner(opts) {
 
       const tNow = now();
       const lastAt = lastPruneAtBySid.get(sid) || 0;
+      // 采集活会话实测 KV 命中率（取近 6 步峰值防单步大日志/刚换页瞬时低读率误判）与压力占用
+      let liveCacheHitRatio = null;
+      let livePressureRatio = null;
+      let liveContextWindow = 0;
+      try {
+        const surfNodes = Array.from((session && session.surface && session.surface.nodes) || []);
+        if (surfNodes.length > 0) {
+          const evAtSurf = (s) => { try { return session.eventAt(s); } catch { return undefined; } };
+          const usage = measureSurfaceUsage(surfNodes, evAtSurf);
+          if (usage && usage.found) {
+            liveCacheHitRatio = (usage.recentPeakCacheHitRatio !== null && usage.cacheHitRatio !== null)
+              ? Math.max(usage.cacheHitRatio, usage.recentPeakCacheHitRatio)
+              : (usage.cacheHitRatio ?? usage.recentPeakCacheHitRatio);
+            liveContextWindow = Number((payload && payload.agent && payload.agent.contextWindow)
+              || (session && session.contextWindow)
+              || (session && session.header && session.header.contextWindow)
+              || 0);
+            if (liveContextWindow > 0 && usage.totalTokens > 0) {
+              livePressureRatio = usage.totalTokens / liveContextWindow;
+            }
+          }
+        }
+      } catch { /* fail-soft */ }
+
+      let prunedThisStep = false;
       if (cfg.enabled && !(cfg.minIntervalMs > 0 && lastAt > 0 && (tNow - lastAt) < cfg.minIntervalMs)) {
-        const res = pruneConsumedToolResults(session, cfg);
+        const snrBefore = measureSessionSurfaceSnr(session);
+        const effPruneCfg = {
+          ...cfg,
+          ...(liveCacheHitRatio !== null ? { cacheHitRatio: liveCacheHitRatio } : {}),
+          ...(livePressureRatio !== null ? { pressureRatio: livePressureRatio } : {}),
+          ...(liveContextWindow > 0 ? { contextWindow: liveContextWindow } : {}),
+        };
+        const res = pruneConsumedToolResults(session, effPruneCfg);
         if (res.pruned) {
+          prunedThisStep = true;
+          const snrAfter = measureSessionSurfaceSnr(session);
           if (lastPruneAtBySid.size >= 512 && !lastPruneAtBySid.has(sid)) {
             const oldest = lastPruneAtBySid.keys().next().value;
             if (oldest !== undefined) lastPruneAtBySid.delete(oldest);
           }
           lastPruneAtBySid.set(sid, tNow);
+          const ckId = "prune-" + tNow + "-" + Math.random().toString(36).slice(2, 6);
+          if (Array.isArray(res.prunedPaths) && res.prunedPaths.length > 0) {
+            let maxSeq = 0;
+            try {
+              const ns = Array.from((session.surface && session.surface.nodes) || []);
+              if (ns.length) maxSeq = Math.max(...ns);
+            } catch { /* ignore */ }
+            if (recentPrunesBySid.size >= 128 && !recentPrunesBySid.has(sid)) {
+              const oldestSid = recentPrunesBySid.keys().next().value;
+              if (oldestSid !== undefined) recentPrunesBySid.delete(oldestSid);
+            }
+            const prevArr = recentPrunesBySid.get(sid) || [];
+            prevArr.push({
+              checkpointId: ckId,
+              pruneStep: step,
+              pruneMaxSeq: maxSeq,
+              lastScannedSeq: maxSeq,
+              remainingPaths: new Set(res.prunedPaths),
+            });
+            recentPrunesBySid.set(sid, prevArr.slice(-6));
+          }
           if (store && typeof store.recordCheckpoint === "function") {
             try {
               const semParts = [];
@@ -918,7 +1152,7 @@ export function createIntraTurnPruner(opts) {
               const semSuffix = semParts.length ? `,${semParts.join(",")}` : "";
               const wsSuffix = semParts.length ? `（${semParts.join(" · ")}）` : "";
               store.recordCheckpoint({
-                id: "prune-" + tNow + "-" + Math.random().toString(36).slice(2, 6),
+                id: ckId,
                 sessionId: sid,
                 triggerSource: "intra-turn-prune",
                 triggerBasis: `step=${step || "?"}:pruned=${res.count},saved=${res.savedTokens}${semSuffix}`,
@@ -929,6 +1163,9 @@ export function createIntraTurnPruner(opts) {
                 shadowedCount: res.count,
                 beforeTokens: res.beforeTokens,
                 afterTokens: res.afterTokens,
+                snrBefore,
+                snrAfter,
+                reReadTargets: res.prunedPaths,
                 workingSet: `轮内批量瘦身 ${res.count} 条已消费工具输出（seq: ${res.prunedSeqs.slice(0, 12).join(", ")}${res.prunedSeqs.length > 12 ? "…" : ""}），净释放 ${res.savedTokens} tok${wsSuffix}`,
                 durationMs: Math.round(res.durationMs),
               });
@@ -938,10 +1175,18 @@ export function createIntraTurnPruner(opts) {
         }
       }
 
-      // v0.3：轮内已消费旧工具截图批量像素卸载（复用 DSH 原生 image/offload，保近 2 帧、不动用户参考图）
+      // v0.3/v0.5：轮内已消费旧工具截图批量像素卸载（复用 DSH 原生 image/offload；热缓存低水位下优先搭车本步 Prune 或高图量再动前缀）
       const lastImgAt = lastImgOffloadAtBySid.get(sid) || 0;
+      const warmImgWait = cfg.kvGateEnabled !== false
+        && !prunedThisStep
+        && liveCacheHitRatio !== null
+        && liveCacheHitRatio >= KV_WARM_HIT_THRESHOLD
+        && (livePressureRatio === null || livePressureRatio < cfg.kvPressureBypassRatio);
       if (cfg.imageOffloadEnabled && !(cfg.minIntervalMs > 0 && lastImgAt > 0 && (tNow - lastImgAt) < cfg.minIntervalMs)) {
-        const imgRes = offloadConsumedToolImages(session, cfg);
+        const imgCfg = warmImgWait
+          ? { ...cfg, imageOffloadMinCount: Math.max(cfg.imageOffloadMinCount, 4), imageOffloadMinTokens: Math.max(cfg.imageOffloadMinTokens * 2, 6000) }
+          : cfg;
+        const imgRes = offloadConsumedToolImages(session, imgCfg);
         if (imgRes.offloaded) {
           if (lastImgOffloadAtBySid.size >= 512 && !lastImgOffloadAtBySid.has(sid)) {
             const oldest = lastImgOffloadAtBySid.keys().next().value;
@@ -988,6 +1233,8 @@ export default {
   classifyToolResult,
   pruneSupersededExecutionContent,
   summarizePlanArtifactContent,
+  normalizeReReadPath,
+  detectReReadMisses,
   pruneToolContent,
   selectPrunableToolResults,
   pruneConsumedToolResults,

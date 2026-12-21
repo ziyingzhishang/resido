@@ -34,6 +34,8 @@
     "test:mcp": "node packages/mcp/tests/smoke_mcp.mjs",
     "pack:verify": "node scripts/verify-tarballs.mjs",
     "mcp": "node packages/mcp/bin/resido-mcp.mjs",
-    "eval:offline": "node eval/live_llm_eval.mjs --offline-oracle"
+    "eval:offline": "node eval/live_llm_eval.mjs --offline-oracle",
+    "bench:public": "node eval/public_bench.mjs",
+    "bench:longmem": "node eval/longmem_bench.mjs --offline-oracle"
   }
 }

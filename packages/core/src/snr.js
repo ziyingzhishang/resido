@@ -15,7 +15,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { resolveDataRoot } from "./paths.js";
 import { selectShadowSpan, selectSubTurnShadowSpan, isCheckpointEvent, isContextLedgerCheckpointEvent, isRealUserEvent } from "./compact.js";
-import { estimateTokens, computeKvRebuildCoef } from "./tokens.js";
+import { estimateTokens, computeKvRebuildCoef, evaluateKvMutationRoi } from "./tokens.js";
 import { inspectEventMedia } from "./media.js";
 
 export const TOOL_SIGNAL_CAP_CHARS = 240;
@@ -450,29 +450,42 @@ export function extractEventUsage(ev) {
  */
 export function measureSurfaceUsage(nodes, eventAt) {
   if (!Array.isArray(nodes) || nodes.length === 0 || typeof eventAt !== "function") {
-    return { found: false, seq: null, promptTokens: 0, deltaTokens: 0, totalTokens: 0, cacheReadTokens: 0, cacheHitRatio: null };
+    return { found: false, seq: null, promptTokens: 0, deltaTokens: 0, totalTokens: 0, cacheReadTokens: 0, cacheHitRatio: null, recentPeakCacheHitRatio: null };
   }
+  let latest = null;
+  let recentPeak = null;
+  let usageSeen = 0;
   for (let i = nodes.length - 1; i >= 0; i--) {
     const seq = nodes[i];
     const ev = eventAt(seq);
     if (!ev || ev.type !== "assistant/message") continue;
     const u = extractEventUsage(ev);
     if (!u || u.promptTokens <= 0) continue;
-    const tailSeqs = nodes.slice(i + 1);
-    const deltaTokens = tailSeqs.length > 0 ? measureSpanSnr(tailSeqs, eventAt).totalFoldTokens : 0;
-    const totalTokens = u.promptTokens + u.outputTokens + deltaTokens;
-    return {
-      found: true,
-      seq,
-      promptTokens: u.promptTokens,
-      outputTokens: u.outputTokens,
-      deltaTokens,
-      totalTokens,
-      cacheReadTokens: u.cacheReadTokens,
-      cacheHitRatio: u.cacheHitRatio,
-    };
+    if (u.cacheHitRatio !== null && (recentPeak === null || u.cacheHitRatio > recentPeak)) {
+      recentPeak = u.cacheHitRatio;
+    }
+    if (!latest) {
+      const tailSeqs = nodes.slice(i + 1);
+      const deltaTokens = tailSeqs.length > 0 ? measureSpanSnr(tailSeqs, eventAt).totalFoldTokens : 0;
+      const totalTokens = u.promptTokens + u.outputTokens + deltaTokens;
+      latest = {
+        found: true,
+        seq,
+        promptTokens: u.promptTokens,
+        outputTokens: u.outputTokens,
+        deltaTokens,
+        totalTokens,
+        cacheReadTokens: u.cacheReadTokens,
+        cacheHitRatio: u.cacheHitRatio,
+      };
+    }
+    usageSeen += 1;
+    if (usageSeen >= 6) break;
   }
-  return { found: false, seq: null, promptTokens: 0, deltaTokens: 0, totalTokens: 0, cacheReadTokens: 0, cacheHitRatio: null };
+  if (!latest) {
+    return { found: false, seq: null, promptTokens: 0, deltaTokens: 0, totalTokens: 0, cacheReadTokens: 0, cacheHitRatio: null, recentPeakCacheHitRatio: null };
+  }
+  return { ...latest, recentPeakCacheHitRatio: recentPeak };
 }
 
 /**
@@ -592,9 +605,13 @@ export function evaluateSnrTrigger(opts) {
     ? Math.min(1, Math.max(0, Number(cacheHitRatio)))
     : null;
   const detectedUsage = explicitHit === null ? measureSurfaceUsage(arr, eventAt) : null;
-  const effectiveCacheHitRatio = explicitHit !== null
-    ? explicitHit
-    : (detectedUsage && detectedUsage.found ? detectedUsage.cacheHitRatio : null);
+  // 若最近 6 步内曾观测到高缓存命中（说明当前模型已开启 Prompt Caching），不因单步刚追加大日志或刚换页后的瞬时低读率误判为“无缓存”
+  const detectedHit = detectedUsage && detectedUsage.found
+    ? (detectedUsage.recentPeakCacheHitRatio !== null && detectedUsage.cacheHitRatio !== null
+        ? Math.max(detectedUsage.cacheHitRatio, detectedUsage.recentPeakCacheHitRatio)
+        : (detectedUsage.cacheHitRatio ?? detectedUsage.recentPeakCacheHitRatio))
+    : null;
+  const effectiveCacheHitRatio = explicitHit !== null ? explicitHit : detectedHit;
 
   const base = {
     coldStart,
@@ -684,33 +701,78 @@ export function evaluateSnrTrigger(opts) {
     && metrics.noiseTokens < effectiveThresholds.deadzoneNoiseCapTokens
     && metrics.newFoldTokens < effectiveThresholds.maxFoldTokens;
 
-  // 软性 KV Cache 回本门控（v0.5 Iter 2 升级：接入实测 cacheHitRatio 自适应标定重建惩罚）
-  const evalKvDeferral = () => {
+  // 软性 KV Cache 回本门控（v0.5 升级：统一调用 tokens.js evaluateKvMutationRoi 单一真源，并纳入蒸馏成本与热缓存冷启保护）
+  const evalKvDeferral = (optsKv = {}) => {
+    const allowColdStart = !!(optsKv && optsKv.allowColdStart);
     if (cfg.elasticWindowEnabled === false || cfg.kvRoiGateEnabled === false) return null;
-    if (coldStart || hitCeilingCap || hitImageCap) return null;
+    if ((!allowColdStart && coldStart) || hitCeilingCap || hitImageCap) return null;
     // 若实测厂商明确未启用 Prompt Cache（cacheHitRatio < 5%），不存在缓存重建损失，不延后换页
     if (effectiveCacheHitRatio !== null && effectiveCacheHitRatio < 0.05) {
       return { breakEvenSteps: 0, defer: false, cacheHitRatio: effectiveCacheHitRatio };
     }
     const prefixTok = Number(pressureTokens) || 0;
     const minPrefix = Math.max(8000, Number(cfg.kvPrefixMinTokens) || DEFAULT_SNR_CONFIG.kvPrefixMinTokens);
+    // 冷启热缓存护栏：显式观测到热缓存（>= 50%）且处于低水位（r < 25%）时，保护热缓存不被小噪声击穿（大窗按 elasticScale 放宽绝对穿透帽）
+    if (allowColdStart && coldStart) {
+      const isWarmCold = effectiveCacheHitRatio !== null && effectiveCacheHitRatio >= 0.50;
+      if (!isWarmCold) return null;
+      const hardBypassCold = Math.max(
+        effectiveThresholds.minNoiseTokens * 2,
+        Math.round(effectiveThresholds.deadzoneNoiseCapTokens * elasticScale)
+      );
+      if (metrics.noiseTokens >= hardBypassCold) return null;
+      if (pressureRatio !== null && pressureRatio < 0.25) {
+        const cpEstCold = Math.min(2000, Math.max(400, Math.round(metrics.signalTokens * 0.6)));
+        const distillEstCold = Math.min(16000, Math.round(metrics.totalFoldTokens * 0.65)) + cpEstCold * 3;
+        const roiCold = evaluateKvMutationRoi({
+          invalidatedSuffixTokens: Math.max(0, prefixTok - metrics.totalFoldTokens) + cpEstCold,
+          savedTokens: Math.max(1, metrics.totalFoldTokens - cpEstCold),
+          distillCostTokens: distillEstCold,
+          cacheHitRatio: effectiveCacheHitRatio,
+          isPrune: false,
+        });
+        return {
+          breakEvenSteps: roiCold.breakEvenSteps,
+          rebuildPenalty: roiCold.rebuildPenalty,
+          perTurnSavings: Math.max(1, metrics.totalFoldTokens - cpEstCold),
+          cacheHitRatio: effectiveCacheHitRatio,
+          defer: true,
+        };
+      }
+    }
     if (prefixTok < minPrefix) return null;
     if (pressureRatio !== null && pressureRatio >= 0.55) return null;
-    const hardNoiseBypass = Math.max(effectiveThresholds.minNoiseTokens * 2, effectiveThresholds.deadzoneNoiseCapTokens);
+    const hardNoiseBypass = Math.max(
+      effectiveThresholds.minNoiseTokens * 2,
+      Math.round(effectiveThresholds.deadzoneNoiseCapTokens * elasticScale)
+    );
     if (metrics.noiseTokens >= hardNoiseBypass) return null;
 
     const cpEst = Math.min(2000, Math.max(400, Math.round(metrics.signalTokens * 0.6)));
     const retainedTailTok = Math.max(0, prefixTok - metrics.totalFoldTokens);
-    // 实测命中率驱动重建惩罚系数（统一复用 tokens.js computeKvRebuildCoef 单一真源）
-    const rebuildCoef = computeKvRebuildCoef(effectiveCacheHitRatio);
-    const rebuildPenalty = Math.round(rebuildCoef * (retainedTailTok + cpEst) + 1200);
     const perTurnSavings = Math.max(1, metrics.totalFoldTokens - cpEst);
-    const breakEvenSteps = Number((rebuildPenalty / perTurnSavings).toFixed(2));
+    // 仅在实测到热缓存（>= 50%）时把蒸馏开销一并计入回本步数；无实测 cacheHitRatio 时保持旧口径零回归
+    const distillCostTokens = (effectiveCacheHitRatio !== null && effectiveCacheHitRatio >= 0.50)
+      ? (Math.min(16000, Math.round(metrics.totalFoldTokens * 0.65)) + cpEst * 3)
+      : 0;
+    const roi = evaluateKvMutationRoi({
+      invalidatedSuffixTokens: retainedTailTok + cpEst,
+      savedTokens: perTurnSavings,
+      distillCostTokens,
+      cacheHitRatio: effectiveCacheHitRatio,
+      isPrune: false,
+    });
     const maxH = Math.max(1, Number(cfg.kvBreakEvenMaxTurns) || DEFAULT_SNR_CONFIG.kvBreakEvenMaxTurns);
-    if (breakEvenSteps > maxH) {
-      return { breakEvenSteps, rebuildPenalty, perTurnSavings, cacheHitRatio: effectiveCacheHitRatio };
+    if (roi.breakEvenSteps > maxH) {
+      return {
+        breakEvenSteps: roi.breakEvenSteps,
+        rebuildPenalty: roi.rebuildPenalty,
+        perTurnSavings,
+        cacheHitRatio: effectiveCacheHitRatio,
+        defer: true,
+      };
     }
-    return { breakEvenSteps, defer: false, cacheHitRatio: effectiveCacheHitRatio };
+    return { breakEvenSteps: roi.breakEvenSteps, defer: false, cacheHitRatio: effectiveCacheHitRatio };
   };
 
   // 臂 2（冷启 B 引导）：无 SQLite 换页基线且无表面 checkpoint，基于 live surface 实际噪声/体量/多图软帽立即建基
@@ -727,6 +789,19 @@ export function evaluateSnrTrigger(opts) {
           triggerSource: null,
           triggerBasis: "deadzone:" + basisTag,
           reason: "low-pressure-deadzone",
+        };
+      }
+      const coldKv = evalKvDeferral({ allowColdStart: true });
+      if (coldKv && coldKv.defer === true) {
+        return {
+          ...base,
+          kvDeferred: true,
+          kvBreakEvenSteps: coldKv.breakEvenSteps,
+          metrics,
+          shouldTrigger: false,
+          triggerSource: null,
+          triggerBasis: `kv-defer-cold(H=${coldKv.breakEvenSteps}):` + basisTag,
+          reason: "kv-roi-deferred",
         };
       }
       return {
@@ -785,6 +860,25 @@ export function evaluateSnrTrigger(opts) {
 
   // 臂 3（高信噪比容量兜底）：纯高质量长对话或窗口占用逼近官方 50% 压缩线
   if (metrics.newFoldTokens >= effectiveThresholds.maxFoldTokens || hitCeilingCap) {
+    // v0.5：若未逼近容量红线（!hitCeilingCap）、处于热缓存低水位（r < 25%）且未达 2x 巨量折叠体量，走 KV 回本门控避免大窗低水位误折
+    if (!hitCeilingCap
+      && effectiveCacheHitRatio !== null && effectiveCacheHitRatio >= 0.50
+      && pressureRatio !== null && pressureRatio < 0.25
+      && metrics.newFoldTokens < effectiveThresholds.maxFoldTokens * 2) {
+      const kvCeil = evalKvDeferral();
+      if (kvCeil && kvCeil.defer !== false) {
+        return {
+          ...base,
+          kvDeferred: true,
+          kvBreakEvenSteps: kvCeil.breakEvenSteps,
+          metrics,
+          shouldTrigger: false,
+          triggerSource: null,
+          triggerBasis: `kv-defer-vol(H=${kvCeil.breakEvenSteps}):` + basisTag,
+          reason: "kv-roi-deferred",
+        };
+      }
+    }
     return {
       ...base, metrics,
       shouldTrigger: true,
@@ -847,7 +941,8 @@ export function evaluateSubTurnTrigger(opts) {
 
   if (isEarlyProbe) {
     const effEarlySpan = Math.round((Number(cfg.subTurnEarlySpanTokens) || DEFAULT_SNR_CONFIG.subTurnEarlySpanTokens) * elasticScale);
-    const earlyStormHit = metrics.newFoldTokens >= effEarlySpan;
+    const largeWinLowPressure = elasticScale > 1 && pressureRatio !== null && pressureRatio < 0.22;
+    const earlyStormHit = metrics.newFoldTokens >= effEarlySpan && !largeWinLowPressure;
     if (earlyStormHit || hitCeiling) {
       return {
         shouldTrigger: true,

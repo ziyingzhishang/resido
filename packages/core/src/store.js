@@ -324,7 +324,10 @@ function hydrateCheckpoint(row) {
     snapshotPath: row.snapshot_path || null,
     durationMs: Number(row.duration_ms) || 0,
     snrBefore: row.snr_before != null && Number.isFinite(Number(row.snr_before)) ? Number(row.snr_before) : null,
+    snrAfter: row.snr_after != null && Number.isFinite(Number(row.snr_after)) ? Number(row.snr_after) : null,
     pressureRatioBefore: row.pressure_ratio_before != null && Number.isFinite(Number(row.pressure_ratio_before)) ? Number(row.pressure_ratio_before) : null,
+    reReadMisses: Math.max(0, Number(row.re_read_misses) || 0),
+    reReadTargets: parseJsonSafe(row.re_read_targets_json, []),
     llmInputTokens: Number(row.llm_input_tokens) || 0,
     llmOutputTokens: Number(row.llm_output_tokens) || 0,
     llmCachedTokens: Number(row.llm_cached_tokens) || 0,
@@ -570,6 +573,14 @@ export function openStore(bridgeDir, opts = {}) {
       if (!ckCols11.has("pre_fold_seq")) db.exec("ALTER TABLE checkpoints ADD COLUMN pre_fold_seq INTEGER");
       if (!ckCols11.has("rollback_kind")) db.exec("ALTER TABLE checkpoints ADD COLUMN rollback_kind TEXT");
       setMeta("schema_version", "11");
+    }
+    // v0.5（Schema v12）：checkpoints 增加实测后置信噪比 snr_after 与轮内瘦身误杀回读计数 re_read_misses / re_read_targets_json
+    if (Number(getMeta("schema_version") || 0) < 12) {
+      const ckCols12 = new Set(db.prepare("PRAGMA table_info(checkpoints)").all().map((c) => c.name));
+      if (!ckCols12.has("snr_after")) db.exec("ALTER TABLE checkpoints ADD COLUMN snr_after REAL");
+      if (!ckCols12.has("re_read_misses")) db.exec("ALTER TABLE checkpoints ADD COLUMN re_read_misses INTEGER NOT NULL DEFAULT 0");
+      if (!ckCols12.has("re_read_targets_json")) db.exec("ALTER TABLE checkpoints ADD COLUMN re_read_targets_json TEXT");
+      setMeta("schema_version", "12");
     }
   })();
 
@@ -1704,8 +1715,14 @@ export function openStore(bridgeDir, opts = {}) {
     const now = Number(rec && rec.createdAt) || Date.now();
     const snrBefore = rec && rec.snrBefore != null && Number.isFinite(Number(rec.snrBefore))
       ? Number(Number(rec.snrBefore).toFixed(4)) : null;
+    const snrAfter = rec && rec.snrAfter != null && Number.isFinite(Number(rec.snrAfter))
+      ? Number(Number(rec.snrAfter).toFixed(4)) : null;
     const pressureRatioBefore = rec && rec.pressureRatioBefore != null && Number.isFinite(Number(rec.pressureRatioBefore))
       ? Number(Number(rec.pressureRatioBefore).toFixed(4)) : null;
+    const reReadMisses = Math.max(0, Math.round(Number(rec && rec.reReadMisses) || 0));
+    const reReadTargetsJson = Array.isArray(rec && rec.reReadTargets) && rec.reReadTargets.length > 0
+      ? JSON.stringify(rec.reReadTargets.slice(0, 64))
+      : (rec && typeof rec.reReadTargetsJson === "string" && rec.reReadTargetsJson.length > 0 ? rec.reReadTargetsJson : null);
     const llmInputTokens = Math.max(0, Math.round(Number(rec && rec.llmInputTokens) || 0));
     const llmOutputTokens = Math.max(0, Math.round(Number(rec && rec.llmOutputTokens) || 0));
     const llmCachedTokens = Math.min(llmInputTokens, Math.max(0, Math.round(Number(rec && rec.llmCachedTokens) || 0)));
@@ -1720,10 +1737,10 @@ export function openStore(bridgeDir, opts = {}) {
        (id, session_id, official_compaction_id, trigger_source, trigger_basis, distill_mode,
         provider, model, reasoning_effort, status, skip_reason, shadow_start_seq, shadow_end_seq,
         shadowed_count, before_tokens, after_tokens, working_set, diff_json, snapshot_path,
-        duration_ms, snr_before, pressure_ratio_before,
+        duration_ms, snr_before, snr_after, pressure_ratio_before, re_read_misses, re_read_targets_json,
         llm_input_tokens, llm_output_tokens, llm_cached_tokens, usage_source, memories_snapshot_json,
         pre_fold_seq, rollback_kind, created_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
     ).run(
       id,
       String(rec.sessionId || "unknown"),
@@ -1746,7 +1763,10 @@ export function openStore(bridgeDir, opts = {}) {
       rec.snapshotPath || null,
       Number(rec.durationMs) || 0,
       snrBefore,
+      snrAfter,
       pressureRatioBefore,
+      reReadMisses,
+      reReadTargetsJson,
       llmInputTokens,
       llmOutputTokens,
       llmCachedTokens,
@@ -1758,6 +1778,16 @@ export function openStore(bridgeDir, opts = {}) {
     );
     maybeAutoMaintain();
     return id;
+  }
+
+  function recordReReadMiss(checkpointId, delta = 1) {
+    const cid = String(checkpointId || "").trim();
+    const inc = Math.max(1, Math.round(Number(delta) || 1));
+    if (!cid) return null;
+    const r = db.prepare("UPDATE checkpoints SET re_read_misses = re_read_misses + ? WHERE id = ?").run(inc, cid);
+    if (!r || !r.changes) return null;
+    const row = db.prepare("SELECT id, re_read_misses FROM checkpoints WHERE id = ?").get(cid);
+    return row ? { id: row.id, reReadMisses: Number(row.re_read_misses) || 0 } : null;
   }
 
   function getCheckpoint(id) {
@@ -2485,6 +2515,8 @@ export function openStore(bridgeDir, opts = {}) {
           afterTokens: 0,
           appliedPages: 0,
           prunePasses: 0,
+          prunedItems: 0,
+          reReadMisses: 0,
           rolledBack: 0,
           skipped: 0,
           lastModel: null,
@@ -2515,7 +2547,8 @@ export function openStore(bridgeDir, opts = {}) {
     // 1) checkpoints 聚合（严禁 SELECT working_set / diff_json）
     const ckRowsAll = db.prepare(
       `SELECT session_id, trigger_source, trigger_basis, distill_mode, model, status, skip_reason,
-              before_tokens, after_tokens, duration_ms, snr_before, pressure_ratio_before,
+              shadowed_count, before_tokens, after_tokens, duration_ms, snr_before, snr_after,
+              pressure_ratio_before, re_read_misses,
               llm_input_tokens, llm_output_tokens, llm_cached_tokens, usage_source, created_at
        FROM checkpoints WHERE created_at >= ? ORDER BY created_at ASC`
     ).all(sinceMs);
@@ -2551,6 +2584,9 @@ export function openStore(bridgeDir, opts = {}) {
       appliedPages: 0,
       deltaPages: 0,
       prunePasses: 0,
+      prunedItems: 0,
+      reReadMisses: 0,
+      reReadMissRate: null,
       rolledBack: 0,
       skipped: 0,
     };
@@ -2559,6 +2595,8 @@ export function openStore(bridgeDir, opts = {}) {
     const skipMap = new Map();
     const llmDurs = [];
     const snrBeforeVals = [];
+    const snrAfterVals = [];
+    const snrDeltaVals = [];
     const snrBuckets = [
       { key: "lt20", label: "<20%", count: 0 },
       { key: "20_35", label: "20-35%", count: 0 },
@@ -2598,8 +2636,15 @@ export function openStore(bridgeDir, opts = {}) {
           so.lastCheckpointAt = Math.max(so.lastCheckpointAt, ts);
           so.beforeTokens += before;
           so.afterTokens += after;
-          if (isPrune) { so.savedPruneTokens += saved; so.prunePasses += 1; }
-          else { so.savedPageTokens += saved; so.appliedPages += 1; }
+          if (isPrune) {
+            so.savedPruneTokens += saved;
+            so.prunePasses += 1;
+            so.prunedItems += Math.max(0, Number(r.shadowed_count) || 0);
+            so.reReadMisses += Math.max(0, Number(r.re_read_misses) || 0);
+          } else {
+            so.savedPageTokens += saved;
+            so.appliedPages += 1;
+          }
           const tkS = r.trigger_source || "unknown";
           if (!so.byTrigger[tkS]) so.byTrigger[tkS] = { count: 0, savedTokens: 0 };
           so.byTrigger[tkS].count += 1;
@@ -2620,6 +2665,9 @@ export function openStore(bridgeDir, opts = {}) {
             snrBefore: (r.snr_before != null && Number.isFinite(Number(r.snr_before)))
               ? Number(r.snr_before)
               : parseSnrFromBasis(r.trigger_basis),
+            snrAfter: (r.snr_after != null && Number.isFinite(Number(r.snr_after)))
+              ? Number(r.snr_after)
+              : null,
             pressureRatioBefore: (r.pressure_ratio_before != null && Number.isFinite(Number(r.pressure_ratio_before)))
               ? Number(r.pressure_ratio_before)
               : null,
@@ -2640,8 +2688,14 @@ export function openStore(bridgeDir, opts = {}) {
         if (isPrune) {
           kpiCk.savedPruneTokens += saved;
           kpiCk.prunePasses += 1;
+          kpiCk.prunedItems += Math.max(0, Number(r.shadowed_count) || 0);
+          kpiCk.reReadMisses += Math.max(0, Number(r.re_read_misses) || 0);
           pruneDurSum += dur;
           pruneDurCnt += 1;
+          const pSnrBefore = (r.snr_before != null && Number.isFinite(Number(r.snr_before))) ? Number(r.snr_before) : null;
+          const pSnrAfter = (r.snr_after != null && Number.isFinite(Number(r.snr_after))) ? Number(r.snr_after) : null;
+          if (pSnrAfter != null) snrAfterVals.push(pSnrAfter);
+          if (pSnrBefore != null && pSnrAfter != null) snrDeltaVals.push(pSnrAfter - pSnrBefore);
         } else {
           kpiCk.savedPageTokens += saved;
           kpiCk.appliedPages += 1;
@@ -2656,12 +2710,21 @@ export function openStore(bridgeDir, opts = {}) {
           const snrVal = (r.snr_before != null && Number.isFinite(Number(r.snr_before)))
             ? Number(r.snr_before)
             : parseSnrFromBasis(r.trigger_basis);
+          const snrAfterVal = (r.snr_after != null && Number.isFinite(Number(r.snr_after)))
+            ? Number(r.snr_after)
+            : null;
           if (snrVal != null && Number.isFinite(snrVal)) {
             snrBeforeVals.push(snrVal);
             if (snrVal < 0.20) snrBuckets[0].count += 1;
             else if (snrVal < 0.35) snrBuckets[1].count += 1;
             else if (snrVal < 0.50) snrBuckets[2].count += 1;
             else snrBuckets[3].count += 1;
+          }
+          if (snrAfterVal != null) {
+            snrAfterVals.push(snrAfterVal);
+            if (snrVal != null && Number.isFinite(snrVal)) {
+              snrDeltaVals.push(snrAfterVal - snrVal);
+            }
           }
         }
         const roi = computeKvAwareRoi({
@@ -2719,8 +2782,12 @@ export function openStore(bridgeDir, opts = {}) {
     if (kpiCk.totalBeforeTokens > 0) {
       kpiCk.avgCompressRatio = Number((kpiCk.totalSavedTokens / kpiCk.totalBeforeTokens).toFixed(4));
     }
+    kpiCk.reReadMissRate = kpiCk.prunedItems > 0
+      ? Number((kpiCk.reReadMisses / kpiCk.prunedItems).toFixed(4))
+      : null;
     llmDurs.sort((a, b) => a - b);
     snrBeforeVals.sort((a, b) => a - b);
+    snrAfterVals.sort((a, b) => a - b);
     const snrBeforeStats = {
       count: snrBeforeVals.length,
       avg: snrBeforeVals.length
@@ -2729,6 +2796,16 @@ export function openStore(bridgeDir, opts = {}) {
       p50: snrBeforeVals.length ? percentileSorted(snrBeforeVals, 0.5) : null,
       highSnrFolds: snrBuckets[3].count,
       buckets: snrBuckets,
+    };
+    const snrAfterStats = {
+      count: snrAfterVals.length,
+      avg: snrAfterVals.length
+        ? Number((snrAfterVals.reduce((a, b) => a + b, 0) / snrAfterVals.length).toFixed(4))
+        : null,
+      p50: snrAfterVals.length ? percentileSorted(snrAfterVals, 0.5) : null,
+      avgDelta: snrDeltaVals.length
+        ? Number((snrDeltaVals.reduce((a, b) => a + b, 0) / snrDeltaVals.length).toFixed(4))
+        : null,
     };
 
     // 2) gate_events 聚合
@@ -2897,8 +2974,8 @@ export function openStore(bridgeDir, opts = {}) {
             ts: ev.ts + 1,
             tokens: ev.after,
             pressureRatio: pAfter,
-            // 历史换页点不编造 +0.18 假 SNR；无实测 snrAfter 时如实置 null，由活会话 live-pulse 实测接续
-            snr: null,
+            // 仅在实测到 snrAfter 时填写真实值；未实测历史记录如实置 null，绝不编造
+            snr: ev.snrAfter != null ? ev.snrAfter : null,
             event: ev.isPrune ? "prune_after" : "page_after",
             deltaTokens: ev.saved,
           });
@@ -3084,6 +3161,9 @@ export function openStore(bridgeDir, opts = {}) {
         avgCompressRatio: s.beforeTokens > 0 ? Number(((s.savedPageTokens + s.savedPruneTokens) / s.beforeTokens).toFixed(4)) : null,
         appliedPages: s.appliedPages,
         prunePasses: s.prunePasses,
+        prunedItems: s.prunedItems,
+        reReadMisses: s.reReadMisses,
+        reReadMissRate: s.prunedItems > 0 ? Number((s.reReadMisses / s.prunedItems).toFixed(4)) : null,
         rolledBack: s.rolledBack,
         skipped: s.skipped,
         lastModel: s.lastModel,
@@ -3135,7 +3215,10 @@ export function openStore(bridgeDir, opts = {}) {
         },
         prune: {
           passes: kpiCk.prunePasses,
+          prunedItems: kpiCk.prunedItems,
           savedTokens: kpiCk.savedPruneTokens,
+          reReadMisses: kpiCk.reReadMisses,
+          reReadMissRate: kpiCk.reReadMissRate,
           avgMs: pruneDurCnt > 0 ? Math.round((pruneDurSum / pruneDurCnt) * 100) / 100 : 0,
         },
         pages: {
@@ -3158,6 +3241,7 @@ export function openStore(bridgeDir, opts = {}) {
       checkpoints: kpiCk,
       multiTurn: globalMultiTurn,
       snrBeforeStats,
+      snrAfterStats,
       triggerDist: [...trigMap.values()].sort((a, b) => b.savedTokens - a.savedTokens || b.count - a.count),
       distillModes: [...modeMap.entries()].map(([key, count]) => ({ key, count })).sort((a, b) => b.count - a.count),
       skipReasons: [...skipMap.entries()].map(([key, count]) => ({ key, count })).sort((a, b) => b.count - a.count).slice(0, 6),
@@ -3189,9 +3273,9 @@ export function openStore(bridgeDir, opts = {}) {
         gateAvgMs: gateSum.avgMs,
         dbBytes: dbSt.dbBytes,
         gateRows: dbSt.gateEvents,
-        gateCap: 5000,
+        gateCap: DEFAULT_RETENTION_CONFIG.gateLogMaxRows,
         recallRows: dbSt.recallEvents,
-        recallCap: 2000,
+        recallCap: DEFAULT_RETENTION_CONFIG.recallLogMaxRows,
         curationRows: Number(curCountRow && curCountRow.n) || 0,
         curationCap: DEFAULT_RETENTION_CONFIG.curationLogMaxTotal,
       },
@@ -3344,6 +3428,7 @@ export function openStore(bridgeDir, opts = {}) {
     restoreMemoriesFromSnapshotJson,
     restoreSessionMemoriesSnapshot,
     recordCheckpoint,
+    recordReReadMiss,
     getCheckpoint,
     getLatestCheckpoint,
     listCheckpoints,

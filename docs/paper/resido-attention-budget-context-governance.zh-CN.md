@@ -3,11 +3,11 @@
 # Resido：注意力预算视角下的长会话上下文治理架构与核心算法
 
 **Resido: Attention-Budget-Aware Session Context Governance — Architecture and Core Algorithms**  
-*(原名 **ContextLedger** · 已实现生产版本：**v0.7 / Resido v0.4.0** · 含 4 幅高分辨率矢量 SVG 架构与实测图)*
+*(原名 **ContextLedger** · 已实现生产版本：**v0.8 / Resido v0.5.0** · 含 4 幅高分辨率矢量 SVG 架构与实测图)*
 
 ---
 
-**摘要**：大语言模型智能体在长会话中面临"上下文膨胀"困境：随对话推进，大量已失去决策价值的过程性信息（工具输出、高清过程截图、失败尝试、被推翻的方案）持续占据上下文窗口。本文提出"注意力预算"视角——上下文窗口的本质是稀缺的注意力预算而非存储容量，问题的核心不是"装不下"，而是无用信息稀释注意力、污染推理。据此，本文设计了长会话上下文治理引擎 **Resido**（原名 **ContextLedger**，最初作为 DeepSeek Harness 原生插件孵化，现演进为跨宿主三包开源架构 `@resido/core` + `@resido/mcp` + `@resido/dsh`）：在会话进行中实时对上下文做"注意力会计"，将信息蒸馏为精准的常驻工作集（Resident Working Set），其余内容以带溯源指针的形式分层存储；需要时按线索多路召回，并以受控方式刷新常驻上下文。论文给出问题的在线形式化（带压缩的加权可变大小分页），提出七个核心算法：增量分段与语义类型标注、显著性评分（含来源可信度与遗忘—复诵动力学）、预算换页、增量巩固与冲突消解（含"梦验"校验）、四层存储与溯源协议、线索有序召回、效用反馈在线学习；并给出复杂度分析、漂移控制论证与评测方案。本文第二版（v0.3/v0.4）基于真实环境实测补充了运行形态工程与主题切换机制；第三版（v0.5）提出**可折叠区间信噪比（SNR）驱动的三维触发与冷启治理模型**（零 LLM 成本、稳态 `<1 ms`），并完成纯 Node 24 + 原生 `node:sqlite`（WAL + FTS5）单库重构与增量 Delta 蒸馏；第四版（**v0.6 / Resido v0.2–v0.3**）进一步补齐 **Delta v2 显式替代演化链（`supersedes_id`）**、**分语言精准 Token 计量与 KV Cache 感知 ROI 核算**（Schema v9–v11 持久化真实 `usage` 与 `cachedInputTokens`）、**跨 LLM 多模态图片两段式分治治理**（`@resido/core/media` + 轮内原生 `image/offload` + 当轮用户图硬保护）、**全平台零拷贝 Zstd 帧级可逆回滚**（热路径 0 B 拷贝 + 极小 `.tail.zstd` 差分 + SQLite 记忆态原子还原）、**引用反馈贝叶斯平滑召回与自动密钥脱敏**，以及面向任意 MCP 客户端的零依赖通用服务端 **`@resido/mcp`** 与完整遵循 DeepSeek Harness 插件规范（Format-1 市场索引、自动工具注册、5 语言 UI）的 **`@resido/dsh`**。最后，基于对 v0.3 生产代码的深层审计，**v0.7 理论修订**进一步补全两项基础理论以解决静态启发式治理的结构性缺陷：① 提出**工具上下文生命周期四元划分**（`OBSERVATION` / `STATE_MUTATION` / `PLAN_ARTIFACT` / `CONTROL_GATE`）与**日志—状态分离归约模型**，根治无差别工具裁剪及换页蒸馏对 `tool-call` 入参“失明”导致的多步规划/待办失控，并明确 **`Tier 0-Ledger` 与 `Tier 0.5`** 的账本/草稿分层归约；② 以**窗口弹性多因子效用分页与 KV Cache 摊销触发模型**取代静态字符数、步数及脱离窗口容量的绝对 Token 硬阈值，联合分语言 Token 密度、窗口占用率 $r$、轮次/步距双尺度衰减、活跃锚点存活度、水线分级退化与回本步数门控，同时严格保留高水位硬熔断兜底。
+**摘要**：大语言模型智能体在长会话中面临"上下文膨胀"困境：随对话推进，大量已失去决策价值的过程性信息（工具输出、高清过程截图、失败尝试、被推翻的方案）持续占据上下文窗口。本文提出"注意力预算"视角——上下文窗口的本质是稀缺的注意力预算而非存储容量，问题的核心不是"装不下"，而是无用信息稀释注意力、污染推理。据此，本文设计了长会话上下文治理引擎 **Resido**（原名 **ContextLedger**，最初作为 DeepSeek Harness 原生插件孵化，现演进为跨宿主三包开源架构 `@resido/core` + `@resido/mcp` + `@resido/dsh`）：在会话进行中实时对上下文做"注意力会计"，将信息蒸馏为精准的常驻工作集（Resident Working Set），其余内容以带溯源指针的形式分层存储；需要时按线索多路召回，并以受控方式刷新常驻上下文。论文给出问题的在线形式化（带压缩的加权可变大小分页），提出七个核心算法：增量分段与语义类型标注、显著性评分（含来源可信度与遗忘—复诵动力学）、预算换页、增量巩固与冲突消解（含"梦验"校验）、四层存储与溯源协议、线索有序召回、效用反馈在线学习；并给出复杂度分析、漂移控制论证与评测方案。本文第二版（v0.3/v0.4）基于真实环境实测补充了运行形态工程与主题切换机制；第三版（v0.5）提出**可折叠区间信噪比（SNR）驱动的三维触发与冷启治理模型**（零 LLM 成本、稳态 `<1 ms`），并完成纯 Node 24 + 原生 `node:sqlite`（WAL + FTS5）单库重构与增量 Delta 蒸馏；第四版（**v0.6 / Resido v0.2–v0.3**）进一步补齐 **Delta v2 显式替代演化链（`supersedes_id`）**、**分语言精准 Token 计量与 KV Cache 感知 ROI 核算**（Schema v9–v11 持久化真实 `usage` 与 `cachedInputTokens`）、**跨 LLM 多模态图片两段式分治治理**（`@resido/core/media` + 轮内原生 `image/offload` + 当轮用户图硬保护）、**全平台零拷贝 Zstd 帧级可逆回滚**（热路径 0 B 拷贝 + 极小 `.tail.zstd` 差分 + SQLite 记忆态原子还原）、**引用反馈贝叶斯平滑召回与自动密钥脱敏**，以及面向任意 MCP 客户端的零依赖通用服务端 **`@resido/mcp`** 与完整遵循 DeepSeek Harness 插件规范（Format-1 市场索引、自动工具注册、5 语言 UI）的 **`@resido/dsh`**。最后，基于对 v0.3 生产代码的深层审计，**v0.7 理论修订**补全了工具上下文生命周期四元划分（`OBSERVATION` / `STATE_MUTATION` / `PLAN_ARTIFACT` / `CONTROL_GATE`）、日志—状态分离归约（`Tier 0-Ledger / Tier 0.5`）与窗口弹性多因子分页；随后在 **v0.8 / Resido v0.5.0** 中，针对精确最长公共前缀（LCP）KV Cache 账单基准实证揭示的**轮内瘦身前缀击穿悖论**与**单步缓存失明缺陷**，进一步提出统一的 **KV 前缀改写回本模型（`evaluateKvMutationRoi`）**、6 步会话峰值缓存追踪（`recentPeakCacheHitRatio`）、热缓存单次 `BULK` 清仓防复燃与 Schema v12 闭环真实遥测（实测 `snr_after` + 3 步滑窗 `re_read_misses` 误杀回读检测），并开源零 PII 公开 8 场景消融基准与兼容 LongMemEval-S 的 60 题标准化记忆评测套件。
 
 **关键词**：智能体记忆；上下文工程；注意力预算；过程控制状态投影；弹性多因子分页；信噪比触发；多模态治理；零拷贝回滚；Delta v2 记忆演化；KV Cache ROI；MCP；会话上下文治理
 
@@ -34,11 +34,11 @@
 5. **运行形态工程（v0.3）**：提出"机制存在≠机制生效"与"活体证据验收"原则；给出 push/pull 双通道自动召回、四级分级触发的校准时机、对齐 OpenTelemetry GenAI 语义约定的观测事件流、子代理上下文治理与 policy-as-code 式规则中心，弥合"库测试全绿"与"真实运行未生效"之间的验证鸿沟。
 6. **主题切换核心机制（v0.4）**：提出"宪法内核恒定 + 主题焦点视图换页"的双层常驻结构与三元混合知识图谱（分类树做索引、语义图做真值、涌现社区做摘要），主题判定采用"显式声明一票通过 + 模型自判保守阈值"的混合真值来源；召回升级为以焦点种子驱动、置信度门控的级联召回（低置信与切换首回合平坦兜底，最差不劣于平铺基线），并给出切换速度预算、FMEA 故障清单与 switch 评测集方法。
 7. **信噪比触发、冷启治理与 v2 生产化架构（v0.5–v0.6）**：证伪"固定轮次触发"并揭示"纯 SNR 单指标"的小分母误折与高 SNR 漏折双盲区，提出在可折叠区间 `shadow` 上零 LLM 成本（`<1 ms`）计算的「SNR 劣化 + 噪声底线 + 三类冷启治理 + 容量兜底 + 无状态滞回」触发状态机；同步完成在线零 Python 的进程内 SQLite（WAL + FTS5）单库重构、LLM 结构化增量蒸馏与**四视图**人机协同工作台，并将测试验证工具与核心治理彻底解耦；并在 v0.6 / Resido v0.2–v0.3 中完成 Delta v2 演化链、分语言 Token 与 KV-ROI、多模态图片治理、零拷贝 Zstd 帧回滚、严格 6 槽工作集与有界持久化演进。
-8. **过程控制状态分离与弹性多因子分页理论（v0.7 理论扩展）**：基于 v0.3 代码级审校揭示“无差别工具裁剪 + `tool-call` 蒸馏盲区”如何打断 `todo` / 规划执行控制环，以及“静态字符/步数硬门槛 + 脱离窗口容量的绝对 Token 门限”如何扭曲 KV Cache 摊销；提出工具生命周期四元划分、日志—状态归约与账本/草稿锚定分层（`Tier 0-Ledger / Tier 0.5`），以及结合窗口压力 $r$、轮次/步距双尺度衰减、活跃锚点与 KV 回本门控的弹性多因子分页理论（第 8.8 节）。
+8. **过程控制状态分离、弹性多因子分页与精确 KV 前缀重建门控（v0.7–v0.8 / Resido v0.4–v0.5）**：形式化工具生命周期四元划分、`Tier 0.5` 最新执行态投影与窗口弹性多因子分页（§8.8）；并在 v0.8 中通过每步精确 LCP KV Cache 美元计费基准证伪“轮内瘦身固定 `0.25` 低 KV 惩罚”的静态假设，提出跨换页与瘦身统一的 KV 改写回本模型 `evaluateKvMutationRoi`、6 步峰值缓存追踪防失明机制、热缓存单次 `BULK` 清仓以及 Schema v12 闭环 `snr_after` / `re_read_misses` 真实遥测（§8.9）。
 
 ### 1.3 论文结构
 
-第 2 节给出问题形式化与设计原则；第 3 节综述相关研究；第 4 节阐述系统总体设计；第 5 节给出核心算法；第 6 节阐述运行形态工程（v0.3）；第 7 节阐述主题切换核心机制（v0.4）；第 8 节阐述信噪比触发、冷启治理、v2 生产化架构（v0.5）、v0.6 / Resido v0.2–v0.3 演进（Delta v2、KV-ROI、多模态治理、零拷贝回滚、严格 6 槽与有界持久化）及 v0.7 面向过程控制状态与弹性多因子分页的理论扩展（§8.8）；第 9 节做理论与复杂度分析；第 10 节给出评测方案与多阶段实测结果；第 11 节讨论风险；第 12 节总结。
+第 2 节给出问题形式化与设计原则；第 3 节综述相关研究；第 4 节阐述系统总体设计；第 5 节给出核心算法；第 6 节阐述运行形态工程（v0.3）；第 7 节阐述主题切换核心机制（v0.4）；第 8 节阐述信噪比触发、冷启治理、v2 生产化架构（v0.5）、v0.6 / Resido v0.2–v0.3 演进、v0.7 过程控制状态投影与弹性多因子分页（§8.8）以及 v0.8 / Resido v0.5.0 精确 KV 前缀重建门控与 Schema v12 闭环遥测修正（§8.9）；第 9 节做理论与复杂度分析；第 10 节给出评测方案与多阶段实测结果（含零 PII 公开 8 场景多模型 KV 计费消融与 LongMemEval 60 题标准化基准）；第 11 节讨论风险；第 12 节总结。
 
 ---
 
@@ -557,7 +557,7 @@ T_{\mathrm{new\_fold}} = \max\big(0,\; T_{\mathrm{fold}} - T_{\mathrm{checkpoint
 
 ### 8.8 v0.3 代码级审校与 v0.7 理论演进：过程控制状态投影与弹性多因子分页 *（理论模型与待验证方案）*
 
-> **实现边界声明**：第 8.1–8.7 节均为 v0.2–v0.3 已上线并经过验证的生产机制；随后围绕 `@resido/core` 与 `@resido/dsh` 源码的深层审计暴露出两类现行静态规则的结构性缺陷。本节仅陈述根因诊断与 **v0.7 理论建模方案**，尚未写入生产代码，待后续离线回放与实机验证后再行落地。
+> **实现边界声明**：第 8.1–8.7 节对应 v0.2–v0.3 基线机制；本节阐述的 v0.7 核心机制（`@resido/core/execution` Tier 0.5、4 级工具语义水线瘦身、200k 锚点窗口弹性 SNR、跨轮动态 Token 尾窗 `tailTokenBudget` 与软性 KV 回本门控）已在 **Resido v0.4.0–v0.5.0** 完整落地并实证（§10.3），并进一步由 §8.9 对式(18) 的固定 `0.25` 轮内 KV 折损假设作出实证修正。
 
 #### 8.8.1 源码级根因检讨：为何任务规划会半途失控，且硬性字符门槛失真
 
@@ -630,7 +630,32 @@ T_{\mathrm{new\_fold}} = \max\big(0,\; T_{\mathrm{fold}} - T_{\mathrm{checkpoint
    \quad \text{（当 } r < \theta_{\mathrm{warn}} \text{ 时生效）} \qquad \text{式(18)}
    ```
 
-   其中 $\hat{C}_{\mathrm{distill}} \ge 0$ 为预估蒸馏成本、$\hat{T}_{\mathrm{after}} \ge 0$ 为预期摘要后体量、`0.75` 为对齐 `computeKvAwareRoi` 的 KV 前缀惩罚系数（典型 $H_{\max} \in [6, 8]$、$\theta_{\mathrm{warn}} \in [0.32, 0.35]$）。若在中等水位下预计收益 $\Delta_{\mathrm{save}} \le 0$ 或需超过 $H_{\max}$ 步方能回本，则推迟重型换页并优先以轮内瘦身（`0.25` KV 折损）化解，从算法根源压低 `tailUnpaid` 负收益事件比例。
+   其中 $\hat{C}_{\mathrm{distill}} \ge 0$ 为预估蒸馏成本、$\hat{T}_{\mathrm{after}} \ge 0$ 为预期摘要后体量、`0.75` 为对齐 `computeKvAwareRoi` 的 KV 前缀惩罚系数（典型 $H_{\max} \in [6, 8]$、$\theta_{\mathrm{warn}} \in [0.32, 0.35]$）。若在中等水位下预计收益 $\Delta_{\mathrm{save}} \le 0$ 或需超过 $H_{\max}$ 步方能回本，则推迟重型换页。**重要实证修正（见 §8.9）**：式(18) 初版曾假定轮内工具瘦身（`pruner.js`）仅承受 `0.25` 的低 KV 折损，但 v0.8 的精确 LCP KV 计费实验证伪了该简化假设——在 90% 缓存读折扣 + 1.25× 缓存写溢价（$R = 12.5\times$）模型上，中段原地瘦身同样会击穿整段热后缀，必须纳入统一的 KV 改写回本门控。
+
+### 8.9 v0.8 / Resido v0.5.0 工程闭环修正：精确 KV 前缀重建门控与 Schema v12 真实遥测
+
+在构建零 PII 公开 8 场景精确最长公共前缀（LCP）KV Cache 美元计费基准（`eval/public_bench.mjs`）的过程中，我们捕获到两个此前被 Raw Token 节省率掩盖的深层物理缺陷，并在 **Resido v0.5.0** 中完成根因修复：
+
+1. **证伪“轮内瘦身低 KV 惩罚”假设与统一改写回本真源（`evaluateKvMutationRoi`）**：
+   设模型缓存写/读单价比为 $R = c_w / c_r$（DeepSeek-V3 $3.86\times$、GPT-4.1 $4.0\times$、Claude Sonnet 4 $12.5\times$）。当轮内瘦身原地替换表面第 $k$ 个节点回收 $S$ token 时，其后全部已热后缀 $U_{\mathrm{suffix}} = \sum_{j > k}\mathrm{tok}(j) + \mathrm{afterTok}(k)$ 将全部失效并支付冷写溢价。实验证实：缺少前缀门控的 v0.5 初版虽将净 Prompt Token 压降 `-52.3%`，却使 KV 命中率从 `87.4%` 跌至 `49.2%`，导致 Claude Sonnet 4 账单反升 `+34.9%`（`$10.158` vs. `$7.529`）。为此，我们在 `@resido/core/tokens.js` 建立跨 `snr.js` 与 `pruner.js` 共享的唯一真源 `evaluateKvMutationRoi`：
+
+   ```math
+   \alpha(r_{\mathrm{kv}}) = \begin{cases}
+   0, & r_{\mathrm{kv}} < 0.05 \text{（无 Prompt Cache）} \\
+   r_{\mathrm{kv}}\!\left(1 + 3.0\, r_{\mathrm{kv}}^2\right), & r_{\mathrm{kv}} \ge 0.50 \text{（热缓存凸惩罚）} \\
+   0.10 + 0.35\, r_{\mathrm{kv}}, & \text{其余（无实测回退 } 0.35\text{）}
+   \end{cases},
+   \qquad
+   H_{\mathrm{mut}} = \frac{\alpha(r_{\mathrm{kv}})\cdot U_{\mathrm{suffix}} + C_{\mathrm{distill}}}{\max(1,\, S)} \qquad \text{式(19)}
+   ```
+
+   - **轮内 KV 前缀门控与热缓存单次清仓**：`selectPrunableToolResults` 在单趟扫描中精确累计表面后缀和 `suffixFrom[i]`；热缓存态下（$r_{\mathrm{kv}} \ge 0.50$）若 $H_{\mathrm{mut}} > H_{\mathrm{prune}}$（默认 `3` 步）且未达高压大批量穿透线（$r \ge 0.40 \land S \ge 24\text{k}\cdot\text{scale}$ 或紧急墙 $r \ge 0.75$），则延后攒批（`reason="kv-prefix-deferred"`）；一旦决定支付前缀重建成本，则单次清完所有低效用 `BULK` 与 `superseded` 节点（`drainBulkOnPrune=true`），彻底消除“留 35% 尾气 2 步后再次击穿 KV”的抖动，同时坚守 `waterlineHighValueRatio` 保护 `HIGH_SIGNAL` 与 `PLAN_ARTIFACT`。
+   - **修复“换页后单步缓存失明”缺陷**：原在线探针仅读最新 1 条助手 `usage.cacheHitRatio`，导致任意一次换页/瘦身或大工具追加后的下一步瞬时读率跌至 `< 5%`，反被误判为“厂商未开启缓存”而触发连环误瘦身。`measureSurfaceUsage` 升级为追踪最近 6 步会话峰值 `recentPeakCacheHitRatio`，同时为 `snr.js` 的 `coldStart` 与 Arm 3 容量兜底补齐热缓存低水位保护，并将轮内 `image/offload` 优先与文本 Prune 同批合流。
+
+2. **Schema v12 闭环真实遥测与全局 SSOT 工程治理**：
+   - **实测后置信噪比 `snr_after`**：`distill.js` 与 `pruner.js` 在换页/瘦身落盘后即时调用 `measureSpanSnr` 实测并持久化 `checkpoints.snr_after`，彻底消除历史 `sawtoothHistory` 的后置盲区（未实测历史行严格显示 `null`，绝不编造合成涨幅）。
+   - **3 步滑窗回读误杀检测（`re_read_misses`）**：`pruner.js` 记录本批被截断的规范化文件路径（`re_read_targets_json`），在随后 3 步内扫描新增助手 `read_file`/`view_file` 调用（排除写/改文件调用且按路径去重），一旦命中刚被瘦身的同一文件即原子递增 `checkpoints.re_read_misses`，首次实现线上可观测的 False-Prune 惩罚闭环。
+   - **全局唯一真源（SSOT）**：全仓设置默认值与合法钳制边界统一由后端 `DEFAULT_*_CONFIG` 与 `GET /api/resido/v2/settings`（`defaults + bounds`）单点下发，彻底消除前后端双写与死旋钮。
 
 ---
 
@@ -663,12 +688,12 @@ T_{\mathrm{new\_fold}} = \max\big(0,\; T_{\mathrm{fold}} - T_{\mathrm{checkpoint
 - **DR 漂移率**：连续多阶段蒸馏中早期金丝雀事实被篡改或丢失的比例（亦可用后台梦验抽检修正条目占比衡量）；
 - **TSR 净 Token 节省率**：扣除 Resido 自身蒸馏输入/输出消耗后的净节省比例，即 $1 - (\text{治理后上下文 Token} + \text{蒸馏自身消耗}) / \text{全量上下文 Token}$；
 - **触发精确度（v0.5 新增）**：含冷启 A 误触发率（期望 `0%`）、冷启 B 首轮唤醒率（期望 `100%`）、高 SNR 短对话误折率（期望 `0%`）及单轮工具风暴响应轮次（期望 `≤1` 轮）；
-- **过程连续性与弹性触发指标（v0.7 / Resido v0.4.0 已落地实测）**：包含多步 `todo_write`/规划任务在经历 `sub-turn` 或跨轮换页后的 **计划续接率（PCR）** 与 **尾部悬空待办率（DTR）**、**低水位（$r < 18\%$ 且噪声 `< 24k`）误触发率（LP-FTR）**，以及基于 KV 计费模型核算的 **未回本换页计数（`tailUnpaid`）**，已通过可复现合成基准（`eval/replay_bench.mjs --synthetic --calibrate-snrw`）与真实 DSH `.jsonl.zstd` 会话双轨实证；
+- **过程连续性与弹性触发指标（v0.7–v0.8 / Resido v0.4–v0.5 已落地实测）**：包含多步 `todo_write`/规划任务在经历 `sub-turn` 或跨轮换页后的 **计划续接率（PCR）** 与 **尾部悬空待办率（DTR）**、**低水位误触发率（LP-FTR）**、**精确 LCP KV Cache 命中率与多模型美元账单（DeepSeek-V3 / Claude Sonnet 4 / GPT-4.1）**、**3 步滑窗回读误杀率（Re-read Miss Rate）**，以及兼容 **LongMemEval-S [36]** 的 **陈旧事实污染率（Stale-Fact Exposure）** 与 **洁净准确率（Clean Accuracy = Answer ∧ ¬Stale）**；
 - **任务成功率**：端到端任务完成质量（对照基线不降为及格线）。
 
-**基线**：① 全量上下文（`raw-full`）；② 阈值滑窗 + 滚动摘要；③ MemGPT 式模型自主分页；④ 混合历史栈（近缓冲 + 摘要 + 相似度检索）[18]；⑤ 固定轮次触发基线（`cadence=6`）；⑥ 本文组件消融（去 Delta / 去首尾锚定 / 去 `Tier-0b` 自动保护）。
+**基线**：① 全量上下文（`raw-full`）；② 官方 50% 墙压缩（`official-50%-wall`）；③ 固定轮次触发（`cadence-6`）；④ 滑窗（`sliding-window`）与通用散文摘要（`naive-summary`）；⑤ 历史版本 `resido-v0.6-legacy`；⑥ 五项单模块系统消融（去 Tier 0.5 / 去语义水线 / 去窗口弹性与 KV 门控 / 去轮内 Pruner 与多模态卸载 / 去 FTS5 Push 召回）。
 
-**基准**：LoCoMo [10]、MemBench [11]、MemoryAgentBench [12] 的长会话子集，50+ 人工标注切换事件基准（v0.4），以及独立剥离于 [`eval/`](../../eval/) 目录的真实工程会话回放与真网 LLM 对照套件。
+**基准**：LongMemEval-S [36] 兼容适配器与内置 60 题零 PII 工程测试集（`eval/longmem_bench.mjs`）、8 场景公开零 PII 精确 KV 计费与消融套件（`eval/public_bench.mjs`），以及独立剥离于 [`eval/`](../../eval/) 目录的真实工程会话回放与真网 LLM 对照套件（对比文献中 LoCoMo [10]、MemBench [11]、MemoryAgentBench [12] 评测范式）。
 
 **真实环境验收（v0.3 活体证据原则）**：函数测试之外，每项能力须在真实会话运行中产生可查的执行事件方可判定实现；混沌测试随机注入主题切换/写失败/进程 kill，红线指标（约束块丢失率=0、写回崩溃恢复率=100%、事件流零缺轮）为零容忍项。
 
@@ -702,6 +727,32 @@ T_{\mathrm{new\_fold}} = \max\big(0,\; T_{\mathrm{fold}} - T_{\mathrm{checkpoint
 | v0.6 / Resido v0.2–v0.3 加固、Schema v2、多模态、零拷贝与有界持久化 | Schema v11（`supersedes_id` + 实测 `usage`/KV-ROI + `pre_fold_seq`/`rollback_kind`）、严格 6 槽工作集 Schema v2（单槽基数帽 + `retire` 抗僵尸 + `officialMode="structured-schema"` + MCP 规范别名与 `schema` JSON）、四层有界持久化（`checkpoints` 分级载荷瘦身 + 僵死会话归档 + `auto_vacuum = INCREMENTAL`）；跨 LLM `@resido/core/media` + 原生 `image/offload` + 当轮用户图硬保护；全平台零拷贝 Zstd 帧级回滚在 75.54 MB 真机生产日志副本上实测 **`23.2 ms`** / 尾部差分 **`303.2 KB`（-99.61%）** | `smoke_v44`–`smoke_v68` + `smoke_mcp` |
 | v0.7 / Resido v0.4.0 执行状态分层、语义瘦身、弹性触发与 MCP Tier 0.5 | 生产落地 `@resido/core/execution`（`Tier 0.5 〔当前执行计划〕` `≤600 tok` + 先物化后清理不变量 + `@resido/mcp` `execution_plan`）、4 级工具语义瘦身（分语言 `thresholdTokens`、`PLAN_ARTIFACT` `≤800 tok` 章节纲要、`superseded` 旧快照回收、$W_{\mathrm{sem}}\!\times\!W_{\mathrm{age}}$ 二因子效用排序 + 双档滞回水线止损）、200k 锚点窗口弹性 SNR + 超大窗 `<18%` 低水位静默 + 软性 KV 回本门控 + `(step≥6 ∧ span≥35k)` 复合早期分段与驾驶舱防假告警。**合成三场景对照**：`todo-refactor-200k` **`PCR 34.2% → 100.0%`**、**`DTR 65.8% → 0.0%`**；`storm-1m` 换页 `9 → 3`、`LP-FTR 88.9% → 0.0%`、`tailUnpaid 2 → 0`、KV 折算净省 **`-1.5% → +18.0%`**。**本机 5 条真实 DSH 长会话回放**（65 轮 / 2,230 次工具调用）：含 12 次 `todo` 的 35 轮 763 步会话 `session-01fe` **`PCR 19.6% → 100.0%`**（丢计划换页 `4 → 0`），且 200k Prompt/KV 净省反升至 `95.0%` / `90.4%`；`1M` 窗口下总换页数 `48 → 31（-35.4%）`、`LP-FTR` `17 → 0（-100%）`。式(17) $\mathrm{SNR}_w$ 离线标定较 Iter 1–4 零增量收益（`KEEP_V07_DEFAULT_DEFER_SNRW`）。CI 全量 **`31/31` 套件全绿**（`smoke_v44`–`smoke_v72` + `smoke_mcp` 36 项断言）+ **`3/3` npm tarball 隔离安装通过** | [`eval/replay_bench.mjs`](../../eval/replay_bench.mjs) + `scripts/run-tests.mjs` + `scripts/verify-tarballs.mjs` + `smoke_v69`–`smoke_v72` + `smoke_mcp` |
 
+| v0.8 / Resido v0.5.0 精确 KV 前缀门控、Schema v12 闭环遥测与公开零 PII 基准 | 落地统一 KV 改写回本真源 `evaluateKvMutationRoi`（式(19)）、6 步峰值 `recentPeakCacheHitRatio` 防失明、热缓存单次 `BULK` 清仓、`tailTokenBudget` 动态尾窗、Schema v12 实测 `snr_after` 与 3 步 `re_read_misses` 闭环检测，以及全局 SSOT 设置治理。**公开 8 场景精确 LCP KV 计费基准**（`npm run bench:public`）：`resido-v0.5` 净省 Prompt Token **`-47.9%`**、撞墙步数 `30 → 13`、KV 命中率较修复前由 `49.2%` 跃升至 **`65.1%`**、Re-read Miss 归零 **`0/4（0.0%）`**、`PCR / CSR / Recall@4` 全达 **`100.0%`**；在 DeepSeek-V3 实测净省美元 **`-19.5%`**（`$0.769` vs `$0.955`）、GPT-4.1 净省 **`-18.5%`**（`$5.633` vs `$6.915`）；在最严苛 12.5× 写/读比的 Claude Sonnet 4 上由修复前的 `$10.158` 压降至 **`$8.386（-17.4%）`**，已低于 `official-50%-wall`（`$9.075`）、`resido-v0.6-legacy`（`$13.230`）与去 Pruner 消融臂（`$8.832`）。**LongMemEval 兼容 60 题基准**（`npm run bench:longmem`，`--offline-oracle`）：`resido-v0.5` 达成 **`100.0%` 洁净准确率（0/15 陈旧污染）** 且 Prompt Token 压降 **`-97.5%`**（`289.5k → 7.1k`），显著优于 `Full-Context`（`75.0%` 洁净率，15/15 陈旧污染）及滑窗/通用摘要（`0.0%`）。CI 全量 **`36/36` 套件全绿**（`smoke_v44`–`smoke_v77` + `smoke_mcp`） | [`eval/reports/public_bench_v0.5.md`](../../eval/reports/public_bench_v0.5.md) + [`eval/reports/longmem_bench_v0.5.md`](../../eval/reports/longmem_bench_v0.5.md) + `smoke_v73`–`smoke_v77` |
+
+**表 10-A：Resido v0.5.0 公开 8 场景 5 臂对照与 5 项单模块消融（精确 LCP KV Cache 计费，一键复现 `npm run bench:public`）**
+
+| 策略臂 / 消融变体 | 净 Prompt Tok (Δ) | KV 命中率 | DeepSeek-V3 $ (Δ) | Claude Sonnet 4 $ (Δ) | GPT-4.1 $ (Δ) | 撞 50% 墙 | LP-FTR | PCR | CSR | Recall@4 | 回读误杀 |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| `raw-full`（无治理） | 9,753.4k (base) | 87.4% | $0.955 (base) | $7.529 (base) | $6.915 (base) | 30 | 0.0% | 100.0% | 100.0% | 100.0% | 0/4 |
+| `official-50%-wall` | 8,715.8k (-10.6%) | 81.1% | $0.999 (+4.5%) | $9.075 (+20.5%) | $7.266 (+5.1%) | 17 | 0.0% | 100.0% | 62.5% | 20.0% | 0/4 |
+| `cadence-6` | 7,704.0k (-21.0%) | 82.5% | $0.862 (-9.8%) | $7.665 (+1.8%) | $6.264 (-9.4%) | 21 | 30.0% | 100.0% | 12.5% | 20.0% | 0/4 |
+| `resido-v0.6-legacy` | 5,293.0k (-45.7%) | 41.0% | $1.078 (+12.8%) | $13.230 (+75.7%) | $7.941 (+14.8%) | 10 | 21.1% | 78.9% | 100.0% | 100.0% | 1/4 |
+| **`resido-v0.5`（全量）** | **5,077.2k (-47.9%)** | **65.1%** | **$0.769 (-19.5%)** | **$8.386 (+11.4%)** | **$5.633 (-18.5%)** | **13** | **14.3%** | **100.0%** | **100.0%** | **100.0%** | **0/4** |
+| 消融：去 Tier 0.5 | 5,076.4k (-48.0%) | 65.1% | — | $8.385 | — | 13 | 14.3% | **78.9%** | 100.0% | 100.0% | 0/4 |
+| 消融：去语义水线（FIFO） | 4,489.0k (-54.0%) | 51.7% | — | $9.451 | — | 10 | 15.4% | 100.0% | 100.0% | 100.0% | **1/4** |
+| 消融：去弹性 SNR 与 KV 门控 | 5,457.8k (-44.0%) | 42.6% | — | **$13.342** | — | 11 | 21.1% | 100.0% | 100.0% | 100.0% | 1/4 |
+| 消融：去轮内 Pruner/图卸载 | 6,583.1k (-32.5%) | 73.6% | — | $8.832 | — | 13 | 6.7% | 100.0% | 100.0% | 100.0% | 0/4 |
+| 消融：去 FTS5 Push 召回 | 5,077.2k (-47.9%) | 65.1% | — | $8.386 | — | 13 | 14.3% | 100.0% | 100.0% | **20.0%** | 0/4 |
+
+**表 10-B：LongMemEval 兼容 60 题标准化记忆基准（`--offline-oracle`，一键复现 `npm run bench:longmem`）**
+
+| 策略臂 | 答案召回 | 陈旧事实污染（知识更新 15 题） | 洁净准确率（Answer ∧ ¬Stale） | 均题 Token | 总 Token (Δ vs Full) |
+|---|---:|---:|---:|---:|---:|
+| `full-context` | 100.0% | 100.0% (15/15) | 75.0% | 4,825 | 289.5k (base) |
+| `sliding-window`（近 4 轮） | 0.0% | 0.0% (0/15) | 0.0% | 1,268 | 76.1k (-73.7%) |
+| `naive-summary` | 0.0% | 0.0% (0/15) | 0.0% | 106 | 6.4k (-97.8%) |
+| **`resido-v0.5`** | **100.0%** | **0.0% (0/15)** | **100.0%** | **118** | **7.1k (-97.5%)** |
+
 ![图 4　Resido 多阶段实测结果总览](./figures/fig4-empirical-benchmarks.zh-CN.svg)
 
 *图 4：Resido 多阶段实测核心指标对比（全部数据直接取自 `eval/reports/`，净节省率均已扣除蒸馏自身 Token 开销）。*
@@ -710,8 +761,8 @@ T_{\mathrm{new\_fold}} = \max\big(0,\; T_{\mathrm{fold}} - T_{\mathrm{checkpoint
 
 1. **多模型与超长周期多阶段连续蒸馏**：已完成 `deepseek-v4-flash` 单模型 14 题三臂实测（42 次调用）与 3 阶段零预填连续蒸馏四臂实测（`DR = 0.0%`，净总省 `83.8%`），但 3 阶段短链路下同模型滚动摘要亦可达 `9/10`，10–30 阶段超长周期与跨模型家族（Claude / GPT / 开源长上下文模型）真实编程任务盲评仍待扩展。
 2. **高阶认知层按需触发边界**：当前实测记忆规模（数百条量级）下，增量 Delta v2 + `Tier-0b` 自动保护已将真网连续蒸馏漂移率压至 **`DR = 0.0%`**，表明后台 LLM 梦验、图谱 RWR/Leiden 与在线 Bandit 在中小记忆库上并非瓶颈，应保持极简 SQLite 主干，待跨项目记忆库突破数千条后再按需启用。
-3. **单轮内冷却参数真机长周期校准**：五臂离线回放以 6 步模拟单轮分段换页冷却，真机默认 90 s 冷却与 KV Cache 命中率的最优折中仍需借助 Schema v9/v10 真实 `usage` 遥测继续标定。
-4. **v0.7 审慎延后子项边界**：第 8.8 节的核心机制（`@resido/core/execution` Tier 0.5、4 级工具语义瘦身与 `PLAN_ARTIFACT` 纲要、$W_{\mathrm{sem}}\!\times\!W_{\mathrm{age}}$ 双档滞回水线、200k 锚点弹性 SNR + 超大窗 `<18%` 低水位静默 + KV 回本门控 + `(step×volume)` 分段，以及 `@resido/mcp` `execution_plan`）已在 Resido v0.4.0 完整落地并通过真实会话与合成对照实证（§10.3）；其余 4 项高复杂度扩展（AST/符号锚点存活度 $W_{\mathrm{live}}$、跨轮动态 Token 尾窗、`Tier 0-Ledger` 接入 `gate.js` 以及经标定零增量收益的式(17) $\mathrm{SNR}_w$）继续保持审慎延后，避免无实证瓶颈时的过度工程。
+3. **超高写/读比缓存模型与长周期真网盲评**：v0.8 统一 KV 改写门控已在 DeepSeek-V3（`-19.5%`）与 GPT-4.1（`-18.5%`）取得显著真实美元净省，并在 12.5× 缓存写/读比的 Claude Sonnet 4 上击败所有受治理基线（`$8.386` vs 官方 50% 墙 `$9.075` 与 v0.6 `$13.230`）；但相比理想化永不撞墙、永不过期缓存的 `raw-full`（`$7.529`，撞墙 30 次）仍有 `+11.4%` 缓存重建溢价——这说明在 12.5× 极端缓存定价下，任何短会话的在线前缀改写均存在固有热力学下界。此外，LongMemEval 60 题当前汇报的是零方差的 `--offline-oracle` 上下文保真结果，跨模型家族 `--live` 500 题官方 LongMemEval-S 真网盲评仍是下一阶段核心工作。
+4. **审慎延后子项边界**：§8.8 与 §8.9 的绝大多数机制（含 Tier 0.5、语义水线瘦身、200k 锚点弹性 SNR、跨轮动态尾窗 `tailTokenBudget`、统一 KV 前缀改写门控、Schema v12 闭环 `snr_after` 与 `re_read_misses`）均已在 Resido v0.5.0 完整落地并通过 `36/36` 回归套件实证；仅保留 3 项高复杂度扩展审慎延后：AST/符号锚点存活度 $W_{\mathrm{live}}$、`Tier 0-Ledger` 接入 `gate.js` 以及离线标定零增量收益的式(17) $\mathrm{SNR}_w$。
 
 ---
 
@@ -736,7 +787,7 @@ T_{\mathrm{new\_fold}} = \max\big(0,\; T_{\mathrm{fold}} - T_{\mathrm{checkpoint
 
 ## 12 结论
 
-本文从"注意力预算"第一性原理出发，论证了长会话上下文治理的目标不是"装得更多"而是"让每个 token 都在为当前任务支付注意力"，并据此提出上下文治理引擎 **Resido**（原名 **ContextLedger**）：以显著性驱动的实时整理取代阈值式压缩，以"常驻工作集 + 分层指针存储"取代全量历史携带，以"多路线索召回 + 受控刷新"取代被动摘要。从 v0.1 形式化与七大核心算法、v0.3 运行形态工程与活体证据原则、v0.4 主题切换与门控级联召回、v0.5 可折叠区间 SNR 五层调度与原生 SQLite 单库重构，演进至 **v0.6（Resido v0.2–v0.3）** 的 Delta v2 显式替代演化链（`supersedes_id`）、分语言 Token 与 KV-ROI 真实计量、**跨 LLM 多模态图片两段式分治治理**、**全平台零拷贝 Zstd 帧级可逆回滚**（Schema v11，实测 75.54 MB 真机日志回滚 23.2 ms / 备份缩减 99.61%）、严格 6 槽工作集 Schema v2、四层有界持久化以及跨宿主三包开源架构（`@resido/core` + `@resido/mcp` + `@resido/dsh`），Resido 在独立五臂真实轨迹回放中实现 **98.4% 净 Token 节省**、50% 撞墙步降幅 **-89.2%** 与 **100.0% 约束金丝雀存活率**；在真网 `deepseek-v4-flash` 3 阶段零预填连续蒸馏中达成 **10/10（100.0%）、累积漂移率 DR = 0.0% 与扣蒸馏开销后总净省 83.8%**，全仓通过 **31/31 回归套件**与 **3/3 npm tarball 隔离安装验证**。面向生产代码审校暴露的过程控制丢失与静态字符门槛失真问题，**v0.7（Resido v0.4.0）** 已将“工具语义分层 + `Tier 0.5` 最新态投影 + `tool-call` 蒸馏可见性 + `@resido/mcp` `execution_plan`”与“分语言 Token 化双档滞回水线 + 200k 锚点窗口弹性 SNR + KV 回本门控”全部落地并完成实证验证——在含 12 次 `todo` 的 763 步真实工程会话中将 `PCR` 由 **`19.6%` 提升至 `100.0%`**（零丢计划），在 1M 超大窗口真实轨迹上将跨轮换页压降 **`-35.4%`**、低水位误触发由 **`17` 压零至 `0`**，并在合成 1M 风暴上将 KV 净收益由 `-1.5%` 翻正至 `+18.0%`。实证表明，在数百条记忆规模下，增量 Delta v2 协议与结构化自动保护已可实现零累积漂移，高阶图谱/梦验机制无需过早引入；后续工作将聚焦跨模型家族（Claude / GPT / 开源长上下文模型）超长周期真实编程盲评与 KV Cache 冷却参数的自适应联合标定。
+本文从"注意力预算"第一性原理出发，论证了长会话上下文治理的目标不是"装得更多"而是"让每个 token 都在为当前任务支付注意力"，并据此提出上下文治理引擎 **Resido**（原名 **ContextLedger**）：以显著性驱动的实时整理取代阈值式压缩，以"常驻工作集 + 分层指针存储"取代全量历史携带，以"多路线索召回 + 受控刷新"取代被动摘要。从 v0.1 形式化与七大核心算法、v0.3 运行形态工程与活体证据原则、v0.4 主题切换与门控级联召回、v0.5 可折叠区间 SNR 五层调度与原生 SQLite 单库重构，演进至 **v0.6（Resido v0.2–v0.3）** 的 Delta v2 显式替代演化链（`supersedes_id`）、分语言 Token 与 KV-ROI 真实计量、**跨 LLM 多模态图片两段式分治治理**、**全平台零拷贝 Zstd 帧级可逆回滚**（Schema v11，实测 75.54 MB 真机日志回滚 23.2 ms / 备份缩减 99.61%）、严格 6 槽工作集 Schema v2、四层有界持久化以及跨宿主三包开源架构（`@resido/core` + `@resido/mcp` + `@resido/dsh`），Resido 在独立五臂真实轨迹回放中实现 **98.4% 净 Token 节省**、50% 撞墙步降幅 **-89.2%** 与 **100.0% 约束金丝雀存活率**；在真网 `deepseek-v4-flash` 3 阶段零预填连续蒸馏中达成 **10/10（100.0%）、累积漂移率 DR = 0.0% 与扣蒸馏开销后总净省 83.8%**，全仓通过 **31/31 回归套件**与 **3/3 npm tarball 隔离安装验证**。面向生产代码审校暴露的过程控制丢失与静态字符门槛失真问题，**v0.7（Resido v0.4.0）** 已将“工具语义分层 + `Tier 0.5` 最新态投影 + `tool-call` 蒸馏可见性 + `@resido/mcp` `execution_plan`”与“分语言 Token 化双档滞回水线 + 200k 锚点窗口弹性 SNR + KV 回本门控”全部落地并完成实证验证——在含 12 次 `todo` 的 763 步真实工程会话中将 `PCR` 由 **`19.6%` 提升至 `100.0%`**（零丢计划），在 1M 超大窗口真实轨迹上将跨轮换页压降 **`-35.4%`**、低水位误触发由 **`17` 压零至 `0`**，并在合成 1M 风暴上将 KV 净收益由 `-1.5%` 翻正至 `+18.0%`。实证表明，在数百条记忆规模下，增量 Delta v2 协议与结构化自动保护已可实现零累积漂移，高阶图谱/梦验机制无需过早引入；面向精确 KV Cache 计费与可复现评测挑战，**v0.8（Resido v0.5.0）** 进一步以公开零 PII 8 场景 LCP 计费消融基准证伪了“轮内瘦身低 KV 惩罚”的旧假设，落地统一 `evaluateKvMutationRoi` 门控、6 步峰值缓存追踪、热缓存单次 `BULK` 清仓与 Schema v12 实测 `snr_after` / 3 步 `re_read_misses` 闭环遥测——在全量 36/36 自动化测试套件通过的同时，于公开基准上实现 DeepSeek-V3 **`-19.5%`** 与 GPT-4.1 **`-18.5%`** 真实 KV 美元净省、`0/4` 回读误杀、`100%` PCR/CSR/Recall@4，将 Claude Sonnet 4 费用压降至 `$8.386`（低于官方 50% 墙 `$9.075` 与 v0.6 `$13.230`），并在 LongMemEval 兼容 60 题基准上以 **`-97.5%`** 提示词体量达成 **`100.0%` 洁净准确率（0/15 陈旧污染）**。后续工作将聚焦跨模型家族（Claude / GPT / 开源长上下文模型）在官方 LongMemEval-S 500 题与超长周期真实编程任务上的 `--live` 端到端盲评。
 
 ---
 
@@ -811,3 +862,5 @@ T_{\mathrm{new\_fold}} = \max\big(0,\; T_{\mathrm{fold}} - T_{\mathrm{checkpoint
 [34] Lindenbauer T, Slinko I, Felder L, Bogomolov E, Zharov Y. The Complexity Trap: Simple Observation Masking Is as Efficient as LLM Summarization for Agent Context Management. arXiv:2508.21433 (NeurIPS DL4C Workshop), 2025.
 
 [35] Zhang Q, Hu C, Upasani S, et al. Agentic Context Engineering: Evolving Contexts for Self-Improving Language Models (ACE). arXiv:2510.04618 (ICLR 2026), 2025–2026.
+
+[36] Wu D, Wang H, Yu W, Zhang Y, Chang K-W, Yu D. LongMemEval: Benchmarking Chat Assistants on Long-Term Interactive Memory. ICLR 2025. https://arxiv.org/abs/2410.10813

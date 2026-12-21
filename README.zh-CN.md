@@ -17,7 +17,7 @@
 </div>
 
 > **上下文窗口不是存储容量，而是稀缺的注意力预算。**  
-> 留在提示词里的每一个无关 Token，都在持续支付注意力稀释、推理延迟与过时方案干扰的隐性税。**Resido**（原 **ContextLedger**）将长会话上下文视为**在线加权工作集**：在撞上硬压缩墙之前按信噪比主动折叠文本与视觉噪声，以不可变“宪法不变量”守护硬约束，通过 Delta v2 增量演化协议实现零累积漂移，对历史工具截图执行非破坏性像素卸载同时硬保护当轮用户参考图，并以零热路径文件拷贝完成全平台可逆回滚——全链路纯 **Node.js 24 + 原生 `node:sqlite`（Schema v11，WAL + FTS5）**，**零 Python 子进程、零外部 npm 运行时依赖**。
+> 留在提示词里的每一个无关 Token，都在持续支付注意力稀释、推理延迟与过时方案干扰的隐性税。**Resido**（原 **ContextLedger**）将长会话上下文视为**在线加权工作集**：在撞上硬压缩墙之前按信噪比主动折叠文本与视觉噪声，以不可变“宪法不变量”守护硬约束，通过 Delta v2 增量演化协议实现零累积漂移，对历史工具截图执行非破坏性像素卸载同时硬保护当轮用户参考图，通过统一 KV Cache 前缀重建回本门控保护热缓存，并以零热路径文件拷贝完成全平台可逆回滚——全链路纯 **Node.js 24 + 原生 `node:sqlite`（Schema v12，WAL + FTS5）**，**零 Python 子进程、零外部 npm 运行时依赖**。
 
 ---
 
@@ -32,13 +32,15 @@
 | **真网 14 题 Prompt 成本与 p50 延迟** | **-76.7% tok · -20.7% p50** | 追平全量精度（通用摘要仅 28.6%） |
 | **执行计划连续率（PCR）**（真实 763 步、12 次 `todo` 会话） | **100.0%**（0 次丢失） | 对比 v0.6 基线 19.6%（丢 4 次计划） |
 | **1M 窗口换页降幅与低水位误触发**（5 条真实长会话） | **-35.4% 换页 · 0.0% LP-FTR** | 对比 v0.6 基线 17 次低水位误触发 |
+| **公开 8 场景精确 KV 计费实测**（`npm run bench:public`） | **-47.9% tok · DS-V3 -19.5% / GPT-4.1 -18.5%** | 回读误杀 `0/4` · `100%` PCR/CSR/Recall@4 · Sonnet-4 比官方墙低 `-7.6%` |
+| **LongMemEval 60 题洁净准确率**（`npm run bench:longmem`） | **100.0% · 0/15 陈旧污染 · -97.5% tok** | 对比全量上下文 `75.0%`（15/15 陈旧污染）与滑窗 `0%` |
 | **热路径在线开销**（SNR 探针 + 6 判据守门 + Push 召回） | **合计 ~2.5 ms** | 热路径零 LLM 调用 |
 
 ---
 
 ## 当前已取得的进展
 
-Resido 核心引擎已在 **DeepSeek Harness（DSH）** 真实生产环境中完成 **v0.4.0 / v0.7（执行状态 Tier 0.5、工具语义双档水线瘦身、200k 锚点弹性 SNR 与 KV 回本门控 + 多模态与零拷贝回滚）** 落地，同时提供面向通用 AI Agent 的**零依赖 Stdio MCP Server（`@resido/mcp`）**，并在 GitHub Actions CI 中通过 **31 套自动化回归套件（`smoke_v44`–`smoke_v72` + `smoke_mcp`）** 与独立真机轨迹/真网 LLM 评测验证：
+Resido 核心引擎已在 **DeepSeek Harness（DSH）** 真实生产环境中完成 **v0.5.0 / v0.8（Pruner KV 前缀重建门控、Schema v12 实测 `snr_after` 与 3 步回读误杀闭环遥测、动态尾窗、全局 SSOT 设置治理、执行状态 Tier 0.5、语义双档水线瘦身、窗口弹性 SNR + 多模态与零拷贝回滚）** 落地，同时提供面向通用 AI Agent 的**零依赖 Stdio MCP Server（`@resido/mcp`）**，并在 GitHub Actions CI 中通过 **36 套自动化回归套件（`smoke_v44`–`smoke_v77` + `smoke_mcp`）** 与零 PII 公开可复现基准（`npm run bench:public`、`npm run bench:longmem`）验证：
 
 | 模块 | 当前状态 | 已落地并验证的能力 |
 |---|---|---|
@@ -53,7 +55,7 @@ Resido 核心引擎已在 **DeepSeek Harness（DSH）** 真实生产环境中完
 | **引用反馈加权三通道 Push 召回** | ✅ 已完成 | 零 LLM（`1–2 ms`）FTS5 + CJK 2-gram + 语义 `tags` 检索（`direct` / `focus-augmented` / `tool-discovery`），兼容 DSH claimed-batch 契约，自动屏蔽已被替代旧规，引入 `recall_hits`/`recall_cites` 贝叶斯平滑反馈加权与落库前密钥自动脱敏（`[REDACTED]`）。 |
 | **通用 MCP Server（`@resido/mcp`）** | ✅ 已完成 | 零外部依赖 JSON-RPC 2.0 Stdio MCP Server（依赖 `@resido/core`，兼容 `2024-11-05` & `2025-03-26`，同时支持 NDJSON 与 `Content-Length`），暴露 **8 个 `resido_*` 工具**（全面支持 **Tier 0.5 `execution_plan`**、弹性 SNR 与 KV 门控遥测、Schema v2 规范槽位别名、多模态 `mediaOffload` 建议及 `pre_fold_seq` 锚点）、**3 个 `resido://` 资源与 2 个 Prompt 模板**，60 秒接入 Claude Code / Cursor / Codex CLI / Antigravity。 |
 | **DSH 双态 5 语言工作台（`@resido/dsh`）** | ✅ 已完成 | 前端拆分为 `src/client/01..08.js` 自动构建 `client.js`（带 SHA-256 `src-manifest`），内置完整 **5 语言国际化（`zh-CN` / `en` / `zh-HK` / `zh-TW` / `ja`，每语种 1,170 键）**，11 条带 CSRF/Origin 守卫的 `/api/resido/v2/*` 路由，Tier 0.5 活跃执行计划只读区、驾驶舱低水位静默/KV 延迟防假告警、Token 化语义瘦身交互模拟器与窗口弹性高阶开关，7 个纯 SQLite Agent 工具（`resido_*`），子代理 Push-First 继承与宿主指令只读镜像。 |
-| **公网 npm 三包发布（`@resido/*`）** | ✅ 就绪（`0.4.0`） | `@resido/core`、`@resido/mcp`、`@resido/dsh`（零第三方运行时依赖），CI 内置 **31/31 测试套件**与 `/tmp` 隔离 tarball 安装验证门禁（`npm run pack:verify`）。 |
+| **公网 npm 三包发布（`@resido/*`）** | ✅ 就绪（`0.5.0`） | `@resido/core`、`@resido/mcp`、`@resido/dsh`（零第三方运行时依赖），CI 内置 **36/36 测试套件**与 `/tmp` 隔离 tarball 安装验证门禁（`npm run pack:verify`）。 |
 
 ---
 
@@ -186,7 +188,35 @@ dsh plugin --profile desktop update @resido/dsh@latest
 
 ## 实测数据汇总
 
-> **诚实口径声明**：以下全部净节省率均**已扣除 Resido 自身蒸馏消耗的输入与输出 Token**。全部评测脚手架独立位于 [`eval/`](./eval/)，与运行时核心零耦合。
+> **诚实口径声明**：以下全部净节省率均**已扣除 Resido 自身蒸馏消耗的输入与输出 Token**；其中公开基准套件进一步按每步真实最长公共前缀（LCP）仿真 **KV Cache 命中折扣与冷重建写入溢价**，覆盖 DeepSeek-V3、Claude Sonnet 4 与 GPT-4.1 三套公开定价。全部评测脚手架独立位于 [`eval/`](./eval/)，与运行时核心零耦合。
+
+### 0. 公开零依赖可复现基准（`npm run bench:public` & `npm run bench:longmem`）
+
+无需任何本地私有会话与 API Key，克隆后约 2 秒即可全量复现：
+
+**A. 8 场景工程套件：5 臂精确 KV 计费对照 + 5 项单模块消融**（详细报告：[`public_bench_v0.5.md`](./eval/reports/public_bench_v0.5.md)）：
+
+| 策略臂 / 消融变体 | 净 Prompt Tok (Δ) | KV 命中率 | DeepSeek-V3 费用 | Claude Sonnet 4 费用 | GPT-4.1 费用 | 撞墙步数 | PCR | CSR | Recall@4 | 回读误杀 |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| `raw-full`（无治理） | 9,753.4k *(base)* | 87.4% | $0.955 | $7.529 | $6.915 | 30 | 100.0% | 100.0% | 100.0% | 0/4 |
+| `official-50%-wall` | 8,715.8k *(-10.6%)* | 81.1% | $0.999 *(+4.5%)* | $9.075 *(+20.5%)* | $7.266 *(+5.1%)* | 17 | 100.0% | 62.5% | 20.0% | 0/4 |
+| `cadence-6` | 7,704.0k *(-21.0%)* | 82.5% | $0.862 *(-9.8%)* | $7.665 *(+1.8%)* | $6.264 *(-9.4%)* | 21 | 100.0% | 12.5% | 20.0% | 0/4 |
+| `resido-v0.6-legacy` | 5,293.0k *(-45.7%)* | 41.0% | $1.078 *(+12.8%)* | $13.230 *(+75.7%)* | $7.941 *(+14.8%)* | 10 | 78.9% | 100.0% | 100.0% | 1/4 |
+| **`resido-v0.5`（全量引擎）** | **5,077.2k (-47.9%)** | **65.1%** | **$0.769 (-19.5%)** | **$8.386 (-7.6% vs 官方墙)** | **$5.633 (-18.5%)** | **13** | **100.0%** | **100.0%** | **100.0%** | **0/4** |
+| 去 Tier 0.5（消融） | 5,076.4k | 65.1% | — | $8.385 | — | 13 | **78.9%** | 100.0% | 100.0% | 0/4 |
+| 去语义水线（退化 FIFO） | 4,489.0k | 51.7% | — | $9.451 | — | 10 | 100.0% | 100.0% | 100.0% | **1/4** |
+| 去窗口弹性与 KV 门控 | 5,457.8k | 42.6% | — | **$13.342** | — | 11 | 100.0% | 100.0% | 100.0% | 1/4 |
+| 去轮内 Pruner 与图卸载 | 6,583.1k | 73.6% | — | $8.832 | — | 13 | 100.0% | 100.0% | 100.0% | 0/4 |
+| 去 FTS5 Push 召回 | 5,077.2k | 65.1% | — | $8.386 | — | 13 | 100.0% | 100.0% | **20.0%** | 0/4 |
+
+**B. LongMemEval 兼容 60 题长程记忆基准**（`--offline-oracle`，知识更新 / 硬约束偏好 / 跨会话综合 / 时序执行态各 15 题；详细报告：[`longmem_bench_v0.5.md`](./eval/reports/longmem_bench_v0.5.md)）：
+
+| 策略臂 | 答案证据召回 | 陈旧事实污染（知识更新 15 题） | 洁净准确率（答案 ∧ 无陈旧） | 均题 Token | 总 Token (Δ) |
+|---|---:|---:|---:|---:|---:|
+| `full-context`（全量历史） | 100.0% | 100.0% *(15/15)* | 75.0% | 4,825 | 289.5k *(base)* |
+| `sliding-window`（近 4 轮） | 0.0% | 0.0% | 0.0% | 1,268 | 76.1k *(-73.7%)* |
+| `naive-summary`（通用摘要） | 0.0% | 0.0% | 0.0% | 106 | 6.4k *(-97.8%)* |
+| **`resido-v0.5`** | **100.0%** | **0.0% (0/15)** | **100.0%** | **118** | **7.1k (-97.5%)** |
 
 ### 1. 五臂真实轨迹回放（4 条生产长会话 · 118 轮 · 4,995 模型步，128k 窗口基线）
 
@@ -239,16 +269,20 @@ git clone https://github.com/ziyingzhishang/resido.git
 cd resido
 pnpm install --offline
 
-# 1. 全量 80 个 JS/MJS 语法检查 + 5 语言 client.js 构建一致性校验 + Markdown 链接校验
+# 1. 全量 JS/MJS 语法检查 + 5 语言 client.js 构建一致性校验 + Markdown 链接校验
 npm run check
 
-# 2. 运行全部 26 套回归测试（25 套核心/DSH 套件 + MCP E2E 套件，零外部依赖）
+# 2. 运行全部 36 套回归测试（35 套核心/DSH 套件 + MCP E2E 套件，零外部依赖）
 npm test
 
-# 3. 打包全部 3 个 @resido/* tarball 并在隔离 /tmp 目录验证安装与运行
+# 3. 运行公开零 PII 8 场景精确 KV 计费与消融基准 + LongMemEval 60 题长程记忆基准
+npm run bench:public
+npm run bench:longmem
+
+# 4. 打包全部 3 个 @resido/* tarball 并在隔离 /tmp 目录验证安装与运行
 npm run pack:verify
 
-# 4. 零 API 成本跑离线问答 Rubric 保真校验
+# 5. 零 API 成本跑离线问答 Rubric 保真校验
 npm run eval:offline
 ```
 

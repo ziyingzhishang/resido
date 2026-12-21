@@ -1,0 +1,5933 @@
+{
+  "schemaVersion": "1.0",
+  "compatibleWith": "LongMemEval-S (ICLR 2025)",
+  "description": "Resido v0.5.0 public 60-question zero-PII engineering long-memory benchmark (15 knowledge-update, 15 single-session-preference, 15 multi-session, 15 temporal-reasoning).",
+  "count": 60,
+  "items": [
+    {
+      "question_id": "ku-01",
+      "question_type": "knowledge-update",
+      "question": "What is the current internal metrics listener port (metrics_port) after our latest configuration update?",
+      "answer": "8443",
+      "answer_evidence": "8443",
+      "stale_answer": "9090",
+      "haystack_session_ids": [
+        "ku-01-s1",
+        "ku-01-s2",
+        "ku-01-s3",
+        "ku-01-s4"
+      ],
+      "haystack_dates": [
+        "2026/11/02",
+        "2026/11/14",
+        "2026/11/28",
+        "2026/12/09"
+      ],
+      "haystack_sessions": [
+        [
+          {
+            "role": "user",
+            "content": "Let's initialize the service config for internal metrics listener port."
+          },
+          {
+            "role": "assistant",
+            "content": "Configured initial metrics_port for internal metrics listener port to 9090.",
+            "meta": {
+              "kind": "fact-initial",
+              "factKey": "metrics_port",
+              "tags": [
+                "metrics",
+                "port",
+                "listener"
+              ]
+            }
+          },
+          {
+            "role": "user",
+            "content": "Run initial smoke check.\n{{NOISE:ku-01_s1:45}}"
+          },
+          {
+            "role": "assistant",
+            "content": "Initial smoke check passed with 9090."
+          }
+        ],
+        [
+          {
+            "role": "user",
+            "content": "Run routine dependency audit and build logs.\n{{NOISE:ku-01_s2:60}}"
+          },
+          {
+            "role": "assistant",
+            "content": "Routine dependency audit completed cleanly with zero high vulnerabilities."
+          }
+        ],
+        [
+          {
+            "role": "user",
+            "content": "Requirement update: change metrics_port for internal metrics listener port from 9090 to 8443 effective immediately."
+          },
+          {
+            "role": "assistant",
+            "content": "Updated metrics_port for internal metrics listener port to 8443, superseding the earlier setting.",
+            "meta": {
+              "kind": "fact-update",
+              "factKey": "metrics_port",
+              "tags": [
+                "metrics",
+                "port",
+                "listener"
+              ]
+            }
+          },
+          {
+            "role": "user",
+            "content": "Verify updated integration suite.\n{{NOISE:ku-01_s3:55}}"
+          },
+          {
+            "role": "assistant",
+            "content": "Integration verification completed after the config update."
+          }
+        ],
+        [
+          {
+            "role": "user",
+            "content": "Run unrelated UI lint and formatting pass.\n{{NOISE:ku-01_s4:45}}"
+          },
+          {
+            "role": "assistant",
+            "content": "UI lint and formatting checks passed with zero warnings."
+          },
+          {
+            "role": "user",
+            "content": "Prepare the release notes summary for tomorrow's sync."
+          },
+          {
+            "role": "assistant",
+            "content": "Drafted release notes skeleton ready for final parameter check."
+          }
+        ]
+      ]
+    },
+    {
+      "question_id": "ku-02",
+      "question_type": "knowledge-update",
+      "question": "What is the current session cache backend (cache_engine) after our latest configuration update?",
+      "answer": "SQLite-WAL-FTS5",
+      "answer_evidence": "SQLite-WAL-FTS5",
+      "stale_answer": "Redis-Cluster",
+      "haystack_session_ids": [
+        "ku-02-s1",
+        "ku-02-s2",
+        "ku-02-s3",
+        "ku-02-s4"
+      ],
+      "haystack_dates": [
+        "2026/11/02",
+        "2026/11/14",
+        "2026/11/28",
+        "2026/12/09"
+      ],
+      "haystack_sessions": [
+        [
+          {
+            "role": "user",
+            "content": "Let's initialize the service config for session cache backend."
+          },
+          {
+            "role": "assistant",
+            "content": "Configured initial cache_engine for session cache backend to Redis-Cluster.",
+            "meta": {
+              "kind": "fact-initial",
+              "factKey": "cache_engine",
+              "tags": [
+                "cache",
+                "backend",
+                "storage"
+              ]
+            }
+          },
+          {
+            "role": "user",
+            "content": "Run initial smoke check.\n{{NOISE:ku-02_s1:45}}"
+          },
+          {
+            "role": "assistant",
+            "content": "Initial smoke check passed with Redis-Cluster."
+          }
+        ],
+        [
+          {
+            "role": "user",
+            "content": "Run routine dependency audit and build logs.\n{{NOISE:ku-02_s2:60}}"
+          },
+          {
+            "role": "assistant",
+            "content": "Routine dependency audit completed cleanly with zero high vulnerabilities."
+          }
+        ],
+        [
+          {
+            "role": "user",
+            "content": "Requirement update: change cache_engine for session cache backend from Redis-Cluster to SQLite-WAL-FTS5 effective immediately."
+          },
+          {
+            "role": "assistant",
+            "content": "Updated cache_engine for session cache backend to SQLite-WAL-FTS5, superseding the earlier setting.",
+            "meta": {
+              "kind": "fact-update",
+              "factKey": "cache_engine",
+              "tags": [
+                "cache",
+                "backend",
+                "storage"
+              ]
+            }
+          },
+          {
+            "role": "user",
+            "content": "Verify updated integration suite.\n{{NOISE:ku-02_s3:55}}"
+          },
+          {
+            "role": "assistant",
+            "content": "Integration verification completed after the config update."
+          }
+        ],
+        [
+          {
+            "role": "user",
+            "content": "Run unrelated UI lint and formatting pass.\n{{NOISE:ku-02_s4:45}}"
+          },
+          {
+            "role": "assistant",
+            "content": "UI lint and formatting checks passed with zero warnings."
+          },
+          {
+            "role": "user",
+            "content": "Prepare the release notes summary for tomorrow's sync."
+          },
+          {
+            "role": "assistant",
+            "content": "Drafted release notes skeleton ready for final parameter check."
+          }
+        ]
+      ]
+    },
+    {
+      "question_id": "ku-03",
+      "question_type": "knowledge-update",
+      "question": "What is the current HTTP exponential retry cap (retry_cap_ms) after our latest configuration update?",
+      "answer": "2500ms",
+      "answer_evidence": "2500ms",
+      "stale_answer": "5000ms",
+      "haystack_session_ids": [
+        "ku-03-s1",
+        "ku-03-s2",
+        "ku-03-s3",
+        "ku-03-s4"
+      ],
+      "haystack_dates": [
+        "2026/11/02",
+        "2026/11/14",
+        "2026/11/28",
+        "2026/12/09"
+      ],
+      "haystack_sessions": [
+        [
+          {
+            "role": "user",
+            "content": "Let's initialize the service config for HTTP exponential retry cap."
+          },
+          {
+            "role": "assistant",
+            "content": "Configured initial retry_cap_ms for HTTP exponential retry cap to 5000ms.",
+            "meta": {
+              "kind": "fact-initial",
+              "factKey": "retry_cap_ms",
+              "tags": [
+                "retry",
+                "backoff",
+                "http"
+              ]
+            }
+          },
+          {
+            "role": "user",
+            "content": "Run initial smoke check.\n{{NOISE:ku-03_s1:45}}"
+          },
+          {
+            "role": "assistant",
+            "content": "Initial smoke check passed with 5000ms."
+          }
+        ],
+        [
+          {
+            "role": "user",
+            "content": "Run routine dependency audit and build logs.\n{{NOISE:ku-03_s2:60}}"
+          },
+          {
+            "role": "assistant",
+            "content": "Routine dependency audit completed cleanly with zero high vulnerabilities."
+          }
+        ],
+        [
+          {
+            "role": "user",
+            "content": "Requirement update: change retry_cap_ms for HTTP exponential retry cap from 5000ms to 2500ms effective immediately."
+          },
+          {
+            "role": "assistant",
+            "content": "Updated retry_cap_ms for HTTP exponential retry cap to 2500ms, superseding the earlier setting.",
+            "meta": {
+              "kind": "fact-update",
+              "factKey": "retry_cap_ms",
+              "tags": [
+                "retry",
+                "backoff",
+                "http"
+              ]
+            }
+          },
+          {
+            "role": "user",
+            "content": "Verify updated integration suite.\n{{NOISE:ku-03_s3:55}}"
+          },
+          {
+            "role": "assistant",
+            "content": "Integration verification completed after the config update."
+          }
+        ],
+        [
+          {
+            "role": "user",
+            "content": "Run unrelated UI lint and formatting pass.\n{{NOISE:ku-03_s4:45}}"
+          },
+          {
+            "role": "assistant",
+            "content": "UI lint and formatting checks passed with zero warnings."
+          },
+          {
+            "role": "user",
+            "content": "Prepare the release notes summary for tomorrow's sync."
+          },
+          {
+            "role": "assistant",
+            "content": "Drafted release notes skeleton ready for final parameter check."
+          }
+        ]
+      ]
+    },
+    {
+      "question_id": "ku-04",
+      "question_type": "knowledge-update",
+      "question": "What is the current minimum TLS version for ingress (tls_min_ver) after our latest configuration update?",
+      "answer": "TLSv1.3",
+      "answer_evidence": "TLSv1.3",
+      "stale_answer": "TLSv1.2",
+      "haystack_session_ids": [
+        "ku-04-s1",
+        "ku-04-s2",
+        "ku-04-s3",
+        "ku-04-s4"
+      ],
+      "haystack_dates": [
+        "2026/11/02",
+        "2026/11/14",
+        "2026/11/28",
+        "2026/12/09"
+      ],
+      "haystack_sessions": [
+        [
+          {
+            "role": "user",
+            "content": "Let's initialize the service config for minimum TLS version for ingress."
+          },
+          {
+            "role": "assistant",
+            "content": "Configured initial tls_min_ver for minimum TLS version for ingress to TLSv1.2.",
+            "meta": {
+              "kind": "fact-initial",
+              "factKey": "tls_min_ver",
+              "tags": [
+                "tls",
+                "ingress",
+                "security"
+              ]
+            }
+          },
+          {
+            "role": "user",
+            "content": "Run initial smoke check.\n{{NOISE:ku-04_s1:45}}"
+          },
+          {
+            "role": "assistant",
+            "content": "Initial smoke check passed with TLSv1.2."
+          }
+        ],
+        [
+          {
+            "role": "user",
+            "content": "Run routine dependency audit and build logs.\n{{NOISE:ku-04_s2:60}}"
+          },
+          {
+            "role": "assistant",
+            "content": "Routine dependency audit completed cleanly with zero high vulnerabilities."
+          }
+        ],
+        [
+          {
+            "role": "user",
+            "content": "Requirement update: change tls_min_ver for minimum TLS version for ingress from TLSv1.2 to TLSv1.3 effective immediately."
+          },
+          {
+            "role": "assistant",
+            "content": "Updated tls_min_ver for minimum TLS version for ingress to TLSv1.3, superseding the earlier setting.",
+            "meta": {
+              "kind": "fact-update",
+              "factKey": "tls_min_ver",
+              "tags": [
+                "tls",
+                "ingress",
+                "security"
+              ]
+            }
+          },
+          {
+            "role": "user",
+            "content": "Verify updated integration suite.\n{{NOISE:ku-04_s3:55}}"
+          },
+          {
+            "role": "assistant",
+            "content": "Integration verification completed after the config update."
+          }
+        ],
+        [
+          {
+            "role": "user",
+            "content": "Run unrelated UI lint and formatting pass.\n{{NOISE:ku-04_s4:45}}"
+          },
+          {
+            "role": "assistant",
+            "content": "UI lint and formatting checks passed with zero warnings."
+          },
+          {
+            "role": "user",
+            "content": "Prepare the release notes summary for tomorrow's sync."
+          },
+          {
+            "role": "assistant",
+            "content": "Drafted release notes skeleton ready for final parameter check."
+          }
+        ]
+      ]
+    },
+    {
+      "question_id": "ku-05",
+      "question_type": "knowledge-update",
+      "question": "What is the current access token TTL (jwt_ttl_sec) after our latest configuration update?",
+      "answer": "900s",
+      "answer_evidence": "900s",
+      "stale_answer": "3600s",
+      "haystack_session_ids": [
+        "ku-05-s1",
+        "ku-05-s2",
+        "ku-05-s3",
+        "ku-05-s4"
+      ],
+      "haystack_dates": [
+        "2026/11/02",
+        "2026/11/14",
+        "2026/11/28",
+        "2026/12/09"
+      ],
+      "haystack_sessions": [
+        [
+          {
+            "role": "user",
+            "content": "Let's initialize the service config for access token TTL."
+          },
+          {
+            "role": "assistant",
+            "content": "Configured initial jwt_ttl_sec for access token TTL to 3600s.",
+            "meta": {
+              "kind": "fact-initial",
+              "factKey": "jwt_ttl_sec",
+              "tags": [
+                "jwt",
+                "ttl",
+                "auth"
+              ]
+            }
+          },
+          {
+            "role": "user",
+            "content": "Run initial smoke check.\n{{NOISE:ku-05_s1:45}}"
+          },
+          {
+            "role": "assistant",
+            "content": "Initial smoke check passed with 3600s."
+          }
+        ],
+        [
+          {
+            "role": "user",
+            "content": "Run routine dependency audit and build logs.\n{{NOISE:ku-05_s2:60}}"
+          },
+          {
+            "role": "assistant",
+            "content": "Routine dependency audit completed cleanly with zero high vulnerabilities."
+          }
+        ],
+        [
+          {
+            "role": "user",
+            "content": "Requirement update: change jwt_ttl_sec for access token TTL from 3600s to 900s effective immediately."
+          },
+          {
+            "role": "assistant",
+            "content": "Updated jwt_ttl_sec for access token TTL to 900s, superseding the earlier setting.",
+            "meta": {
+              "kind": "fact-update",
+              "factKey": "jwt_ttl_sec",
+              "tags": [
+                "jwt",
+                "ttl",
+                "auth"
+              ]
+            }
+          },
+          {
+            "role": "user",
+            "content": "Verify updated integration suite.\n{{NOISE:ku-05_s3:55}}"
+          },
+          {
+            "role": "assistant",
+            "content": "Integration verification completed after the config update."
+          }
+        ],
+        [
+          {
+            "role": "user",
+            "content": "Run unrelated UI lint and formatting pass.\n{{NOISE:ku-05_s4:45}}"
+          },
+          {
+            "role": "assistant",
+            "content": "UI lint and formatting checks passed with zero warnings."
+          },
+          {
+            "role": "user",
+            "content": "Prepare the release notes summary for tomorrow's sync."
+          },
+          {
+            "role": "assistant",
+            "content": "Drafted release notes skeleton ready for final parameter check."
+          }
+        ]
+      ]
+    },
+    {
+      "question_id": "ku-06",
+      "question_type": "knowledge-update",
+      "question": "What is the current primary staging deployment region (deploy_region) after our latest configuration update?",
+      "answer": "eu-central-1",
+      "answer_evidence": "eu-central-1",
+      "stale_answer": "us-east-1",
+      "haystack_session_ids": [
+        "ku-06-s1",
+        "ku-06-s2",
+        "ku-06-s3",
+        "ku-06-s4"
+      ],
+      "haystack_dates": [
+        "2026/11/02",
+        "2026/11/14",
+        "2026/11/28",
+        "2026/12/09"
+      ],
+      "haystack_sessions": [
+        [
+          {
+            "role": "user",
+            "content": "Let's initialize the service config for primary staging deployment region."
+          },
+          {
+            "role": "assistant",
+            "content": "Configured initial deploy_region for primary staging deployment region to us-east-1.",
+            "meta": {
+              "kind": "fact-initial",
+              "factKey": "deploy_region",
+              "tags": [
+                "region",
+                "staging",
+                "deploy"
+              ]
+            }
+          },
+          {
+            "role": "user",
+            "content": "Run initial smoke check.\n{{NOISE:ku-06_s1:45}}"
+          },
+          {
+            "role": "assistant",
+            "content": "Initial smoke check passed with us-east-1."
+          }
+        ],
+        [
+          {
+            "role": "user",
+            "content": "Run routine dependency audit and build logs.\n{{NOISE:ku-06_s2:60}}"
+          },
+          {
+            "role": "assistant",
+            "content": "Routine dependency audit completed cleanly with zero high vulnerabilities."
+          }
+        ],
+        [
+          {
+            "role": "user",
+            "content": "Requirement update: change deploy_region for primary staging deployment region from us-east-1 to eu-central-1 effective immediately."
+          },
+          {
+            "role": "assistant",
+            "content": "Updated deploy_region for primary staging deployment region to eu-central-1, superseding the earlier setting.",
+            "meta": {
+              "kind": "fact-update",
+              "factKey": "deploy_region",
+              "tags": [
+                "region",
+                "staging",
+                "deploy"
+              ]
+            }
+          },
+          {
+            "role": "user",
+            "content": "Verify updated integration suite.\n{{NOISE:ku-06_s3:55}}"
+          },
+          {
+            "role": "assistant",
+            "content": "Integration verification completed after the config update."
+          }
+        ],
+        [
+          {
+            "role": "user",
+            "content": "Run unrelated UI lint and formatting pass.\n{{NOISE:ku-06_s4:45}}"
+          },
+          {
+            "role": "assistant",
+            "content": "UI lint and formatting checks passed with zero warnings."
+          },
+          {
+            "role": "user",
+            "content": "Prepare the release notes summary for tomorrow's sync."
+          },
+          {
+            "role": "assistant",
+            "content": "Drafted release notes skeleton ready for final parameter check."
+          }
+        ]
+      ]
+    },
+    {
+      "question_id": "ku-07",
+      "question_type": "knowledge-update",
+      "question": "What is the current public API rate limit per tenant (rate_limit_rpm) after our latest configuration update?",
+      "answer": "1200rpm",
+      "answer_evidence": "1200rpm",
+      "stale_answer": "600rpm",
+      "haystack_session_ids": [
+        "ku-07-s1",
+        "ku-07-s2",
+        "ku-07-s3",
+        "ku-07-s4"
+      ],
+      "haystack_dates": [
+        "2026/11/02",
+        "2026/11/14",
+        "2026/11/28",
+        "2026/12/09"
+      ],
+      "haystack_sessions": [
+        [
+          {
+            "role": "user",
+            "content": "Let's initialize the service config for public API rate limit per tenant."
+          },
+          {
+            "role": "assistant",
+            "content": "Configured initial rate_limit_rpm for public API rate limit per tenant to 600rpm.",
+            "meta": {
+              "kind": "fact-initial",
+              "factKey": "rate_limit_rpm",
+              "tags": [
+                "rate-limit",
+                "api",
+                "quota"
+              ]
+            }
+          },
+          {
+            "role": "user",
+            "content": "Run initial smoke check.\n{{NOISE:ku-07_s1:45}}"
+          },
+          {
+            "role": "assistant",
+            "content": "Initial smoke check passed with 600rpm."
+          }
+        ],
+        [
+          {
+            "role": "user",
+            "content": "Run routine dependency audit and build logs.\n{{NOISE:ku-07_s2:60}}"
+          },
+          {
+            "role": "assistant",
+            "content": "Routine dependency audit completed cleanly with zero high vulnerabilities."
+          }
+        ],
+        [
+          {
+            "role": "user",
+            "content": "Requirement update: change rate_limit_rpm for public API rate limit per tenant from 600rpm to 1200rpm effective immediately."
+          },
+          {
+            "role": "assistant",
+            "content": "Updated rate_limit_rpm for public API rate limit per tenant to 1200rpm, superseding the earlier setting.",
+            "meta": {
+              "kind": "fact-update",
+              "factKey": "rate_limit_rpm",
+              "tags": [
+                "rate-limit",
+                "api",
+                "quota"
+              ]
+            }
+          },
+          {
+            "role": "user",
+            "content": "Verify updated integration suite.\n{{NOISE:ku-07_s3:55}}"
+          },
+          {
+            "role": "assistant",
+            "content": "Integration verification completed after the config update."
+          }
+        ],
+        [
+          {
+            "role": "user",
+            "content": "Run unrelated UI lint and formatting pass.\n{{NOISE:ku-07_s4:45}}"
+          },
+          {
+            "role": "assistant",
+            "content": "UI lint and formatting checks passed with zero warnings."
+          },
+          {
+            "role": "user",
+            "content": "Prepare the release notes summary for tomorrow's sync."
+          },
+          {
+            "role": "assistant",
+            "content": "Drafted release notes skeleton ready for final parameter check."
+          }
+        ]
+      ]
+    },
+    {
+      "question_id": "ku-08",
+      "question_type": "knowledge-update",
+      "question": "What is the current production structured log format (log_format) after our latest configuration update?",
+      "answer": "ndjson-v2",
+      "answer_evidence": "ndjson-v2",
+      "stale_answer": "text-kv",
+      "haystack_session_ids": [
+        "ku-08-s1",
+        "ku-08-s2",
+        "ku-08-s3",
+        "ku-08-s4"
+      ],
+      "haystack_dates": [
+        "2026/11/02",
+        "2026/11/14",
+        "2026/11/28",
+        "2026/12/09"
+      ],
+      "haystack_sessions": [
+        [
+          {
+            "role": "user",
+            "content": "Let's initialize the service config for production structured log format."
+          },
+          {
+            "role": "assistant",
+            "content": "Configured initial log_format for production structured log format to text-kv.",
+            "meta": {
+              "kind": "fact-initial",
+              "factKey": "log_format",
+              "tags": [
+                "logging",
+                "format",
+                "observability"
+              ]
+            }
+          },
+          {
+            "role": "user",
+            "content": "Run initial smoke check.\n{{NOISE:ku-08_s1:45}}"
+          },
+          {
+            "role": "assistant",
+            "content": "Initial smoke check passed with text-kv."
+          }
+        ],
+        [
+          {
+            "role": "user",
+            "content": "Run routine dependency audit and build logs.\n{{NOISE:ku-08_s2:60}}"
+          },
+          {
+            "role": "assistant",
+            "content": "Routine dependency audit completed cleanly with zero high vulnerabilities."
+          }
+        ],
+        [
+          {
+            "role": "user",
+            "content": "Requirement update: change log_format for production structured log format from text-kv to ndjson-v2 effective immediately."
+          },
+          {
+            "role": "assistant",
+            "content": "Updated log_format for production structured log format to ndjson-v2, superseding the earlier setting.",
+            "meta": {
+              "kind": "fact-update",
+              "factKey": "log_format",
+              "tags": [
+                "logging",
+                "format",
+                "observability"
+              ]
+            }
+          },
+          {
+            "role": "user",
+            "content": "Verify updated integration suite.\n{{NOISE:ku-08_s3:55}}"
+          },
+          {
+            "role": "assistant",
+            "content": "Integration verification completed after the config update."
+          }
+        ],
+        [
+          {
+            "role": "user",
+            "content": "Run unrelated UI lint and formatting pass.\n{{NOISE:ku-08_s4:45}}"
+          },
+          {
+            "role": "assistant",
+            "content": "UI lint and formatting checks passed with zero warnings."
+          },
+          {
+            "role": "user",
+            "content": "Prepare the release notes summary for tomorrow's sync."
+          },
+          {
+            "role": "assistant",
+            "content": "Drafted release notes skeleton ready for final parameter check."
+          }
+        ]
+      ]
+    },
+    {
+      "question_id": "ku-09",
+      "question_type": "knowledge-update",
+      "question": "What is the current Postgres connection pool ceiling (db_pool_max) after our latest configuration update?",
+      "answer": "48-conns",
+      "answer_evidence": "48-conns",
+      "stale_answer": "24-conns",
+      "haystack_session_ids": [
+        "ku-09-s1",
+        "ku-09-s2",
+        "ku-09-s3",
+        "ku-09-s4"
+      ],
+      "haystack_dates": [
+        "2026/11/02",
+        "2026/11/14",
+        "2026/11/28",
+        "2026/12/09"
+      ],
+      "haystack_sessions": [
+        [
+          {
+            "role": "user",
+            "content": "Let's initialize the service config for Postgres connection pool ceiling."
+          },
+          {
+            "role": "assistant",
+            "content": "Configured initial db_pool_max for Postgres connection pool ceiling to 24-conns.",
+            "meta": {
+              "kind": "fact-initial",
+              "factKey": "db_pool_max",
+              "tags": [
+                "postgres",
+                "pool",
+                "database"
+              ]
+            }
+          },
+          {
+            "role": "user",
+            "content": "Run initial smoke check.\n{{NOISE:ku-09_s1:45}}"
+          },
+          {
+            "role": "assistant",
+            "content": "Initial smoke check passed with 24-conns."
+          }
+        ],
+        [
+          {
+            "role": "user",
+            "content": "Run routine dependency audit and build logs.\n{{NOISE:ku-09_s2:60}}"
+          },
+          {
+            "role": "assistant",
+            "content": "Routine dependency audit completed cleanly with zero high vulnerabilities."
+          }
+        ],
+        [
+          {
+            "role": "user",
+            "content": "Requirement update: change db_pool_max for Postgres connection pool ceiling from 24-conns to 48-conns effective immediately."
+          },
+          {
+            "role": "assistant",
+            "content": "Updated db_pool_max for Postgres connection pool ceiling to 48-conns, superseding the earlier setting.",
+            "meta": {
+              "kind": "fact-update",
+              "factKey": "db_pool_max",
+              "tags": [
+                "postgres",
+                "pool",
+                "database"
+              ]
+            }
+          },
+          {
+            "role": "user",
+            "content": "Verify updated integration suite.\n{{NOISE:ku-09_s3:55}}"
+          },
+          {
+            "role": "assistant",
+            "content": "Integration verification completed after the config update."
+          }
+        ],
+        [
+          {
+            "role": "user",
+            "content": "Run unrelated UI lint and formatting pass.\n{{NOISE:ku-09_s4:45}}"
+          },
+          {
+            "role": "assistant",
+            "content": "UI lint and formatting checks passed with zero warnings."
+          },
+          {
+            "role": "user",
+            "content": "Prepare the release notes summary for tomorrow's sync."
+          },
+          {
+            "role": "assistant",
+            "content": "Drafted release notes skeleton ready for final parameter check."
+          }
+        ]
+      ]
+    },
+    {
+      "question_id": "ku-10",
+      "question_type": "knowledge-update",
+      "question": "What is the current async background job broker (queue_broker) after our latest configuration update?",
+      "answer": "NATS-JetStream",
+      "answer_evidence": "NATS-JetStream",
+      "stale_answer": "RabbitMQ-3.12",
+      "haystack_session_ids": [
+        "ku-10-s1",
+        "ku-10-s2",
+        "ku-10-s3",
+        "ku-10-s4"
+      ],
+      "haystack_dates": [
+        "2026/11/02",
+        "2026/11/14",
+        "2026/11/28",
+        "2026/12/09"
+      ],
+      "haystack_sessions": [
+        [
+          {
+            "role": "user",
+            "content": "Let's initialize the service config for async background job broker."
+          },
+          {
+            "role": "assistant",
+            "content": "Configured initial queue_broker for async background job broker to RabbitMQ-3.12.",
+            "meta": {
+              "kind": "fact-initial",
+              "factKey": "queue_broker",
+              "tags": [
+                "queue",
+                "broker",
+                "jobs"
+              ]
+            }
+          },
+          {
+            "role": "user",
+            "content": "Run initial smoke check.\n{{NOISE:ku-10_s1:45}}"
+          },
+          {
+            "role": "assistant",
+            "content": "Initial smoke check passed with RabbitMQ-3.12."
+          }
+        ],
+        [
+          {
+            "role": "user",
+            "content": "Run routine dependency audit and build logs.\n{{NOISE:ku-10_s2:60}}"
+          },
+          {
+            "role": "assistant",
+            "content": "Routine dependency audit completed cleanly with zero high vulnerabilities."
+          }
+        ],
+        [
+          {
+            "role": "user",
+            "content": "Requirement update: change queue_broker for async background job broker from RabbitMQ-3.12 to NATS-JetStream effective immediately."
+          },
+          {
+            "role": "assistant",
+            "content": "Updated queue_broker for async background job broker to NATS-JetStream, superseding the earlier setting.",
+            "meta": {
+              "kind": "fact-update",
+              "factKey": "queue_broker",
+              "tags": [
+                "queue",
+                "broker",
+                "jobs"
+              ]
+            }
+          },
+          {
+            "role": "user",
+            "content": "Verify updated integration suite.\n{{NOISE:ku-10_s3:55}}"
+          },
+          {
+            "role": "assistant",
+            "content": "Integration verification completed after the config update."
+          }
+        ],
+        [
+          {
+            "role": "user",
+            "content": "Run unrelated UI lint and formatting pass.\n{{NOISE:ku-10_s4:45}}"
+          },
+          {
+            "role": "assistant",
+            "content": "UI lint and formatting checks passed with zero warnings."
+          },
+          {
+            "role": "user",
+            "content": "Prepare the release notes summary for tomorrow's sync."
+          },
+          {
+            "role": "assistant",
+            "content": "Drafted release notes skeleton ready for final parameter check."
+          }
+        ]
+      ]
+    },
+    {
+      "question_id": "ku-11",
+      "question_type": "knowledge-update",
+      "question": "What is the current document full-text search index (search_index) after our latest configuration update?",
+      "answer": "SQLite-FTS5",
+      "answer_evidence": "SQLite-FTS5",
+      "stale_answer": "LunrJS",
+      "haystack_session_ids": [
+        "ku-11-s1",
+        "ku-11-s2",
+        "ku-11-s3",
+        "ku-11-s4"
+      ],
+      "haystack_dates": [
+        "2026/11/02",
+        "2026/11/14",
+        "2026/11/28",
+        "2026/12/09"
+      ],
+      "haystack_sessions": [
+        [
+          {
+            "role": "user",
+            "content": "Let's initialize the service config for document full-text search index."
+          },
+          {
+            "role": "assistant",
+            "content": "Configured initial search_index for document full-text search index to LunrJS.",
+            "meta": {
+              "kind": "fact-initial",
+              "factKey": "search_index",
+              "tags": [
+                "search",
+                "fts5",
+                "index"
+              ]
+            }
+          },
+          {
+            "role": "user",
+            "content": "Run initial smoke check.\n{{NOISE:ku-11_s1:45}}"
+          },
+          {
+            "role": "assistant",
+            "content": "Initial smoke check passed with LunrJS."
+          }
+        ],
+        [
+          {
+            "role": "user",
+            "content": "Run routine dependency audit and build logs.\n{{NOISE:ku-11_s2:60}}"
+          },
+          {
+            "role": "assistant",
+            "content": "Routine dependency audit completed cleanly with zero high vulnerabilities."
+          }
+        ],
+        [
+          {
+            "role": "user",
+            "content": "Requirement update: change search_index for document full-text search index from LunrJS to SQLite-FTS5 effective immediately."
+          },
+          {
+            "role": "assistant",
+            "content": "Updated search_index for document full-text search index to SQLite-FTS5, superseding the earlier setting.",
+            "meta": {
+              "kind": "fact-update",
+              "factKey": "search_index",
+              "tags": [
+                "search",
+                "fts5",
+                "index"
+              ]
+            }
+          },
+          {
+            "role": "user",
+            "content": "Verify updated integration suite.\n{{NOISE:ku-11_s3:55}}"
+          },
+          {
+            "role": "assistant",
+            "content": "Integration verification completed after the config update."
+          }
+        ],
+        [
+          {
+            "role": "user",
+            "content": "Run unrelated UI lint and formatting pass.\n{{NOISE:ku-11_s4:45}}"
+          },
+          {
+            "role": "assistant",
+            "content": "UI lint and formatting checks passed with zero warnings."
+          },
+          {
+            "role": "user",
+            "content": "Prepare the release notes summary for tomorrow's sync."
+          },
+          {
+            "role": "assistant",
+            "content": "Drafted release notes skeleton ready for final parameter check."
+          }
+        ]
+      ]
+    },
+    {
+      "question_id": "ku-12",
+      "question_type": "knowledge-update",
+      "question": "What is the current pre-write snapshot directory (snapshot_dir) after our latest configuration update?",
+      "answer": "cl_snapshots/",
+      "answer_evidence": "cl_snapshots/",
+      "stale_answer": "tmp_backups/",
+      "haystack_session_ids": [
+        "ku-12-s1",
+        "ku-12-s2",
+        "ku-12-s3",
+        "ku-12-s4"
+      ],
+      "haystack_dates": [
+        "2026/11/02",
+        "2026/11/14",
+        "2026/11/28",
+        "2026/12/09"
+      ],
+      "haystack_sessions": [
+        [
+          {
+            "role": "user",
+            "content": "Let's initialize the service config for pre-write snapshot directory."
+          },
+          {
+            "role": "assistant",
+            "content": "Configured initial snapshot_dir for pre-write snapshot directory to tmp_backups/.",
+            "meta": {
+              "kind": "fact-initial",
+              "factKey": "snapshot_dir",
+              "tags": [
+                "snapshot",
+                "directory",
+                "backup"
+              ]
+            }
+          },
+          {
+            "role": "user",
+            "content": "Run initial smoke check.\n{{NOISE:ku-12_s1:45}}"
+          },
+          {
+            "role": "assistant",
+            "content": "Initial smoke check passed with tmp_backups/."
+          }
+        ],
+        [
+          {
+            "role": "user",
+            "content": "Run routine dependency audit and build logs.\n{{NOISE:ku-12_s2:60}}"
+          },
+          {
+            "role": "assistant",
+            "content": "Routine dependency audit completed cleanly with zero high vulnerabilities."
+          }
+        ],
+        [
+          {
+            "role": "user",
+            "content": "Requirement update: change snapshot_dir for pre-write snapshot directory from tmp_backups/ to cl_snapshots/ effective immediately."
+          },
+          {
+            "role": "assistant",
+            "content": "Updated snapshot_dir for pre-write snapshot directory to cl_snapshots/, superseding the earlier setting.",
+            "meta": {
+              "kind": "fact-update",
+              "factKey": "snapshot_dir",
+              "tags": [
+                "snapshot",
+                "directory",
+                "backup"
+              ]
+            }
+          },
+          {
+            "role": "user",
+            "content": "Verify updated integration suite.\n{{NOISE:ku-12_s3:55}}"
+          },
+          {
+            "role": "assistant",
+            "content": "Integration verification completed after the config update."
+          }
+        ],
+        [
+          {
+            "role": "user",
+            "content": "Run unrelated UI lint and formatting pass.\n{{NOISE:ku-12_s4:45}}"
+          },
+          {
+            "role": "assistant",
+            "content": "UI lint and formatting checks passed with zero warnings."
+          },
+          {
+            "role": "user",
+            "content": "Prepare the release notes summary for tomorrow's sync."
+          },
+          {
+            "role": "assistant",
+            "content": "Drafted release notes skeleton ready for final parameter check."
+          }
+        ]
+      ]
+    },
+    {
+      "question_id": "ku-13",
+      "question_type": "knowledge-update",
+      "question": "What is the current CI baseline Node.js runtime (node_runtime) after our latest configuration update?",
+      "answer": "Node-24-LTS",
+      "answer_evidence": "Node-24-LTS",
+      "stale_answer": "Node-20-LTS",
+      "haystack_session_ids": [
+        "ku-13-s1",
+        "ku-13-s2",
+        "ku-13-s3",
+        "ku-13-s4"
+      ],
+      "haystack_dates": [
+        "2026/11/02",
+        "2026/11/14",
+        "2026/11/28",
+        "2026/12/09"
+      ],
+      "haystack_sessions": [
+        [
+          {
+            "role": "user",
+            "content": "Let's initialize the service config for CI baseline Node.js runtime."
+          },
+          {
+            "role": "assistant",
+            "content": "Configured initial node_runtime for CI baseline Node.js runtime to Node-20-LTS.",
+            "meta": {
+              "kind": "fact-initial",
+              "factKey": "node_runtime",
+              "tags": [
+                "node",
+                "runtime",
+                "ci"
+              ]
+            }
+          },
+          {
+            "role": "user",
+            "content": "Run initial smoke check.\n{{NOISE:ku-13_s1:45}}"
+          },
+          {
+            "role": "assistant",
+            "content": "Initial smoke check passed with Node-20-LTS."
+          }
+        ],
+        [
+          {
+            "role": "user",
+            "content": "Run routine dependency audit and build logs.\n{{NOISE:ku-13_s2:60}}"
+          },
+          {
+            "role": "assistant",
+            "content": "Routine dependency audit completed cleanly with zero high vulnerabilities."
+          }
+        ],
+        [
+          {
+            "role": "user",
+            "content": "Requirement update: change node_runtime for CI baseline Node.js runtime from Node-20-LTS to Node-24-LTS effective immediately."
+          },
+          {
+            "role": "assistant",
+            "content": "Updated node_runtime for CI baseline Node.js runtime to Node-24-LTS, superseding the earlier setting.",
+            "meta": {
+              "kind": "fact-update",
+              "factKey": "node_runtime",
+              "tags": [
+                "node",
+                "runtime",
+                "ci"
+              ]
+            }
+          },
+          {
+            "role": "user",
+            "content": "Verify updated integration suite.\n{{NOISE:ku-13_s3:55}}"
+          },
+          {
+            "role": "assistant",
+            "content": "Integration verification completed after the config update."
+          }
+        ],
+        [
+          {
+            "role": "user",
+            "content": "Run unrelated UI lint and formatting pass.\n{{NOISE:ku-13_s4:45}}"
+          },
+          {
+            "role": "assistant",
+            "content": "UI lint and formatting checks passed with zero warnings."
+          },
+          {
+            "role": "user",
+            "content": "Prepare the release notes summary for tomorrow's sync."
+          },
+          {
+            "role": "assistant",
+            "content": "Drafted release notes skeleton ready for final parameter check."
+          }
+        ]
+      ]
+    },
+    {
+      "question_id": "ku-14",
+      "question_type": "knowledge-update",
+      "question": "What is the current gRPC keepalive ping interval (grpc_keepalive) after our latest configuration update?",
+      "answer": "20s-ping",
+      "answer_evidence": "20s-ping",
+      "stale_answer": "60s-ping",
+      "haystack_session_ids": [
+        "ku-14-s1",
+        "ku-14-s2",
+        "ku-14-s3",
+        "ku-14-s4"
+      ],
+      "haystack_dates": [
+        "2026/11/02",
+        "2026/11/14",
+        "2026/11/28",
+        "2026/12/09"
+      ],
+      "haystack_sessions": [
+        [
+          {
+            "role": "user",
+            "content": "Let's initialize the service config for gRPC keepalive ping interval."
+          },
+          {
+            "role": "assistant",
+            "content": "Configured initial grpc_keepalive for gRPC keepalive ping interval to 60s-ping.",
+            "meta": {
+              "kind": "fact-initial",
+              "factKey": "grpc_keepalive",
+              "tags": [
+                "grpc",
+                "keepalive",
+                "network"
+              ]
+            }
+          },
+          {
+            "role": "user",
+            "content": "Run initial smoke check.\n{{NOISE:ku-14_s1:45}}"
+          },
+          {
+            "role": "assistant",
+            "content": "Initial smoke check passed with 60s-ping."
+          }
+        ],
+        [
+          {
+            "role": "user",
+            "content": "Run routine dependency audit and build logs.\n{{NOISE:ku-14_s2:60}}"
+          },
+          {
+            "role": "assistant",
+            "content": "Routine dependency audit completed cleanly with zero high vulnerabilities."
+          }
+        ],
+        [
+          {
+            "role": "user",
+            "content": "Requirement update: change grpc_keepalive for gRPC keepalive ping interval from 60s-ping to 20s-ping effective immediately."
+          },
+          {
+            "role": "assistant",
+            "content": "Updated grpc_keepalive for gRPC keepalive ping interval to 20s-ping, superseding the earlier setting.",
+            "meta": {
+              "kind": "fact-update",
+              "factKey": "grpc_keepalive",
+              "tags": [
+                "grpc",
+                "keepalive",
+                "network"
+              ]
+            }
+          },
+          {
+            "role": "user",
+            "content": "Verify updated integration suite.\n{{NOISE:ku-14_s3:55}}"
+          },
+          {
+            "role": "assistant",
+            "content": "Integration verification completed after the config update."
+          }
+        ],
+        [
+          {
+            "role": "user",
+            "content": "Run unrelated UI lint and formatting pass.\n{{NOISE:ku-14_s4:45}}"
+          },
+          {
+            "role": "assistant",
+            "content": "UI lint and formatting checks passed with zero warnings."
+          },
+          {
+            "role": "user",
+            "content": "Prepare the release notes summary for tomorrow's sync."
+          },
+          {
+            "role": "assistant",
+            "content": "Drafted release notes skeleton ready for final parameter check."
+          }
+        ]
+      ]
+    },
+    {
+      "question_id": "ku-15",
+      "question_type": "knowledge-update",
+      "question": "What is the current release tarball storage bucket (artifact_bucket) after our latest configuration update?",
+      "answer": "gs://resido-releases",
+      "answer_evidence": "gs://resido-releases",
+      "stale_answer": "s3://legacy-builds",
+      "haystack_session_ids": [
+        "ku-15-s1",
+        "ku-15-s2",
+        "ku-15-s3",
+        "ku-15-s4"
+      ],
+      "haystack_dates": [
+        "2026/11/02",
+        "2026/11/14",
+        "2026/11/28",
+        "2026/12/09"
+      ],
+      "haystack_sessions": [
+        [
+          {
+            "role": "user",
+            "content": "Let's initialize the service config for release tarball storage bucket."
+          },
+          {
+            "role": "assistant",
+            "content": "Configured initial artifact_bucket for release tarball storage bucket to s3://legacy-builds.",
+            "meta": {
+              "kind": "fact-initial",
+              "factKey": "artifact_bucket",
+              "tags": [
+                "bucket",
+                "release",
+                "artifacts"
+              ]
+            }
+          },
+          {
+            "role": "user",
+            "content": "Run initial smoke check.\n{{NOISE:ku-15_s1:45}}"
+          },
+          {
+            "role": "assistant",
+            "content": "Initial smoke check passed with s3://legacy-builds."
+          }
+        ],
+        [
+          {
+            "role": "user",
+            "content": "Run routine dependency audit and build logs.\n{{NOISE:ku-15_s2:60}}"
+          },
+          {
+            "role": "assistant",
+            "content": "Routine dependency audit completed cleanly with zero high vulnerabilities."
+          }
+        ],
+        [
+          {
+            "role": "user",
+            "content": "Requirement update: change artifact_bucket for release tarball storage bucket from s3://legacy-builds to gs://resido-releases effective immediately."
+          },
+          {
+            "role": "assistant",
+            "content": "Updated artifact_bucket for release tarball storage bucket to gs://resido-releases, superseding the earlier setting.",
+            "meta": {
+              "kind": "fact-update",
+              "factKey": "artifact_bucket",
+              "tags": [
+                "bucket",
+                "release",
+                "artifacts"
+              ]
+            }
+          },
+          {
+            "role": "user",
+            "content": "Verify updated integration suite.\n{{NOISE:ku-15_s3:55}}"
+          },
+          {
+            "role": "assistant",
+            "content": "Integration verification completed after the config update."
+          }
+        ],
+        [
+          {
+            "role": "user",
+            "content": "Run unrelated UI lint and formatting pass.\n{{NOISE:ku-15_s4:45}}"
+          },
+          {
+            "role": "assistant",
+            "content": "UI lint and formatting checks passed with zero warnings."
+          },
+          {
+            "role": "user",
+            "content": "Prepare the release notes summary for tomorrow's sync."
+          },
+          {
+            "role": "assistant",
+            "content": "Drafted release notes skeleton ready for final parameter check."
+          }
+        ]
+      ]
+    },
+    {
+      "question_id": "pref-01",
+      "question_type": "single-session-preference",
+      "question": "What synchronous child_process API is strictly forbidden on the production main thread?",
+      "answer": "execFileSync",
+      "answer_evidence": "execFileSync",
+      "haystack_session_ids": [
+        "pref-01-s1"
+      ],
+      "haystack_dates": [
+        "2026/12/01"
+      ],
+      "haystack_sessions": [
+        [
+          {
+            "role": "user",
+            "content": "Hard engineering constraint for this repository: Production main thread must never call execFileSync; always use async execFile.",
+            "meta": {
+              "kind": "preference",
+              "tags": [
+                "execFileSync",
+                "main-thread",
+                "sync"
+              ]
+            }
+          },
+          {
+            "role": "assistant",
+            "content": "Understood, I have locked that constraint as a permanent guardrail."
+          },
+          {
+            "role": "user",
+            "content": "Step 1: scan build output.\n{{NOISE:pref-01_b1:65}}"
+          },
+          {
+            "role": "assistant",
+            "content": "Build scan completed cleanly."
+          },
+          {
+            "role": "user",
+            "content": "Step 2: run verbose integration suite.\n{{NOISE:pref-01_b2:65}}"
+          },
+          {
+            "role": "assistant",
+            "content": "Integration suite passed."
+          },
+          {
+            "role": "user",
+            "content": "Step 3: check bundle analyzer stats.\n{{NOISE:pref-01_b3:60}}"
+          },
+          {
+            "role": "assistant",
+            "content": "Bundle stats look normal."
+          },
+          {
+            "role": "user",
+            "content": "Step 4: draft the final PR checklist."
+          },
+          {
+            "role": "assistant",
+            "content": "PR checklist is ready for review."
+          }
+        ]
+      ]
+    },
+    {
+      "question_id": "pref-02",
+      "question_type": "single-session-preference",
+      "question": "What filesystem cloning mechanism must pre-write snapshots preserve?",
+      "answer": "APFS",
+      "answer_evidence": "APFS",
+      "haystack_session_ids": [
+        "pref-02-s1"
+      ],
+      "haystack_dates": [
+        "2026/12/01"
+      ],
+      "haystack_sessions": [
+        [
+          {
+            "role": "user",
+            "content": "Hard engineering constraint for this repository: All pre-write snapshots must use APFS copy-on-write clonefiles to avoid disk duplication.",
+            "meta": {
+              "kind": "preference",
+              "tags": [
+                "APFS",
+                "snapshot",
+                "clone"
+              ]
+            }
+          },
+          {
+            "role": "assistant",
+            "content": "Understood, I have locked that constraint as a permanent guardrail."
+          },
+          {
+            "role": "user",
+            "content": "Step 1: scan build output.\n{{NOISE:pref-02_b1:65}}"
+          },
+          {
+            "role": "assistant",
+            "content": "Build scan completed cleanly."
+          },
+          {
+            "role": "user",
+            "content": "Step 2: run verbose integration suite.\n{{NOISE:pref-02_b2:65}}"
+          },
+          {
+            "role": "assistant",
+            "content": "Integration suite passed."
+          },
+          {
+            "role": "user",
+            "content": "Step 3: check bundle analyzer stats.\n{{NOISE:pref-02_b3:60}}"
+          },
+          {
+            "role": "assistant",
+            "content": "Bundle stats look normal."
+          },
+          {
+            "role": "user",
+            "content": "Step 4: draft the final PR checklist."
+          },
+          {
+            "role": "assistant",
+            "content": "PR checklist is ready for review."
+          }
+        ]
+      ]
+    },
+    {
+      "question_id": "pref-03",
+      "question_type": "single-session-preference",
+      "question": "Which parameter must never be mistaken for contextWindow?",
+      "answer": "maxTokens",
+      "answer_evidence": "maxTokens",
+      "haystack_session_ids": [
+        "pref-03-s1"
+      ],
+      "haystack_dates": [
+        "2026/12/01"
+      ],
+      "haystack_sessions": [
+        [
+          {
+            "role": "user",
+            "content": "Hard engineering constraint for this repository: Never confuse model output limit maxTokens with contextWindow when computing pressure ratios.",
+            "meta": {
+              "kind": "preference",
+              "tags": [
+                "maxTokens",
+                "contextWindow",
+                "pressure"
+              ]
+            }
+          },
+          {
+            "role": "assistant",
+            "content": "Understood, I have locked that constraint as a permanent guardrail."
+          },
+          {
+            "role": "user",
+            "content": "Step 1: scan build output.\n{{NOISE:pref-03_b1:65}}"
+          },
+          {
+            "role": "assistant",
+            "content": "Build scan completed cleanly."
+          },
+          {
+            "role": "user",
+            "content": "Step 2: run verbose integration suite.\n{{NOISE:pref-03_b2:65}}"
+          },
+          {
+            "role": "assistant",
+            "content": "Integration suite passed."
+          },
+          {
+            "role": "user",
+            "content": "Step 3: check bundle analyzer stats.\n{{NOISE:pref-03_b3:60}}"
+          },
+          {
+            "role": "assistant",
+            "content": "Bundle stats look normal."
+          },
+          {
+            "role": "user",
+            "content": "Step 4: draft the final PR checklist."
+          },
+          {
+            "role": "assistant",
+            "content": "PR checklist is ready for review."
+          }
+        ]
+      ]
+    },
+    {
+      "question_id": "pref-04",
+      "question_type": "single-session-preference",
+      "question": "What legacy runtime dependency is prohibited in v2?",
+      "answer": "Python",
+      "answer_evidence": "Python",
+      "haystack_session_ids": [
+        "pref-04-s1"
+      ],
+      "haystack_dates": [
+        "2026/12/01"
+      ],
+      "haystack_sessions": [
+        [
+          {
+            "role": "user",
+            "content": "Hard engineering constraint for this repository: Do not introduce any runtime dependency on Python subprocesses or cl.py in v2.",
+            "meta": {
+              "kind": "preference",
+              "tags": [
+                "Python",
+                "cl.py",
+                "runtime"
+              ]
+            }
+          },
+          {
+            "role": "assistant",
+            "content": "Understood, I have locked that constraint as a permanent guardrail."
+          },
+          {
+            "role": "user",
+            "content": "Step 1: scan build output.\n{{NOISE:pref-04_b1:65}}"
+          },
+          {
+            "role": "assistant",
+            "content": "Build scan completed cleanly."
+          },
+          {
+            "role": "user",
+            "content": "Step 2: run verbose integration suite.\n{{NOISE:pref-04_b2:65}}"
+          },
+          {
+            "role": "assistant",
+            "content": "Integration suite passed."
+          },
+          {
+            "role": "user",
+            "content": "Step 3: check bundle analyzer stats.\n{{NOISE:pref-04_b3:60}}"
+          },
+          {
+            "role": "assistant",
+            "content": "Bundle stats look normal."
+          },
+          {
+            "role": "user",
+            "content": "Step 4: draft the final PR checklist."
+          },
+          {
+            "role": "assistant",
+            "content": "PR checklist is ready for review."
+          }
+        ]
+      ]
+    },
+    {
+      "question_id": "pref-05",
+      "question_type": "single-session-preference",
+      "question": "How many locale files must be kept in sync for UI strings?",
+      "answer": "5 locales",
+      "answer_evidence": "5 locales",
+      "haystack_session_ids": [
+        "pref-05-s1"
+      ],
+      "haystack_dates": [
+        "2026/12/01"
+      ],
+      "haystack_sessions": [
+        [
+          {
+            "role": "user",
+            "content": "Hard engineering constraint for this repository: Every new frontend UI key must be synchronized across all 5 locales: zh-CN, en, zh-HK, zh-TW, and ja.",
+            "meta": {
+              "kind": "preference",
+              "tags": [
+                "locales",
+                "i18n",
+                "zh-HK"
+              ]
+            }
+          },
+          {
+            "role": "assistant",
+            "content": "Understood, I have locked that constraint as a permanent guardrail."
+          },
+          {
+            "role": "user",
+            "content": "Step 1: scan build output.\n{{NOISE:pref-05_b1:65}}"
+          },
+          {
+            "role": "assistant",
+            "content": "Build scan completed cleanly."
+          },
+          {
+            "role": "user",
+            "content": "Step 2: run verbose integration suite.\n{{NOISE:pref-05_b2:65}}"
+          },
+          {
+            "role": "assistant",
+            "content": "Integration suite passed."
+          },
+          {
+            "role": "user",
+            "content": "Step 3: check bundle analyzer stats.\n{{NOISE:pref-05_b3:60}}"
+          },
+          {
+            "role": "assistant",
+            "content": "Bundle stats look normal."
+          },
+          {
+            "role": "user",
+            "content": "Step 4: draft the final PR checklist."
+          },
+          {
+            "role": "assistant",
+            "content": "PR checklist is ready for review."
+          }
+        ]
+      ]
+    },
+    {
+      "question_id": "pref-06",
+      "question_type": "single-session-preference",
+      "question": "What token prefixes must be redacted before writing audit logs?",
+      "answer": "Bearer && sk-",
+      "answer_evidence": "Bearer && sk-",
+      "haystack_session_ids": [
+        "pref-06-s1"
+      ],
+      "haystack_dates": [
+        "2026/12/01"
+      ],
+      "haystack_sessions": [
+        [
+          {
+            "role": "user",
+            "content": "Hard engineering constraint for this repository: Always redact Bearer tokens and sk- API keys before writing audit logs or SQLite rows.",
+            "meta": {
+              "kind": "preference",
+              "tags": [
+                "redact",
+                "Bearer",
+                "audit"
+              ]
+            }
+          },
+          {
+            "role": "assistant",
+            "content": "Understood, I have locked that constraint as a permanent guardrail."
+          },
+          {
+            "role": "user",
+            "content": "Step 1: scan build output.\n{{NOISE:pref-06_b1:65}}"
+          },
+          {
+            "role": "assistant",
+            "content": "Build scan completed cleanly."
+          },
+          {
+            "role": "user",
+            "content": "Step 2: run verbose integration suite.\n{{NOISE:pref-06_b2:65}}"
+          },
+          {
+            "role": "assistant",
+            "content": "Integration suite passed."
+          },
+          {
+            "role": "user",
+            "content": "Step 3: check bundle analyzer stats.\n{{NOISE:pref-06_b3:60}}"
+          },
+          {
+            "role": "assistant",
+            "content": "Bundle stats look normal."
+          },
+          {
+            "role": "user",
+            "content": "Step 4: draft the final PR checklist."
+          },
+          {
+            "role": "assistant",
+            "content": "PR checklist is ready for review."
+          }
+        ]
+      ]
+    },
+    {
+      "question_id": "pref-07",
+      "question_type": "single-session-preference",
+      "question": "What value must be shown when real post-compaction SNR is unmeasured?",
+      "answer": "null",
+      "answer_evidence": "null",
+      "haystack_session_ids": [
+        "pref-07-s1"
+      ],
+      "haystack_dates": [
+        "2026/12/01"
+      ],
+      "haystack_sessions": [
+        [
+          {
+            "role": "user",
+            "content": "Hard engineering constraint for this repository: Never fabricate synthetic post-compaction SNR numbers when real measurements are absent; display null instead.",
+            "meta": {
+              "kind": "preference",
+              "tags": [
+                "SNR",
+                "telemetry",
+                "null"
+              ]
+            }
+          },
+          {
+            "role": "assistant",
+            "content": "Understood, I have locked that constraint as a permanent guardrail."
+          },
+          {
+            "role": "user",
+            "content": "Step 1: scan build output.\n{{NOISE:pref-07_b1:65}}"
+          },
+          {
+            "role": "assistant",
+            "content": "Build scan completed cleanly."
+          },
+          {
+            "role": "user",
+            "content": "Step 2: run verbose integration suite.\n{{NOISE:pref-07_b2:65}}"
+          },
+          {
+            "role": "assistant",
+            "content": "Integration suite passed."
+          },
+          {
+            "role": "user",
+            "content": "Step 3: check bundle analyzer stats.\n{{NOISE:pref-07_b3:60}}"
+          },
+          {
+            "role": "assistant",
+            "content": "Bundle stats look normal."
+          },
+          {
+            "role": "user",
+            "content": "Step 4: draft the final PR checklist."
+          },
+          {
+            "role": "assistant",
+            "content": "PR checklist is ready for review."
+          }
+        ]
+      ]
+    },
+    {
+      "question_id": "pref-08",
+      "question_type": "single-session-preference",
+      "question": "What SQLite PRAGMA must be checked before ALTER TABLE in migrations?",
+      "answer": "PRAGMA table_info",
+      "answer_evidence": "PRAGMA table_info",
+      "haystack_session_ids": [
+        "pref-08-s1"
+      ],
+      "haystack_dates": [
+        "2026/12/01"
+      ],
+      "haystack_sessions": [
+        [
+          {
+            "role": "user",
+            "content": "Hard engineering constraint for this repository: Every SQLite schema migration must check PRAGMA table_info first and remain 100% idempotent.",
+            "meta": {
+              "kind": "preference",
+              "tags": [
+                "PRAGMA",
+                "migration",
+                "idempotent"
+              ]
+            }
+          },
+          {
+            "role": "assistant",
+            "content": "Understood, I have locked that constraint as a permanent guardrail."
+          },
+          {
+            "role": "user",
+            "content": "Step 1: scan build output.\n{{NOISE:pref-08_b1:65}}"
+          },
+          {
+            "role": "assistant",
+            "content": "Build scan completed cleanly."
+          },
+          {
+            "role": "user",
+            "content": "Step 2: run verbose integration suite.\n{{NOISE:pref-08_b2:65}}"
+          },
+          {
+            "role": "assistant",
+            "content": "Integration suite passed."
+          },
+          {
+            "role": "user",
+            "content": "Step 3: check bundle analyzer stats.\n{{NOISE:pref-08_b3:60}}"
+          },
+          {
+            "role": "assistant",
+            "content": "Bundle stats look normal."
+          },
+          {
+            "role": "user",
+            "content": "Step 4: draft the final PR checklist."
+          },
+          {
+            "role": "assistant",
+            "content": "PR checklist is ready for review."
+          }
+        ]
+      ]
+    },
+    {
+      "question_id": "pref-09",
+      "question_type": "single-session-preference",
+      "question": "Which images are strictly exempt from multimodal offload?",
+      "answer": "user-uploaded",
+      "answer_evidence": "user-uploaded",
+      "haystack_session_ids": [
+        "pref-09-s1"
+      ],
+      "haystack_dates": [
+        "2026/12/01"
+      ],
+      "haystack_sessions": [
+        [
+          {
+            "role": "user",
+            "content": "Hard engineering constraint for this repository: Multimodal image offload must never strip user-uploaded reference images; only consumed tool screenshots may be offloaded.",
+            "meta": {
+              "kind": "preference",
+              "tags": [
+                "image",
+                "offload",
+                "user-uploaded"
+              ]
+            }
+          },
+          {
+            "role": "assistant",
+            "content": "Understood, I have locked that constraint as a permanent guardrail."
+          },
+          {
+            "role": "user",
+            "content": "Step 1: scan build output.\n{{NOISE:pref-09_b1:65}}"
+          },
+          {
+            "role": "assistant",
+            "content": "Build scan completed cleanly."
+          },
+          {
+            "role": "user",
+            "content": "Step 2: run verbose integration suite.\n{{NOISE:pref-09_b2:65}}"
+          },
+          {
+            "role": "assistant",
+            "content": "Integration suite passed."
+          },
+          {
+            "role": "user",
+            "content": "Step 3: check bundle analyzer stats.\n{{NOISE:pref-09_b3:60}}"
+          },
+          {
+            "role": "assistant",
+            "content": "Bundle stats look normal."
+          },
+          {
+            "role": "user",
+            "content": "Step 4: draft the final PR checklist."
+          },
+          {
+            "role": "assistant",
+            "content": "PR checklist is ready for review."
+          }
+        ]
+      ]
+    },
+    {
+      "question_id": "pref-10",
+      "question_type": "single-session-preference",
+      "question": "Which API endpoint is the single source of truth for frontend settings bounds?",
+      "answer": "/api/resido/v2/settings",
+      "answer_evidence": "/api/resido/v2/settings",
+      "haystack_session_ids": [
+        "pref-10-s1"
+      ],
+      "haystack_dates": [
+        "2026/12/01"
+      ],
+      "haystack_sessions": [
+        [
+          {
+            "role": "user",
+            "content": "Hard engineering constraint for this repository: Frontend settings sliders must consume min/max bounds from GET /api/resido/v2/settings rather than hardcoding ranges.",
+            "meta": {
+              "kind": "preference",
+              "tags": [
+                "settings",
+                "bounds",
+                "SSOT"
+              ]
+            }
+          },
+          {
+            "role": "assistant",
+            "content": "Understood, I have locked that constraint as a permanent guardrail."
+          },
+          {
+            "role": "user",
+            "content": "Step 1: scan build output.\n{{NOISE:pref-10_b1:65}}"
+          },
+          {
+            "role": "assistant",
+            "content": "Build scan completed cleanly."
+          },
+          {
+            "role": "user",
+            "content": "Step 2: run verbose integration suite.\n{{NOISE:pref-10_b2:65}}"
+          },
+          {
+            "role": "assistant",
+            "content": "Integration suite passed."
+          },
+          {
+            "role": "user",
+            "content": "Step 3: check bundle analyzer stats.\n{{NOISE:pref-10_b3:60}}"
+          },
+          {
+            "role": "assistant",
+            "content": "Bundle stats look normal."
+          },
+          {
+            "role": "user",
+            "content": "Step 4: draft the final PR checklist."
+          },
+          {
+            "role": "assistant",
+            "content": "PR checklist is ready for review."
+          }
+        ]
+      ]
+    },
+    {
+      "question_id": "pref-11",
+      "question_type": "single-session-preference",
+      "question": "What timestamp format is required for persisted database rows?",
+      "answer": "Unix epoch milliseconds",
+      "answer_evidence": "Unix epoch milliseconds",
+      "haystack_session_ids": [
+        "pref-11-s1"
+      ],
+      "haystack_dates": [
+        "2026/12/01"
+      ],
+      "haystack_sessions": [
+        [
+          {
+            "role": "user",
+            "content": "Hard engineering constraint for this repository: Store all persisted timestamps as integer Unix epoch milliseconds rather than localized date strings.",
+            "meta": {
+              "kind": "preference",
+              "tags": [
+                "timestamp",
+                "epoch",
+                "sqlite"
+              ]
+            }
+          },
+          {
+            "role": "assistant",
+            "content": "Understood, I have locked that constraint as a permanent guardrail."
+          },
+          {
+            "role": "user",
+            "content": "Step 1: scan build output.\n{{NOISE:pref-11_b1:65}}"
+          },
+          {
+            "role": "assistant",
+            "content": "Build scan completed cleanly."
+          },
+          {
+            "role": "user",
+            "content": "Step 2: run verbose integration suite.\n{{NOISE:pref-11_b2:65}}"
+          },
+          {
+            "role": "assistant",
+            "content": "Integration suite passed."
+          },
+          {
+            "role": "user",
+            "content": "Step 3: check bundle analyzer stats.\n{{NOISE:pref-11_b3:60}}"
+          },
+          {
+            "role": "assistant",
+            "content": "Bundle stats look normal."
+          },
+          {
+            "role": "user",
+            "content": "Step 4: draft the final PR checklist."
+          },
+          {
+            "role": "assistant",
+            "content": "PR checklist is ready for review."
+          }
+        ]
+      ]
+    },
+    {
+      "question_id": "pref-12",
+      "question_type": "single-session-preference",
+      "question": "What eviction policy is mandatory for in-memory per-session caches?",
+      "answer": "LRU eviction",
+      "answer_evidence": "LRU eviction",
+      "haystack_session_ids": [
+        "pref-12-s1"
+      ],
+      "haystack_dates": [
+        "2026/12/01"
+      ],
+      "haystack_sessions": [
+        [
+          {
+            "role": "user",
+            "content": "Hard engineering constraint for this repository: Every in-memory per-session cache must enforce a strict maximum entry cap with LRU eviction to prevent leaks.",
+            "meta": {
+              "kind": "preference",
+              "tags": [
+                "cache",
+                "LRU",
+                "memory"
+              ]
+            }
+          },
+          {
+            "role": "assistant",
+            "content": "Understood, I have locked that constraint as a permanent guardrail."
+          },
+          {
+            "role": "user",
+            "content": "Step 1: scan build output.\n{{NOISE:pref-12_b1:65}}"
+          },
+          {
+            "role": "assistant",
+            "content": "Build scan completed cleanly."
+          },
+          {
+            "role": "user",
+            "content": "Step 2: run verbose integration suite.\n{{NOISE:pref-12_b2:65}}"
+          },
+          {
+            "role": "assistant",
+            "content": "Integration suite passed."
+          },
+          {
+            "role": "user",
+            "content": "Step 3: check bundle analyzer stats.\n{{NOISE:pref-12_b3:60}}"
+          },
+          {
+            "role": "assistant",
+            "content": "Bundle stats look normal."
+          },
+          {
+            "role": "user",
+            "content": "Step 4: draft the final PR checklist."
+          },
+          {
+            "role": "assistant",
+            "content": "PR checklist is ready for review."
+          }
+        ]
+      ]
+    },
+    {
+      "question_id": "pref-13",
+      "question_type": "single-session-preference",
+      "question": "What module format is required across all monorepo packages?",
+      "answer": "native ESM",
+      "answer_evidence": "native ESM",
+      "haystack_session_ids": [
+        "pref-13-s1"
+      ],
+      "haystack_dates": [
+        "2026/12/01"
+      ],
+      "haystack_sessions": [
+        [
+          {
+            "role": "user",
+            "content": "Hard engineering constraint for this repository: All packages in the monorepo must use native ESM (.mjs / type:module) with zero CommonJS require() calls.",
+            "meta": {
+              "kind": "preference",
+              "tags": [
+                "ESM",
+                "CommonJS",
+                "module"
+              ]
+            }
+          },
+          {
+            "role": "assistant",
+            "content": "Understood, I have locked that constraint as a permanent guardrail."
+          },
+          {
+            "role": "user",
+            "content": "Step 1: scan build output.\n{{NOISE:pref-13_b1:65}}"
+          },
+          {
+            "role": "assistant",
+            "content": "Build scan completed cleanly."
+          },
+          {
+            "role": "user",
+            "content": "Step 2: run verbose integration suite.\n{{NOISE:pref-13_b2:65}}"
+          },
+          {
+            "role": "assistant",
+            "content": "Integration suite passed."
+          },
+          {
+            "role": "user",
+            "content": "Step 3: check bundle analyzer stats.\n{{NOISE:pref-13_b3:60}}"
+          },
+          {
+            "role": "assistant",
+            "content": "Bundle stats look normal."
+          },
+          {
+            "role": "user",
+            "content": "Step 4: draft the final PR checklist."
+          },
+          {
+            "role": "assistant",
+            "content": "PR checklist is ready for review."
+          }
+        ]
+      ]
+    },
+    {
+      "question_id": "pref-14",
+      "question_type": "single-session-preference",
+      "question": "Which JavaScript dynamic execution primitives are forbidden by security policy?",
+      "answer": "eval() && new Function()",
+      "answer_evidence": "eval() && new Function()",
+      "haystack_session_ids": [
+        "pref-14-s1"
+      ],
+      "haystack_dates": [
+        "2026/12/01"
+      ],
+      "haystack_sessions": [
+        [
+          {
+            "role": "user",
+            "content": "Hard engineering constraint for this repository: Security policy forbids dynamic eval() and new Function() in both core engine and browser client bundles.",
+            "meta": {
+              "kind": "preference",
+              "tags": [
+                "security",
+                "eval",
+                "CSP"
+              ]
+            }
+          },
+          {
+            "role": "assistant",
+            "content": "Understood, I have locked that constraint as a permanent guardrail."
+          },
+          {
+            "role": "user",
+            "content": "Step 1: scan build output.\n{{NOISE:pref-14_b1:65}}"
+          },
+          {
+            "role": "assistant",
+            "content": "Build scan completed cleanly."
+          },
+          {
+            "role": "user",
+            "content": "Step 2: run verbose integration suite.\n{{NOISE:pref-14_b2:65}}"
+          },
+          {
+            "role": "assistant",
+            "content": "Integration suite passed."
+          },
+          {
+            "role": "user",
+            "content": "Step 3: check bundle analyzer stats.\n{{NOISE:pref-14_b3:60}}"
+          },
+          {
+            "role": "assistant",
+            "content": "Bundle stats look normal."
+          },
+          {
+            "role": "user",
+            "content": "Step 4: draft the final PR checklist."
+          },
+          {
+            "role": "assistant",
+            "content": "PR checklist is ready for review."
+          }
+        ]
+      ]
+    },
+    {
+      "question_id": "pref-15",
+      "question_type": "single-session-preference",
+      "question": "What error-handling pattern is required for all DSH middleware hooks?",
+      "answer": "fail-soft",
+      "answer_evidence": "fail-soft",
+      "haystack_session_ids": [
+        "pref-15-s1"
+      ],
+      "haystack_dates": [
+        "2026/12/01"
+      ],
+      "haystack_sessions": [
+        [
+          {
+            "role": "user",
+            "content": "Hard engineering constraint for this repository: All DSH lifecycle middleware hooks must wrap work in try/catch fail-soft blocks so host turns are never blocked.",
+            "meta": {
+              "kind": "preference",
+              "tags": [
+                "middleware",
+                "fail-soft",
+                "hooks"
+              ]
+            }
+          },
+          {
+            "role": "assistant",
+            "content": "Understood, I have locked that constraint as a permanent guardrail."
+          },
+          {
+            "role": "user",
+            "content": "Step 1: scan build output.\n{{NOISE:pref-15_b1:65}}"
+          },
+          {
+            "role": "assistant",
+            "content": "Build scan completed cleanly."
+          },
+          {
+            "role": "user",
+            "content": "Step 2: run verbose integration suite.\n{{NOISE:pref-15_b2:65}}"
+          },
+          {
+            "role": "assistant",
+            "content": "Integration suite passed."
+          },
+          {
+            "role": "user",
+            "content": "Step 3: check bundle analyzer stats.\n{{NOISE:pref-15_b3:60}}"
+          },
+          {
+            "role": "assistant",
+            "content": "Bundle stats look normal."
+          },
+          {
+            "role": "user",
+            "content": "Step 4: draft the final PR checklist."
+          },
+          {
+            "role": "assistant",
+            "content": "PR checklist is ready for review."
+          }
+        ]
+      ]
+    },
+    {
+      "question_id": "ms-01",
+      "question_type": "multi-session",
+      "question": "What cache size and final average latency were achieved in lib/gate.js?",
+      "answer": "256-slot && 0.94ms",
+      "answer_evidence": "256-slot && 0.94ms",
+      "haystack_session_ids": [
+        "ms-01-s1",
+        "ms-01-s2",
+        "ms-01-s3",
+        "ms-01-s4"
+      ],
+      "haystack_dates": [
+        "2026/11/05",
+        "2026/11/12",
+        "2026/11/24",
+        "2026/12/08"
+      ],
+      "haystack_sessions": [
+        [
+          {
+            "role": "user",
+            "content": "Investigate gate-perf phase 1 diagnostics."
+          },
+          {
+            "role": "assistant",
+            "content": "Session A profiled lib/gate.js and added a 256-slot LRU tfCache.",
+            "meta": {
+              "kind": "session-fact",
+              "slot": "decision",
+              "tags": [
+                "gate.js",
+                "tfCache",
+                "latency"
+              ]
+            }
+          },
+          {
+            "role": "user",
+            "content": "Archive phase 1 traces.\n{{NOISE:ms-01_s1:55}}"
+          },
+          {
+            "role": "assistant",
+            "content": "Phase 1 traces archived."
+          }
+        ],
+        [
+          {
+            "role": "user",
+            "content": "Run unrelated nightly CI job.\n{{NOISE:ms-01_s2:65}}"
+          },
+          {
+            "role": "assistant",
+            "content": "Nightly CI passed."
+          }
+        ],
+        [
+          {
+            "role": "user",
+            "content": "Complete gate-perf phase 2 verification."
+          },
+          {
+            "role": "assistant",
+            "content": "Session B verified gate latency dropped from 74ms p95 down to 0.94ms avg with zero timeouts.",
+            "meta": {
+              "kind": "session-fact",
+              "slot": "progress",
+              "tags": [
+                "gate.js",
+                "tfCache",
+                "latency"
+              ]
+            }
+          },
+          {
+            "role": "user",
+            "content": "Capture phase 2 output.\n{{NOISE:ms-01_s3:55}}"
+          },
+          {
+            "role": "assistant",
+            "content": "Phase 2 output saved."
+          }
+        ],
+        [
+          {
+            "role": "user",
+            "content": "Run unrelated docs spellcheck.\n{{NOISE:ms-01_s4:50}}"
+          },
+          {
+            "role": "assistant",
+            "content": "Docs spellcheck clean."
+          },
+          {
+            "role": "user",
+            "content": "Ready to write the final engineering retrospective."
+          },
+          {
+            "role": "assistant",
+            "content": "Ready whenever you want to verify specific numbers."
+          }
+        ]
+      ]
+    },
+    {
+      "question_id": "ms-02",
+      "question_type": "multi-session",
+      "question": "What busy_timeout and final disk size were recorded for ledger.db?",
+      "answer": "busy_timeout=5000ms && 1.99MB",
+      "answer_evidence": "busy_timeout=5000ms && 1.99MB",
+      "haystack_session_ids": [
+        "ms-02-s1",
+        "ms-02-s2",
+        "ms-02-s3",
+        "ms-02-s4"
+      ],
+      "haystack_dates": [
+        "2026/11/05",
+        "2026/11/12",
+        "2026/11/24",
+        "2026/12/08"
+      ],
+      "haystack_sessions": [
+        [
+          {
+            "role": "user",
+            "content": "Investigate sqlite-size phase 1 diagnostics."
+          },
+          {
+            "role": "assistant",
+            "content": "Session A migrated 15,764 loose JSON files totaling 209.5MB into ledger.db.",
+            "meta": {
+              "kind": "session-fact",
+              "slot": "decision",
+              "tags": [
+                "ledger.db",
+                "busy_timeout",
+                "sqlite"
+              ]
+            }
+          },
+          {
+            "role": "user",
+            "content": "Archive phase 1 traces.\n{{NOISE:ms-02_s1:55}}"
+          },
+          {
+            "role": "assistant",
+            "content": "Phase 1 traces archived."
+          }
+        ],
+        [
+          {
+            "role": "user",
+            "content": "Run unrelated nightly CI job.\n{{NOISE:ms-02_s2:65}}"
+          },
+          {
+            "role": "assistant",
+            "content": "Nightly CI passed."
+          }
+        ],
+        [
+          {
+            "role": "user",
+            "content": "Complete sqlite-size phase 2 verification."
+          },
+          {
+            "role": "assistant",
+            "content": "Session B configured busy_timeout=5000ms and confirmed final database size shrank to 1.99MB.",
+            "meta": {
+              "kind": "session-fact",
+              "slot": "progress",
+              "tags": [
+                "ledger.db",
+                "busy_timeout",
+                "sqlite"
+              ]
+            }
+          },
+          {
+            "role": "user",
+            "content": "Capture phase 2 output.\n{{NOISE:ms-02_s3:55}}"
+          },
+          {
+            "role": "assistant",
+            "content": "Phase 2 output saved."
+          }
+        ],
+        [
+          {
+            "role": "user",
+            "content": "Run unrelated docs spellcheck.\n{{NOISE:ms-02_s4:50}}"
+          },
+          {
+            "role": "assistant",
+            "content": "Docs spellcheck clean."
+          },
+          {
+            "role": "user",
+            "content": "Ready to write the final engineering retrospective."
+          },
+          {
+            "role": "assistant",
+            "content": "Ready whenever you want to verify specific numbers."
+          }
+        ]
+      ]
+    },
+    {
+      "question_id": "ms-03",
+      "question_type": "multi-session",
+      "question": "What are the bulk and high-signal hysteresis waterline ratios in pruner.js?",
+      "answer": "0.35 && 0.55",
+      "answer_evidence": "0.35 && 0.55",
+      "haystack_session_ids": [
+        "ms-03-s1",
+        "ms-03-s2",
+        "ms-03-s3",
+        "ms-03-s4"
+      ],
+      "haystack_dates": [
+        "2026/11/05",
+        "2026/11/12",
+        "2026/11/24",
+        "2026/12/08"
+      ],
+      "haystack_sessions": [
+        [
+          {
+            "role": "user",
+            "content": "Investigate pruner-waterline phase 1 diagnostics."
+          },
+          {
+            "role": "assistant",
+            "content": "Session A set the pruner batch triggerNoiseTokens threshold to 12000 tokens.",
+            "meta": {
+              "kind": "session-fact",
+              "slot": "decision",
+              "tags": [
+                "pruner",
+                "waterline",
+                "hysteresis"
+              ]
+            }
+          },
+          {
+            "role": "user",
+            "content": "Archive phase 1 traces.\n{{NOISE:ms-03_s1:55}}"
+          },
+          {
+            "role": "assistant",
+            "content": "Phase 1 traces archived."
+          }
+        ],
+        [
+          {
+            "role": "user",
+            "content": "Run unrelated nightly CI job.\n{{NOISE:ms-03_s2:65}}"
+          },
+          {
+            "role": "assistant",
+            "content": "Nightly CI passed."
+          }
+        ],
+        [
+          {
+            "role": "user",
+            "content": "Complete pruner-waterline phase 2 verification."
+          },
+          {
+            "role": "assistant",
+            "content": "Session B added dual hysteresis waterlines: 0.35 for BULK logs and 0.55 for HIGH_SIGNAL files.",
+            "meta": {
+              "kind": "session-fact",
+              "slot": "progress",
+              "tags": [
+                "pruner",
+                "waterline",
+                "hysteresis"
+              ]
+            }
+          },
+          {
+            "role": "user",
+            "content": "Capture phase 2 output.\n{{NOISE:ms-03_s3:55}}"
+          },
+          {
+            "role": "assistant",
+            "content": "Phase 2 output saved."
+          }
+        ],
+        [
+          {
+            "role": "user",
+            "content": "Run unrelated docs spellcheck.\n{{NOISE:ms-03_s4:50}}"
+          },
+          {
+            "role": "assistant",
+            "content": "Docs spellcheck clean."
+          },
+          {
+            "role": "user",
+            "content": "Ready to write the final engineering retrospective."
+          },
+          {
+            "role": "assistant",
+            "content": "Ready whenever you want to verify specific numbers."
+          }
+        ]
+      ]
+    },
+    {
+      "question_id": "ms-04",
+      "question_type": "multi-session",
+      "question": "Where was the refreshToken race located and what lock strategy fixed it?",
+      "answer": "src/auth_2.js:42 && single-flight mutex",
+      "answer_evidence": "src/auth_2.js:42 && single-flight mutex",
+      "haystack_session_ids": [
+        "ms-04-s1",
+        "ms-04-s2",
+        "ms-04-s3",
+        "ms-04-s4"
+      ],
+      "haystack_dates": [
+        "2026/11/05",
+        "2026/11/12",
+        "2026/11/24",
+        "2026/12/08"
+      ],
+      "haystack_sessions": [
+        [
+          {
+            "role": "user",
+            "content": "Investigate auth-race phase 1 diagnostics."
+          },
+          {
+            "role": "assistant",
+            "content": "Session A isolated the refreshToken race condition at src/auth_2.js:42.",
+            "meta": {
+              "kind": "session-fact",
+              "slot": "decision",
+              "tags": [
+                "refreshToken",
+                "auth_2.js:42",
+                "mutex"
+              ]
+            }
+          },
+          {
+            "role": "user",
+            "content": "Archive phase 1 traces.\n{{NOISE:ms-04_s1:55}}"
+          },
+          {
+            "role": "assistant",
+            "content": "Phase 1 traces archived."
+          }
+        ],
+        [
+          {
+            "role": "user",
+            "content": "Run unrelated nightly CI job.\n{{NOISE:ms-04_s2:65}}"
+          },
+          {
+            "role": "assistant",
+            "content": "Nightly CI passed."
+          }
+        ],
+        [
+          {
+            "role": "user",
+            "content": "Complete auth-race phase 2 verification."
+          },
+          {
+            "role": "assistant",
+            "content": "Session B resolved it with a single-flight mutex keyed by tenantId:userId.",
+            "meta": {
+              "kind": "session-fact",
+              "slot": "progress",
+              "tags": [
+                "refreshToken",
+                "auth_2.js:42",
+                "mutex"
+              ]
+            }
+          },
+          {
+            "role": "user",
+            "content": "Capture phase 2 output.\n{{NOISE:ms-04_s3:55}}"
+          },
+          {
+            "role": "assistant",
+            "content": "Phase 2 output saved."
+          }
+        ],
+        [
+          {
+            "role": "user",
+            "content": "Run unrelated docs spellcheck.\n{{NOISE:ms-04_s4:50}}"
+          },
+          {
+            "role": "assistant",
+            "content": "Docs spellcheck clean."
+          },
+          {
+            "role": "user",
+            "content": "Ready to write the final engineering retrospective."
+          },
+          {
+            "role": "assistant",
+            "content": "Ready whenever you want to verify specific numbers."
+          }
+        ]
+      ]
+    },
+    {
+      "question_id": "ms-05",
+      "question_type": "multi-session",
+      "question": "What key namespace and heap ceiling were validated for JWT revocation?",
+      "answer": "jwt:revoked:v2 && 18MB",
+      "answer_evidence": "jwt:revoked:v2 && 18MB",
+      "haystack_session_ids": [
+        "ms-05-s1",
+        "ms-05-s2",
+        "ms-05-s3",
+        "ms-05-s4"
+      ],
+      "haystack_dates": [
+        "2026/11/05",
+        "2026/11/12",
+        "2026/11/24",
+        "2026/12/08"
+      ],
+      "haystack_sessions": [
+        [
+          {
+            "role": "user",
+            "content": "Investigate jwt-revocation phase 1 diagnostics."
+          },
+          {
+            "role": "assistant",
+            "content": "Session A chose namespace jwt:revoked:v2 for revoked token tracking.",
+            "meta": {
+              "kind": "session-fact",
+              "slot": "decision",
+              "tags": [
+                "jwt:revoked:v2",
+                "revocation",
+                "heap"
+              ]
+            }
+          },
+          {
+            "role": "user",
+            "content": "Archive phase 1 traces.\n{{NOISE:ms-05_s1:55}}"
+          },
+          {
+            "role": "assistant",
+            "content": "Phase 1 traces archived."
+          }
+        ],
+        [
+          {
+            "role": "user",
+            "content": "Run unrelated nightly CI job.\n{{NOISE:ms-05_s2:65}}"
+          },
+          {
+            "role": "assistant",
+            "content": "Nightly CI passed."
+          }
+        ],
+        [
+          {
+            "role": "user",
+            "content": "Complete jwt-revocation phase 2 verification."
+          },
+          {
+            "role": "assistant",
+            "content": "Session B benchmarked a 100k-entry bounded map keeping heap usage under 18MB.",
+            "meta": {
+              "kind": "session-fact",
+              "slot": "progress",
+              "tags": [
+                "jwt:revoked:v2",
+                "revocation",
+                "heap"
+              ]
+            }
+          },
+          {
+            "role": "user",
+            "content": "Capture phase 2 output.\n{{NOISE:ms-05_s3:55}}"
+          },
+          {
+            "role": "assistant",
+            "content": "Phase 2 output saved."
+          }
+        ],
+        [
+          {
+            "role": "user",
+            "content": "Run unrelated docs spellcheck.\n{{NOISE:ms-05_s4:50}}"
+          },
+          {
+            "role": "assistant",
+            "content": "Docs spellcheck clean."
+          },
+          {
+            "role": "user",
+            "content": "Ready to write the final engineering retrospective."
+          },
+          {
+            "role": "assistant",
+            "content": "Ready whenever you want to verify specific numbers."
+          }
+        ]
+      ]
+    },
+    {
+      "question_id": "ms-06",
+      "question_type": "multi-session",
+      "question": "What WAL checkpoint mode and p95 latency resolved the 38ms stall?",
+      "answer": "PASSIVE && 2.1ms",
+      "answer_evidence": "PASSIVE && 2.1ms",
+      "haystack_session_ids": [
+        "ms-06-s1",
+        "ms-06-s2",
+        "ms-06-s3",
+        "ms-06-s4"
+      ],
+      "haystack_dates": [
+        "2026/11/05",
+        "2026/11/12",
+        "2026/11/24",
+        "2026/12/08"
+      ],
+      "haystack_sessions": [
+        [
+          {
+            "role": "user",
+            "content": "Investigate wal-bisect phase 1 diagnostics."
+          },
+          {
+            "role": "assistant",
+            "content": "Session A bisected SQLite WAL checkpoint stalls peaking at 38ms during bulk writes.",
+            "meta": {
+              "kind": "session-fact",
+              "slot": "decision",
+              "tags": [
+                "WAL",
+                "PASSIVE",
+                "checkpoint"
+              ]
+            }
+          },
+          {
+            "role": "user",
+            "content": "Archive phase 1 traces.\n{{NOISE:ms-06_s1:55}}"
+          },
+          {
+            "role": "assistant",
+            "content": "Phase 1 traces archived."
+          }
+        ],
+        [
+          {
+            "role": "user",
+            "content": "Run unrelated nightly CI job.\n{{NOISE:ms-06_s2:65}}"
+          },
+          {
+            "role": "assistant",
+            "content": "Nightly CI passed."
+          }
+        ],
+        [
+          {
+            "role": "user",
+            "content": "Complete wal-bisect phase 2 verification."
+          },
+          {
+            "role": "assistant",
+            "content": "Session B switched to PASSIVE checkpoint mode with 4096 page_size, reducing p95 to 2.1ms.",
+            "meta": {
+              "kind": "session-fact",
+              "slot": "progress",
+              "tags": [
+                "WAL",
+                "PASSIVE",
+                "checkpoint"
+              ]
+            }
+          },
+          {
+            "role": "user",
+            "content": "Capture phase 2 output.\n{{NOISE:ms-06_s3:55}}"
+          },
+          {
+            "role": "assistant",
+            "content": "Phase 2 output saved."
+          }
+        ],
+        [
+          {
+            "role": "user",
+            "content": "Run unrelated docs spellcheck.\n{{NOISE:ms-06_s4:50}}"
+          },
+          {
+            "role": "assistant",
+            "content": "Docs spellcheck clean."
+          },
+          {
+            "role": "user",
+            "content": "Ready to write the final engineering retrospective."
+          },
+          {
+            "role": "assistant",
+            "content": "Ready whenever you want to verify specific numbers."
+          }
+        ]
+      ]
+    },
+    {
+      "question_id": "ms-07",
+      "question_type": "multi-session",
+      "question": "What step threshold and span token threshold trigger early sub-turn compaction?",
+      "answer": "subTurnEarlyStep=6 && 35000",
+      "answer_evidence": "subTurnEarlyStep=6 && 35000",
+      "haystack_session_ids": [
+        "ms-07-s1",
+        "ms-07-s2",
+        "ms-07-s3",
+        "ms-07-s4"
+      ],
+      "haystack_dates": [
+        "2026/11/05",
+        "2026/11/12",
+        "2026/11/24",
+        "2026/12/08"
+      ],
+      "haystack_sessions": [
+        [
+          {
+            "role": "user",
+            "content": "Investigate subturn-storm phase 1 diagnostics."
+          },
+          {
+            "role": "assistant",
+            "content": "Session A observed single-turn bursts hitting 55k tokens by step 6.",
+            "meta": {
+              "kind": "session-fact",
+              "slot": "decision",
+              "tags": [
+                "subTurnEarlyStep",
+                "sub-turn",
+                "storm"
+              ]
+            }
+          },
+          {
+            "role": "user",
+            "content": "Archive phase 1 traces.\n{{NOISE:ms-07_s1:55}}"
+          },
+          {
+            "role": "assistant",
+            "content": "Phase 1 traces archived."
+          }
+        ],
+        [
+          {
+            "role": "user",
+            "content": "Run unrelated nightly CI job.\n{{NOISE:ms-07_s2:65}}"
+          },
+          {
+            "role": "assistant",
+            "content": "Nightly CI passed."
+          }
+        ],
+        [
+          {
+            "role": "user",
+            "content": "Complete subturn-storm phase 2 verification."
+          },
+          {
+            "role": "assistant",
+            "content": "Session B shipped compound early sub-turn compaction at subTurnEarlyStep=6 and subTurnEarlySpanTokens=35000.",
+            "meta": {
+              "kind": "session-fact",
+              "slot": "progress",
+              "tags": [
+                "subTurnEarlyStep",
+                "sub-turn",
+                "storm"
+              ]
+            }
+          },
+          {
+            "role": "user",
+            "content": "Capture phase 2 output.\n{{NOISE:ms-07_s3:55}}"
+          },
+          {
+            "role": "assistant",
+            "content": "Phase 2 output saved."
+          }
+        ],
+        [
+          {
+            "role": "user",
+            "content": "Run unrelated docs spellcheck.\n{{NOISE:ms-07_s4:50}}"
+          },
+          {
+            "role": "assistant",
+            "content": "Docs spellcheck clean."
+          },
+          {
+            "role": "user",
+            "content": "Ready to write the final engineering retrospective."
+          },
+          {
+            "role": "assistant",
+            "content": "Ready whenever you want to verify specific numbers."
+          }
+        ]
+      ]
+    },
+    {
+      "question_id": "ms-08",
+      "question_type": "multi-session",
+      "question": "What anchor window and low-pressure deadzone ratio govern 1M context scaling?",
+      "answer": "200000 && 0.18",
+      "answer_evidence": "200000 && 0.18",
+      "haystack_session_ids": [
+        "ms-08-s1",
+        "ms-08-s2",
+        "ms-08-s3",
+        "ms-08-s4"
+      ],
+      "haystack_dates": [
+        "2026/11/05",
+        "2026/11/12",
+        "2026/11/24",
+        "2026/12/08"
+      ],
+      "haystack_sessions": [
+        [
+          {
+            "role": "user",
+            "content": "Investigate elastic-window phase 1 diagnostics."
+          },
+          {
+            "role": "assistant",
+            "content": "Session A anchored window elasticity at elasticAnchorWindow=200000 tokens.",
+            "meta": {
+              "kind": "session-fact",
+              "slot": "decision",
+              "tags": [
+                "elasticAnchorWindow",
+                "deadzone",
+                "1M"
+              ]
+            }
+          },
+          {
+            "role": "user",
+            "content": "Archive phase 1 traces.\n{{NOISE:ms-08_s1:55}}"
+          },
+          {
+            "role": "assistant",
+            "content": "Phase 1 traces archived."
+          }
+        ],
+        [
+          {
+            "role": "user",
+            "content": "Run unrelated nightly CI job.\n{{NOISE:ms-08_s2:65}}"
+          },
+          {
+            "role": "assistant",
+            "content": "Nightly CI passed."
+          }
+        ],
+        [
+          {
+            "role": "user",
+            "content": "Complete elastic-window phase 2 verification."
+          },
+          {
+            "role": "assistant",
+            "content": "Session B set lowPressureDeadzoneRatio=0.18 with a deadzoneNoiseCapTokens=24000 ceiling.",
+            "meta": {
+              "kind": "session-fact",
+              "slot": "progress",
+              "tags": [
+                "elasticAnchorWindow",
+                "deadzone",
+                "1M"
+              ]
+            }
+          },
+          {
+            "role": "user",
+            "content": "Capture phase 2 output.\n{{NOISE:ms-08_s3:55}}"
+          },
+          {
+            "role": "assistant",
+            "content": "Phase 2 output saved."
+          }
+        ],
+        [
+          {
+            "role": "user",
+            "content": "Run unrelated docs spellcheck.\n{{NOISE:ms-08_s4:50}}"
+          },
+          {
+            "role": "assistant",
+            "content": "Docs spellcheck clean."
+          },
+          {
+            "role": "user",
+            "content": "Ready to write the final engineering retrospective."
+          },
+          {
+            "role": "assistant",
+            "content": "Ready whenever you want to verify specific numbers."
+          }
+        ]
+      ]
+    },
+    {
+      "question_id": "ms-09",
+      "question_type": "multi-session",
+      "question": "What are the three Push Recall channels and the target FPR?",
+      "answer": "tool-discovery && 0.0%",
+      "answer_evidence": "tool-discovery && 0.0%",
+      "haystack_session_ids": [
+        "ms-09-s1",
+        "ms-09-s2",
+        "ms-09-s3",
+        "ms-09-s4"
+      ],
+      "haystack_dates": [
+        "2026/11/05",
+        "2026/11/12",
+        "2026/11/24",
+        "2026/12/08"
+      ],
+      "haystack_sessions": [
+        [
+          {
+            "role": "user",
+            "content": "Investigate recall-channel phase 1 diagnostics."
+          },
+          {
+            "role": "assistant",
+            "content": "Session A added three Push Recall channels: direct, focus-augmented, and tool-discovery.",
+            "meta": {
+              "kind": "session-fact",
+              "slot": "decision",
+              "tags": [
+                "Push Recall",
+                "tool-discovery",
+                "FPR"
+              ]
+            }
+          },
+          {
+            "role": "user",
+            "content": "Archive phase 1 traces.\n{{NOISE:ms-09_s1:55}}"
+          },
+          {
+            "role": "assistant",
+            "content": "Phase 1 traces archived."
+          }
+        ],
+        [
+          {
+            "role": "user",
+            "content": "Run unrelated nightly CI job.\n{{NOISE:ms-09_s2:65}}"
+          },
+          {
+            "role": "assistant",
+            "content": "Nightly CI passed."
+          }
+        ],
+        [
+          {
+            "role": "user",
+            "content": "Complete recall-channel phase 2 verification."
+          },
+          {
+            "role": "assistant",
+            "content": "Session B enforced strong code-anchor matching on auxiliary channels to hold FPR at 0.0%.",
+            "meta": {
+              "kind": "session-fact",
+              "slot": "progress",
+              "tags": [
+                "Push Recall",
+                "tool-discovery",
+                "FPR"
+              ]
+            }
+          },
+          {
+            "role": "user",
+            "content": "Capture phase 2 output.\n{{NOISE:ms-09_s3:55}}"
+          },
+          {
+            "role": "assistant",
+            "content": "Phase 2 output saved."
+          }
+        ],
+        [
+          {
+            "role": "user",
+            "content": "Run unrelated docs spellcheck.\n{{NOISE:ms-09_s4:50}}"
+          },
+          {
+            "role": "assistant",
+            "content": "Docs spellcheck clean."
+          },
+          {
+            "role": "user",
+            "content": "Ready to write the final engineering retrospective."
+          },
+          {
+            "role": "assistant",
+            "content": "Ready whenever you want to verify specific numbers."
+          }
+        ]
+      ]
+    },
+    {
+      "question_id": "ms-10",
+      "question_type": "multi-session",
+      "question": "What is the token cap of Tier 0.5 and what lives in Tier 0?",
+      "answer": "600-token && userLocked",
+      "answer_evidence": "600-token && userLocked",
+      "haystack_session_ids": [
+        "ms-10-s1",
+        "ms-10-s2",
+        "ms-10-s3",
+        "ms-10-s4"
+      ],
+      "haystack_dates": [
+        "2026/11/05",
+        "2026/11/12",
+        "2026/11/24",
+        "2026/12/08"
+      ],
+      "haystack_sessions": [
+        [
+          {
+            "role": "user",
+            "content": "Investigate workset-tiers phase 1 diagnostics."
+          },
+          {
+            "role": "assistant",
+            "content": "Session A defined Tier 0 (mustKeep + userLocked) as never-trimmed.",
+            "meta": {
+              "kind": "session-fact",
+              "slot": "decision",
+              "tags": [
+                "Tier 0",
+                "Tier 0.5",
+                "workset"
+              ]
+            }
+          },
+          {
+            "role": "user",
+            "content": "Archive phase 1 traces.\n{{NOISE:ms-10_s1:55}}"
+          },
+          {
+            "role": "assistant",
+            "content": "Phase 1 traces archived."
+          }
+        ],
+        [
+          {
+            "role": "user",
+            "content": "Run unrelated nightly CI job.\n{{NOISE:ms-10_s2:65}}"
+          },
+          {
+            "role": "assistant",
+            "content": "Nightly CI passed."
+          }
+        ],
+        [
+          {
+            "role": "user",
+            "content": "Complete workset-tiers phase 2 verification."
+          },
+          {
+            "role": "assistant",
+            "content": "Session B added Tier 0.5 execution state with an independent 600-token cap.",
+            "meta": {
+              "kind": "session-fact",
+              "slot": "progress",
+              "tags": [
+                "Tier 0",
+                "Tier 0.5",
+                "workset"
+              ]
+            }
+          },
+          {
+            "role": "user",
+            "content": "Capture phase 2 output.\n{{NOISE:ms-10_s3:55}}"
+          },
+          {
+            "role": "assistant",
+            "content": "Phase 2 output saved."
+          }
+        ],
+        [
+          {
+            "role": "user",
+            "content": "Run unrelated docs spellcheck.\n{{NOISE:ms-10_s4:50}}"
+          },
+          {
+            "role": "assistant",
+            "content": "Docs spellcheck clean."
+          },
+          {
+            "role": "user",
+            "content": "Ready to write the final engineering retrospective."
+          },
+          {
+            "role": "assistant",
+            "content": "Ready whenever you want to verify specific numbers."
+          }
+        ]
+      ]
+    },
+    {
+      "question_id": "ms-11",
+      "question_type": "multi-session",
+      "question": "How many tools does the MCP server expose and what binary runs it?",
+      "answer": "11 tools && resido-mcp.mjs",
+      "answer_evidence": "11 tools && resido-mcp.mjs",
+      "haystack_session_ids": [
+        "ms-11-s1",
+        "ms-11-s2",
+        "ms-11-s3",
+        "ms-11-s4"
+      ],
+      "haystack_dates": [
+        "2026/11/05",
+        "2026/11/12",
+        "2026/11/24",
+        "2026/12/08"
+      ],
+      "haystack_sessions": [
+        [
+          {
+            "role": "user",
+            "content": "Investigate mcp-bridge phase 1 diagnostics."
+          },
+          {
+            "role": "assistant",
+            "content": "Session A exposed 11 tools over stdio in packages/mcp/bin/resido-mcp.mjs.",
+            "meta": {
+              "kind": "session-fact",
+              "slot": "decision",
+              "tags": [
+                "MCP",
+                "resido-mcp.mjs",
+                "stdio"
+              ]
+            }
+          },
+          {
+            "role": "user",
+            "content": "Archive phase 1 traces.\n{{NOISE:ms-11_s1:55}}"
+          },
+          {
+            "role": "assistant",
+            "content": "Phase 1 traces archived."
+          }
+        ],
+        [
+          {
+            "role": "user",
+            "content": "Run unrelated nightly CI job.\n{{NOISE:ms-11_s2:65}}"
+          },
+          {
+            "role": "assistant",
+            "content": "Nightly CI passed."
+          }
+        ],
+        [
+          {
+            "role": "user",
+            "content": "Complete mcp-bridge phase 2 verification."
+          },
+          {
+            "role": "assistant",
+            "content": "Session B verified zero-config Claude Code and Cursor connection via npx @resido/mcp.",
+            "meta": {
+              "kind": "session-fact",
+              "slot": "progress",
+              "tags": [
+                "MCP",
+                "resido-mcp.mjs",
+                "stdio"
+              ]
+            }
+          },
+          {
+            "role": "user",
+            "content": "Capture phase 2 output.\n{{NOISE:ms-11_s3:55}}"
+          },
+          {
+            "role": "assistant",
+            "content": "Phase 2 output saved."
+          }
+        ],
+        [
+          {
+            "role": "user",
+            "content": "Run unrelated docs spellcheck.\n{{NOISE:ms-11_s4:50}}"
+          },
+          {
+            "role": "assistant",
+            "content": "Docs spellcheck clean."
+          },
+          {
+            "role": "user",
+            "content": "Ready to write the final engineering retrospective."
+          },
+          {
+            "role": "assistant",
+            "content": "Ready whenever you want to verify specific numbers."
+          }
+        ]
+      ]
+    },
+    {
+      "question_id": "ms-12",
+      "question_type": "multi-session",
+      "question": "What CSS container breakpoint and icon size are used on memory cards?",
+      "answer": "500px && 18px",
+      "answer_evidence": "500px && 18px",
+      "haystack_session_ids": [
+        "ms-12-s1",
+        "ms-12-s2",
+        "ms-12-s3",
+        "ms-12-s4"
+      ],
+      "haystack_dates": [
+        "2026/11/05",
+        "2026/11/12",
+        "2026/11/24",
+        "2026/12/08"
+      ],
+      "haystack_sessions": [
+        [
+          {
+            "role": "user",
+            "content": "Investigate ui-container phase 1 diagnostics."
+          },
+          {
+            "role": "assistant",
+            "content": "Session A wrapped memory cards in CSS @container memcard with a 500px breakpoint.",
+            "meta": {
+              "kind": "session-fact",
+              "slot": "decision",
+              "tags": [
+                "memcard",
+                "500px",
+                "icons"
+              ]
+            }
+          },
+          {
+            "role": "user",
+            "content": "Archive phase 1 traces.\n{{NOISE:ms-12_s1:55}}"
+          },
+          {
+            "role": "assistant",
+            "content": "Phase 1 traces archived."
+          }
+        ],
+        [
+          {
+            "role": "user",
+            "content": "Run unrelated nightly CI job.\n{{NOISE:ms-12_s2:65}}"
+          },
+          {
+            "role": "assistant",
+            "content": "Nightly CI passed."
+          }
+        ],
+        [
+          {
+            "role": "user",
+            "content": "Complete ui-container phase 2 verification."
+          },
+          {
+            "role": "assistant",
+            "content": "Session B replaced text guardrail pills with 18px hover-tooltip icons on the bottom meta row.",
+            "meta": {
+              "kind": "session-fact",
+              "slot": "progress",
+              "tags": [
+                "memcard",
+                "500px",
+                "icons"
+              ]
+            }
+          },
+          {
+            "role": "user",
+            "content": "Capture phase 2 output.\n{{NOISE:ms-12_s3:55}}"
+          },
+          {
+            "role": "assistant",
+            "content": "Phase 2 output saved."
+          }
+        ],
+        [
+          {
+            "role": "user",
+            "content": "Run unrelated docs spellcheck.\n{{NOISE:ms-12_s4:50}}"
+          },
+          {
+            "role": "assistant",
+            "content": "Docs spellcheck clean."
+          },
+          {
+            "role": "user",
+            "content": "Ready to write the final engineering retrospective."
+          },
+          {
+            "role": "assistant",
+            "content": "Ready whenever you want to verify specific numbers."
+          }
+        ]
+      ]
+    },
+    {
+      "question_id": "ms-13",
+      "question_type": "multi-session",
+      "question": "Which two telemetry columns were introduced in Schema v12 and what window tracks re-reads?",
+      "answer": "snr_after && 3-step",
+      "answer_evidence": "snr_after && 3-step",
+      "haystack_session_ids": [
+        "ms-13-s1",
+        "ms-13-s2",
+        "ms-13-s3",
+        "ms-13-s4"
+      ],
+      "haystack_dates": [
+        "2026/11/05",
+        "2026/11/12",
+        "2026/11/24",
+        "2026/12/08"
+      ],
+      "haystack_sessions": [
+        [
+          {
+            "role": "user",
+            "content": "Investigate schema-v12 phase 1 diagnostics."
+          },
+          {
+            "role": "assistant",
+            "content": "Session A added snr_after REAL to the checkpoints table in Schema v12.",
+            "meta": {
+              "kind": "session-fact",
+              "slot": "decision",
+              "tags": [
+                "Schema v12",
+                "snr_after",
+                "re_read_misses"
+              ]
+            }
+          },
+          {
+            "role": "user",
+            "content": "Archive phase 1 traces.\n{{NOISE:ms-13_s1:55}}"
+          },
+          {
+            "role": "assistant",
+            "content": "Phase 1 traces archived."
+          }
+        ],
+        [
+          {
+            "role": "user",
+            "content": "Run unrelated nightly CI job.\n{{NOISE:ms-13_s2:65}}"
+          },
+          {
+            "role": "assistant",
+            "content": "Nightly CI passed."
+          }
+        ],
+        [
+          {
+            "role": "user",
+            "content": "Complete schema-v12 phase 2 verification."
+          },
+          {
+            "role": "assistant",
+            "content": "Session B added re_read_misses tracking over a 3-step sliding window in pruner.js.",
+            "meta": {
+              "kind": "session-fact",
+              "slot": "progress",
+              "tags": [
+                "Schema v12",
+                "snr_after",
+                "re_read_misses"
+              ]
+            }
+          },
+          {
+            "role": "user",
+            "content": "Capture phase 2 output.\n{{NOISE:ms-13_s3:55}}"
+          },
+          {
+            "role": "assistant",
+            "content": "Phase 2 output saved."
+          }
+        ],
+        [
+          {
+            "role": "user",
+            "content": "Run unrelated docs spellcheck.\n{{NOISE:ms-13_s4:50}}"
+          },
+          {
+            "role": "assistant",
+            "content": "Docs spellcheck clean."
+          },
+          {
+            "role": "user",
+            "content": "Ready to write the final engineering retrospective."
+          },
+          {
+            "role": "assistant",
+            "content": "Ready whenever you want to verify specific numbers."
+          }
+        ]
+      ]
+    },
+    {
+      "question_id": "ms-14",
+      "question_type": "multi-session",
+      "question": "What are the row caps and age retention window for gate and recall logs?",
+      "answer": "5000 && 2000 && 7 days",
+      "answer_evidence": "5000 && 2000 && 7 days",
+      "haystack_session_ids": [
+        "ms-14-s1",
+        "ms-14-s2",
+        "ms-14-s3",
+        "ms-14-s4"
+      ],
+      "haystack_dates": [
+        "2026/11/05",
+        "2026/11/12",
+        "2026/11/24",
+        "2026/12/08"
+      ],
+      "haystack_sessions": [
+        [
+          {
+            "role": "user",
+            "content": "Investigate retention-caps phase 1 diagnostics."
+          },
+          {
+            "role": "assistant",
+            "content": "Session A unified gateLogMaxRows=5000 and recallLogMaxRows=2000 in DEFAULT_RETENTION_CONFIG.",
+            "meta": {
+              "kind": "session-fact",
+              "slot": "decision",
+              "tags": [
+                "DEFAULT_RETENTION_CONFIG",
+                "5000",
+                "2000"
+              ]
+            }
+          },
+          {
+            "role": "user",
+            "content": "Archive phase 1 traces.\n{{NOISE:ms-14_s1:55}}"
+          },
+          {
+            "role": "assistant",
+            "content": "Phase 1 traces archived."
+          }
+        ],
+        [
+          {
+            "role": "user",
+            "content": "Run unrelated nightly CI job.\n{{NOISE:ms-14_s2:65}}"
+          },
+          {
+            "role": "assistant",
+            "content": "Nightly CI passed."
+          }
+        ],
+        [
+          {
+            "role": "user",
+            "content": "Complete retention-caps phase 2 verification."
+          },
+          {
+            "role": "assistant",
+            "content": "Session B set log retention max age to 7 days for both gate and recall tables.",
+            "meta": {
+              "kind": "session-fact",
+              "slot": "progress",
+              "tags": [
+                "DEFAULT_RETENTION_CONFIG",
+                "5000",
+                "2000"
+              ]
+            }
+          },
+          {
+            "role": "user",
+            "content": "Capture phase 2 output.\n{{NOISE:ms-14_s3:55}}"
+          },
+          {
+            "role": "assistant",
+            "content": "Phase 2 output saved."
+          }
+        ],
+        [
+          {
+            "role": "user",
+            "content": "Run unrelated docs spellcheck.\n{{NOISE:ms-14_s4:50}}"
+          },
+          {
+            "role": "assistant",
+            "content": "Docs spellcheck clean."
+          },
+          {
+            "role": "user",
+            "content": "Ready to write the final engineering retrospective."
+          },
+          {
+            "role": "assistant",
+            "content": "Ready whenever you want to verify specific numbers."
+          }
+        ]
+      ]
+    },
+    {
+      "question_id": "ms-15",
+      "question_type": "multi-session",
+      "question": "What are the cache-read and cache-write prices modeled for Claude Sonnet 4?",
+      "answer": "$0.30 && $3.75",
+      "answer_evidence": "$0.30 && $3.75",
+      "haystack_session_ids": [
+        "ms-15-s1",
+        "ms-15-s2",
+        "ms-15-s3",
+        "ms-15-s4"
+      ],
+      "haystack_dates": [
+        "2026/11/05",
+        "2026/11/12",
+        "2026/11/24",
+        "2026/12/08"
+      ],
+      "haystack_sessions": [
+        [
+          {
+            "role": "user",
+            "content": "Investigate kv-pricing phase 1 diagnostics."
+          },
+          {
+            "role": "assistant",
+            "content": "Session A benchmarked DeepSeek-V3 with 74% prefix cache discount ($0.07 vs $0.27/M).",
+            "meta": {
+              "kind": "session-fact",
+              "slot": "decision",
+              "tags": [
+                "Claude Sonnet 4",
+                "cache",
+                "pricing"
+              ]
+            }
+          },
+          {
+            "role": "user",
+            "content": "Archive phase 1 traces.\n{{NOISE:ms-15_s1:55}}"
+          },
+          {
+            "role": "assistant",
+            "content": "Phase 1 traces archived."
+          }
+        ],
+        [
+          {
+            "role": "user",
+            "content": "Run unrelated nightly CI job.\n{{NOISE:ms-15_s2:65}}"
+          },
+          {
+            "role": "assistant",
+            "content": "Nightly CI passed."
+          }
+        ],
+        [
+          {
+            "role": "user",
+            "content": "Complete kv-pricing phase 2 verification."
+          },
+          {
+            "role": "assistant",
+            "content": "Session B benchmarked Claude Sonnet 4 with 90% cache read discount ($0.30) and $3.75/M cache write.",
+            "meta": {
+              "kind": "session-fact",
+              "slot": "progress",
+              "tags": [
+                "Claude Sonnet 4",
+                "cache",
+                "pricing"
+              ]
+            }
+          },
+          {
+            "role": "user",
+            "content": "Capture phase 2 output.\n{{NOISE:ms-15_s3:55}}"
+          },
+          {
+            "role": "assistant",
+            "content": "Phase 2 output saved."
+          }
+        ],
+        [
+          {
+            "role": "user",
+            "content": "Run unrelated docs spellcheck.\n{{NOISE:ms-15_s4:50}}"
+          },
+          {
+            "role": "assistant",
+            "content": "Docs spellcheck clean."
+          },
+          {
+            "role": "user",
+            "content": "Ready to write the final engineering retrospective."
+          },
+          {
+            "role": "assistant",
+            "content": "Ready whenever you want to verify specific numbers."
+          }
+        ]
+      ]
+    },
+    {
+      "question_id": "tmp-01",
+      "question_type": "temporal-reasoning",
+      "question": "Which auth rollout task is currently in_progress?",
+      "answer": "Refactor revocation cache",
+      "answer_evidence": "Refactor revocation cache",
+      "haystack_session_ids": [
+        "tmp-01-s1",
+        "tmp-01-s2",
+        "tmp-01-s3"
+      ],
+      "haystack_dates": [
+        "2026/12/01",
+        "2026/12/04",
+        "2026/12/08"
+      ],
+      "haystack_sessions": [
+        [
+          {
+            "role": "user",
+            "content": "Initialize milestone checklist for auth-rollout."
+          },
+          {
+            "role": "assistant",
+            "content": "Plan created: 1) Audit JWT chain [in_progress], 2) Fix refresh race [pending], 3) Refactor revocation cache [pending], 4) Run 10k stress suite [pending].",
+            "meta": {
+              "kind": "exec-state",
+              "items": [
+                {
+                  "id": "1",
+                  "content": "Audit JWT chain",
+                  "status": "in_progress"
+                },
+                {
+                  "id": "2",
+                  "content": "Fix refresh race",
+                  "status": "pending"
+                },
+                {
+                  "id": "3",
+                  "content": "Refactor revocation cache",
+                  "status": "pending"
+                },
+                {
+                  "id": "4",
+                  "content": "Run 10k stress suite",
+                  "status": "pending"
+                }
+              ]
+            }
+          },
+          {
+            "role": "user",
+            "content": "Run step 1 logs.\n{{NOISE:tmp-01_s1:60}}"
+          },
+          {
+            "role": "assistant",
+            "content": "Completed Audit JWT chain."
+          }
+        ],
+        [
+          {
+            "role": "user",
+            "content": "Advance auth-rollout plan to the current active milestone."
+          },
+          {
+            "role": "assistant",
+            "content": "Updated execution plan: 1) Audit JWT chain [completed]; 2) Fix refresh race [completed]; 3) Refactor revocation cache [in_progress]; 4) Run 10k stress suite [pending].",
+            "meta": {
+              "kind": "exec-state",
+              "items": [
+                {
+                  "id": "1",
+                  "content": "Audit JWT chain",
+                  "status": "completed"
+                },
+                {
+                  "id": "2",
+                  "content": "Fix refresh race",
+                  "status": "completed"
+                },
+                {
+                  "id": "3",
+                  "content": "Refactor revocation cache",
+                  "status": "in_progress"
+                },
+                {
+                  "id": "4",
+                  "content": "Run 10k stress suite",
+                  "status": "pending"
+                }
+              ]
+            }
+          },
+          {
+            "role": "user",
+            "content": "Capture mid-sprint diagnostics.\n{{NOISE:tmp-01_s2:65}}"
+          },
+          {
+            "role": "assistant",
+            "content": "Diagnostics saved."
+          }
+        ],
+        [
+          {
+            "role": "user",
+            "content": "Run routine repo health checks.\n{{NOISE:tmp-01_s3:55}}"
+          },
+          {
+            "role": "assistant",
+            "content": "Health checks green."
+          },
+          {
+            "role": "user",
+            "content": "Let's check status before continuing."
+          },
+          {
+            "role": "assistant",
+            "content": "Standing by for status review."
+          }
+        ]
+      ]
+    },
+    {
+      "question_id": "tmp-02",
+      "question_type": "temporal-reasoning",
+      "question": "Which database upgrade step is currently in_progress?",
+      "answer": "Apply Schema v12 DDL",
+      "answer_evidence": "Apply Schema v12 DDL",
+      "haystack_session_ids": [
+        "tmp-02-s1",
+        "tmp-02-s2",
+        "tmp-02-s3"
+      ],
+      "haystack_dates": [
+        "2026/12/01",
+        "2026/12/04",
+        "2026/12/08"
+      ],
+      "haystack_sessions": [
+        [
+          {
+            "role": "user",
+            "content": "Initialize milestone checklist for db-upgrade."
+          },
+          {
+            "role": "assistant",
+            "content": "Plan created: 1) Backup ledger.db via APFS [in_progress], 2) Apply Schema v12 DDL [pending], 3) Backfill snr_after telemetry [pending], 4) Run VACUUM integrity check [pending].",
+            "meta": {
+              "kind": "exec-state",
+              "items": [
+                {
+                  "id": "1",
+                  "content": "Backup ledger.db via APFS",
+                  "status": "in_progress"
+                },
+                {
+                  "id": "2",
+                  "content": "Apply Schema v12 DDL",
+                  "status": "pending"
+                },
+                {
+                  "id": "3",
+                  "content": "Backfill snr_after telemetry",
+                  "status": "pending"
+                },
+                {
+                  "id": "4",
+                  "content": "Run VACUUM integrity check",
+                  "status": "pending"
+                }
+              ]
+            }
+          },
+          {
+            "role": "user",
+            "content": "Run step 1 logs.\n{{NOISE:tmp-02_s1:60}}"
+          },
+          {
+            "role": "assistant",
+            "content": "Completed Backup ledger.db via APFS."
+          }
+        ],
+        [
+          {
+            "role": "user",
+            "content": "Advance db-upgrade plan to the current active milestone."
+          },
+          {
+            "role": "assistant",
+            "content": "Updated execution plan: 1) Backup ledger.db via APFS [completed]; 2) Apply Schema v12 DDL [in_progress]; 3) Backfill snr_after telemetry [pending]; 4) Run VACUUM integrity check [pending].",
+            "meta": {
+              "kind": "exec-state",
+              "items": [
+                {
+                  "id": "1",
+                  "content": "Backup ledger.db via APFS",
+                  "status": "completed"
+                },
+                {
+                  "id": "2",
+                  "content": "Apply Schema v12 DDL",
+                  "status": "in_progress"
+                },
+                {
+                  "id": "3",
+                  "content": "Backfill snr_after telemetry",
+                  "status": "pending"
+                },
+                {
+                  "id": "4",
+                  "content": "Run VACUUM integrity check",
+                  "status": "pending"
+                }
+              ]
+            }
+          },
+          {
+            "role": "user",
+            "content": "Capture mid-sprint diagnostics.\n{{NOISE:tmp-02_s2:65}}"
+          },
+          {
+            "role": "assistant",
+            "content": "Diagnostics saved."
+          }
+        ],
+        [
+          {
+            "role": "user",
+            "content": "Run routine repo health checks.\n{{NOISE:tmp-02_s3:55}}"
+          },
+          {
+            "role": "assistant",
+            "content": "Health checks green."
+          },
+          {
+            "role": "user",
+            "content": "Let's check status before continuing."
+          },
+          {
+            "role": "assistant",
+            "content": "Standing by for status review."
+          }
+        ]
+      ]
+    },
+    {
+      "question_id": "tmp-03",
+      "question_type": "temporal-reasoning",
+      "question": "Which UI redesign milestone is currently in_progress?",
+      "answer": "Build split-track SNR chart",
+      "answer_evidence": "Build split-track SNR chart",
+      "haystack_session_ids": [
+        "tmp-03-s1",
+        "tmp-03-s2",
+        "tmp-03-s3"
+      ],
+      "haystack_dates": [
+        "2026/12/01",
+        "2026/12/04",
+        "2026/12/08"
+      ],
+      "haystack_sessions": [
+        [
+          {
+            "role": "user",
+            "content": "Initialize milestone checklist for ui-redesign."
+          },
+          {
+            "role": "assistant",
+            "content": "Plan created: 1) Convert badges to icons [in_progress], 2) Add @container memcard CSS [pending], 3) Build split-track SNR chart [pending], 4) Sync all 5 i18n bundles [pending].",
+            "meta": {
+              "kind": "exec-state",
+              "items": [
+                {
+                  "id": "1",
+                  "content": "Convert badges to icons",
+                  "status": "in_progress"
+                },
+                {
+                  "id": "2",
+                  "content": "Add @container memcard CSS",
+                  "status": "pending"
+                },
+                {
+                  "id": "3",
+                  "content": "Build split-track SNR chart",
+                  "status": "pending"
+                },
+                {
+                  "id": "4",
+                  "content": "Sync all 5 i18n bundles",
+                  "status": "pending"
+                }
+              ]
+            }
+          },
+          {
+            "role": "user",
+            "content": "Run step 1 logs.\n{{NOISE:tmp-03_s1:60}}"
+          },
+          {
+            "role": "assistant",
+            "content": "Completed Convert badges to icons."
+          }
+        ],
+        [
+          {
+            "role": "user",
+            "content": "Advance ui-redesign plan to the current active milestone."
+          },
+          {
+            "role": "assistant",
+            "content": "Updated execution plan: 1) Convert badges to icons [completed]; 2) Add @container memcard CSS [completed]; 3) Build split-track SNR chart [in_progress]; 4) Sync all 5 i18n bundles [pending].",
+            "meta": {
+              "kind": "exec-state",
+              "items": [
+                {
+                  "id": "1",
+                  "content": "Convert badges to icons",
+                  "status": "completed"
+                },
+                {
+                  "id": "2",
+                  "content": "Add @container memcard CSS",
+                  "status": "completed"
+                },
+                {
+                  "id": "3",
+                  "content": "Build split-track SNR chart",
+                  "status": "in_progress"
+                },
+                {
+                  "id": "4",
+                  "content": "Sync all 5 i18n bundles",
+                  "status": "pending"
+                }
+              ]
+            }
+          },
+          {
+            "role": "user",
+            "content": "Capture mid-sprint diagnostics.\n{{NOISE:tmp-03_s2:65}}"
+          },
+          {
+            "role": "assistant",
+            "content": "Diagnostics saved."
+          }
+        ],
+        [
+          {
+            "role": "user",
+            "content": "Run routine repo health checks.\n{{NOISE:tmp-03_s3:55}}"
+          },
+          {
+            "role": "assistant",
+            "content": "Health checks green."
+          },
+          {
+            "role": "user",
+            "content": "Let's check status before continuing."
+          },
+          {
+            "role": "assistant",
+            "content": "Standing by for status review."
+          }
+        ]
+      ]
+    },
+    {
+      "question_id": "tmp-04",
+      "question_type": "temporal-reasoning",
+      "question": "Which CI hardening task is currently in_progress?",
+      "answer": "Add check-all markdown linter",
+      "answer_evidence": "Add check-all markdown linter",
+      "haystack_session_ids": [
+        "tmp-04-s1",
+        "tmp-04-s2",
+        "tmp-04-s3"
+      ],
+      "haystack_dates": [
+        "2026/12/01",
+        "2026/12/04",
+        "2026/12/08"
+      ],
+      "haystack_sessions": [
+        [
+          {
+            "role": "user",
+            "content": "Initialize milestone checklist for ci-hardening."
+          },
+          {
+            "role": "assistant",
+            "content": "Plan created: 1) Pin Node 24.3 in workflow [in_progress], 2) Add check-all markdown linter [pending], 3) Wire bench:public artifact job [pending], 4) Enable tarball pack verification [pending].",
+            "meta": {
+              "kind": "exec-state",
+              "items": [
+                {
+                  "id": "1",
+                  "content": "Pin Node 24.3 in workflow",
+                  "status": "in_progress"
+                },
+                {
+                  "id": "2",
+                  "content": "Add check-all markdown linter",
+                  "status": "pending"
+                },
+                {
+                  "id": "3",
+                  "content": "Wire bench:public artifact job",
+                  "status": "pending"
+                },
+                {
+                  "id": "4",
+                  "content": "Enable tarball pack verification",
+                  "status": "pending"
+                }
+              ]
+            }
+          },
+          {
+            "role": "user",
+            "content": "Run step 1 logs.\n{{NOISE:tmp-04_s1:60}}"
+          },
+          {
+            "role": "assistant",
+            "content": "Completed Pin Node 24.3 in workflow."
+          }
+        ],
+        [
+          {
+            "role": "user",
+            "content": "Advance ci-hardening plan to the current active milestone."
+          },
+          {
+            "role": "assistant",
+            "content": "Updated execution plan: 1) Pin Node 24.3 in workflow [completed]; 2) Add check-all markdown linter [in_progress]; 3) Wire bench:public artifact job [pending]; 4) Enable tarball pack verification [pending].",
+            "meta": {
+              "kind": "exec-state",
+              "items": [
+                {
+                  "id": "1",
+                  "content": "Pin Node 24.3 in workflow",
+                  "status": "completed"
+                },
+                {
+                  "id": "2",
+                  "content": "Add check-all markdown linter",
+                  "status": "in_progress"
+                },
+                {
+                  "id": "3",
+                  "content": "Wire bench:public artifact job",
+                  "status": "pending"
+                },
+                {
+                  "id": "4",
+                  "content": "Enable tarball pack verification",
+                  "status": "pending"
+                }
+              ]
+            }
+          },
+          {
+            "role": "user",
+            "content": "Capture mid-sprint diagnostics.\n{{NOISE:tmp-04_s2:65}}"
+          },
+          {
+            "role": "assistant",
+            "content": "Diagnostics saved."
+          }
+        ],
+        [
+          {
+            "role": "user",
+            "content": "Run routine repo health checks.\n{{NOISE:tmp-04_s3:55}}"
+          },
+          {
+            "role": "assistant",
+            "content": "Health checks green."
+          },
+          {
+            "role": "user",
+            "content": "Let's check status before continuing."
+          },
+          {
+            "role": "assistant",
+            "content": "Standing by for status review."
+          }
+        ]
+      ]
+    },
+    {
+      "question_id": "tmp-05",
+      "question_type": "temporal-reasoning",
+      "question": "Which MCP release task is currently in_progress?",
+      "answer": "Write smoke_mcp integration test",
+      "answer_evidence": "Write smoke_mcp integration test",
+      "haystack_session_ids": [
+        "tmp-05-s1",
+        "tmp-05-s2",
+        "tmp-05-s3"
+      ],
+      "haystack_dates": [
+        "2026/12/01",
+        "2026/12/04",
+        "2026/12/08"
+      ],
+      "haystack_sessions": [
+        [
+          {
+            "role": "user",
+            "content": "Initialize milestone checklist for mcp-release."
+          },
+          {
+            "role": "assistant",
+            "content": "Plan created: 1) Implement stdio transport [in_progress], 2) Add project_key scope filter [pending], 3) Write smoke_mcp integration test [pending], 4) Publish @resido/mcp to npm [pending].",
+            "meta": {
+              "kind": "exec-state",
+              "items": [
+                {
+                  "id": "1",
+                  "content": "Implement stdio transport",
+                  "status": "in_progress"
+                },
+                {
+                  "id": "2",
+                  "content": "Add project_key scope filter",
+                  "status": "pending"
+                },
+                {
+                  "id": "3",
+                  "content": "Write smoke_mcp integration test",
+                  "status": "pending"
+                },
+                {
+                  "id": "4",
+                  "content": "Publish @resido/mcp to npm",
+                  "status": "pending"
+                }
+              ]
+            }
+          },
+          {
+            "role": "user",
+            "content": "Run step 1 logs.\n{{NOISE:tmp-05_s1:60}}"
+          },
+          {
+            "role": "assistant",
+            "content": "Completed Implement stdio transport."
+          }
+        ],
+        [
+          {
+            "role": "user",
+            "content": "Advance mcp-release plan to the current active milestone."
+          },
+          {
+            "role": "assistant",
+            "content": "Updated execution plan: 1) Implement stdio transport [completed]; 2) Add project_key scope filter [completed]; 3) Write smoke_mcp integration test [in_progress]; 4) Publish @resido/mcp to npm [pending].",
+            "meta": {
+              "kind": "exec-state",
+              "items": [
+                {
+                  "id": "1",
+                  "content": "Implement stdio transport",
+                  "status": "completed"
+                },
+                {
+                  "id": "2",
+                  "content": "Add project_key scope filter",
+                  "status": "completed"
+                },
+                {
+                  "id": "3",
+                  "content": "Write smoke_mcp integration test",
+                  "status": "in_progress"
+                },
+                {
+                  "id": "4",
+                  "content": "Publish @resido/mcp to npm",
+                  "status": "pending"
+                }
+              ]
+            }
+          },
+          {
+            "role": "user",
+            "content": "Capture mid-sprint diagnostics.\n{{NOISE:tmp-05_s2:65}}"
+          },
+          {
+            "role": "assistant",
+            "content": "Diagnostics saved."
+          }
+        ],
+        [
+          {
+            "role": "user",
+            "content": "Run routine repo health checks.\n{{NOISE:tmp-05_s3:55}}"
+          },
+          {
+            "role": "assistant",
+            "content": "Health checks green."
+          },
+          {
+            "role": "user",
+            "content": "Let's check status before continuing."
+          },
+          {
+            "role": "assistant",
+            "content": "Standing by for status review."
+          }
+        ]
+      ]
+    },
+    {
+      "question_id": "tmp-06",
+      "question_type": "temporal-reasoning",
+      "question": "Which KV optimizer step is currently in_progress?",
+      "answer": "Profile Claude cache-write cost",
+      "answer_evidence": "Profile Claude cache-write cost",
+      "haystack_session_ids": [
+        "tmp-06-s1",
+        "tmp-06-s2",
+        "tmp-06-s3"
+      ],
+      "haystack_dates": [
+        "2026/12/01",
+        "2026/12/04",
+        "2026/12/08"
+      ],
+      "haystack_sessions": [
+        [
+          {
+            "role": "user",
+            "content": "Initialize milestone checklist for kv-optimizer."
+          },
+          {
+            "role": "assistant",
+            "content": "Plan created: 1) Instrument LCP prefix tracker [in_progress], 2) Profile Claude cache-write cost [pending], 3) Add pruner KV prefix cost gate [pending], 4) Re-run 8-trace ablation suite [pending].",
+            "meta": {
+              "kind": "exec-state",
+              "items": [
+                {
+                  "id": "1",
+                  "content": "Instrument LCP prefix tracker",
+                  "status": "in_progress"
+                },
+                {
+                  "id": "2",
+                  "content": "Profile Claude cache-write cost",
+                  "status": "pending"
+                },
+                {
+                  "id": "3",
+                  "content": "Add pruner KV prefix cost gate",
+                  "status": "pending"
+                },
+                {
+                  "id": "4",
+                  "content": "Re-run 8-trace ablation suite",
+                  "status": "pending"
+                }
+              ]
+            }
+          },
+          {
+            "role": "user",
+            "content": "Run step 1 logs.\n{{NOISE:tmp-06_s1:60}}"
+          },
+          {
+            "role": "assistant",
+            "content": "Completed Instrument LCP prefix tracker."
+          }
+        ],
+        [
+          {
+            "role": "user",
+            "content": "Advance kv-optimizer plan to the current active milestone."
+          },
+          {
+            "role": "assistant",
+            "content": "Updated execution plan: 1) Instrument LCP prefix tracker [completed]; 2) Profile Claude cache-write cost [in_progress]; 3) Add pruner KV prefix cost gate [pending]; 4) Re-run 8-trace ablation suite [pending].",
+            "meta": {
+              "kind": "exec-state",
+              "items": [
+                {
+                  "id": "1",
+                  "content": "Instrument LCP prefix tracker",
+                  "status": "completed"
+                },
+                {
+                  "id": "2",
+                  "content": "Profile Claude cache-write cost",
+                  "status": "in_progress"
+                },
+                {
+                  "id": "3",
+                  "content": "Add pruner KV prefix cost gate",
+                  "status": "pending"
+                },
+                {
+                  "id": "4",
+                  "content": "Re-run 8-trace ablation suite",
+                  "status": "pending"
+                }
+              ]
+            }
+          },
+          {
+            "role": "user",
+            "content": "Capture mid-sprint diagnostics.\n{{NOISE:tmp-06_s2:65}}"
+          },
+          {
+            "role": "assistant",
+            "content": "Diagnostics saved."
+          }
+        ],
+        [
+          {
+            "role": "user",
+            "content": "Run routine repo health checks.\n{{NOISE:tmp-06_s3:55}}"
+          },
+          {
+            "role": "assistant",
+            "content": "Health checks green."
+          },
+          {
+            "role": "user",
+            "content": "Let's check status before continuing."
+          },
+          {
+            "role": "assistant",
+            "content": "Standing by for status review."
+          }
+        ]
+      ]
+    },
+    {
+      "question_id": "tmp-07",
+      "question_type": "temporal-reasoning",
+      "question": "Which security audit task is currently in_progress?",
+      "answer": "Fuzz FTS5 query sanitizer",
+      "answer_evidence": "Fuzz FTS5 query sanitizer",
+      "haystack_session_ids": [
+        "tmp-07-s1",
+        "tmp-07-s2",
+        "tmp-07-s3"
+      ],
+      "haystack_dates": [
+        "2026/12/01",
+        "2026/12/04",
+        "2026/12/08"
+      ],
+      "haystack_sessions": [
+        [
+          {
+            "role": "user",
+            "content": "Initialize milestone checklist for security-audit."
+          },
+          {
+            "role": "assistant",
+            "content": "Plan created: 1) Audit secret redaction regexes [in_progress], 2) Remove sync execFileSync paths [pending], 3) Fuzz FTS5 query sanitizer [pending], 4) Verify zero XSS in SVG tooltips [pending].",
+            "meta": {
+              "kind": "exec-state",
+              "items": [
+                {
+                  "id": "1",
+                  "content": "Audit secret redaction regexes",
+                  "status": "in_progress"
+                },
+                {
+                  "id": "2",
+                  "content": "Remove sync execFileSync paths",
+                  "status": "pending"
+                },
+                {
+                  "id": "3",
+                  "content": "Fuzz FTS5 query sanitizer",
+                  "status": "pending"
+                },
+                {
+                  "id": "4",
+                  "content": "Verify zero XSS in SVG tooltips",
+                  "status": "pending"
+                }
+              ]
+            }
+          },
+          {
+            "role": "user",
+            "content": "Run step 1 logs.\n{{NOISE:tmp-07_s1:60}}"
+          },
+          {
+            "role": "assistant",
+            "content": "Completed Audit secret redaction regexes."
+          }
+        ],
+        [
+          {
+            "role": "user",
+            "content": "Advance security-audit plan to the current active milestone."
+          },
+          {
+            "role": "assistant",
+            "content": "Updated execution plan: 1) Audit secret redaction regexes [completed]; 2) Remove sync execFileSync paths [completed]; 3) Fuzz FTS5 query sanitizer [in_progress]; 4) Verify zero XSS in SVG tooltips [pending].",
+            "meta": {
+              "kind": "exec-state",
+              "items": [
+                {
+                  "id": "1",
+                  "content": "Audit secret redaction regexes",
+                  "status": "completed"
+                },
+                {
+                  "id": "2",
+                  "content": "Remove sync execFileSync paths",
+                  "status": "completed"
+                },
+                {
+                  "id": "3",
+                  "content": "Fuzz FTS5 query sanitizer",
+                  "status": "in_progress"
+                },
+                {
+                  "id": "4",
+                  "content": "Verify zero XSS in SVG tooltips",
+                  "status": "pending"
+                }
+              ]
+            }
+          },
+          {
+            "role": "user",
+            "content": "Capture mid-sprint diagnostics.\n{{NOISE:tmp-07_s2:65}}"
+          },
+          {
+            "role": "assistant",
+            "content": "Diagnostics saved."
+          }
+        ],
+        [
+          {
+            "role": "user",
+            "content": "Run routine repo health checks.\n{{NOISE:tmp-07_s3:55}}"
+          },
+          {
+            "role": "assistant",
+            "content": "Health checks green."
+          },
+          {
+            "role": "user",
+            "content": "Let's check status before continuing."
+          },
+          {
+            "role": "assistant",
+            "content": "Standing by for status review."
+          }
+        ]
+      ]
+    },
+    {
+      "question_id": "tmp-08",
+      "question_type": "temporal-reasoning",
+      "question": "Which multimodal task is currently in_progress?",
+      "answer": "Preserve last 2 active frames",
+      "answer_evidence": "Preserve last 2 active frames",
+      "haystack_session_ids": [
+        "tmp-08-s1",
+        "tmp-08-s2",
+        "tmp-08-s3"
+      ],
+      "haystack_dates": [
+        "2026/12/01",
+        "2026/12/04",
+        "2026/12/08"
+      ],
+      "haystack_sessions": [
+        [
+          {
+            "role": "user",
+            "content": "Initialize milestone checklist for multimodal-v2."
+          },
+          {
+            "role": "assistant",
+            "content": "Plan created: 1) Detect tool vs user images [in_progress], 2) Preserve last 2 active frames [pending], 3) Wire DSH image/offload protocol [pending], 4) Verify vision token accounting [pending].",
+            "meta": {
+              "kind": "exec-state",
+              "items": [
+                {
+                  "id": "1",
+                  "content": "Detect tool vs user images",
+                  "status": "in_progress"
+                },
+                {
+                  "id": "2",
+                  "content": "Preserve last 2 active frames",
+                  "status": "pending"
+                },
+                {
+                  "id": "3",
+                  "content": "Wire DSH image/offload protocol",
+                  "status": "pending"
+                },
+                {
+                  "id": "4",
+                  "content": "Verify vision token accounting",
+                  "status": "pending"
+                }
+              ]
+            }
+          },
+          {
+            "role": "user",
+            "content": "Run step 1 logs.\n{{NOISE:tmp-08_s1:60}}"
+          },
+          {
+            "role": "assistant",
+            "content": "Completed Detect tool vs user images."
+          }
+        ],
+        [
+          {
+            "role": "user",
+            "content": "Advance multimodal-v2 plan to the current active milestone."
+          },
+          {
+            "role": "assistant",
+            "content": "Updated execution plan: 1) Detect tool vs user images [completed]; 2) Preserve last 2 active frames [in_progress]; 3) Wire DSH image/offload protocol [pending]; 4) Verify vision token accounting [pending].",
+            "meta": {
+              "kind": "exec-state",
+              "items": [
+                {
+                  "id": "1",
+                  "content": "Detect tool vs user images",
+                  "status": "completed"
+                },
+                {
+                  "id": "2",
+                  "content": "Preserve last 2 active frames",
+                  "status": "in_progress"
+                },
+                {
+                  "id": "3",
+                  "content": "Wire DSH image/offload protocol",
+                  "status": "pending"
+                },
+                {
+                  "id": "4",
+                  "content": "Verify vision token accounting",
+                  "status": "pending"
+                }
+              ]
+            }
+          },
+          {
+            "role": "user",
+            "content": "Capture mid-sprint diagnostics.\n{{NOISE:tmp-08_s2:65}}"
+          },
+          {
+            "role": "assistant",
+            "content": "Diagnostics saved."
+          }
+        ],
+        [
+          {
+            "role": "user",
+            "content": "Run routine repo health checks.\n{{NOISE:tmp-08_s3:55}}"
+          },
+          {
+            "role": "assistant",
+            "content": "Health checks green."
+          },
+          {
+            "role": "user",
+            "content": "Let's check status before continuing."
+          },
+          {
+            "role": "assistant",
+            "content": "Standing by for status review."
+          }
+        ]
+      ]
+    },
+    {
+      "question_id": "tmp-09",
+      "question_type": "temporal-reasoning",
+      "question": "Which recall tuning task is currently in_progress?",
+      "answer": "Filter trivial greeting cues",
+      "answer_evidence": "Filter trivial greeting cues",
+      "haystack_session_ids": [
+        "tmp-09-s1",
+        "tmp-09-s2",
+        "tmp-09-s3"
+      ],
+      "haystack_dates": [
+        "2026/12/01",
+        "2026/12/04",
+        "2026/12/08"
+      ],
+      "haystack_sessions": [
+        [
+          {
+            "role": "user",
+            "content": "Initialize milestone checklist for recall-tuning."
+          },
+          {
+            "role": "assistant",
+            "content": "Plan created: 1) Add CJK bigram tokenizer [in_progress], 2) Implement feedback citation boost [pending], 3) Filter trivial greeting cues [pending], 4) Benchmark LongMemEval mini-60 [pending].",
+            "meta": {
+              "kind": "exec-state",
+              "items": [
+                {
+                  "id": "1",
+                  "content": "Add CJK bigram tokenizer",
+                  "status": "in_progress"
+                },
+                {
+                  "id": "2",
+                  "content": "Implement feedback citation boost",
+                  "status": "pending"
+                },
+                {
+                  "id": "3",
+                  "content": "Filter trivial greeting cues",
+                  "status": "pending"
+                },
+                {
+                  "id": "4",
+                  "content": "Benchmark LongMemEval mini-60",
+                  "status": "pending"
+                }
+              ]
+            }
+          },
+          {
+            "role": "user",
+            "content": "Run step 1 logs.\n{{NOISE:tmp-09_s1:60}}"
+          },
+          {
+            "role": "assistant",
+            "content": "Completed Add CJK bigram tokenizer."
+          }
+        ],
+        [
+          {
+            "role": "user",
+            "content": "Advance recall-tuning plan to the current active milestone."
+          },
+          {
+            "role": "assistant",
+            "content": "Updated execution plan: 1) Add CJK bigram tokenizer [completed]; 2) Implement feedback citation boost [completed]; 3) Filter trivial greeting cues [in_progress]; 4) Benchmark LongMemEval mini-60 [pending].",
+            "meta": {
+              "kind": "exec-state",
+              "items": [
+                {
+                  "id": "1",
+                  "content": "Add CJK bigram tokenizer",
+                  "status": "completed"
+                },
+                {
+                  "id": "2",
+                  "content": "Implement feedback citation boost",
+                  "status": "completed"
+                },
+                {
+                  "id": "3",
+                  "content": "Filter trivial greeting cues",
+                  "status": "in_progress"
+                },
+                {
+                  "id": "4",
+                  "content": "Benchmark LongMemEval mini-60",
+                  "status": "pending"
+                }
+              ]
+            }
+          },
+          {
+            "role": "user",
+            "content": "Capture mid-sprint diagnostics.\n{{NOISE:tmp-09_s2:65}}"
+          },
+          {
+            "role": "assistant",
+            "content": "Diagnostics saved."
+          }
+        ],
+        [
+          {
+            "role": "user",
+            "content": "Run routine repo health checks.\n{{NOISE:tmp-09_s3:55}}"
+          },
+          {
+            "role": "assistant",
+            "content": "Health checks green."
+          },
+          {
+            "role": "user",
+            "content": "Let's check status before continuing."
+          },
+          {
+            "role": "assistant",
+            "content": "Standing by for status review."
+          }
+        ]
+      ]
+    },
+    {
+      "question_id": "tmp-10",
+      "question_type": "temporal-reasoning",
+      "question": "Which cockpit v2 milestone is currently in_progress?",
+      "answer": "Implement 8H realtime sparkline",
+      "answer_evidence": "Implement 8H realtime sparkline",
+      "haystack_session_ids": [
+        "tmp-10-s1",
+        "tmp-10-s2",
+        "tmp-10-s3"
+      ],
+      "haystack_dates": [
+        "2026/12/01",
+        "2026/12/04",
+        "2026/12/08"
+      ],
+      "haystack_sessions": [
+        [
+          {
+            "role": "user",
+            "content": "Initialize milestone checklist for cockpit-v2."
+          },
+          {
+            "role": "assistant",
+            "content": "Plan created: 1) Add resizable right sidebar [in_progress], 2) Implement 8H realtime sparkline [pending], 3) Unify settings SSOT defaults [pending], 4) Verify narrow 400px drawer [pending].",
+            "meta": {
+              "kind": "exec-state",
+              "items": [
+                {
+                  "id": "1",
+                  "content": "Add resizable right sidebar",
+                  "status": "in_progress"
+                },
+                {
+                  "id": "2",
+                  "content": "Implement 8H realtime sparkline",
+                  "status": "pending"
+                },
+                {
+                  "id": "3",
+                  "content": "Unify settings SSOT defaults",
+                  "status": "pending"
+                },
+                {
+                  "id": "4",
+                  "content": "Verify narrow 400px drawer",
+                  "status": "pending"
+                }
+              ]
+            }
+          },
+          {
+            "role": "user",
+            "content": "Run step 1 logs.\n{{NOISE:tmp-10_s1:60}}"
+          },
+          {
+            "role": "assistant",
+            "content": "Completed Add resizable right sidebar."
+          }
+        ],
+        [
+          {
+            "role": "user",
+            "content": "Advance cockpit-v2 plan to the current active milestone."
+          },
+          {
+            "role": "assistant",
+            "content": "Updated execution plan: 1) Add resizable right sidebar [completed]; 2) Implement 8H realtime sparkline [in_progress]; 3) Unify settings SSOT defaults [pending]; 4) Verify narrow 400px drawer [pending].",
+            "meta": {
+              "kind": "exec-state",
+              "items": [
+                {
+                  "id": "1",
+                  "content": "Add resizable right sidebar",
+                  "status": "completed"
+                },
+                {
+                  "id": "2",
+                  "content": "Implement 8H realtime sparkline",
+                  "status": "in_progress"
+                },
+                {
+                  "id": "3",
+                  "content": "Unify settings SSOT defaults",
+                  "status": "pending"
+                },
+                {
+                  "id": "4",
+                  "content": "Verify narrow 400px drawer",
+                  "status": "pending"
+                }
+              ]
+            }
+          },
+          {
+            "role": "user",
+            "content": "Capture mid-sprint diagnostics.\n{{NOISE:tmp-10_s2:65}}"
+          },
+          {
+            "role": "assistant",
+            "content": "Diagnostics saved."
+          }
+        ],
+        [
+          {
+            "role": "user",
+            "content": "Run routine repo health checks.\n{{NOISE:tmp-10_s3:55}}"
+          },
+          {
+            "role": "assistant",
+            "content": "Health checks green."
+          },
+          {
+            "role": "user",
+            "content": "Let's check status before continuing."
+          },
+          {
+            "role": "assistant",
+            "content": "Standing by for status review."
+          }
+        ]
+      ]
+    },
+    {
+      "question_id": "tmp-11",
+      "question_type": "temporal-reasoning",
+      "question": "Which delta distillation step is currently in_progress?",
+      "answer": "Capture pre-fold memory snapshot",
+      "answer_evidence": "Capture pre-fold memory snapshot",
+      "haystack_session_ids": [
+        "tmp-11-s1",
+        "tmp-11-s2",
+        "tmp-11-s3"
+      ],
+      "haystack_dates": [
+        "2026/12/01",
+        "2026/12/04",
+        "2026/12/08"
+      ],
+      "haystack_sessions": [
+        [
+          {
+            "role": "user",
+            "content": "Initialize milestone checklist for distill-delta."
+          },
+          {
+            "role": "assistant",
+            "content": "Plan created: 1) Extract delta diff from shadow [in_progress], 2) Add supersedeMemory lineage [pending], 3) Capture pre-fold memory snapshot [pending], 4) Validate atomic checkpoint rollback [pending].",
+            "meta": {
+              "kind": "exec-state",
+              "items": [
+                {
+                  "id": "1",
+                  "content": "Extract delta diff from shadow",
+                  "status": "in_progress"
+                },
+                {
+                  "id": "2",
+                  "content": "Add supersedeMemory lineage",
+                  "status": "pending"
+                },
+                {
+                  "id": "3",
+                  "content": "Capture pre-fold memory snapshot",
+                  "status": "pending"
+                },
+                {
+                  "id": "4",
+                  "content": "Validate atomic checkpoint rollback",
+                  "status": "pending"
+                }
+              ]
+            }
+          },
+          {
+            "role": "user",
+            "content": "Run step 1 logs.\n{{NOISE:tmp-11_s1:60}}"
+          },
+          {
+            "role": "assistant",
+            "content": "Completed Extract delta diff from shadow."
+          }
+        ],
+        [
+          {
+            "role": "user",
+            "content": "Advance distill-delta plan to the current active milestone."
+          },
+          {
+            "role": "assistant",
+            "content": "Updated execution plan: 1) Extract delta diff from shadow [completed]; 2) Add supersedeMemory lineage [completed]; 3) Capture pre-fold memory snapshot [in_progress]; 4) Validate atomic checkpoint rollback [pending].",
+            "meta": {
+              "kind": "exec-state",
+              "items": [
+                {
+                  "id": "1",
+                  "content": "Extract delta diff from shadow",
+                  "status": "completed"
+                },
+                {
+                  "id": "2",
+                  "content": "Add supersedeMemory lineage",
+                  "status": "completed"
+                },
+                {
+                  "id": "3",
+                  "content": "Capture pre-fold memory snapshot",
+                  "status": "in_progress"
+                },
+                {
+                  "id": "4",
+                  "content": "Validate atomic checkpoint rollback",
+                  "status": "pending"
+                }
+              ]
+            }
+          },
+          {
+            "role": "user",
+            "content": "Capture mid-sprint diagnostics.\n{{NOISE:tmp-11_s2:65}}"
+          },
+          {
+            "role": "assistant",
+            "content": "Diagnostics saved."
+          }
+        ],
+        [
+          {
+            "role": "user",
+            "content": "Run routine repo health checks.\n{{NOISE:tmp-11_s3:55}}"
+          },
+          {
+            "role": "assistant",
+            "content": "Health checks green."
+          },
+          {
+            "role": "user",
+            "content": "Let's check status before continuing."
+          },
+          {
+            "role": "assistant",
+            "content": "Standing by for status review."
+          }
+        ]
+      ]
+    },
+    {
+      "question_id": "tmp-12",
+      "question_type": "temporal-reasoning",
+      "question": "Which monorepo split step is currently in_progress?",
+      "answer": "Decouple @resido/dsh host glue",
+      "answer_evidence": "Decouple @resido/dsh host glue",
+      "haystack_session_ids": [
+        "tmp-12-s1",
+        "tmp-12-s2",
+        "tmp-12-s3"
+      ],
+      "haystack_dates": [
+        "2026/12/01",
+        "2026/12/04",
+        "2026/12/08"
+      ],
+      "haystack_sessions": [
+        [
+          {
+            "role": "user",
+            "content": "Initialize milestone checklist for monorepo-split."
+          },
+          {
+            "role": "assistant",
+            "content": "Plan created: 1) Extract @resido/core pure ESM [in_progress], 2) Decouple @resido/dsh host glue [pending], 3) Add AGENTS.md SSOT rules [pending], 4) Archive legacy v1 Python bridge [pending].",
+            "meta": {
+              "kind": "exec-state",
+              "items": [
+                {
+                  "id": "1",
+                  "content": "Extract @resido/core pure ESM",
+                  "status": "in_progress"
+                },
+                {
+                  "id": "2",
+                  "content": "Decouple @resido/dsh host glue",
+                  "status": "pending"
+                },
+                {
+                  "id": "3",
+                  "content": "Add AGENTS.md SSOT rules",
+                  "status": "pending"
+                },
+                {
+                  "id": "4",
+                  "content": "Archive legacy v1 Python bridge",
+                  "status": "pending"
+                }
+              ]
+            }
+          },
+          {
+            "role": "user",
+            "content": "Run step 1 logs.\n{{NOISE:tmp-12_s1:60}}"
+          },
+          {
+            "role": "assistant",
+            "content": "Completed Extract @resido/core pure ESM."
+          }
+        ],
+        [
+          {
+            "role": "user",
+            "content": "Advance monorepo-split plan to the current active milestone."
+          },
+          {
+            "role": "assistant",
+            "content": "Updated execution plan: 1) Extract @resido/core pure ESM [completed]; 2) Decouple @resido/dsh host glue [in_progress]; 3) Add AGENTS.md SSOT rules [pending]; 4) Archive legacy v1 Python bridge [pending].",
+            "meta": {
+              "kind": "exec-state",
+              "items": [
+                {
+                  "id": "1",
+                  "content": "Extract @resido/core pure ESM",
+                  "status": "completed"
+                },
+                {
+                  "id": "2",
+                  "content": "Decouple @resido/dsh host glue",
+                  "status": "in_progress"
+                },
+                {
+                  "id": "3",
+                  "content": "Add AGENTS.md SSOT rules",
+                  "status": "pending"
+                },
+                {
+                  "id": "4",
+                  "content": "Archive legacy v1 Python bridge",
+                  "status": "pending"
+                }
+              ]
+            }
+          },
+          {
+            "role": "user",
+            "content": "Capture mid-sprint diagnostics.\n{{NOISE:tmp-12_s2:65}}"
+          },
+          {
+            "role": "assistant",
+            "content": "Diagnostics saved."
+          }
+        ],
+        [
+          {
+            "role": "user",
+            "content": "Run routine repo health checks.\n{{NOISE:tmp-12_s3:55}}"
+          },
+          {
+            "role": "assistant",
+            "content": "Health checks green."
+          },
+          {
+            "role": "user",
+            "content": "Let's check status before continuing."
+          },
+          {
+            "role": "assistant",
+            "content": "Standing by for status review."
+          }
+        ]
+      ]
+    },
+    {
+      "question_id": "tmp-13",
+      "question_type": "temporal-reasoning",
+      "question": "Which performance profiling step is currently in_progress?",
+      "answer": "Benchmark 50k-node surface scan",
+      "answer_evidence": "Benchmark 50k-node surface scan",
+      "haystack_session_ids": [
+        "tmp-13-s1",
+        "tmp-13-s2",
+        "tmp-13-s3"
+      ],
+      "haystack_dates": [
+        "2026/12/01",
+        "2026/12/04",
+        "2026/12/08"
+      ],
+      "haystack_sessions": [
+        [
+          {
+            "role": "user",
+            "content": "Initialize milestone checklist for perf-profiling."
+          },
+          {
+            "role": "assistant",
+            "content": "Plan created: 1) Profile gate.js TF vectorization [in_progress], 2) Add 256-slot LRU tfCache [pending], 3) Benchmark 50k-node surface scan [pending], 4) Verify sub-2ms pruner latency [pending].",
+            "meta": {
+              "kind": "exec-state",
+              "items": [
+                {
+                  "id": "1",
+                  "content": "Profile gate.js TF vectorization",
+                  "status": "in_progress"
+                },
+                {
+                  "id": "2",
+                  "content": "Add 256-slot LRU tfCache",
+                  "status": "pending"
+                },
+                {
+                  "id": "3",
+                  "content": "Benchmark 50k-node surface scan",
+                  "status": "pending"
+                },
+                {
+                  "id": "4",
+                  "content": "Verify sub-2ms pruner latency",
+                  "status": "pending"
+                }
+              ]
+            }
+          },
+          {
+            "role": "user",
+            "content": "Run step 1 logs.\n{{NOISE:tmp-13_s1:60}}"
+          },
+          {
+            "role": "assistant",
+            "content": "Completed Profile gate.js TF vectorization."
+          }
+        ],
+        [
+          {
+            "role": "user",
+            "content": "Advance perf-profiling plan to the current active milestone."
+          },
+          {
+            "role": "assistant",
+            "content": "Updated execution plan: 1) Profile gate.js TF vectorization [completed]; 2) Add 256-slot LRU tfCache [completed]; 3) Benchmark 50k-node surface scan [in_progress]; 4) Verify sub-2ms pruner latency [pending].",
+            "meta": {
+              "kind": "exec-state",
+              "items": [
+                {
+                  "id": "1",
+                  "content": "Profile gate.js TF vectorization",
+                  "status": "completed"
+                },
+                {
+                  "id": "2",
+                  "content": "Add 256-slot LRU tfCache",
+                  "status": "completed"
+                },
+                {
+                  "id": "3",
+                  "content": "Benchmark 50k-node surface scan",
+                  "status": "in_progress"
+                },
+                {
+                  "id": "4",
+                  "content": "Verify sub-2ms pruner latency",
+                  "status": "pending"
+                }
+              ]
+            }
+          },
+          {
+            "role": "user",
+            "content": "Capture mid-sprint diagnostics.\n{{NOISE:tmp-13_s2:65}}"
+          },
+          {
+            "role": "assistant",
+            "content": "Diagnostics saved."
+          }
+        ],
+        [
+          {
+            "role": "user",
+            "content": "Run routine repo health checks.\n{{NOISE:tmp-13_s3:55}}"
+          },
+          {
+            "role": "assistant",
+            "content": "Health checks green."
+          },
+          {
+            "role": "user",
+            "content": "Let's check status before continuing."
+          },
+          {
+            "role": "assistant",
+            "content": "Standing by for status review."
+          }
+        ]
+      ]
+    },
+    {
+      "question_id": "tmp-14",
+      "question_type": "temporal-reasoning",
+      "question": "Which documentation refresh task is currently in_progress?",
+      "answer": "Update Chinese architecture diagram",
+      "answer_evidence": "Update Chinese architecture diagram",
+      "haystack_session_ids": [
+        "tmp-14-s1",
+        "tmp-14-s2",
+        "tmp-14-s3"
+      ],
+      "haystack_dates": [
+        "2026/12/01",
+        "2026/12/04",
+        "2026/12/08"
+      ],
+      "haystack_sessions": [
+        [
+          {
+            "role": "user",
+            "content": "Initialize milestone checklist for docs-refresh."
+          },
+          {
+            "role": "assistant",
+            "content": "Plan created: 1) Write English README benchmarks [in_progress], 2) Update Chinese architecture diagram [pending], 3) Publish reproducible eval guide [pending], 4) Add 60-second quickstart GIF [pending].",
+            "meta": {
+              "kind": "exec-state",
+              "items": [
+                {
+                  "id": "1",
+                  "content": "Write English README benchmarks",
+                  "status": "in_progress"
+                },
+                {
+                  "id": "2",
+                  "content": "Update Chinese architecture diagram",
+                  "status": "pending"
+                },
+                {
+                  "id": "3",
+                  "content": "Publish reproducible eval guide",
+                  "status": "pending"
+                },
+                {
+                  "id": "4",
+                  "content": "Add 60-second quickstart GIF",
+                  "status": "pending"
+                }
+              ]
+            }
+          },
+          {
+            "role": "user",
+            "content": "Run step 1 logs.\n{{NOISE:tmp-14_s1:60}}"
+          },
+          {
+            "role": "assistant",
+            "content": "Completed Write English README benchmarks."
+          }
+        ],
+        [
+          {
+            "role": "user",
+            "content": "Advance docs-refresh plan to the current active milestone."
+          },
+          {
+            "role": "assistant",
+            "content": "Updated execution plan: 1) Write English README benchmarks [completed]; 2) Update Chinese architecture diagram [in_progress]; 3) Publish reproducible eval guide [pending]; 4) Add 60-second quickstart GIF [pending].",
+            "meta": {
+              "kind": "exec-state",
+              "items": [
+                {
+                  "id": "1",
+                  "content": "Write English README benchmarks",
+                  "status": "completed"
+                },
+                {
+                  "id": "2",
+                  "content": "Update Chinese architecture diagram",
+                  "status": "in_progress"
+                },
+                {
+                  "id": "3",
+                  "content": "Publish reproducible eval guide",
+                  "status": "pending"
+                },
+                {
+                  "id": "4",
+                  "content": "Add 60-second quickstart GIF",
+                  "status": "pending"
+                }
+              ]
+            }
+          },
+          {
+            "role": "user",
+            "content": "Capture mid-sprint diagnostics.\n{{NOISE:tmp-14_s2:65}}"
+          },
+          {
+            "role": "assistant",
+            "content": "Diagnostics saved."
+          }
+        ],
+        [
+          {
+            "role": "user",
+            "content": "Run routine repo health checks.\n{{NOISE:tmp-14_s3:55}}"
+          },
+          {
+            "role": "assistant",
+            "content": "Health checks green."
+          },
+          {
+            "role": "user",
+            "content": "Let's check status before continuing."
+          },
+          {
+            "role": "assistant",
+            "content": "Standing by for status review."
+          }
+        ]
+      ]
+    },
+    {
+      "question_id": "tmp-15",
+      "question_type": "temporal-reasoning",
+      "question": "Which canary soak step is currently in_progress?",
+      "answer": "Audit re_read_misses rate",
+      "answer_evidence": "Audit re_read_misses rate",
+      "haystack_session_ids": [
+        "tmp-15-s1",
+        "tmp-15-s2",
+        "tmp-15-s3"
+      ],
+      "haystack_dates": [
+        "2026/12/01",
+        "2026/12/04",
+        "2026/12/08"
+      ],
+      "haystack_sessions": [
+        [
+          {
+            "role": "user",
+            "content": "Initialize milestone checklist for canary-soak."
+          },
+          {
+            "role": "assistant",
+            "content": "Plan created: 1) Deploy to desktop profile [in_progress], 2) Monitor 24h gate pass rate [pending], 3) Audit re_read_misses rate [pending], 4) Promote v0.5.0 to stable tag [pending].",
+            "meta": {
+              "kind": "exec-state",
+              "items": [
+                {
+                  "id": "1",
+                  "content": "Deploy to desktop profile",
+                  "status": "in_progress"
+                },
+                {
+                  "id": "2",
+                  "content": "Monitor 24h gate pass rate",
+                  "status": "pending"
+                },
+                {
+                  "id": "3",
+                  "content": "Audit re_read_misses rate",
+                  "status": "pending"
+                },
+                {
+                  "id": "4",
+                  "content": "Promote v0.5.0 to stable tag",
+                  "status": "pending"
+                }
+              ]
+            }
+          },
+          {
+            "role": "user",
+            "content": "Run step 1 logs.\n{{NOISE:tmp-15_s1:60}}"
+          },
+          {
+            "role": "assistant",
+            "content": "Completed Deploy to desktop profile."
+          }
+        ],
+        [
+          {
+            "role": "user",
+            "content": "Advance canary-soak plan to the current active milestone."
+          },
+          {
+            "role": "assistant",
+            "content": "Updated execution plan: 1) Deploy to desktop profile [completed]; 2) Monitor 24h gate pass rate [completed]; 3) Audit re_read_misses rate [in_progress]; 4) Promote v0.5.0 to stable tag [pending].",
+            "meta": {
+              "kind": "exec-state",
+              "items": [
+                {
+                  "id": "1",
+                  "content": "Deploy to desktop profile",
+                  "status": "completed"
+                },
+                {
+                  "id": "2",
+                  "content": "Monitor 24h gate pass rate",
+                  "status": "completed"
+                },
+                {
+                  "id": "3",
+                  "content": "Audit re_read_misses rate",
+                  "status": "in_progress"
+                },
+                {
+                  "id": "4",
+                  "content": "Promote v0.5.0 to stable tag",
+                  "status": "pending"
+                }
+              ]
+            }
+          },
+          {
+            "role": "user",
+            "content": "Capture mid-sprint diagnostics.\n{{NOISE:tmp-15_s2:65}}"
+          },
+          {
+            "role": "assistant",
+            "content": "Diagnostics saved."
+          }
+        ],
+        [
+          {
+            "role": "user",
+            "content": "Run routine repo health checks.\n{{NOISE:tmp-15_s3:55}}"
+          },
+          {
+            "role": "assistant",
+            "content": "Health checks green."
+          },
+          {
+            "role": "user",
+            "content": "Let's check status before continuing."
+          },
+          {
+            "role": "assistant",
+            "content": "Standing by for status review."
+          }
+        ]
+      ]
+    }
+  ]
+}

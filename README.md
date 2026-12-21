@@ -17,7 +17,7 @@
 </div>
 
 > *Context windows are not storage—they are scarce attention budgets.*  
-> Every token sitting in an agent's prompt pays an ongoing tax in attention dilution, inference latency, and reasoning interference. **Resido** *(formerly ContextLedger)* governs live agent sessions as an online weighted working set: it folds low-signal text and vision noise before hitting the compaction wall, guards hard constraints as immutable constitutional invariants, evolves memory incrementally with zero compounding drift, offloads stale tool screenshots non-destructively while protecting active user reference images, and rolls back folds with zero hot-path file copies—all in pure **Node.js 24 + built-in `node:sqlite` (Schema v11, WAL + FTS5)** with zero Python and zero external npm runtime dependencies.
+> Every token sitting in an agent's prompt pays an ongoing tax in attention dilution, inference latency, and reasoning interference. **Resido** *(formerly ContextLedger)* governs live agent sessions as an online weighted working set: it folds low-signal text and vision noise before hitting the compaction wall, guards hard constraints as immutable constitutional invariants, evolves memory incrementally with zero compounding drift, offloads stale tool screenshots non-destructively while protecting active user reference images, gates prefix mutations with real KV-Cache break-even economics, and rolls back folds with zero hot-path file copies—all in pure **Node.js 24 + built-in `node:sqlite` (Schema v12, WAL + FTS5)** with zero Python and zero external npm runtime dependencies.
 
 ---
 
@@ -32,13 +32,15 @@
 | **Live 14-Q Prompt Cost & p50 Latency** | **-76.7% tok · -20.7% p50** | Matching `raw-full` accuracy *(vs. 28.6% generic summary)* |
 | **Plan-Continuity Rate (PCR)** *(real 763-tool, 12-`todo` session)* | **100.0%** *(0 drops)* | vs. 19.6% v0.6 baseline *(4 plan drops)* |
 | **1M-Window Fold Reduction & Low-Pressure FTR** *(5 real sessions)* | **-35.4% folds · 0.0% LP-FTR** | vs. 17 low-pressure false triggers in v0.6 |
+| **Public 8-Trace KV-Adjusted Cost** *(`npm run bench:public`)* | **-47.9% tok · -19.5% DS-V3 / -18.5% GPT-4.1** | `0/4` Re-read Miss · `100%` PCR/CSR/Recall@4 · Sonnet-4 `-7.6%` vs official wall |
+| **LongMemEval Mini-60 Clean Accuracy** *(`npm run bench:longmem`)* | **100.0% · 0/15 Stale · -97.5% tok** | vs. `75.0%` Full-Context *(15/15 stale exposure)* & `0%` Sliding-Window |
 | **Hot-Path Overhead** *(SNR probe + 6-rule gate + push recall)* | **~2.5 ms total** | Zero LLM calls on the hot path |
 
 ---
 
 ## Current Progress & Milestones
 
-Resido's core runtime has completed **v0.4.0 / v0.7 (Execution-Control Tier 0.5, Semantic Waterline Pruner, Window-Elastic & KV-Amortized SNR + multimodal & zero-copy rollback)** inside **DeepSeek Harness (DSH)**, ships with a **zero-dependency Stdio MCP Server (`@resido/mcp`)** for universal AI agents, and is verified in CI by **31 automated regression suites (`smoke_v44`–`smoke_v72` + `smoke_mcp`)** plus decoupled real-trace and live-LLM benchmarks.
+Resido's core runtime has completed **v0.5.0 / v0.8 (KV-Aware Pruner Prefix-Cost Gate, Schema v12 Closed-Loop `snr_after` & Re-Read Miss Telemetry, Dynamic Token-Budgeted Tail, SSOT Settings Governance, Execution-Control Tier 0.5, Semantic Waterline Pruner, Window-Elastic SNR, Multimodal & Zero-Copy Rollback)** inside **DeepSeek Harness (DSH)**, ships with a **zero-dependency Stdio MCP Server (`@resido/mcp`)** for universal AI agents, and is verified in CI by **36 automated regression suites (`smoke_v44`–`smoke_v77` + `smoke_mcp`)** plus zero-PII public reproducible benchmarks (`npm run bench:public`, `npm run bench:longmem`).
 
 | Area | Status | What Is Already Shipped & Verified |
 |---|---|---|
@@ -53,7 +55,7 @@ Resido's core runtime has completed **v0.4.0 / v0.7 (Execution-Control Tier 0.5,
 | **Feedback-Weighted 3-Channel Push Recall** | ✅ Done | Zero-LLM (`1–2 ms`) FTS5 + CJK 2-gram + semantic `tags` retrieval (`direct` / `focus-augmented` / `tool-discovery`), DSH claimed-batch compatible, auto-hides superseded items, Bayesian-smoothed `recall_hits`/`recall_cites` weighting, automatic secret redaction (`[REDACTED]`). |
 | **Universal MCP Server (`@resido/mcp`)** | ✅ Done | Zero-dependency JSON-RPC 2.0 stdio MCP server (`2024-11-05` & `2025-03-26`, NDJSON + `Content-Length`) depending only on `@resido/core`, exposing **8 `resido_*` tools** (incl. **Tier 0.5 `execution_plan`** across `resido_snr_check` / `resido_fold` / `resido_workset`, elastic SNR telemetry, Schema v2 canonical slot aliases, multimodal `mediaOffload` advice, and `pre_fold_seq` rollback metadata), **3 `resido://` resources, and 2 prompts** for Claude Code, Cursor, Codex CLI, and Antigravity. |
 | **DSH Dual-Mode 5-Language Workbench (`@resido/dsh`)** | ✅ Done | Modular frontend (`src/client/01..08.js` → `client.js` with SHA-256 `src-manifest`) with full **5-language i18n (`zh-CN`, `en`, `zh-HK`, `zh-TW`, `ja`, 1,170 keys/locale)**, 11 CSRF/Origin-guarded `/api/resido/v2/*` routes, Tier 0.5 active plan viewer, cockpit anti-false-warn quiet/KV-deferred pills, Token-native semantic pruner simulator, elastic/KV & plan-protection toggles, multi-turn ROI accounting, 7 pure-SQLite agent tools (`resido_*`), subagent push-first inheritance, host instruction read-only mirror. |
-| **Published npm Packages (`@resido/*`)** | ✅ Ready (`0.4.0`) | `@resido/core`, `@resido/mcp`, and `@resido/dsh` (zero external runtime deps), gated in CI by **31/31 test suites** and isolated `/tmp` tarball install checks (`npm run pack:verify`). |
+| **Published npm Packages (`@resido/*`)** | ✅ Ready (`0.5.0`) | `@resido/core`, `@resido/mcp`, and `@resido/dsh` (zero external runtime deps), gated in CI by **36/36 test suites** and isolated `/tmp` tarball install checks (`npm run pack:verify`). |
 
 ---
 
@@ -186,7 +188,35 @@ See [docs/dsh-guide.md](./docs/dsh-guide.md) for the complete configuration refe
 
 ## Empirical Benchmarks
 
-> **Accounting Policy:** All net token savings below **deduct Resido's own distillation input and output tokens**. Offline replay and live evaluation harnesses live in [`eval/`](./eval/) and are strictly decoupled from the runtime core.
+> **Accounting Policy:** All net token savings below **deduct Resido's own distillation input and output tokens**, and the public benchmark additionally simulates **exact per-step Longest-Common-Prefix KV Cache billing** (cache reads vs. cold cache-write rebuilds) across DeepSeek-V3, Claude Sonnet 4, and GPT-4.1. Offline replay and live evaluation harnesses live in [`eval/`](./eval/) and are strictly decoupled from the runtime core.
+
+### 0. Public Reproducible Zero-PII Benchmarks (`npm run bench:public` & `npm run bench:longmem`)
+
+Anyone can reproduce these results locally in ~2 seconds with **zero local session data and zero API keys**:
+
+**A. 8-Trace Engineering Suite — 5-Arm Exact KV-Cache Billing & 5-Module Ablation** ([`public_bench_v0.5.md`](./eval/reports/public_bench_v0.5.md)):
+
+| Arm / Ablation | Net Prompt Tok (Δ) | KV Hit | DeepSeek-V3 $ | Claude Sonnet 4 $ | GPT-4.1 $ | Wall Hits | PCR | CSR | Recall@4 | Re-read Miss |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| `raw-full` *(no governance)* | 9,753.4k *(base)* | 87.4% | $0.955 | $7.529 | $6.915 | 30 | 100.0% | 100.0% | 100.0% | 0/4 |
+| `official-50%-wall` | 8,715.8k *(-10.6%)* | 81.1% | $0.999 *(+4.5%)* | $9.075 *(+20.5%)* | $7.266 *(+5.1%)* | 17 | 100.0% | 62.5% | 20.0% | 0/4 |
+| `cadence-6` | 7,704.0k *(-21.0%)* | 82.5% | $0.862 *(-9.8%)* | $7.665 *(+1.8%)* | $6.264 *(-9.4%)* | 21 | 100.0% | 12.5% | 20.0% | 0/4 |
+| `resido-v0.6-legacy` | 5,293.0k *(-45.7%)* | 41.0% | $1.078 *(+12.8%)* | $13.230 *(+75.7%)* | $7.941 *(+14.8%)* | 10 | 78.9% | 100.0% | 100.0% | 1/4 |
+| **`resido-v0.5` *(Full Engine)*** | **5,077.2k (-47.9%)** | **65.1%** | **$0.769 (-19.5%)** | **$8.386 (-7.6% vs wall)** | **$5.633 (-18.5%)** | **13** | **100.0%** | **100.0%** | **100.0%** | **0/4** |
+| `w/o Tier 0.5` *(ablation)* | 5,076.4k | 65.1% | — | $8.385 | — | 13 | **78.9%** | 100.0% | 100.0% | 0/4 |
+| `w/o Semantic Pruner` *(FIFO)* | 4,489.0k | 51.7% | — | $9.451 | — | 10 | 100.0% | 100.0% | 100.0% | **1/4** |
+| `w/o Elastic SNR & KV Gate` | 5,457.8k | 42.6% | — | **$13.342** | — | 11 | 100.0% | 100.0% | 100.0% | 1/4 |
+| `w/o Pruner & Image Offload` | 6,583.1k | 73.6% | — | $8.832 | — | 13 | 100.0% | 100.0% | 100.0% | 0/4 |
+| `w/o FTS5 Push Recall` | 5,077.2k | 65.1% | — | $8.386 | — | 13 | 100.0% | 100.0% | **20.0%** | 0/4 |
+
+**B. LongMemEval-Compatible 60-Question Memory Suite** (`--offline-oracle`, 15 each: `knowledge-update`, `single-session-preference`, `multi-session`, `temporal-reasoning`; [`longmem_bench_v0.5.md`](./eval/reports/longmem_bench_v0.5.md)):
+
+| Arm | Answer Recall | Stale-Fact Exposure (Update Qs) | Clean Accuracy (`Answer ∧ ¬Stale`) | Avg Prompt Tok | Total Prompt Tok (Δ) |
+|---|---:|---:|---:|---:|---:|
+| `full-context` | 100.0% | 100.0% *(15/15)* | 75.0% | 4,825 | 289.5k *(base)* |
+| `sliding-window` *(last 4 turns)* | 0.0% | 0.0% | 0.0% | 1,268 | 76.1k *(-73.7%)* |
+| `naive-summary` | 0.0% | 0.0% | 0.0% | 106 | 6.4k *(-97.8%)* |
+| **`resido-v0.5`** | **100.0%** | **0.0% (0/15)** | **100.0%** | **118** | **7.1k (-97.5%)** |
 
 ### 1. Five-Arm Real-Trace Replay (4 Production Long Sessions · 118 Turns · 4,995 Steps)
 
@@ -239,7 +269,7 @@ See [`live_llm_eval_2026-12-04T15-06-59.md`](./eval/reports/live_llm_eval_2026-1
 | Production `sub-turn` Delta distillation | **7.8 s avg** *(down from 17.8 s / **-56%**, zero failures)* |
 | Single-file SQLite cold start | **4 KB · 27.5 ms** *(replaced 15,764 fragmented files / 209.5 MB)* |
 | Zero-copy Zstd frame rollback *(75.54 MB live log copy)* | **0 B copy on fold · `23.2 ms` rollback · `303.2 KB` tail (`-99.61%`, byte-identical restore)** |
-| Local automated verification | **80/80 syntax checks · 26/26 regression suites · 3/3 isolated tarball installs passing** |
+| Local automated verification | **94/94 syntax checks · 36/36 regression suites · 3/3 isolated tarball installs passing** |
 
 ---
 
@@ -278,16 +308,20 @@ git clone https://github.com/ziyingzhishang/resido.git
 cd resido
 pnpm install --offline
 
-# 1. Syntax check all 80 JS/MJS files + verify 5-language client.js bundle sync + Markdown links
+# 1. Syntax check all JS/MJS files + verify 5-language client.js bundle sync + Markdown links
 npm run check
 
-# 2. Run all 26 regression test suites (25 engine/DSH suites + MCP E2E stdio suite)
+# 2. Run all 36 regression test suites (35 engine/DSH suites + MCP E2E stdio suite)
 npm test
 
-# 3. Pack all 3 @resido/* tarballs & verify isolated /tmp consumer install + runtime
+# 3. Run public zero-PII 8-trace KV-billing & ablation benchmark + LongMemEval 60-Q benchmark
+npm run bench:public
+npm run bench:longmem
+
+# 4. Pack all 3 @resido/* tarballs & verify isolated /tmp consumer install + runtime
 npm run pack:verify
 
-# 4. Run the offline QA rubric oracle (zero API cost)
+# 5. Run the offline QA rubric oracle (zero API cost)
 npm run eval:offline
 ```
 

@@ -4,7 +4,43 @@
 
 本目录与 `@resido/core`、`@resido/mcp`、`@resido/dsh` 核心运行时及工作台 UI **完全解耦**，用于可复现的离线真实轨迹回放、端到端问答质量评估与多阶段连续蒸馏抗漂移评测。
 
-> **诚实口径声明**：本套件输出的所有净 Token 节省率均**严格扣除 Resido 自身蒸馏消耗的输入与输出 Token**。
+> **诚实口径声明**：本套件输出的所有净 Token 节省率均**严格扣除 Resido 自身蒸馏消耗的输入与输出 Token**；其中 `public_bench.mjs` 进一步按步仿真**精确最长公共前缀（LCP）KV Cache 计费**（含缓存命中折扣与冷重建写入溢价），覆盖 DeepSeek-V3、Claude Sonnet 4 与 GPT-4.1 三套公开定价。
+
+---
+
+## 0. 公开零依赖 8 场景基准与单模块消融套件（`public_bench.mjs`）
+
+无需任何本地私有会话，直接基于仓库内提交的 **8 条零 PII 工程轨迹**（[`eval/fixtures/public_traces.json`](./fixtures/public_traces.json)）调用真实 `@resido/core` 与 `@resido/dsh` 引擎确定性复现：
+
+- **5 臂主对照**：`raw-full`、`official-50%-wall`、`cadence-6`、`resido-v0.6-legacy`、`resido-v0.5`
+- **5 项单模块消融**：去 Tier 0.5、去语义水线（退化 FIFO）、去窗口弹性与 KV 门槛、去轮内 Pruner/多模态卸载、去 FTS5 Push 召回
+- **全维客观指标**：净 Prompt Token、KV Cache 真实命中率、三模型 KV 修正美元成本、撞墙次数、LP-FTR、PCR、CSR、Recall@4 与 Re-read Miss 误杀回读率。
+
+```bash
+npm run bench:public
+# 或：node eval/public_bench.mjs
+```
+
+最新确定性实测报告：[`public_bench_v0.5.md`](./reports/public_bench_v0.5.md)。
+
+---
+
+## 0.5. LongMemEval 标准化长程记忆评测适配器（`longmem_bench.mjs`）
+
+直接兼容官方 **LongMemEval-S** 数据集格式（`--dataset /path/to/longmemeval_s.json`），并内置 **60 题公开工程长程记忆测试集**（[`eval/fixtures/longmem_mini_60.json`](./fixtures/longmem_mini_60.json)：知识更新 / 硬约束偏好 / 跨会话综合 / 时序执行状态各 15 题），四臂对照 `Full-Context`、`Sliding-Window`、`Naive-Summary` 与 `Resido v0.5.0`：
+
+```bash
+# 离线确定性上下文保真与陈旧事实洁净度校验（零 API 成本）
+npm run bench:longmem
+
+# 真网多模型端到端评分（支持官方 LongMemEval-S 500 题）
+RESIDO_EVAL_API_URL="https://<endpoint>/v1/chat/completions" \
+RESIDO_EVAL_API_KEY="<your-key>" \
+RESIDO_EVAL_MODEL="deepseek-chat" \
+  node eval/longmem_bench.mjs --live --dataset eval/fixtures/longmem_mini_60.json
+```
+
+最新确定性实测报告：[`longmem_bench_v0.5.md`](./reports/longmem_bench_v0.5.md)。
 
 ---
 

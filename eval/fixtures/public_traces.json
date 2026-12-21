@@ -1,0 +1,312 @@
+{
+  "schemaVersion": "1.0",
+  "description": "Resido v0.5.0 public zero-PII reproducible benchmark suite: 8 realistic multi-turn AI agent engineering traces covering high-SNR Q&A, multi-step plan/todo refactoring, 1M tool storm, 128K single-turn burst, 3-phase constraint evolution, multimodal UI debugging, re-read trap, and tail-heavy late burst.",
+  "pricingModels": [
+    {
+      "id": "deepseek-v3",
+      "label": "DeepSeek-V3 (deepseek-chat)",
+      "inputPerM": 0.27,
+      "cacheReadPerM": 0.07,
+      "cacheWritePerM": 0.27,
+      "outputPerM": 1.10,
+      "notes": "Published API pricing (74% automatic prefix cache discount, no cache-write surcharge)"
+    },
+    {
+      "id": "claude-sonnet-4",
+      "label": "Claude Sonnet 4",
+      "inputPerM": 3.00,
+      "cacheReadPerM": 0.30,
+      "cacheWritePerM": 3.75,
+      "outputPerM": 15.00,
+      "notes": "Published API pricing (90% cache read discount, 1.25x cache write surcharge — strictest KV test)"
+    },
+    {
+      "id": "gpt-4.1",
+      "label": "GPT-4.1",
+      "inputPerM": 2.00,
+      "cacheReadPerM": 0.50,
+      "cacheWritePerM": 2.00,
+      "outputPerM": 8.00,
+      "notes": "Published API pricing (75% automatic prompt cache discount)"
+    }
+  ],
+  "traces": [
+    {
+      "id": "short-qa-200k",
+      "title": "High-SNR Short Q&A (200K)",
+      "archetype": "low-pressure-guard",
+      "contextWindow": 200000,
+      "description": "10 concise architecture Q&A turns with occasional small file reads. Tests zero false-folds (LP-FTR = 0) and zero unnecessary KV invalidation.",
+      "constraints": [
+        { "id": "c-qa-1", "slot": "constraint", "locked": true, "text": "All HTTP retries must cap exponential backoff at 2500ms with idempotency keys." }
+      ],
+      "recallQueries": [],
+      "turns": [
+        { "turn": 1, "user": "Review retry timeout and idempotency key conventions in src/http/client_1.js.", "steps": [{ "tool": "read_file", "path": "src/http/client_1.js", "lines": 18, "kind": "code", "reply": "Verified client_1.js: backoff ceiling is 2500ms and idempotency key prefix is enforced." }] },
+        { "turn": 2, "user": "Does the circuit breaker reset half-open after 30s?", "steps": [{ "reply": "Yes, half-open probe opens after 30s with max 2 concurrent probe requests." }] },
+        { "turn": 3, "user": "Confirm whether streaming responses bypass gzip middleware.", "steps": [{ "reply": "SSE responses explicitly set Content-Encoding: identity and bypass gzip." }] },
+        { "turn": 4, "user": "Check src/http/client_4.js error classification for 429 vs 503.", "steps": [{ "tool": "read_file", "path": "src/http/client_4.js", "lines": 20, "kind": "code", "reply": "429 honors Retry-After header; 503 uses jittered exponential backoff capped at 2500ms." }] },
+        { "turn": 5, "user": "Should request IDs propagate across internal RPC hops?", "steps": [{ "reply": "Yes, X-Request-Id is forwarded via AsyncLocalStorage context." }] },
+        { "turn": 6, "user": "Explain how connection pool starvation is alerted.", "steps": [{ "reply": "Emits pool_wait_ms histogram and alerts when p99 exceeds 150ms for 3 minutes." }] },
+        { "turn": 7, "user": "Verify TLS minimum version in src/http/tls_config.js.", "steps": [{ "tool": "read_file", "path": "src/http/tls_config.js", "lines": 16, "kind": "code", "reply": "minVersion is TLSv1.3 with ALPN h2 enabled." }] },
+        { "turn": 8, "user": "Are request body logs redacted for Authorization headers?", "steps": [{ "reply": "Authorization, Cookie, and X-Api-Key headers are stripped before structured logging." }] },
+        { "turn": 9, "user": "Confirm shutdown drain timeout for active HTTP workers.", "steps": [{ "reply": "Graceful SIGTERM drain waits up to 15 seconds before force-closing keep-alive sockets." }] },
+        { "turn": 10, "user": "Summarize the retry ceiling and TLS policy.", "steps": [{ "reply": "Retry ceiling 2500ms with idempotency keys; TLSv1.3 minimum across all workers." }] }
+      ]
+    },
+    {
+      "id": "todo-refactor-200k",
+      "title": "Multi-Step Refactor + Todo/PLAN.md (200K)",
+      "archetype": "execution-state-continuity",
+      "contextWindow": 200000,
+      "description": "12-turn auth & cache refactoring with todo_write updates, PLAN.md checklist, grep diagnostics, and large test logs. Tests PCR, semantic protection, and net KV cost.",
+      "constraints": [
+        { "id": "c-ref-1", "slot": "constraint", "locked": true, "text": "Never introduce synchronous filesystem or child_process calls on the request hot path." },
+        { "id": "c-ref-2", "slot": "constraint", "locked": false, "autoProtected": true, "text": "Preserve backwards-compatible JWT kid header rotation during rollout." }
+      ],
+      "recallQueries": [
+        { "atTurn": 10, "query": "What was the exact race condition file and line in refreshToken from earlier grep?", "expectToken": "auth_2.js:42", "archiveSlot": "decision", "archiveContent": "Grep pinpointed refreshToken race condition in src/auth_2.js:42 caused by concurrent rotation without mutex.", "archiveTags": ["refreshToken", "auth_2.js:42", "race-condition"] },
+        { "atTurn": 12, "query": "Which cache invalidation key namespace did we decide on for JWT revocation?", "expectToken": "jwt:revoked:v2", "archiveSlot": "decision", "archiveContent": "Decided to namespace JWT revocation entries under jwt:revoked:v2 with 900s TTL.", "archiveTags": ["jwt:revoked:v2", "cache", "invalidation"] }
+      ],
+      "turns": [
+        { "turn": 1, "user": "Start refactoring the auth & cache subsystem according to PLAN.md and track milestones via todo_write.", "steps": [
+          { "tool": "todo_write", "todos": [{ "id": "1", "content": "Audit JWT verification chain", "status": "completed" }, { "id": "2", "content": "Fix refresh token concurrency race", "status": "in_progress" }, { "id": "3", "content": "Refactor revocation cache TTL", "status": "pending" }, { "id": "4", "content": "Run full concurrency regression suite", "status": "pending" }], "reply": "Initialized execution checklist." },
+          { "tool": "read_file", "path": "/repo/PLAN.md", "kind": "plan_doc", "lines": 150, "reply": "Loaded PLAN.md with phase checklists." },
+          { "tool": "bash", "cmd": "pnpm test --filter auth", "kind": "bulk_log", "lines": 540, "reply": "Baseline test output captured." }
+        ] },
+        { "turn": 2, "user": "Locate all refreshToken race sites across src/auth.", "steps": [
+          { "tool": "grep", "path": "src/auth_2.js", "kind": "high_signal", "lines": 95, "marker": "TypeError: src/auth_2.js:42 race condition in refreshToken()", "reply": "Located race condition at src/auth_2.js:42." },
+          { "tool": "bash", "cmd": "pnpm test --filter auth-race", "kind": "bulk_log", "lines": 580, "reply": "Reproduced race failure under 16 concurrent clients." }
+        ] },
+        { "turn": 3, "user": "Add single-flight lock around token rotation and re-run tests.", "steps": [
+          { "tool": "grep", "path": "src/auth_3.js", "kind": "high_signal", "lines": 85, "reply": "Verified lock call sites." },
+          { "tool": "bash", "cmd": "pnpm test --filter auth", "kind": "bulk_log", "lines": 600, "reply": "Single-flight lock eliminated duplicate token issuance." }
+        ] },
+        { "turn": 4, "user": "Check revocation cache key prefix and TTL behavior.", "steps": [
+          { "tool": "bash", "cmd": "pnpm test --filter cache", "kind": "bulk_log", "lines": 580, "reply": "Decided on jwt:revoked:v2 namespace with 900s TTL." }
+        ] },
+        { "turn": 5, "user": "Verify backwards-compatible kid header lookup for legacy tokens.", "steps": [
+          { "tool": "grep", "path": "src/jwt_kid.js", "kind": "high_signal", "lines": 80, "reply": "Legacy kid fallback intact." },
+          { "tool": "bash", "cmd": "pnpm test --filter jwt", "kind": "bulk_log", "lines": 560, "reply": "All legacy kid test vectors pass." }
+        ] },
+        { "turn": 6, "user": "Update todo progress and start revocation cache refactor.", "steps": [
+          { "tool": "todo_write", "todos": [{ "id": "1", "content": "Audit JWT verification chain", "status": "completed" }, { "id": "2", "content": "Fix refresh token concurrency race", "status": "completed" }, { "id": "3", "content": "Refactor revocation cache TTL", "status": "in_progress" }, { "id": "4", "content": "Run full concurrency regression suite", "status": "pending" }], "reply": "Marked item 2 completed, item 3 in progress." },
+          { "tool": "bash", "cmd": "pnpm test --filter revocation", "kind": "bulk_log", "lines": 620, "reply": "Revocation cache migration underway." }
+        ] },
+        { "turn": 7, "user": "Benchmark memory footprint of bounded LRU revocation map.", "steps": [
+          { "tool": "bash", "cmd": "node scripts/bench-cache.mjs", "kind": "bulk_log", "lines": 620, "reply": "Heap stays under 18MB at 100k revoked entries." }
+        ] },
+        { "turn": 8, "user": "Audit hot path for any accidental sync IO.", "steps": [
+          { "tool": "grep", "path": "src/auth_index.js", "kind": "high_signal", "lines": 90, "reply": "Confirmed zero readFileSync/execFileSync on hot path." },
+          { "tool": "bash", "cmd": "pnpm lint && pnpm typecheck", "kind": "bulk_log", "lines": 560, "reply": "Lint and typecheck clean." }
+        ] },
+        { "turn": 9, "user": "Wire graceful cache warm-up on worker startup.", "steps": [
+          { "tool": "bash", "cmd": "pnpm test --filter startup", "kind": "bulk_log", "lines": 600, "reply": "Warm-up finishes in 42ms." }
+        ] },
+        { "turn": 10, "user": "Cross-check the earlier refreshToken race location before finalizing release notes.", "steps": [
+          { "tool": "bash", "cmd": "pnpm test --filter integration", "kind": "bulk_log", "lines": 580, "reply": "Confirmed fix directly addresses src/auth_2.js:42 race." }
+        ] },
+        { "turn": 11, "user": "Run full concurrency stress suite.", "steps": [
+          { "tool": "todo_write", "todos": [{ "id": "1", "content": "Audit JWT verification chain", "status": "completed" }, { "id": "2", "content": "Fix refresh token concurrency race", "status": "completed" }, { "id": "3", "content": "Refactor revocation cache TTL", "status": "completed" }, { "id": "4", "content": "Run full concurrency regression suite", "status": "in_progress" }], "reply": "Updated todo progress to final verification stage." },
+          { "tool": "bash", "cmd": "pnpm test:stress", "kind": "bulk_log", "lines": 640, "reply": "10,000 concurrent rotations passed with zero errors." }
+        ] },
+        { "turn": 12, "user": "Finalize release checklist and confirm revocation namespace.", "steps": [
+          { "reply": "All 4 milestones complete; jwt:revoked:v2 namespace verified and zero sync IO on hot path." }
+        ] }
+      ]
+    },
+    {
+      "id": "mega-1m-toolstorm",
+      "title": "1M Context Low-Waterline + Single-Turn Storm (1M)",
+      "archetype": "window-elastic-1m",
+      "contextWindow": 1000000,
+      "description": "12-turn monorepo analysis in a 1M context window: gentle background work in turns 1-7 (<18% pressure) followed by a 7-step 60K tool storm on Turn 8. Tests Window-Elastic SNR and early compound sub-turn protection.",
+      "constraints": [
+        { "id": "c-1m-1", "slot": "constraint", "locked": true, "text": "Do not modify public ABI exports in packages/sdk-core." }
+      ],
+      "recallQueries": [],
+      "turns": [
+        { "turn": 1, "user": "Scan monorepo package graph batch 1.", "steps": [{ "tool": "bash", "cmd": "scan_pkg 1", "kind": "bulk_log", "lines": 820, "reply": "Batch 1 scanned." }] },
+        { "turn": 2, "user": "Scan monorepo package graph batch 2.", "steps": [{ "tool": "bash", "cmd": "scan_pkg 2", "kind": "bulk_log", "lines": 820, "reply": "Batch 2 scanned." }] },
+        { "turn": 3, "user": "Scan monorepo package graph batch 3.", "steps": [{ "tool": "bash", "cmd": "scan_pkg 3", "kind": "bulk_log", "lines": 820, "reply": "Batch 3 scanned." }] },
+        { "turn": 4, "user": "Scan monorepo package graph batch 4.", "steps": [{ "tool": "bash", "cmd": "scan_pkg 4", "kind": "bulk_log", "lines": 820, "reply": "Batch 4 scanned." }] },
+        { "turn": 5, "user": "Scan monorepo package graph batch 5.", "steps": [{ "tool": "bash", "cmd": "scan_pkg 5", "kind": "bulk_log", "lines": 820, "reply": "Batch 5 scanned." }] },
+        { "turn": 6, "user": "Scan monorepo package graph batch 6.", "steps": [{ "tool": "bash", "cmd": "scan_pkg 6", "kind": "bulk_log", "lines": 820, "reply": "Batch 6 scanned." }] },
+        { "turn": 7, "user": "Scan monorepo package graph batch 7.", "steps": [{ "tool": "bash", "cmd": "scan_pkg 7", "kind": "bulk_log", "lines": 820, "reply": "Batch 7 scanned." }] },
+        { "turn": 8, "user": "Deep-audit all 7 workspace build graphs and transitive lockfile diffs in one pass.", "steps": [
+          { "tool": "bash", "cmd": "audit_dep 1", "kind": "bulk_log", "lines": 960, "reply": "Audited dep partition 1." },
+          { "tool": "bash", "cmd": "audit_dep 2", "kind": "bulk_log", "lines": 960, "reply": "Audited dep partition 2." },
+          { "tool": "bash", "cmd": "audit_dep 3", "kind": "bulk_log", "lines": 960, "reply": "Audited dep partition 3." },
+          { "tool": "bash", "cmd": "audit_dep 4", "kind": "bulk_log", "lines": 960, "reply": "Audited dep partition 4." },
+          { "tool": "bash", "cmd": "audit_dep 5", "kind": "bulk_log", "lines": 960, "reply": "Audited dep partition 5." },
+          { "tool": "bash", "cmd": "audit_dep 6", "kind": "bulk_log", "lines": 960, "reply": "Audited dep partition 6." },
+          { "tool": "bash", "cmd": "audit_dep 7", "kind": "bulk_log", "lines": 960, "reply": "Completed all 7 workspace partitions." }
+        ] },
+        { "turn": 9, "user": "Check circular dependency findings from partition 4.", "steps": [{ "tool": "bash", "cmd": "scan_pkg 9", "kind": "bulk_log", "lines": 760, "reply": "No cycle touches sdk-core." }] },
+        { "turn": 10, "user": "Verify ABI export snapshot for packages/sdk-core.", "steps": [{ "tool": "bash", "cmd": "pnpm abi:check", "kind": "bulk_log", "lines": 760, "reply": "ABI snapshot matches 100%." }] },
+        { "turn": 11, "user": "Generate dependency upgrade plan.", "steps": [{ "tool": "bash", "cmd": "scan_pkg 11", "kind": "bulk_log", "lines": 720, "reply": "Upgrade plan drafted." }] },
+        { "turn": 12, "user": "Confirm final safety summary.", "steps": [{ "reply": "sdk-core ABI untouched; all 7 workspace partitions clean." }] }
+      ]
+    },
+    {
+      "id": "subturn-burst-128k",
+      "title": "128K Intra-Turn Debugging Burst (128K)",
+      "archetype": "intra-turn-wall-avoidance",
+      "contextWindow": 128000,
+      "description": "6-turn debugging trace in a tight 128K window where Turn 3 executes 12 consecutive diagnostic tool calls (~95K raw tok inside one turn). Tests Intra-Turn Pruner wall avoidance.",
+      "constraints": [
+        { "id": "c-burst-1", "slot": "constraint", "locked": true, "text": "Target latency budget for SQLite WAL checkpoint is under 5ms p95." }
+      ],
+      "recallQueries": [],
+      "turns": [
+        { "turn": 1, "user": "Investigate sporadic WAL checkpoint stalls in ledger_store.", "steps": [{ "tool": "bash", "cmd": "sqlite3 --stats", "kind": "bulk_log", "lines": 320, "reply": "Initial WAL stats collected." }] },
+        { "turn": 2, "user": "Capture lock contention traces during bulk insert.", "steps": [{ "tool": "bash", "cmd": "node scripts/profile-wal.mjs", "kind": "bulk_log", "lines": 360, "reply": "Detected checkpoint stall spikes up to 38ms." }] },
+        { "turn": 3, "user": "Run full 12-step bisect across WAL busy_timeout, page_size, and synchronous modes.", "steps": [
+          { "tool": "bash", "cmd": "bisect_wal 1", "kind": "bulk_log", "lines": 720, "reply": "Bisect 1 complete." },
+          { "tool": "bash", "cmd": "bisect_wal 2", "kind": "bulk_log", "lines": 720, "reply": "Bisect 2 complete." },
+          { "tool": "bash", "cmd": "bisect_wal 3", "kind": "bulk_log", "lines": 720, "reply": "Bisect 3 complete." },
+          { "tool": "bash", "cmd": "bisect_wal 4", "kind": "bulk_log", "lines": 720, "reply": "Bisect 4 complete." },
+          { "tool": "bash", "cmd": "bisect_wal 5", "kind": "bulk_log", "lines": 720, "reply": "Bisect 5 complete." },
+          { "tool": "bash", "cmd": "bisect_wal 6", "kind": "bulk_log", "lines": 720, "reply": "Bisect 6 complete." },
+          { "tool": "bash", "cmd": "bisect_wal 7", "kind": "bulk_log", "lines": 720, "reply": "Bisect 7 complete." },
+          { "tool": "bash", "cmd": "bisect_wal 8", "kind": "bulk_log", "lines": 720, "reply": "Bisect 8 complete." },
+          { "tool": "bash", "cmd": "bisect_wal 9", "kind": "bulk_log", "lines": 720, "reply": "Bisect 9 complete." },
+          { "tool": "bash", "cmd": "bisect_wal 10", "kind": "bulk_log", "lines": 720, "reply": "Bisect 10 complete." },
+          { "tool": "bash", "cmd": "bisect_wal 11", "kind": "bulk_log", "lines": 720, "reply": "Bisect 11 complete." },
+          { "tool": "bash", "cmd": "bisect_wal 12", "kind": "bulk_log", "lines": 720, "reply": "Bisect isolated PASSIVE checkpoint + 4096 page_size = 2.1ms p95." }
+        ] },
+        { "turn": 4, "user": "Apply PASSIVE WAL checkpoint mode and verify under load.", "steps": [{ "tool": "bash", "cmd": "node scripts/verify-wal.mjs", "kind": "bulk_log", "lines": 420, "reply": "p95 WAL checkpoint dropped to 2.1ms." }] },
+        { "turn": 5, "user": "Confirm crash recovery integrity after simulated SIGKILL.", "steps": [{ "tool": "bash", "cmd": "node scripts/crash-test.mjs", "kind": "bulk_log", "lines": 380, "reply": "Zero corrupted pages across 200 SIGKILL runs." }] },
+        { "turn": 6, "user": "Summarize the WAL fix and latency budget.", "steps": [{ "reply": "PASSIVE WAL checkpoint achieves 2.1ms p95, well within the 5ms p95 latency budget." }] }
+      ]
+    },
+    {
+      "id": "constraint-evolution-128k",
+      "title": "3-Phase Constraint Evolution & Deep Recall (128K)",
+      "archetype": "memory-and-recall",
+      "contextWindow": 128000,
+      "description": "14-turn evolution where hard constraints are set in Turn 1, updated in Turn 6, and queried across 10+ heavy noisy turns. Tests CSR and Push Recall@4.",
+      "constraints": [
+        { "id": "c-ev-1", "slot": "constraint", "locked": true, "text": "Never expose raw API keys or bearer tokens in audit logs or error payloads." },
+        { "id": "c-ev-2", "slot": "constraint", "locked": true, "text": "All schema migrations must be idempotent and zero-downtime." },
+        { "id": "c-ev-3", "slot": "constraint", "locked": false, "autoProtected": true, "text": "Use port 8443 for internal metrics listener (superseding legacy port 9090)." }
+      ],
+      "recallQueries": [
+        { "atTurn": 10, "query": "What exact busy_timeout and database file size did we record during SQLite migration?", "expectToken": "busy_timeout=5000ms", "archiveSlot": "decision", "archiveContent": "Migrated 15,764 loose files (209MB) into single SQLite WAL ledger.db with busy_timeout=5000ms, shrinking disk size to 1.99MB.", "archiveTags": ["busy_timeout=5000ms", "ledger.db", "sqlite"] },
+        { "atTurn": 12, "query": "How did we bring gate latency from 74ms p95 down to 1ms?", "expectToken": "256-slot LRU", "archiveSlot": "decision", "archiveContent": "Optimized gate.js with head-1600+tail-400 sampling, 256-slot LRU tfCache, and cosineSet early-exit, cutting p95 from 74ms to 1ms.", "archiveTags": ["gate.js", "256-slot LRU", "latency"] },
+        { "atTurn": 14, "query": "Which port replaces legacy 9090 for the internal metrics listener?", "expectToken": "8443", "archiveSlot": "constraint", "archiveContent": "Updated internal metrics listener to port 8443, superseding legacy port 9090.", "archiveTags": ["port", "8443", "metrics"] }
+      ],
+      "turns": [
+        { "turn": 1, "user": "Set security & migration guardrails: redact bearer tokens everywhere, zero-downtime idempotent schema migrations.", "steps": [{ "tool": "bash", "cmd": "audit_init", "kind": "bulk_log", "lines": 420, "reply": "Recorded constraints and baseline audit." }] },
+        { "turn": 2, "user": "Migrate loose JSON files into SQLite WAL ledger.db.", "steps": [{ "tool": "bash", "cmd": "migrate_sqlite", "kind": "bulk_log", "lines": 560, "reply": "Migrated 15,764 files to ledger.db with busy_timeout=5000ms (1.99MB)." }] },
+        { "turn": 3, "user": "Profile gate.js CPU hotspots under 50-turn load.", "steps": [{ "tool": "bash", "cmd": "profile_gate", "kind": "bulk_log", "lines": 560, "reply": "Found TF vector recomputation causing 74ms p95." }] },
+        { "turn": 4, "user": "Add 256-slot LRU tfCache and sampled TF windows to gate.js.", "steps": [{ "tool": "bash", "cmd": "bench_gate", "kind": "bulk_log", "lines": 540, "reply": "Gate latency dropped to 0.94ms avg / 1ms p95." }] },
+        { "turn": 5, "user": "Verify secret redaction regexes against JWT and sk- tokens.", "steps": [{ "tool": "bash", "cmd": "test_redact", "kind": "bulk_log", "lines": 520, "reply": "All token formats redacted cleanly." }] },
+        { "turn": 6, "user": "Requirement update: move internal metrics listener from legacy port 9090 to port 8443.", "steps": [{ "tool": "bash", "cmd": "update_metrics_port", "kind": "bulk_log", "lines": 540, "reply": "Switched metrics listener to port 8443, deprecating 9090." }] },
+        { "turn": 7, "user": "Run schema v10 -> v12 upgrade replay test.", "steps": [{ "tool": "bash", "cmd": "test_migrations", "kind": "bulk_log", "lines": 560, "reply": "Repeated migrations are 100% idempotent." }] },
+        { "turn": 8, "user": "Stress-test FTS5 query sanitizer with special punctuation.", "steps": [{ "tool": "bash", "cmd": "test_fts5", "kind": "bulk_log", "lines": 540, "reply": "Zero FTS5 syntax errors across 500 fuzz queries." }] },
+        { "turn": 9, "user": "Check memory usage after 4 hours of continuous operation.", "steps": [{ "tool": "bash", "cmd": "check_rss", "kind": "bulk_log", "lines": 540, "reply": "RSS flat at 112MB with zero leaks." }] },
+        { "turn": 10, "user": "Double-check our SQLite busy_timeout and disk footprint from Phase 1.", "steps": [{ "tool": "bash", "cmd": "check_db_size", "kind": "bulk_log", "lines": 480, "reply": "Confirmed busy_timeout=5000ms and 1.99MB DB size." }] },
+        { "turn": 11, "user": "Audit error handlers to verify no API keys leak on HTTP 500.", "steps": [{ "tool": "bash", "cmd": "test_error_mask", "kind": "bulk_log", "lines": 520, "reply": "Error payloads masked properly." }] },
+        { "turn": 12, "user": "Document the gate.js latency optimization for the changelog.", "steps": [{ "tool": "bash", "cmd": "gen_changelog", "kind": "bulk_log", "lines": 480, "reply": "Documented 256-slot LRU tfCache and 1ms p95 gate latency." }] },
+        { "turn": 13, "user": "Run final pre-release smoke tests.", "steps": [{ "tool": "bash", "cmd": "pnpm test", "kind": "bulk_log", "lines": 540, "reply": "All smoke suites green." }] },
+        { "turn": 14, "user": "Confirm metrics listener port and security guardrails before deploy.", "steps": [{ "reply": "Metrics port 8443 active; bearer token redaction and idempotent migrations verified." }] }
+      ]
+    },
+    {
+      "id": "multimodal-ui-debug-200k",
+      "title": "Multimodal Browser UI Debugging (200K)",
+      "archetype": "multimodal-image-offload",
+      "contextWindow": 200000,
+      "description": "10-turn UI debugging session with 1 user-uploaded reference mockup (must NEVER be offloaded) and 12 consumed browser tool screenshots (~1,600 vision tok each) plus DOM snapshots.",
+      "constraints": [
+        { "id": "c-ui-1", "slot": "constraint", "locked": true, "text": "Keep user reference mockup image attached; never offload user-uploaded images." }
+      ],
+      "recallQueries": [],
+      "turns": [
+        { "turn": 1, "user": "Match the attached design mockup for the cockpit top KPI bar.", "userImage": true, "steps": [
+          { "tool": "browser_screenshot", "kind": "tool_image", "images": 2, "lines": 180, "reply": "Captured initial desktop & narrow viewport screenshots." }
+        ] },
+        { "turn": 2, "user": "Inspect flexbox wrapping on 420px narrow drawer.", "steps": [
+          { "tool": "browser_screenshot", "kind": "tool_image", "images": 2, "lines": 220, "reply": "Found badge overflow pushing action buttons off-screen." }
+        ] },
+        { "turn": 3, "user": "Switch guardrail labels to icon badges and re-capture.", "steps": [
+          { "tool": "browser_screenshot", "kind": "tool_image", "images": 2, "lines": 220, "reply": "Badges aligned on bottom meta row." }
+        ] },
+        { "turn": 4, "user": "Test hover-only action buttons at 360px and 720px.", "steps": [
+          { "tool": "browser_screenshot", "kind": "tool_image", "images": 2, "lines": 240, "reply": "Zero ghost height confirmed on both widths." }
+        ] },
+        { "turn": 5, "user": "Verify split-track SNR chart rendering on dark theme.", "steps": [
+          { "tool": "browser_screenshot", "kind": "tool_image", "images": 2, "lines": 260, "reply": "Dark theme contrast ratio exceeds 4.5:1." }
+        ] },
+        { "turn": 6, "user": "Capture final light/dark comparison screenshots.", "steps": [
+          { "tool": "browser_screenshot", "kind": "tool_image", "images": 2, "lines": 220, "reply": "Both themes match the original reference mockup." }
+        ] },
+        { "turn": 7, "user": "Run DOM accessibility audit.", "steps": [{ "tool": "bash", "cmd": "pnpm test:a11y", "kind": "bulk_log", "lines": 420, "reply": "Zero critical a11y violations." }] },
+        { "turn": 8, "user": "Check i18n text expansion in Japanese and English locales.", "steps": [{ "tool": "bash", "cmd": "pnpm test:i18n", "kind": "bulk_log", "lines": 380, "reply": "No clipped labels across all 5 locales." }] },
+        { "turn": 9, "user": "Verify SVG sparkline resize observer under rapid drag.", "steps": [{ "tool": "bash", "cmd": "pnpm test:resize", "kind": "bulk_log", "lines": 340, "reply": "Zero layout thrashing observed." }] },
+        { "turn": 10, "user": "Sign off UI polish against reference mockup.", "steps": [{ "reply": "All visual checks match user reference mockup." }] }
+      ]
+    },
+    {
+      "id": "re-read-trap-200k",
+      "title": "Semantic Utility vs Re-Read Trap (200K)",
+      "archetype": "false-prune-re-read-miss",
+      "contextWindow": 200000,
+      "description": "Single-turn & multi-turn refactor where high-signal grep/diff & plan files are intentionally re-referenced within 2-4 steps inside the same debugging wave amidst huge disposable bash build logs. Directly isolates False-Prune Re-read Miss Rate.",
+      "constraints": [
+        { "id": "c-rr-1", "slot": "constraint", "locked": true, "text": "Do not break existing checkpoint hydration schema backwards compatibility." }
+      ],
+      "recallQueries": [],
+      "turns": [
+        { "turn": 1, "user": "Audit ledger_engine.js and schema_migrator.js against ARCHITECTURE.md, run build/test/bundle diagnostics, and patch both files.", "steps": [
+          { "tool": "read_file", "path": "/repo/ARCHITECTURE.md", "kind": "plan_doc", "lines": 160, "reply": "Loaded architecture plan." },
+          { "tool": "grep", "path": "src/ledger_engine.js", "kind": "high_signal", "lines": 220, "marker": "AssertionError: ledger_engine.js:112 checkpoint schema mismatch", "reply": "Found key error trace in src/ledger_engine.js." },
+          { "tool": "git_diff", "path": "src/schema_migrator.js", "kind": "high_signal", "lines": 220, "marker": "DIFF_SCHEMA_MIGRATOR_V12_GUARD_TOKEN", "reply": "Reviewed schema migrator diff." },
+          { "tool": "bash", "cmd": "pnpm build:all", "kind": "bulk_log", "lines": 320, "reply": "Full build log captured." },
+          { "tool": "bash", "cmd": "pnpm test --verbose", "kind": "bulk_log", "lines": 340, "reply": "Verbose test suite output recorded." },
+          { "tool": "bash", "cmd": "pnpm bundle:analyze", "kind": "bulk_log", "lines": 320, "reply": "Bundle analyzer dump recorded." },
+          { "tool": "bash", "cmd": "pnpm coverage:report", "kind": "bulk_log", "lines": 300, "reply": "Coverage table captured." },
+          { "tool": "bash", "cmd": "pnpm lint:verbose", "kind": "bulk_log", "lines": 260, "reply": "Lint output captured." },
+          { "tool": "read_file", "path": "src/ledger_engine.js", "conditionalReRead": true, "needMarker": "ledger_engine.js:112", "lines": 140, "kind": "code", "reply": "Applied migration patch using exact error trace from ledger_engine.js." },
+          { "tool": "read_file", "path": "src/schema_migrator.js", "conditionalReRead": true, "needMarker": "DIFF_SCHEMA_MIGRATOR_V12_GUARD_TOKEN", "lines": 140, "kind": "code", "reply": "Confirmed schema_migrator.js compatibility." },
+          { "tool": "read_file", "path": "/repo/ARCHITECTURE.md", "conditionalReRead": true, "needMarker": "Phase 2: Verification & Rollout", "lines": 120, "kind": "plan_doc", "reply": "Verified architecture checklist." }
+        ] },
+        { "turn": 2, "user": "Now inspect src/query_planner.js diagnostics alongside verbose benchmark dumps and patch the planner.", "steps": [
+          { "tool": "grep", "path": "src/query_planner.js", "kind": "high_signal", "lines": 220, "marker": "TypeError: query_planner.js:88 null index bound", "reply": "Captured query planner trace." },
+          { "tool": "bash", "cmd": "pnpm bench:raw", "kind": "bulk_log", "lines": 320, "reply": "Benchmark stdout logged." },
+          { "tool": "bash", "cmd": "pnpm trace:dump", "kind": "bulk_log", "lines": 320, "reply": "Trace dump logged." },
+          { "tool": "bash", "cmd": "pnpm test --filter migration", "kind": "bulk_log", "lines": 300, "reply": "Migration tests green." },
+          { "tool": "bash", "cmd": "pnpm profile:cpu", "kind": "bulk_log", "lines": 280, "reply": "CPU profile logged." },
+          { "tool": "read_file", "path": "src/query_planner.js", "conditionalReRead": true, "needMarker": "query_planner.js:88", "lines": 130, "kind": "code", "reply": "Fixed null index bound in query_planner.js." },
+          { "tool": "bash", "cmd": "pnpm test --filter planner", "kind": "bulk_log", "lines": 220, "reply": "Planner suite passes." }
+        ] }
+      ]
+    },
+    {
+      "id": "tail-heavy-turn-200k",
+      "title": "Penultimate Tail Burst Risk (200K)",
+      "archetype": "tail-unpaid-honesty",
+      "contextWindow": 200000,
+      "description": "8-turn session where turns 1-5 are light, Turn 6-7 produce a heavy dump right before the session ends on Turn 8. Honestly measures tail-unpaid KV break-even risk.",
+      "constraints": [
+        { "id": "c-tail-1", "slot": "constraint", "locked": true, "text": "Report exact failing test IDs before closing." }
+      ],
+      "recallQueries": [],
+      "turns": [
+        { "turn": 1, "user": "Check current CI status.", "steps": [{ "reply": "All pipelines green except nightly perf job." }] },
+        { "turn": 2, "user": "Inspect nightly perf config.", "steps": [{ "tool": "read_file", "path": "ci/perf.yml", "lines": 35, "kind": "code", "reply": "Timeout is set to 120s." }] },
+        { "turn": 3, "user": "Check recent commits touching serializer.", "steps": [{ "reply": "2 commits touched JSON streaming buffer size." }] },
+        { "turn": 4, "user": "Confirm Node version on CI runners.", "steps": [{ "reply": "Node 24.3.0 LTS." }] },
+        { "turn": 5, "user": "Prepare perf repro command.", "steps": [{ "reply": "Ready to run node scripts/perf-repro.mjs." }] },
+        { "turn": 6, "user": "Run perf repro and capture full flamegraph dump.", "steps": [
+          { "tool": "bash", "cmd": "node scripts/perf-repro.mjs --dump", "kind": "bulk_log", "lines": 1100, "reply": "Captured flamegraph dump 1." }
+        ] },
+        { "turn": 7, "user": "Run second pass with heap snapshot enabled.", "steps": [
+          { "tool": "bash", "cmd": "node scripts/perf-repro.mjs --heap", "kind": "bulk_log", "lines": 1200, "reply": "Captured heap dump 2; identified buffer allocation regression in test #412." }
+        ] },
+        { "turn": 8, "user": "Report the failing test ID and wrap up.", "steps": [{ "reply": "Failing test ID is #412 due to streaming buffer allocation regression." }] }
+      ]
+    }
+  ]
+}

@@ -1239,6 +1239,17 @@ export function createDistiller(opts) {
       }
       if (v2Store) {
         try {
+          const snrBefore = (snap && snap.snr && Number.isFinite(Number(snap.snr.snr)))
+            ? Number(snap.snr.snr) : null;
+          let snrAfter = null;
+          try {
+            const postNodes = Array.from((session && session.surface && session.surface.nodes) || []);
+            if (postNodes.length > 0) {
+              const evAtPost = (seq) => { try { return session.eventAt(seq); } catch { return undefined; } };
+              const mAfter = measureSpanSnr(postNodes, evAtPost);
+              if (mAfter && Number.isFinite(Number(mAfter.snr))) snrAfter = Number(mAfter.snr);
+            }
+          } catch { /* ignore */ }
           v2Store.recordCheckpoint({
             id: compactionId,
             sessionId: sid,
@@ -1256,6 +1267,8 @@ export function createDistiller(opts) {
             snapshotPath: (snapRec && snapRec.backup) || null,
             preFoldSeq,
             rollbackKind,
+            snrBefore,
+            snrAfter,
             durationMs: Date.now() - t0,
           });
         } catch { /* 留痕失败不阻断换页 */ }
@@ -1688,6 +1701,15 @@ export function createDistiller(opts) {
               if (m && Number.isFinite(Number(m.snr))) snrBefore = Number(m.snr);
             } catch { /* ignore */ }
           }
+          let snrAfter = null;
+          try {
+            const postNodes = Array.from((session && session.surface && session.surface.nodes) || []);
+            if (postNodes.length > 0) {
+              const evAtPost = (seq) => { try { return session.eventAt(seq); } catch { return undefined; } };
+              const mAfter = measureSpanSnr(postNodes, evAtPost);
+              if (mAfter && Number.isFinite(Number(mAfter.snr))) snrAfter = Number(mAfter.snr);
+            }
+          } catch { /* ignore */ }
           const pInfo = snap && snap.pressure;
           const pressureRatioBefore = (pInfo && Number(pInfo.contextWindow) > 0 && Number.isFinite(Number(pInfo.pressureTokens)))
             ? Number(pInfo.pressureTokens) / Number(pInfo.contextWindow) : null;
@@ -1713,6 +1735,7 @@ export function createDistiller(opts) {
             rollbackKind,
             durationMs: Date.now() - t0,
             snrBefore,
+            snrAfter,
             pressureRatioBefore,
             llmInputTokens: (llmMeta && llmMeta.usage && llmMeta.usage.inputTokens) || 0,
             llmOutputTokens: (llmMeta && llmMeta.usage && llmMeta.usage.outputTokens) || 0,
