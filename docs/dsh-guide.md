@@ -2,7 +2,7 @@
 
 [English](./dsh-guide.md) | [简体中文](./dsh-guide.zh-CN.md) · [Back to README](../README.md)
 
-This guide explains how **Resido** (`@resido/dsh` / `packages/dsh/`, v0.5.0 / Schema v12, with 5-language i18n) runs inside **DeepSeek Harness (DSH)** via **npm** or local `link:` development mode, and how to configure its switches, workbench UI, and 7 agent tools.
+This guide explains how **Resido** (`@resido/dsh` / `packages/dsh/`, v0.5.1 / Schema v12, with 5-language i18n) runs inside **DeepSeek Harness (DSH)** via **npm** or local `link:` development mode, and how to configure its switches, workbench UI, and 7 agent tools.
 
 ---
 

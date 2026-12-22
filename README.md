@@ -12,7 +12,7 @@
 [![Node.js >=24](https://img.shields.io/badge/node-%3E%3D24.0.0-brightgreen.svg)](https://nodejs.org/)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](./LICENSE)
 
-**English** | [简体中文](./README.zh-CN.md) · [Architecture](./docs/architecture.md) · [MCP Server (`@resido/mcp`)](./packages/mcp/README.md) · [DSH Guide](./docs/dsh-guide.md) · [Technical Paper (EN)](./docs/paper/resido-attention-budget-context-governance.en.md) | [中文](./docs/paper/resido-attention-budget-context-governance.zh-CN.md) · [Changelog](./CHANGELOG.md) · [Contributing](./CONTRIBUTING.md)
+**English** | [简体中文](./README.zh-CN.md) · [30-Second Demo](#see-it-in-action) · [Architecture](./docs/architecture.md) · [MCP Server (`@resido/mcp`)](./packages/mcp/README.md) · [DSH Guide](./docs/dsh-guide.md) · [Technical Paper (EN)](./docs/paper/resido-attention-budget-context-governance.en.md) | [中文](./docs/paper/resido-attention-budget-context-governance.zh-CN.md) · [Changelog](./CHANGELOG.md) · [Contributing](./CONTRIBUTING.md)
 
 </div>
 
@@ -31,9 +31,17 @@ Then **restart DeepSeek Harness** and turn **Resido** on in **Settings → Plugi
 
 **New in 0.5.0**: after a cleanup, inspect the measured ΔSNR and re-read-miss signals; before rewriting the prompt prefix, check that it pays off against KV-cache cost; rerun the public zero-PII benchmarks yourself (see [Empirical Benchmarks](#empirical-benchmarks) for commands, sample sizes, and limits).
 
+**0.5.1 is a documentation-only republish**: the npm package READMEs and descriptions now match 0.5.0; runtime code and behavior are unchanged.
+
 **It is not** a memory library, a model change, or a prompt template. It manages what sits in front of the model during this session. Distillation still uses the host LLM, so it has a token and latency cost; rollback restores the session prefix and memory state, not external tool side effects. See [Known limitations & roadmap](#honest-limitations--roadmap).
 
 **Why this exists:** a context window is capacity, not attention. Every irrelevant token left in a long session dilutes attention, adds latency, and lets superseded plans interfere. Resido treats the live session as an online weighted working set: it folds low-signal text and vision noise, guards hard constraints as constitutional invariants, evolves memory incrementally, and rolls folds back without hot-path file copies. For mechanisms, caveats, and pre-0.5 history, read [Core Design](#core-design) and the [technical paper](./docs/paper/resido-attention-budget-context-governance.en.md).
+
+## See it in action
+
+[![Play the 30-second Resido 0.5.1 demo](./docs/assets/resido-0.5.1/resido-0.5.1-demo-cover.png)](./docs/assets/resido-0.5.1/resido-0.5.1-demo-30s.mp4)
+
+One 30-second capture from a local DeepSeek Harness session (fictional weekend-trip data). After one manual fold, window usage drops from 83.2K to 6.75K and 11 work-memory items (~339 tok) remain. The same screen reports the fold's measured real net savings as −8.26K, not yet paid back. [Play the MP4](./docs/assets/resido-0.5.1/resido-0.5.1-demo-30s.mp4) · [Three stills and measurement notes](./docs/demo-0.5.1.md)
 
 ---
 
@@ -285,7 +293,7 @@ Resido's core runtime has completed **v0.5.0 / v0.8 (KV-Aware Pruner Prefix-Cost
 | **Feedback-Weighted 3-Channel Push Recall** | ✅ Done | Zero-LLM (`1–2 ms`) FTS5 + CJK 2-gram + semantic `tags` retrieval (`direct` / `focus-augmented` / `tool-discovery`), DSH claimed-batch compatible, auto-hides superseded items, Bayesian-smoothed `recall_hits`/`recall_cites` weighting, automatic secret redaction (`[REDACTED]`). |
 | **Universal MCP Server (`@resido/mcp`)** | ✅ Done | Zero-dependency JSON-RPC 2.0 stdio MCP server (`2024-11-05` & `2025-03-26`, NDJSON + `Content-Length`) depending only on `@resido/core`, exposing **8 `resido_*` tools** (incl. Schema v12 closed-loop telemetry, `kvMutationRoi`, cross-session `conflictCandidates`, **Tier 0.5 `execution_plan`**, Schema v2 aliases, multimodal `mediaOffload`, and `pre_fold_seq`), **3 `resido://` resources, 2 prompts**, plus zero-dep **`hook` (`user-prompt` / `pre-compact`), `init` (`claude-code` / `cursor`), and `inspect [--json|--web]`** CLI subcommands. |
 | **DSH Dual-Mode 5-Language Workbench (`@resido/dsh`)** | ✅ Done | Modular frontend (`src/client/01..08.js` → `client.js` with SHA-256 `src-manifest`) with full **5-language i18n (`zh-CN`, `en`, `zh-HK`, `zh-TW`, `ja`, 1,170 keys/locale)**, 11 CSRF/Origin-guarded `/api/resido/v2/*` routes, Tier 0.5 active plan viewer, cockpit anti-false-warn quiet/KV-deferred pills, Token-native semantic pruner simulator, elastic/KV & plan-protection toggles, multi-turn ROI accounting, 7 pure-SQLite agent tools (`resido_*`), subagent push-first inheritance, host instruction read-only mirror. |
-| **Published npm Packages (`@resido/*`)** | ✅ Ready (`0.5.0`) | `@resido/core`, `@resido/mcp`, and `@resido/dsh` (zero external runtime deps), gated in CI by **42/42 test suites**, public benchmark `--assert` gates, and isolated `/tmp` tarball install checks (`npm run pack:verify`). |
+| **Published npm Packages (`@resido/*`)** | ✅ Ready (`0.5.1`) | `@resido/core`, `@resido/mcp`, and `@resido/dsh` (zero external runtime deps), gated in CI by **42/42 test suites**, public benchmark `--assert` gates, and isolated `/tmp` tarball install checks (`npm run pack:verify`). |
 
 ---
 

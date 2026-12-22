@@ -482,10 +482,10 @@ try {
     "prompts/get resido-distill generates M1..Mn Strict 6-Slot Schema v2 Delta catalog from live SQLite memories");
 
   const status = await client.callTool("resido_status", {});
-  ok(status.engine === "resido-mcp" && status.version === "0.5.0" && status.schemaVersion === 12
+  ok(status.engine === "resido-mcp" && status.version === "0.5.1" && status.schemaVersion === 12
      && status.sessionActiveMemories >= 2 && status.stats.autoVacuum === 2
      && status.closedLoop && typeof status.closedLoop.reReadMisses === "number",
-    `resido_status reports v0.5.0 Schema v12 closed-loop telemetry & autoVacuum=INCREMENTAL (active=${status.sessionActiveMemories}, locked=${status.sessionLockedCount})`);
+    `resido_status reports v0.5.1 Schema v12 closed-loop telemetry & autoVacuum=INCREMENTAL (active=${status.sessionActiveMemories}, locked=${status.sessionLockedCount})`);
 
   // ── 9. v0.7 Tier 0.5 execution_plan across resido_snr_check / resido_fold / resido_workset ──
   console.log("\n[9] v0.7 Tier 0.5 execution_plan & elastic SNR telemetry");

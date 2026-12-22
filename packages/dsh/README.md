@@ -1,8 +1,8 @@
 # `@resido/dsh`
 
-> **DeepSeek Harness (DSH) plugin for Resido 0.5.0 — keep your AI on task in long sessions, with a 4-view 5-language workbench.**<br>
+> **DeepSeek Harness (DSH) plugin for Resido 0.5.1 — keep your AI on task in long sessions, with a 4-view 5-language workbench.**<br>
 > Pure **Node.js ≥ 24** + built-in **`node:sqlite`** (`Schema v12`, `WAL + FTS5`) · **Zero Python subprocesses, zero external npm runtime dependencies**.<br>
-> [DSH 中文使用指南](https://github.com/ziyingzhishang/resido/blob/main/docs/dsh-guide.zh-CN.md) · [DSH Guide (EN)](https://github.com/ziyingzhishang/resido/blob/main/docs/dsh-guide.md) · [Main Docs](https://github.com/ziyingzhishang/resido#readme) · [Core (`@resido/core`)](https://www.npmjs.com/package/@resido/core) · [MCP (`@resido/mcp`)](https://www.npmjs.com/package/@resido/mcp)
+> [30-second demo](https://github.com/ziyingzhishang/resido/blob/main/docs/demo-0.5.1.md) · [DSH 中文使用指南](https://github.com/ziyingzhishang/resido/blob/main/docs/dsh-guide.zh-CN.md) · [DSH Guide (EN)](https://github.com/ziyingzhishang/resido/blob/main/docs/dsh-guide.md) · [Main Docs](https://github.com/ziyingzhishang/resido#readme) · [Core (`@resido/core`)](https://www.npmjs.com/package/@resido/core) · [MCP (`@resido/mcp`)](https://www.npmjs.com/package/@resido/mcp)
 
 ---
 

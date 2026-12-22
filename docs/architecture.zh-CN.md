@@ -66,7 +66,7 @@
 
 ## 5. 回归测试套件索引（历史快照；当前清单见 `scripts/run-tests.mjs`）
 
-通过 `npm test`（`scripts/run-tests.mjs`）一键运行。本表为 v67 时期快照；0.5.0 当前为 42 套，以该 runner 的输出为准。
+通过 `npm test`（`scripts/run-tests.mjs`）一键运行。本表为 v67 时期快照；0.5.1 当前为 42 套，以该 runner 的输出为准。
 
 | 分组 | 套件 | 验证范围 |
 |---|---|---|

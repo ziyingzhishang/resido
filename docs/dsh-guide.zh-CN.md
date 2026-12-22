@@ -2,7 +2,7 @@
 
 [English](./dsh-guide.md) | **简体中文** · [返回中文 README](../README.zh-CN.md)
 
-本文档说明 **Resido**（`@resido/dsh` / `packages/dsh/`，当前 v0.5.0 / Schema v12，支持 5 语言国际化）在 **DeepSeek Harness（DSH）** 中通过 **npm 一键安装**或**本地开发态挂载**的完整用法，以及配置开关、工作台与 7 个 Agent 工具说明。
+本文档说明 **Resido**（`@resido/dsh` / `packages/dsh/`，当前 v0.5.1 / Schema v12，支持 5 语言国际化）在 **DeepSeek Harness（DSH）** 中通过 **npm 一键安装**或**本地开发态挂载**的完整用法，以及配置开关、工作台与 7 个 Agent 工具说明。
 
 ---
 

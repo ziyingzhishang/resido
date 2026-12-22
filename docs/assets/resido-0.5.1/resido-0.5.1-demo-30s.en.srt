@@ -1,0 +1,35 @@
+1
+00:00:00,180 --> 00:00:01,900
+Eighty-three thousand tokens.
+
+2
+00:00:02,200 --> 00:00:05,070
+After the fold, only three hundred thirty-nine tokens of working memory remain.
+
+3
+00:00:05,320 --> 00:00:07,830
+Before the fold, signal-to-noise ratio is only fifteen percent.
+
+4
+00:00:08,080 --> 00:00:13,170
+Click Fold now. Forty-three nodes are folded, and eleven work memories remain.
+
+5
+00:00:13,390 --> 00:00:18,030
+After the fold, the window holds 6.75K, and working memory is 339 tokens.
+
+6
+00:00:18,240 --> 00:00:21,900
+What remains: constraints, key decisions, the goal, and the next step.
+
+7
+00:00:22,110 --> 00:00:25,840
+But the measured real net savings are minus 8.26K — not yet paid back.
+
+8
+00:00:26,020 --> 00:00:27,860
+Resido 0.5.1.
+
+9
+00:00:28,060 --> 00:00:29,810
+Stay on task in long sessions.

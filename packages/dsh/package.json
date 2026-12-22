@@ -1,6 +1,6 @@
 {
   "name": "@resido/dsh",
-  "version": "0.5.0",
+  "version": "0.5.1",
   "description": "Resido — keep your AI on task in long sessions. DeepSeek Harness context plugin: clears irrelevant context noise and keeps goals, hard constraints, and unfinished plans in view. Pure Node.js 24 + local SQLite.",
   "author": "ziyingzhishang",
   "icon": "./icon.svg",

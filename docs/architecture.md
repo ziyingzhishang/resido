@@ -67,7 +67,7 @@ Never edit `packages/dsh/client.js` directly. It is deterministically assembled 
 
 ## 5. Regression Test Suite Index (snapshot; see `scripts/run-tests.mjs`)
 
-All suites run via `npm test` (`scripts/run-tests.mjs`). This table is a snapshot from the v67 era; the current suite list (42 suites at 0.5.0) is the output of that runner.
+All suites run via `npm test` (`scripts/run-tests.mjs`). This table is a snapshot from the v67 era; the current suite list (42 suites at 0.5.1) is the output of that runner.
 
 | Group | Suites | Coverage |
 |---|---|---|

@@ -1,6 +1,6 @@
 {
   "name": "resido",
-  "version": "0.5.0",
+  "version": "0.5.1",
   "private": true,
   "description": "Resido — keep your AI on task in long sessions. Context plugin for DeepSeek Harness (formerly ContextLedger).",
   "type": "module",

@@ -12,7 +12,7 @@
 [![Node.js >=24](https://img.shields.io/badge/node-%3E%3D24.0.0-brightgreen.svg)](https://nodejs.org/)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](./LICENSE)
 
-[English](./README.md) | **简体中文** · [架构导读](./docs/architecture.zh-CN.md) · [MCP Server（`@resido/mcp`）](./packages/mcp/README.zh-CN.md) · [DSH 指南](./docs/dsh-guide.zh-CN.md) · [技术论文（中文）](./docs/paper/resido-attention-budget-context-governance.zh-CN.md) | [English](./docs/paper/resido-attention-budget-context-governance.en.md) · [更新日志](./CHANGELOG.zh-CN.md) · [参与贡献](./CONTRIBUTING.zh-CN.md)
+[English](./README.md) | **简体中文** · [30 秒演示](#30-秒演示) · [架构导读](./docs/architecture.zh-CN.md) · [MCP Server（`@resido/mcp`）](./packages/mcp/README.zh-CN.md) · [DSH 指南](./docs/dsh-guide.zh-CN.md) · [技术论文（中文）](./docs/paper/resido-attention-budget-context-governance.zh-CN.md) | [English](./docs/paper/resido-attention-budget-context-governance.en.md) · [更新日志](./CHANGELOG.zh-CN.md) · [参与贡献](./CONTRIBUTING.zh-CN.md)
 
 </div>
 
@@ -31,9 +31,17 @@ dsh plugin --profile desktop add @resido/dsh
 
 **0.5.0 新增**：清理后可回看实测 ΔSNR 与回读误杀线索；改前缀前，先按 KV 缓存成本判断值不值；公开零 PII 基准可自行复跑。命令、样本量与边界见[实测数据汇总](#实测数据汇总)。
 
+**0.5.1 是仅文档订正的重发版**：npm 包内 README 与描述已与 0.5.0 实际功能对齐；运行时与行为没有变化。
+
 **它不是**记忆库，不换模型，也不是提示词模板。它管的是——这轮会话里，AI 眼前该有什么。蒸馏仍会调用宿主 LLM，因此有 Token 与延迟成本；回滚恢复的是会话前缀与记忆状态，不撤销工具的外部副作用。详见[已知边界与路线图](#已知边界与路线图)。
 
 **为什么需要它**：上下文窗口提升的是容量，不是注意力。长会话里留下的每一个无关 Token，都在稀释注意力、增加延迟，并让已被否定的方案重新干扰判断。Resido 把当前会话当作在线加权工作集：折叠低信号文本与视觉噪声，把硬约束当作宪法不变量保护，增量演化记忆，并零热路径文件拷贝完成回滚。完整机制、边界与 0.5 之前的演进见[核心架构原理](#核心架构原理)与[技术论文](./docs/paper/resido-attention-budget-context-governance.zh-CN.md)。
+
+## 30 秒演示
+
+[![播放 Resido 0.5.1 的 30 秒演示视频](./docs/assets/resido-0.5.1/resido-0.5.1-demo-cover.png)](./docs/assets/resido-0.5.1/resido-0.5.1-demo-30s.mp4)
+
+一段 30 秒的本地 DeepSeek Harness 会话录屏（演示数据为虚构的周末出行比选）。一次手动换页后，窗口占用从 83.2K 降到 6.75K，留下 11 条工作记忆（~339 tok）；界面同时显示这次换页的实测真实净省为 −8.26K，尚未回本。[播放 MP4](./docs/assets/resido-0.5.1/resido-0.5.1-demo-30s.mp4) · [三张截图与测量口径](./docs/demo-0.5.1.zh-CN.md)
 
 ---
 
@@ -272,7 +280,7 @@ Resido 核心引擎已在 **DeepSeek Harness（DSH）** 真实生产环境中完
 | **引用反馈加权三通道 Push 召回** | ✅ 已完成 | 零 LLM（`1–2 ms`）FTS5 + CJK 2-gram + 语义 `tags` 检索（`direct` / `focus-augmented` / `tool-discovery`），兼容 DSH claimed-batch 契约，自动屏蔽已被替代旧规，引入 `recall_hits`/`recall_cites` 贝叶斯平滑反馈加权与落库前密钥自动脱敏（`[REDACTED]`）。 |
 | **通用 MCP Server（`@resido/mcp`）** | ✅ 已完成 | 零外部依赖 JSON-RPC 2.0 Stdio MCP Server（依赖 `@resido/core`，兼容 `2024-11-05` & `2025-03-26`，同时支持 NDJSON 与 `Content-Length`），暴露 **8 个 `resido_*` 工具**（全面支持 Schema v12 闭环遥测、`kvMutationRoi`、跨会话 `conflictCandidates`、**Tier 0.5 `execution_plan`**、Schema v2 槽位别名、多模态 `mediaOffload` 及 `pre_fold_seq`）、**3 个 `resido://` 资源与 2 个 Prompt 模板**，并内置零依赖 **`hook`（`user-prompt` / `pre-compact`）、`init`（`claude-code` / `cursor`）与 `inspect [--json|--web]`** CLI 子命令。 |
 | **DSH 双态 5 语言工作台（`@resido/dsh`）** | ✅ 已完成 | 前端拆分为 `src/client/01..08.js` 自动构建 `client.js`（带 SHA-256 `src-manifest`），内置完整 **5 语言国际化（`zh-CN` / `en` / `zh-HK` / `zh-TW` / `ja`，每语种 1,170 键）**，11 条带 CSRF/Origin 守卫的 `/api/resido/v2/*` 路由，Tier 0.5 活跃执行计划只读区、驾驶舱低水位静默/KV 延迟防假告警、Token 化语义瘦身交互模拟器与窗口弹性高阶开关，7 个纯 SQLite Agent 工具（`resido_*`），子代理 Push-First 继承与宿主指令只读镜像。 |
-| **公网 npm 三包发布（`@resido/*`）** | ✅ 就绪（`0.5.0`） | `@resido/core`、`@resido/mcp`、`@resido/dsh`（零第三方运行时依赖），CI 内置 **42/42 测试套件**、公开基准 `--assert` 门禁与 `/tmp` 隔离 tarball 安装验证门禁（`npm run pack:verify`）。 |
+| **公网 npm 三包发布（`@resido/*`）** | ✅ 就绪（`0.5.1`） | `@resido/core`、`@resido/mcp`、`@resido/dsh`（零第三方运行时依赖），CI 内置 **42/42 测试套件**、公开基准 `--assert` 门禁与 `/tmp` 隔离 tarball 安装验证门禁（`npm run pack:verify`）。 |
 
 ---
 
