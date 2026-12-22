@@ -48,7 +48,8 @@ try {
     const src = fs.readFileSync(path.join(pkgRoot, rel), "utf8");
     ok(!/\/Users\/[^/\s"']+/.test(src), `${rel} 源码无硬编码个人用户目录路径`);
   }
-  ok(defaultBridgeDir({ CL_BRIDGE_DIR: "/tmp/custom-cl-bridge" }) === "/tmp/custom-cl-bridge",
+  const customBridge = path.resolve("/tmp/custom-cl-bridge");
+  ok(defaultBridgeDir({ CL_BRIDGE_DIR: customBridge }) === customBridge,
     "defaultBridgeDir 尊重 CL_BRIDGE_DIR 环境变量");
   const missingBridge = path.join(tmpDir, "nonexistent-bridge-dir");
   const defRoot = defaultDataRoot();

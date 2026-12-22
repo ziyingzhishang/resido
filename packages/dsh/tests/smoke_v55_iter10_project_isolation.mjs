@@ -34,8 +34,9 @@ fs.writeFileSync(path.join(dataDir, "gate_switch"), "check\n");
 fs.writeFileSync(path.join(dataDir, "engine_v2"), "on\n");
 
 const store = openStore(bridge);
-const PROJ_A = "/tmp/workspace-alpha";
-const PROJ_B = "/tmp/workspace-beta";
+const PROJ_A = path.resolve("/tmp/workspace-alpha");
+const PROJ_B = path.resolve("/tmp/workspace-beta");
+const PROJ_GAMMA = path.resolve("/tmp/workspace-gamma");
 
 console.log("\n[1] Schema v7 与 normalizeProjectKey");
 {
@@ -146,7 +147,7 @@ console.log("\n[5] cold_sessions.js 自动提取会话 header.cwd 并绑定 proj
   const coldFile = path.join(tmp, "session-cold-gamma", "session.v4.jsonl");
   fs.mkdirSync(path.dirname(coldFile), { recursive: true });
   fs.writeFileSync(coldFile, [
-    JSON.stringify({ seq: 0, type: "session/header", data: { cwd: "/tmp/workspace-gamma/" } }),
+    JSON.stringify({ seq: 0, type: "session/header", data: { cwd: PROJ_GAMMA } }),
     JSON.stringify({ seq: 1, type: "user/message", data: { source: { kind: "user" }, content: "严禁在 Gamma 渲染器中直接修改全局 DOM 样式表。" } }),
     JSON.stringify({ seq: 2, type: "assistant/message", data: { message: { content: [{ type: "text", text: "收到，决定采用 Shadow DOM 封装全部组件样式。" }] } } }),
   ].join("\n") + "\n");
@@ -158,8 +159,8 @@ console.log("\n[5] cold_sessions.js 自动提取会话 header.cwd 并绑定 proj
     promoteProject: true,
     dryRun: false,
   });
-  ok(res.ok && res.importedCount >= 1 && res.imported.every((m) => m.projectKey === "/tmp/workspace-gamma"),
-    `冷会话导入自动绑定原始项目 projectKey=/tmp/workspace-gamma（imported=${res.importedCount}）`);
+  ok(res.ok && res.importedCount >= 1 && res.imported.every((m) => m.projectKey === PROJ_GAMMA),
+    `冷会话导入自动绑定项目 projectKey=${PROJ_GAMMA}（imported=${res.importedCount}）`);
   const betaCheck = store.listMemories({ sessionId: "session-beta-x", projectKey: PROJ_B, status: "active", includeShared: true });
   ok(!betaCheck.some((m) => m.content.includes("Shadow DOM") || m.content.includes("Gamma 渲染器")),
     "冷会话导入的 Gamma 项目约束对异项目 Beta 不可见");
