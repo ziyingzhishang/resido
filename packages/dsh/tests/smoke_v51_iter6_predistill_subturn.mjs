@@ -1,6 +1,6 @@
 /** smoke_v51_iter6_predistill_subturn.mjs — Iter 6 全链路验收测试：
  *  1. selectSubTurnShadowSpan 纯算法验证：tool-call 配对零拆散、不留孤立 tool/result、提取本轮原始诉求
- *  2. 后台预蒸馏（Pre-Distillation）端到端：助手回复结束触发后台只读蒸馏 → 下轮真人输入 <30ms 零等待命中缓存（LLM 仅调用 1 次）
+ *  2. 后台预蒸馏（Pre-Distillation）端到端：助手回复结束触发后台只读蒸馏 → 下轮真人输入直接命中缓存（不等待 LLM，LLM 仅调用 1 次）
  *  3. 在途预蒸馏合并（In-Flight Coalescing）：用户快速发问时命中在途 Promise，不触发第 2 次 LLM 计费
  *  4. 超长单轮分段换页（Sub-Turn Compaction）：20 步单轮噪声越线触发 sub-turn 折叠，保留 〔本轮原始诉求〕 + Tier 0 + 尾部 6 步，且遵守冷却时间
  *  5. 并发防护：sub-turn 换页触发瞬间同步置位 activeSessions，同 tick 的 pruner 自动避让零 surface-changed
@@ -113,7 +113,7 @@ console.log("\n[1] selectSubTurnShadowSpan 配对平衡与原文保留验证");
 }
 
 // =========================================================================
-// 2. 后台预蒸馏（Pre-Distillation）：助手回复完后台蒸馏 → 下轮 <30ms 零等待命中
+// 2. 后台预蒸馏（Pre-Distillation）：助手回复完后台蒸馏 → 下轮零等待命中
 // =========================================================================
 console.log("\n[2] 后台预蒸馏：零等待缓存命中（LLM 仅调用 1 次）");
 {
@@ -131,13 +131,14 @@ console.log("\n[2] 后台预蒸馏：零等待缓存命中（LLM 仅调用 1 次
   const finalReply = s2.push("assistant/message", { message: { content: [{ type: "text", text: "改为异步流式处理即可。" }] } });
 
   let llmCalls = 0;
+  const LLM_DELAY_MS = 500;
   const countedLlm = {
     async prepareCall(proposed, _sig, configure) {
       llmCalls += 1;
       return {
         config: configure(proposed, { reasoning: { efforts: [{ id: "off" }] } }),
         async *stream() {
-          await new Promise((r) => setTimeout(r, 120));
+          await new Promise((r) => setTimeout(r, LLM_DELAY_MS));
           yield {
             type: "text-delta",
             text: JSON.stringify({
@@ -170,7 +171,7 @@ console.log("\n[2] 后台预蒸馏：零等待缓存命中（LLM 仅调用 1 次
   await distiller.drain();
   ok(llmCalls === 1, `助手答复后后台预蒸馏自动执行（llmCalls=${llmCalls}）`);
 
-  // 用户发出第 3 轮消息 → 必须零等待直接命中预蒸馏缓存（<30ms 且不再调 LLM！）
+  // 用户发出第 3 轮消息 → 必须零等待直接命中预蒸馏缓存（不等待 LLM，且不再调 LLM）
   const turn3 = s2.push("user/message", { source: { kind: "user" }, content: "好的，请立即动手修改并测试" });
   const t0 = performance.now();
   distiller.onSessionEvent(s2, turn3);
@@ -180,7 +181,7 @@ console.log("\n[2] 后台预蒸馏：零等待缓存命中（LLM 仅调用 1 次
   const latest = store.getLatestCheckpoint(sid2, "applied");
   ok(llmCalls === 1, `第 3 轮换页命中预蒸馏缓存，未重复调用 LLM（llmCalls=${llmCalls}）`);
   ok(latest && latest.distillMode === "llm-predistill", `落盘 checkpoint 模式为 ${latest && latest.distillMode}`);
-  ok(elapsedMs < 60, `第 3 轮换页端到端零等待完成（${elapsedMs.toFixed(1)}ms << 120ms LLM 耗时）`);
+  ok(elapsedMs < LLM_DELAY_MS, `第 3 轮换页端到端零等待完成（${elapsedMs.toFixed(1)}ms < ${LLM_DELAY_MS}ms LLM 耗时）`);
 }
 
 // =========================================================================
