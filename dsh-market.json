@@ -5,8 +5,8 @@
     "zh": "Resido — DeepSeek Harness 插件源"
   },
   "description": {
-    "en": "Official DeepSeek Harness plugin market index for Resido — attention-budget context governance and observability workbench.",
-    "zh": "Resido 官方 DeepSeek Harness 插件市场索引 — 面向长会话 AI Agent 的注意力预算上下文治理引擎与可视化工作台。"
+    "en": "Resido plugin index for DeepSeek Harness — keep your AI on task in long sessions: clear context noise and keep goals, hard constraints, and unfinished plans in view.",
+    "zh": "Resido 官方 DeepSeek Harness 插件源 — 长会话不跑偏：自动清理上下文噪声，守住目标、硬约束和未完成的计划。"
   },
   "metadata": {
     "categories": {
@@ -41,8 +41,8 @@
         "zh": "Resido"
       },
       "description": {
-        "en": "Attention-budget context governance engine and 4-view 5-language workbench: foldable-span SNR paging, Delta v2 memory evolution, intra-turn tool pruning, 6-criteria gate, Push auto-recall, and 7 SQLite agent tools.",
-        "zh": "长会话上下文治理引擎与四视图 5 语言工作台：可折叠区间 SNR 换页、Delta v2 增量演化蒸馏、轮内大工具瘦身、6 判据实时守门、Push 自动召回与 7 个纯 SQLite Agent 工具。"
+        "en": "Keep your AI on task in long sessions: a DeepSeek Harness context plugin that clears irrelevant noise and keeps goals, hard constraints, and unfinished plans in view — with a 4-view, 5-language workbench and 7 SQLite agent tools.",
+        "zh": "长会话不跑偏：DeepSeek Harness 的上下文插件，自动清理无关噪声，把目标、硬约束和未完成计划留在 AI 眼前；附四视图五语言工作台与 7 个纯 SQLite Agent 工具。"
       },
       "icon": "./packages/dsh/icon.svg",
       "author": "ziyingzhishang",

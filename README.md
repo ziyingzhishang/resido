@@ -2,7 +2,7 @@
 
 # Resido
 
-**Attention-budget context governance for long-running AI agents.**  
+**Keep your AI on task in long sessions.**<br>
 *Pronounced `/ˈrɛzɪdoʊ/` (**REH-zi-doh**, from resident working set + Latin resīdō).*
 
 [![CI](https://github.com/ziyingzhishang/resido/actions/workflows/ci.yml/badge.svg)](https://github.com/ziyingzhishang/resido/actions/workflows/ci.yml)
@@ -12,50 +12,28 @@
 [![Node.js >=24](https://img.shields.io/badge/node-%3E%3D24.0.0-brightgreen.svg)](https://nodejs.org/)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](./LICENSE)
 
-**English** | [简体中文](./README.zh-CN.md) · [Architecture](./docs/architecture.md) · [MCP Server (`@resido/mcp`)](./packages/mcp/README.md) · [DSH Guide](./docs/dsh-guide.md) · [Technical Paper (EN](./docs/paper/resido-attention-budget-context-governance.en.md) | [ZH)](./docs/paper/resido-attention-budget-context-governance.zh-CN.md) · [Changelog](./CHANGELOG.md) · [Contributing](./CONTRIBUTING.md)
+**English** | [简体中文](./README.zh-CN.md) · [Architecture](./docs/architecture.md) · [MCP Server (`@resido/mcp`)](./packages/mcp/README.md) · [DSH Guide](./docs/dsh-guide.md) · [Technical Paper (EN)](./docs/paper/resido-attention-budget-context-governance.en.md) | [中文](./docs/paper/resido-attention-budget-context-governance.zh-CN.md) · [Changelog](./CHANGELOG.md) · [Contributing](./CONTRIBUTING.md)
 
 </div>
 
-> *Context windows are not storage—they are scarce attention budgets.*  
-> Every token sitting in an agent's prompt pays an ongoing tax in attention dilution, inference latency, and reasoning interference. **Resido** *(formerly ContextLedger)* governs live agent sessions as an online weighted working set: it folds low-signal text and vision noise before hitting the compaction wall, guards hard constraints as immutable constitutional invariants, evolves memory incrementally with zero compounding drift, offloads stale tool screenshots non-destructively while protecting active user reference images, gates prefix mutations with real KV-Cache break-even economics, and rolls back folds with zero hot-path file copies—all in pure **Node.js 24 + built-in `node:sqlite` (Schema v12, WAL + FTS5)** with zero Python and zero external npm runtime dependencies.
+**Resido is a context plugin for DeepSeek Harness (DSH).** It automatically clears irrelevant context noise and keeps your goal, hard constraints, and unfinished plan in front of the AI. You keep working; Resido keeps the AI on task. The plugin and its data run locally (Node.js ≥ 24), with no account and no API key.
 
----
+```bash
+dsh plugin --profile desktop add @resido/dsh
+```
 
-### At a Glance (Measured, Including Distillation Overhead)
+Then **restart DeepSeek Harness** and turn **Resido** on in **Settings → Plugins** (`plugin_gate=on`). Configuration defaults are built in; there is nothing to tune. Switch it off in the same place, or roll a fold back from the workbench.
 
-| Metric | Measured Result | Baseline / Reference |
-|---|---:|---|
-| **Net Token Savings** *(4 real long sessions, 4,995 steps)* | **98.4%** | vs. Raw full context *(incl. distillation tokens)* |
-| **50% Context-Wall Hits** | **-89.2%** *(4,938 → 532)* | vs. Raw full context |
-| **Constraint Canary Survival (CSR)** | **100.0%** | vs. 51.2% fixed-cadence (`cadence=6`) |
-| **Multi-Stage E2E QA & Drift** *(live `deepseek-v4-flash`)* | **10/10 · 0.0% DR** | vs. 7/10 · 16.7% DR *(full-rewrite distillation)* |
-| **Live 14-Q Prompt Cost & p50 Latency** | **-76.7% tok · -20.7% p50** | Matching `raw-full` accuracy *(vs. 28.6% generic summary)* |
-| **Plan-Continuity Rate (PCR)** *(real 763-tool, 12-`todo` session)* | **100.0%** *(0 drops)* | vs. 19.6% v0.6 baseline *(4 plan drops)* |
-| **1M-Window Fold Reduction & Low-Pressure FTR** *(5 real sessions)* | **-35.4% folds · 0.0% LP-FTR** | vs. 17 low-pressure false triggers in v0.6 |
-| **Public 8-Trace KV-Adjusted Cost** *(`npm run bench:public`)* | **-47.9% tok · -19.5% DS-V3 / -18.5% GPT-4.1** | `0/4` Re-read Miss · `100%` PCR/CSR/Recall@4 · Sonnet-4 `-7.6%` vs official wall |
-| **LongMemEval Mini-60 Clean Accuracy** *(`npm run bench:longmem`)* | **100.0% · 0/15 Stale · -97.5% tok** | vs. `75.0%` Full-Context *(15/15 stale exposure)* & `0%` Sliding-Window |
-| **Hot-Path Overhead** *(SNR probe + 6-rule gate + push recall)* | **~2.5 ms total** | Zero LLM calls on the hot path |
+**Three moments you will notice**
+- Rules you set earlier still hold later.
+- Unfinished work does not suddenly lose its thread.
+- Decisions you changed are not reopened.
 
----
+**New in 0.5.0**: after a cleanup, inspect the measured ΔSNR and re-read-miss signals; before rewriting the prompt prefix, check that it pays off against KV-cache cost; rerun the public zero-PII benchmarks yourself (see [Empirical Benchmarks](#empirical-benchmarks) for commands, sample sizes, and limits).
 
-## Current Progress & Milestones
+**It is not** a memory library, a model change, or a prompt template. It manages what sits in front of the model during this session. Distillation still uses the host LLM, so it has a token and latency cost; rollback restores the session prefix and memory state, not external tool side effects. See [Known limitations & roadmap](#honest-limitations--roadmap).
 
-Resido's core runtime has completed **v0.5.0 / v0.8 (KV-Aware Pruner Prefix-Cost Gate, Schema v12 Closed-Loop `snr_after` & Re-Read Miss Telemetry, Cross-Session Project Conflict Hints, Dynamic Token-Budgeted Tail, SSOT Settings Governance, Execution-Control Tier 0.5, Semantic Waterline Pruner, Window-Elastic SNR, Multimodal & Zero-Copy Rollback)** inside **DeepSeek Harness (DSH)**, ships with a **zero-dependency Stdio MCP Server + Lifecycle Hooks & `inspect` CLI (`@resido/mcp`)** for universal AI agents, and is verified in CI by **42 automated regression suites (`core/smoke_core_*` + `smoke_v44`–`smoke_v80` + `smoke_mcp`)** plus zero-PII public reproducible benchmarks (`npm run bench:public`, `npm run bench:longmem`).
-
-| Area | Status | What Is Already Shipped & Verified |
-|---|---|---|
-| **Single-File Bounded Native Storage** | ✅ Done | Pure Node 24 + built-in `node:sqlite` (**Schema v12**, `WAL + FTS5`, `PRAGMA auto_vacuum = INCREMENTAL` on new DBs + `incremental_vacuum(128)`, tiered `checkpoints` payload pruning, stale-session archival, `30/project_key` active cap, `30 d` `curation_log` TTL, automatic WAL TRUNCATE, logical `pre_fold_seq` & `rollback_kind`, plus closed-loop `snr_after` / `re_read_misses` & read-only cross-session project conflict hints). Legacy v1 Python (`cl.py`) fully retired; zero external npm runtime deps. |
-| **Execution-Control Tier 0.5 & Semantic Pruner** | ✅ Done | Host-agnostic `@resido/core/execution` reduces `todo_write` / `update_plan` / `update_steps` snapshots into a bounded **Tier 0.5 `〔当前执行计划〕`** (`≤600 tok`, materialize-before-shadow invariant, 1-cycle auto-retirement after completion, real-session `PCR 19.6% → 100.0%`). Semantic 4-class pruner uses language-aware `thresholdTokens`, outlines `PLAN_ARTIFACT` docs (`≤800 tok`), reclaims `superseded` snapshots, and ranks candidates by $W_{\mathrm{sem}}\!\times\!W_{\mathrm{age}}$ with dual-tier hysteresis waterlines. |
-| **Foldable-Span Elastic SNR & KV-ROI Gate** | ✅ Done | Zero-LLM (`<1 ms`) 3-arm stateless trigger (`snr-degraded` / `snr-coldstart` / `capacity-ceiling`), **200k-anchored window-elastic scaling** (`400k–1M` up to `2.2×`), bounded `<18%` low-pressure quiet zone (`LP-FTR → 0%`), soft KV break-even deferral gate, composite `(step≥6 ∧ span≥35k)` early sub-turn storm protection, vision-token accounting (`maxShadowImages=4`), and idle background pre-distillation. |
-| **Cross-LLM Multimodal Image Governance** | ✅ Done | Host-agnostic `@resido/core/media` normalizer (DSH / Anthropic / OpenAI / MCP + 512×512 tile vision-token estimation); batched step-level native `image/offload` for consumed `tool/result` screenshots (`keepRecentToolImages=2`); active-turn hard protection for `user/message` reference images (`protectUserTurnImages=true`); structured `[image: ... · ref=...]` placeholders in distillation & source trace. |
-| **Strict 6-Slot Schema v2 & Delta v2 Evolution** | ✅ Done | Fixed 6-slot working set (`goal`[1], `constraints`[≤6], `decisions`[≤5], `verified_state`[≤5], `open_questions`[≤5], `next_action`[1]) with per-slot cardinality caps, structured `schema` JSON output, `officialMode="structured-schema"` anti-prose default, and incremental `keep / drop / replace / retire / add` + `supersedes_id` protocol (`M1..Mn`) eliminating zombie decisions and `<70%` timeout blind-folding. |
-| **Language-Aware Metering & KV-Cache ROI** | ✅ Done | O(N) script-weighted tokenizer (`lib/tokens.js`: CJK `0.68`, ASCII `0.25`, code `0.35`, emoji surrogate pairs) + real LLM `usage` (`cachedInputTokens`) persisted in Schema v9–v12 to compute unified KV prefix rebuild break-even ROI (`evaluateKvMutationRoi`), 3-step net savings, and break-even steps. |
-| **Constitutional Invariants & Sub-ms Gate** | ✅ Done | Tier-0a (`user_locked`) + Tier-0b zero-touch `auto_protected` + ≥3-fold auto-promotion to `scope='project'` with strict `project_key` isolation (`0.0%` cross-project leakage); 6-criterion outbound gate (`~1 ms` avg). |
-| **Cross-Platform Zero-Copy Reversible Rollback** | ✅ Done | **0-byte copy on fold hot paths** (`rollbackMode="zero-copy"`, cross macOS/Linux/Windows) recording `memories_snapshot_json` + `pre_fold_seq`; on rollback, pure Node 24 `zstd_rollback.js` performs fail-closed Zstd frame truncation (including 200 ms coalesced mixed-frame surgical splitting) with tiny `.tail.zstd` delta backups (**303.2 KB / -99.61% in `23.2 ms`** on a 75.54 MB real log copy), atomically restoring SQLite memory while preserving post-fold locks; auto-prunes orphan `latest-*.json` / legacy v1 files and rotates `audit.jsonl` (`>2 MB` → `512 KB`). |
-| **Feedback-Weighted 3-Channel Push Recall** | ✅ Done | Zero-LLM (`1–2 ms`) FTS5 + CJK 2-gram + semantic `tags` retrieval (`direct` / `focus-augmented` / `tool-discovery`), DSH claimed-batch compatible, auto-hides superseded items, Bayesian-smoothed `recall_hits`/`recall_cites` weighting, automatic secret redaction (`[REDACTED]`). |
-| **Universal MCP Server (`@resido/mcp`)** | ✅ Done | Zero-dependency JSON-RPC 2.0 stdio MCP server (`2024-11-05` & `2025-03-26`, NDJSON + `Content-Length`) depending only on `@resido/core`, exposing **8 `resido_*` tools** (incl. Schema v12 closed-loop telemetry, `kvMutationRoi`, cross-session `conflictCandidates`, **Tier 0.5 `execution_plan`**, Schema v2 aliases, multimodal `mediaOffload`, and `pre_fold_seq`), **3 `resido://` resources, 2 prompts**, plus zero-dep **`hook` (`user-prompt` / `pre-compact`), `init` (`claude-code` / `cursor`), and `inspect [--json|--web]`** CLI subcommands. |
-| **DSH Dual-Mode 5-Language Workbench (`@resido/dsh`)** | ✅ Done | Modular frontend (`src/client/01..08.js` → `client.js` with SHA-256 `src-manifest`) with full **5-language i18n (`zh-CN`, `en`, `zh-HK`, `zh-TW`, `ja`, 1,170 keys/locale)**, 11 CSRF/Origin-guarded `/api/resido/v2/*` routes, Tier 0.5 active plan viewer, cockpit anti-false-warn quiet/KV-deferred pills, Token-native semantic pruner simulator, elastic/KV & plan-protection toggles, multi-turn ROI accounting, 7 pure-SQLite agent tools (`resido_*`), subagent push-first inheritance, host instruction read-only mirror. |
-| **Published npm Packages (`@resido/*`)** | ✅ Ready (`0.5.0`) | `@resido/core`, `@resido/mcp`, and `@resido/dsh` (zero external runtime deps), gated in CI by **42/42 test suites**, public benchmark `--assert` gates, and isolated `/tmp` tarball install checks (`npm run pack:verify`). |
+**Why this exists:** a context window is capacity, not attention. Every irrelevant token left in a long session dilutes attention, adds latency, and lets superseded plans interfere. Resido treats the live session as an online weighted working set: it folds low-signal text and vision noise, guards hard constraints as constitutional invariants, evolves memory incrementally, and rolls folds back without hot-path file copies. For mechanisms, caveats, and pre-0.5 history, read [Core Design](#core-design) and the [technical paper](./docs/paper/resido-attention-budget-context-governance.en.md).
 
 ---
 
@@ -190,6 +168,23 @@ See [docs/dsh-guide.md](./docs/dsh-guide.md) for the complete configuration refe
 
 > **Accounting Policy:** All net token savings below **deduct Resido's own distillation input and output tokens**, and the public benchmark additionally simulates **exact per-step Longest-Common-Prefix KV Cache billing** (cache reads vs. cold cache-write rebuilds) across DeepSeek-V3, Claude Sonnet 4, and GPT-4.1. Offline replay and live evaluation harnesses live in [`eval/`](./eval/) and are strictly decoupled from the runtime core.
 
+### At a Glance (Measured, Including Distillation Overhead)
+
+| Metric | Measured Result | Baseline / Reference |
+|---|---:|---|
+| **Net Token Savings** *(4 real long sessions, 4,995 steps)* | **98.4%** | vs. Raw full context *(incl. distillation tokens)* |
+| **50% Context-Wall Hits** | **-89.2%** *(4,938 → 532)* | vs. Raw full context |
+| **Constraint Canary Survival (CSR)** | **100.0%** | vs. 51.2% fixed-cadence (`cadence=6`) |
+| **Multi-Stage E2E QA & Drift** *(live `deepseek-v4-flash`)* | **10/10 · 0.0% DR** | vs. 7/10 · 16.7% DR *(full-rewrite distillation)* |
+| **Live 14-Q Prompt Cost & p50 Latency** | **-76.7% tok · -20.7% p50** | Matching `raw-full` accuracy *(vs. 28.6% generic summary)* |
+| **Plan-Continuity Rate (PCR)** *(real 763-tool, 12-`todo` session)* | **100.0%** *(0 drops)* | vs. 19.6% v0.6 baseline *(4 plan drops)* |
+| **1M-Window Fold Reduction & Low-Pressure FTR** *(5 real sessions)* | **-35.4% folds · 0.0% LP-FTR** | vs. 17 low-pressure false triggers in v0.6 |
+| **Public 8-Trace KV-Adjusted Cost** *(`npm run bench:public`)* | **-47.9% tok · -19.5% DS-V3 / -18.5% GPT-4.1** | `0/4` Re-read Miss · `100%` PCR/CSR/Recall@4 · Sonnet-4 `-7.6%` vs official wall |
+| **LongMemEval Mini-60 Clean Accuracy** *(`npm run bench:longmem`)* | **100.0% · 0/15 Stale · -97.5% tok** | vs. `75.0%` Full-Context *(15/15 stale exposure)* & `0%` Sliding-Window |
+| **Hot-Path Overhead** *(SNR probe + 6-rule gate + push recall)* | **~2.5 ms total** | Zero LLM calls on the hot path |
+
+---
+
 ### 0. Public Reproducible Zero-PII Benchmarks (`npm run bench:public` & `npm run bench:longmem`)
 
 Anyone can reproduce these results locally in ~2 seconds with **zero local session data and zero API keys**:
@@ -269,7 +264,28 @@ See [`live_llm_eval_2026-12-04T15-06-59.md`](./eval/reports/live_llm_eval_2026-1
 | Production `sub-turn` Delta distillation | **7.8 s avg** *(down from 17.8 s / **-56%**, zero failures)* |
 | Single-file SQLite cold start | **4 KB · 27.5 ms** *(replaced 15,764 fragmented files / 209.5 MB)* |
 | Zero-copy Zstd frame rollback *(75.54 MB live log copy)* | **0 B copy on fold · `23.2 ms` rollback · `303.2 KB` tail (`-99.61%`, byte-identical restore)** |
-| Local automated verification | **94/94 syntax checks · 36/36 regression suites · 3/3 isolated tarball installs passing** |
+| Local automated verification | **111/111 JS/MJS syntax checks · 42/42 regression suites · 3/3 isolated tarball installs passing** |
+
+---
+
+## Current Progress & Milestones
+
+Resido's core runtime has completed **v0.5.0 / v0.8 (KV-Aware Pruner Prefix-Cost Gate, Schema v12 Closed-Loop `snr_after` & Re-Read Miss Telemetry, Cross-Session Project Conflict Hints, Dynamic Token-Budgeted Tail, SSOT Settings Governance, Execution-Control Tier 0.5, Semantic Waterline Pruner, Window-Elastic SNR, Multimodal & Zero-Copy Rollback)** inside **DeepSeek Harness (DSH)**, ships with a **zero-dependency Stdio MCP Server + Lifecycle Hooks & `inspect` CLI (`@resido/mcp`)** for universal AI agents, and is verified in CI by **42 automated regression suites (`core/smoke_core_*` + `smoke_v44`–`smoke_v80` + `smoke_mcp`)** plus zero-PII public reproducible benchmarks (`npm run bench:public`, `npm run bench:longmem`).
+
+| Area | Status | What Is Already Shipped & Verified |
+|---|---|---|
+| **Single-File Bounded Native Storage** | ✅ Done | Pure Node 24 + built-in `node:sqlite` (**Schema v12**, `WAL + FTS5`, `PRAGMA auto_vacuum = INCREMENTAL` on new DBs + `incremental_vacuum(128)`, tiered `checkpoints` payload pruning, stale-session archival, `30/project_key` active cap, `30 d` `curation_log` TTL, automatic WAL TRUNCATE, logical `pre_fold_seq` & `rollback_kind`, plus closed-loop `snr_after` / `re_read_misses` & read-only cross-session project conflict hints). Legacy v1 Python (`cl.py`) fully retired; zero external npm runtime deps. |
+| **Execution-Control Tier 0.5 & Semantic Pruner** | ✅ Done | Host-agnostic `@resido/core/execution` reduces `todo_write` / `update_plan` / `update_steps` snapshots into a bounded **Tier 0.5 `〔当前执行计划〕`** (`≤600 tok`, materialize-before-shadow invariant, 1-cycle auto-retirement after completion, real-session `PCR 19.6% → 100.0%`). Semantic 4-class pruner uses language-aware `thresholdTokens`, outlines `PLAN_ARTIFACT` docs (`≤800 tok`), reclaims `superseded` snapshots, and ranks candidates by $W_{\mathrm{sem}}\!\times\!W_{\mathrm{age}}$ with dual-tier hysteresis waterlines. |
+| **Foldable-Span Elastic SNR & KV-ROI Gate** | ✅ Done | Zero-LLM (`<1 ms`) 3-arm stateless trigger (`snr-degraded` / `snr-coldstart` / `capacity-ceiling`), **200k-anchored window-elastic scaling** (`400k–1M` up to `2.2×`), bounded `<18%` low-pressure quiet zone (`LP-FTR → 0%`), soft KV break-even deferral gate, composite `(step≥6 ∧ span≥35k)` early sub-turn storm protection, vision-token accounting (`maxShadowImages=4`), and idle background pre-distillation. |
+| **Cross-LLM Multimodal Image Governance** | ✅ Done | Host-agnostic `@resido/core/media` normalizer (DSH / Anthropic / OpenAI / MCP + 512×512 tile vision-token estimation); batched step-level native `image/offload` for consumed `tool/result` screenshots (`keepRecentToolImages=2`); active-turn hard protection for `user/message` reference images (`protectUserTurnImages=true`); structured `[image: ... · ref=...]` placeholders in distillation & source trace. |
+| **Strict 6-Slot Schema v2 & Delta v2 Evolution** | ✅ Done | Fixed 6-slot working set (`goal`[1], `constraints`[≤6], `decisions`[≤5], `verified_state`[≤5], `open_questions`[≤5], `next_action`[1]) with per-slot cardinality caps, structured `schema` JSON output, `officialMode="structured-schema"` anti-prose default, and incremental `keep / drop / replace / retire / add` + `supersedes_id` protocol (`M1..Mn`) eliminating zombie decisions and `<70%` timeout blind-folding. |
+| **Language-Aware Metering & KV-Cache ROI** | ✅ Done | O(N) script-weighted tokenizer (`lib/tokens.js`: CJK `0.68`, ASCII `0.25`, code `0.35`, emoji surrogate pairs) + real LLM `usage` (`cachedInputTokens`) persisted in Schema v9–v12 to compute unified KV prefix rebuild break-even ROI (`evaluateKvMutationRoi`), 3-step net savings, and break-even steps. |
+| **Constitutional Invariants & Sub-ms Gate** | ✅ Done | Tier-0a (`user_locked`) + Tier-0b zero-touch `auto_protected` + ≥3-fold auto-promotion to `scope='project'` with strict `project_key` isolation (`0.0%` cross-project leakage); 6-criterion outbound gate (`~1 ms` avg). |
+| **Cross-Platform Zero-Copy Reversible Rollback** | ✅ Done | **0-byte copy on fold hot paths** (`rollbackMode="zero-copy"`, cross macOS/Linux/Windows) recording `memories_snapshot_json` + `pre_fold_seq`; on rollback, pure Node 24 `zstd_rollback.js` performs fail-closed Zstd frame truncation (including 200 ms coalesced mixed-frame surgical splitting) with tiny `.tail.zstd` delta backups (**303.2 KB / -99.61% in `23.2 ms`** on a 75.54 MB real log copy), atomically restoring SQLite memory while preserving post-fold locks; auto-prunes orphan `latest-*.json` / legacy v1 files and rotates `audit.jsonl` (`>2 MB` → `512 KB`). |
+| **Feedback-Weighted 3-Channel Push Recall** | ✅ Done | Zero-LLM (`1–2 ms`) FTS5 + CJK 2-gram + semantic `tags` retrieval (`direct` / `focus-augmented` / `tool-discovery`), DSH claimed-batch compatible, auto-hides superseded items, Bayesian-smoothed `recall_hits`/`recall_cites` weighting, automatic secret redaction (`[REDACTED]`). |
+| **Universal MCP Server (`@resido/mcp`)** | ✅ Done | Zero-dependency JSON-RPC 2.0 stdio MCP server (`2024-11-05` & `2025-03-26`, NDJSON + `Content-Length`) depending only on `@resido/core`, exposing **8 `resido_*` tools** (incl. Schema v12 closed-loop telemetry, `kvMutationRoi`, cross-session `conflictCandidates`, **Tier 0.5 `execution_plan`**, Schema v2 aliases, multimodal `mediaOffload`, and `pre_fold_seq`), **3 `resido://` resources, 2 prompts**, plus zero-dep **`hook` (`user-prompt` / `pre-compact`), `init` (`claude-code` / `cursor`), and `inspect [--json|--web]`** CLI subcommands. |
+| **DSH Dual-Mode 5-Language Workbench (`@resido/dsh`)** | ✅ Done | Modular frontend (`src/client/01..08.js` → `client.js` with SHA-256 `src-manifest`) with full **5-language i18n (`zh-CN`, `en`, `zh-HK`, `zh-TW`, `ja`, 1,170 keys/locale)**, 11 CSRF/Origin-guarded `/api/resido/v2/*` routes, Tier 0.5 active plan viewer, cockpit anti-false-warn quiet/KV-deferred pills, Token-native semantic pruner simulator, elastic/KV & plan-protection toggles, multi-turn ROI accounting, 7 pure-SQLite agent tools (`resido_*`), subagent push-first inheritance, host instruction read-only mirror. |
+| **Published npm Packages (`@resido/*`)** | ✅ Ready (`0.5.0`) | `@resido/core`, `@resido/mcp`, and `@resido/dsh` (zero external runtime deps), gated in CI by **42/42 test suites**, public benchmark `--assert` gates, and isolated `/tmp` tarball install checks (`npm run pack:verify`). |
 
 ---
 
@@ -311,7 +327,7 @@ pnpm install --offline
 # 1. Syntax check all JS/MJS files + verify 5-language client.js bundle sync + Markdown links
 npm run check
 
-# 2. Run all 36 regression test suites (35 engine/DSH suites + MCP E2E stdio suite)
+# 2. Run all 42 regression test suites (41 engine/DSH suites + MCP E2E stdio suite)
 npm test
 
 # 3. Run public zero-PII 8-trace KV-billing & ablation benchmark + LongMemEval 60-Q benchmark
