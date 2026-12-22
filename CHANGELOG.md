@@ -8,7 +8,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ---
 
-## [0.5.0] - 2026-12-21 (Staging / Pre-Publish)
+## [0.5.0] - 2026-12-22
 
 ### Added
 - **Schema v12 Closed-Loop Telemetry & Re-Read Miss Detection (`@resido/core/store`, `@resido/dsh`, `@resido/mcp`)**:
