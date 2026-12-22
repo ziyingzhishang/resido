@@ -8,6 +8,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 import vm from "node:vm";
 import {
   computeMultiTurnEventRoi,
@@ -341,7 +342,7 @@ console.log("\n[3] 轻量实时脉搏 RingBuffer 与 /api/resido/v2/live-pulse �
 console.log("\n[4] client.js VM 无头渲染：全局驾驶舱 + 单会话驾驶舱（4段追踪/清晰工作记忆/多轮账单）+ 窄侧栏自动折叠");
 {
   const clientCode = fs.readFileSync(
-    path.resolve(path.dirname(new URL(import.meta.url).pathname), "../client.js"),
+    path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../client.js"),
     "utf8"
   );
   let activeFiber = null;

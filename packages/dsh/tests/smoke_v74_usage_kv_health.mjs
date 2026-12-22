@@ -9,6 +9,7 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 import vm from "node:vm";
 
 import { openStore } from "../lib/store.js";
@@ -210,13 +211,13 @@ console.log("\n5. /v2/cockpit & /v2/workspace 健康带与 KV 命中率透传 + 
     && Math.abs(wsRes.snr.cacheHitRatio - 0.992) < 0.002,
     `/v2/workspace 准确透出 snr.healthBand=${wsRes.snr && wsRes.snr.healthBand}, pressureBasis=${wsRes.snr && wsRes.snr.pressureBasis}`);
 
-  const clientCode = fs.readFileSync(path.resolve(path.dirname(new URL(import.meta.url).pathname), "../client.js"), "utf8");
+  const clientCode = fs.readFileSync(path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../client.js"), "utf8");
   let loadedMod = null;
   vm.runInNewContext(clientCode, { window: { __ModuleLoader__: { load(m) { loadedMod = m; } } }, console });
   ok(loadedMod && clientCode.includes("sc.bandSweet") && clientCode.includes("sc.kvHitShort") && clientCode.includes("ck2.quadQuietZone"),
     "client.js 语法装载通过且包含健康甜点区、KV 命中率与静默带标注");
 
-  const localesDir = path.resolve(path.dirname(new URL(import.meta.url).pathname), "../src/client/locales");
+  const localesDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../src/client/locales");
   const langFiles = ["zh-CN.json", "en.json", "ja.json", "zh-HK.json", "zh-TW.json"];
   const keySets = langFiles.map((f) => Object.keys(JSON.parse(fs.readFileSync(path.join(localesDir, f), "utf8"))).sort().join(","));
   ok(keySets.every((ks) => ks === keySets[0]), "5 语言 locale 文件键集 100% 齐平");

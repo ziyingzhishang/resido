@@ -13,6 +13,7 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 import vm from "node:vm";
 
 import { openStore } from "../lib/store.js";
@@ -198,7 +199,7 @@ console.log("4. v2 API /settings 读写 pruner.json + client.js 装载");
   ok(rPost.ok && rPost.pruner && rPost.pruner.keepRecentToolResults === 5 && readPrunerConfig(tmpDir).triggerNoiseTokens === 15000,
      "/v2/settings 成功持久化并重载 pruner.json 配置");
 
-  const clientCode = fs.readFileSync(path.resolve(path.dirname(new URL(import.meta.url).pathname), "../client.js"), "utf8");
+  const clientCode = fs.readFileSync(path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../client.js"), "utf8");
   let loadedMod = null;
   vm.runInNewContext(clientCode, { window: { __ModuleLoader__: { load(m) { loadedMod = m; } } }, console });
   ok(loadedMod && clientCode.includes("轮内工具瘦身") && clientCode.includes("intra-turn-prune"),

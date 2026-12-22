@@ -10,6 +10,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 
 import { openStore, closeAllStores } from "../lib/store.js";
 import {
@@ -295,7 +296,7 @@ try {
     "memoriesOnly 模式可在无磁盘快照下独立还原 SQLite 记忆态");
 
   const clientCode = fs.readFileSync(
-    path.resolve(path.dirname(new URL(import.meta.url).pathname), "../client.js"),
+    path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../client.js"),
     "utf8",
   );
   ok(clientCode.includes("rollback_restore") && clientCode.includes("换页回滚还原") && clientCode.includes("同步还原记忆态"),

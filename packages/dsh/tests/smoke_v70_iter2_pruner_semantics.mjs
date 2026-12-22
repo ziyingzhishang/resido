@@ -10,6 +10,7 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 import vm from "node:vm";
 
 import { openStore } from "../lib/store.js";
@@ -264,13 +265,13 @@ console.log("4. pruner.json 双字段兼容迁移、/v2/settings API、client.js
     "/v2/settings 兼容旧客户端仅传 thresholdChars=5000 自动同步 thresholdTokens=2500");
 
   // 4d) client.js VM 装载 + 5 语言键集一致
-  const clientCode = fs.readFileSync(path.resolve(path.dirname(new URL(import.meta.url).pathname), "../client.js"), "utf8");
+  const clientCode = fs.readFileSync(path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../client.js"), "utf8");
   let loadedMod = null;
   vm.runInNewContext(clientCode, { window: { __ModuleLoader__: { load(m) { loadedMod = m; } } }, console });
   ok(loadedMod && clientCode.includes("executionPlanProtect") && clientCode.includes("st.prune.slotOutline") && clientCode.includes("thresholdTokens"),
     "client.js 语法装载通过且同步升级 Token 阈值、语义保护开关与交互模拟器");
 
-  const localesDir = path.resolve(path.dirname(new URL(import.meta.url).pathname), "../src/client/locales");
+  const localesDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../src/client/locales");
   const langFiles = ["zh-CN.json", "en.json", "ja.json", "zh-HK.json", "zh-TW.json"];
   const keySets = langFiles.map((f) => Object.keys(JSON.parse(fs.readFileSync(path.join(localesDir, f), "utf8"))).sort().join(","));
   ok(keySets.every((ks) => ks === keySets[0]), "5 语言 locale 文件键集 100% 齐平");

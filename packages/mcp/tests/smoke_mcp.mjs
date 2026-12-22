@@ -708,8 +708,13 @@ try {
   const initSafeJson = JSON.parse(initSafe.stdout);
   const previewCfg = JSON.parse(initSafeJson.preview);
   const cmdStr = String(previewCfg.hooks?.UserPromptSubmit?.[0]?.hooks?.[0]?.command || "");
-  ok(cmdStr.includes(`'${metacharDb}'`) && !cmdStr.includes(`"${metacharDb}"`),
-    "CLI init quotes --db with POSIX single quotes to prevent $()/backtick shell expansion");
+  if (process.platform === "win32") {
+    ok(cmdStr.includes(`"${metacharDb}"`) && !cmdStr.includes(`'${metacharDb}'`),
+      "CLI init quotes --db with Windows double quotes for cmd.exe safety");
+  } else {
+    ok(cmdStr.includes(`'${metacharDb}'`) && !cmdStr.includes(`"${metacharDb}"`),
+      "CLI init quotes --db with POSIX single quotes to prevent $()/backtick shell expansion");
+  }
 
   // ── 11. CLI inspect (--json, terminal, and read-only 127.0.0.1 --web) ────
   console.log("\n[11] CLI resido-mcp inspect (terminal, --json, and read-only 127.0.0.1 --web)");

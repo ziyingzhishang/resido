@@ -16,6 +16,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 import { DatabaseSync } from "node:sqlite";
 
 import { extractStreamUsage } from "@resido/core/tokens";
@@ -269,7 +270,7 @@ try {
   console.log("\n[8] client.js Wave 2B rAF 节流与 O(N) 去重同步验证");
   {
     const clientCode = fs.readFileSync(
-      path.resolve(path.dirname(new URL(import.meta.url).pathname), "../client.js"),
+      path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../client.js"),
       "utf8",
     );
     ok(clientCode.includes("scheduleHoverRedraw") && clientCode.includes("const byBucket = new Map()"),

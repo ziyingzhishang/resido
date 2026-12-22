@@ -4,6 +4,7 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 import vm from "node:vm";
 
 import { openStore } from "../lib/store.js";
@@ -338,7 +339,7 @@ console.log("5. Iter 2：Push 自动召回 + 协议合规 + 去重 + 闭环引�
   ok(stJ.ok && stJ.recall && stJ.recall.maxItems === 5 && readRecallConfig(tmpDir).maxTokens === 600,
      "/v2/settings 读写并持久化 recall.json 配置");
 
-  const clientCode = fs.readFileSync(path.resolve(path.dirname(new URL(import.meta.url).pathname), "../client.js"), "utf8");
+  const clientCode = fs.readFileSync(path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../client.js"), "utf8");
   let loadedMod = null;
   vm.runInNewContext(clientCode, { window: { __ModuleLoader__: { load(m) { loadedMod = m; } } }, console });
   ok(loadedMod && clientCode.includes("Push 自动召回") && (clientCode.includes("已引用") || clientCode.includes("模型引用")),

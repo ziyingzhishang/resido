@@ -12,6 +12,7 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 import vm from "node:vm";
 
 import {
@@ -422,13 +423,13 @@ console.log("5. 工作集渲染、蒸馏输入可见性与 distill.js 先物化�
   "/api/resido/v2/workspace 冷会话从最新 Checkpoint 自动恢复 Tier 0.5 只读视图");
 
   // client.js VM 装载 + 5 语言 locale 键集一致校验
-  const clientCode = fs.readFileSync(path.resolve(path.dirname(new URL(import.meta.url).pathname), "../client.js"), "utf8");
+  const clientCode = fs.readFileSync(path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../client.js"), "utf8");
   let loadedMod = null;
   vm.runInNewContext(clientCode, { window: { __ModuleLoader__: { load(m) { loadedMod = m; } } }, console });
   ok(loadedMod && clientCode.includes("wm2.execTitle") && clientCode.includes("wm2.tier0StripWithPlan"),
     "重新编译后的 client.js 语法装载通过且包含 Tier 0.5 UI 渲染逻辑");
 
-  const localesDir = path.resolve(path.dirname(new URL(import.meta.url).pathname), "../src/client/locales");
+  const localesDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../src/client/locales");
   const langFiles = ["zh-CN.json", "en.json", "ja.json", "zh-HK.json", "zh-TW.json"];
   const keySets = langFiles.map((f) => Object.keys(JSON.parse(fs.readFileSync(path.join(localesDir, f), "utf8"))).sort().join(","));
   ok(keySets.every((ks) => ks === keySets[0]), "5 语言 locale 文件（zh-CN/en/ja/zh-HK/zh-TW）键集 100% 齐平");

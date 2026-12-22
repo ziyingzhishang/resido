@@ -267,11 +267,12 @@ console.log("\n[4] 12B 轮内工具发现延迟唤醒（通道 B）与每轮幂�
     sessionId: "sess-undo-d3", scope: "project", projectKey: "/tmp/proj-undo", slot: "constraint",
     content: "严禁破坏原子撤销完整性", userLocked: false, origin: "llm",
   });
+  const originalProjectKey = uMem.projectKey;
   store.updateMemory(uMem.id, { autoProtected: true, recordLog: false });
   store.updateMemory(uMem.id, { autoProtected: false, scope: "session", projectKey: null });
   const undoRes = store.undoLastCuration("sess-undo-d3");
   const afterUndo = store.getMemory(uMem.id);
-  ok(undoRes.ok && afterUndo.autoProtected === true && afterUndo.scope === "project" && afterUndo.projectKey === "/tmp/proj-undo",
+  ok(undoRes.ok && afterUndo.autoProtected === true && afterUndo.scope === "project" && afterUndo.projectKey === originalProjectKey,
     "undoLastCuration 原子还原 autoProtected / scope / projectKey 零丢失");
 
   // 验证驾驶舱客观口径：autoProtected 计入 protectedTotal/protectedRatio，llm-delta 计入 deltaPages/llmP50 与 distillOverheadEst

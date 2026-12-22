@@ -41,7 +41,8 @@ console.log("\n[1] Schema v7 与 normalizeProjectKey");
 {
   const st = store.stats();
   ok(st.schemaVersion >= 7, `SQLite 自动升级至 Schema >= v7（实测 v${st.schemaVersion}）`);
-  ok(normalizeProjectKey("/tmp/workspace-alpha///") === "/tmp/workspace-alpha", "normalizeProjectKey 规范化尾部斜杠");
+  const nativeAlpha = path.join(os.tmpdir(), "workspace-alpha");
+  ok(normalizeProjectKey(nativeAlpha + path.sep + path.sep) === nativeAlpha, "normalizeProjectKey 规范化尾部斜杠");
   ok(normalizeProjectKey("") === null && normalizeProjectKey(null) === null, "空路径返回 null");
 }
 

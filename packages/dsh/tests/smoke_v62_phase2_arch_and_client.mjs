@@ -11,6 +11,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 import vm from "node:vm";
 import { DatabaseSync } from "node:sqlite";
 
@@ -42,7 +43,7 @@ try {
   const brDir = defaultBridgeDir({});
   ok(typeof brDir === "string" && brDir.endsWith("contextledger-bridge"),
     "defaultBridgeDir 动态相对包目录推导 contextledger-bridge");
-  const pkgRoot = path.resolve(path.dirname(new URL(import.meta.url).pathname), "..");
+  const pkgRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
   for (const rel of ["core/paths.js", "index.js", "core/tools.js"]) {
     const src = fs.readFileSync(path.join(pkgRoot, rel), "utf8");
     ok(!/\/Users\/[^/\s"']+/.test(src), `${rel} 源码无硬编码个人用户目录路径`);
@@ -67,7 +68,7 @@ try {
 
   // ── 2. client.js 模块化构建同步 & dispose() 真实清理 ──────────────────────
   console.log("\n[2] client.js 模块化构建与 dispose() 清理");
-  const pkgDir = path.resolve(path.dirname(new URL(import.meta.url).pathname), "..");
+  const pkgDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
   const built = buildClientSource(path.join(pkgDir, "src", "client"));
   const diskClient = fs.readFileSync(path.join(pkgDir, "client.js"), "utf8");
   ok(built.files.length === 9, `src/client 共 9 个模块（实际 ${built.files.length}）`);

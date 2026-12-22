@@ -16,6 +16,7 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 import vm from "node:vm";
 import { openStore } from "../lib/store.js";
 import {
@@ -364,7 +365,7 @@ console.log("6. 端到端 distill.js v2（SNR 自动触发）+ v2_api + client.j
      `trigger.json 重载一致（coldStartNoiseTokens=${reloaded.coldStartNoiseTokens}）`);
 
   // 验证 client.js 在沙箱中无语法错误且导出注册正常
-  const clientCode = fs.readFileSync(path.resolve(path.dirname(new URL(import.meta.url).pathname), "../client.js"), "utf8");
+  const clientCode = fs.readFileSync(path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../client.js"), "utf8");
   let loadedMod = null;
   const sandbox = {
     window: { __ModuleLoader__: { load(m) { loadedMod = m; } } },

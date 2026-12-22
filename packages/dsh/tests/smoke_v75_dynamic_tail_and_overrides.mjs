@@ -9,6 +9,7 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 import vm from "node:vm";
 
 import { openStore } from "../lib/store.js";
@@ -190,13 +191,13 @@ console.log("\n3. 持久化、/v2/settings API、client.js 与 5 语言校验");
     && postRes.pruner.toolClassOverrides.custom_todo === "EXECUTION_STATE",
     "/v2/settings POST 准确写入并返回 tailTokenBudget / 双档水线 / toolClassOverrides");
 
-  const clientCode = fs.readFileSync(path.resolve(path.dirname(new URL(import.meta.url).pathname), "../client.js"), "utf8");
+  const clientCode = fs.readFileSync(path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../client.js"), "utf8");
   let loadedMod = null;
   vm.runInNewContext(clientCode, { window: { __ModuleLoader__: { load(m) { loadedMod = m; } } }, console });
   ok(loadedMod && clientCode.includes("tailTokenBudget") && clientCode.includes("waterlineBulkPct") && clientCode.includes("toolClassOverridesText"),
     "client.js 语法装载通过且包含动态尾窗、双档水线与自定义工具覆盖控件");
 
-  const localesDir = path.resolve(path.dirname(new URL(import.meta.url).pathname), "../src/client/locales");
+  const localesDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../src/client/locales");
   const langFiles = ["zh-CN.json", "en.json", "ja.json", "zh-HK.json", "zh-TW.json"];
   const keySets = langFiles.map((f) => Object.keys(JSON.parse(fs.readFileSync(path.join(localesDir, f), "utf8"))).sort().join(","));
   ok(keySets.every((ks) => ks === keySets[0]), "5 语言 locale 文件键集 100% 齐平");

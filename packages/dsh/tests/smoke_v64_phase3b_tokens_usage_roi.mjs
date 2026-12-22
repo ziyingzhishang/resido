@@ -11,6 +11,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 
 import { estimateTokens, extractStreamUsage, computeKvAwareRoi } from "../lib/tokens.js";
 import { distillWithLlm } from "../lib/llm_distill.js";
@@ -283,7 +284,7 @@ try {
   // ── 7. client.js 静检 ────────────────────────────────────────────────────
   console.log("\n[7] client.js 驾驶舱 ROI 静检");
   const clientCode = fs.readFileSync(
-    path.resolve(path.dirname(new URL(import.meta.url).pathname), "../client.js"),
+    path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../client.js"),
     "utf8",
   );
   ok(clientCode.includes("kvCachePenaltyEst") && clientCode.includes("avgBreakEvenSteps") && clientCode.includes("realUsagePages"),

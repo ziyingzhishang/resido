@@ -11,6 +11,7 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 import vm from "node:vm";
 
 import {
@@ -292,13 +293,13 @@ console.log("5. /v2/cockpit & /v2/workspace 防假告警 + 配置持久化 + cli
   ok(ckRes.ok && ckRes.liveSummary && ckRes.liveSummary.warnCount === 0,
     `驾驶舱对低水位静默活会话（SNR=${wsRes.snr.metrics.snr} < 0.35 但 shouldTrigger=false）绝不误报 warnCount（实测 warnCount=${ckRes.liveSummary && ckRes.liveSummary.warnCount}）`);
 
-  const clientCode = fs.readFileSync(path.resolve(path.dirname(new URL(import.meta.url).pathname), "../client.js"), "utf8");
+  const clientCode = fs.readFileSync(path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../client.js"), "utf8");
   let loadedMod = null;
   vm.runInNewContext(clientCode, { window: { __ModuleLoader__: { load(m) { loadedMod = m; } } }, console });
   ok(loadedMod && clientCode.includes("low-pressure-deadzone") && clientCode.includes("kv-roi-deferred") && clientCode.includes("elasticWindowEnabled"),
     "client.js 语法装载通过且包含低水位静默/KV 延迟状态与弹性开关");
 
-  const localesDir = path.resolve(path.dirname(new URL(import.meta.url).pathname), "../src/client/locales");
+  const localesDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../src/client/locales");
   const langFiles = ["zh-CN.json", "en.json", "ja.json", "zh-HK.json", "zh-TW.json"];
   const keySets = langFiles.map((f) => Object.keys(JSON.parse(fs.readFileSync(path.join(localesDir, f), "utf8"))).sort().join(","));
   ok(keySets.every((ks) => ks === keySets[0]), "5 语言 locale 文件键集 100% 齐平");

@@ -12,6 +12,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 
 import { openStore, closeAllStores, redactSecrets, resolveDefaultDbPath } from "../lib/store.js";
 import { createDistiller, snapMinIntervalSec, snapBeforeMode } from "../lib/distill.js";
@@ -184,7 +185,7 @@ try {
   // ── 4. #4c README.md 同步校验 ────────────────────────────────────────────
   console.log("\n[4] #4c README.md 同步校验");
   const readme = fs.readFileSync(
-    path.resolve(path.dirname(new URL(import.meta.url).pathname), "../README.md"),
+    path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../README.md"),
     "utf8",
   );
   ok(readme.includes("v2.8") && readme.includes("Schema v11") && readme.includes("build-client.mjs") && !readme.includes("engine_v2_switch"),
@@ -226,7 +227,7 @@ try {
 
   // ── 6. DSH 插件规范、工具零配置自动注册与 Format-1 市场索引校验 ───────────
   console.log("\n[6] DSH 插件规范、工具零配置自动注册与 Format-1 市场索引校验");
-  const dshPkgDir = path.resolve(path.dirname(new URL(import.meta.url).pathname), "..");
+  const dshPkgDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
   const dshPkg = JSON.parse(fs.readFileSync(path.join(dshPkgDir, "package.json"), "utf8"));
   ok(dshPkg.icon === "./icon.svg" && fs.existsSync(path.join(dshPkgDir, "icon.svg"))
      && dshPkg.main === "./index.js" && typeof dshPkg.author === "string" && dshPkg.author.length > 0

@@ -13,6 +13,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 
 import { openStore, closeAllStores } from "../lib/store.js";
 import { parseDeltaDistillJson } from "../lib/llm_distill.js";
@@ -356,7 +357,7 @@ try {
   // ── 9. client.js 静检 ────────────────────────────────────────────────────
   console.log("\n[9] client.js 演化徽章静检");
   const clientCode = fs.readFileSync(
-    path.resolve(path.dirname(new URL(import.meta.url).pathname), "../client.js"),
+    path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../client.js"),
     "utf8",
   );
   ok(clientCode.includes("↪ 替代旧版") && clientCode.includes("supersededPreview") && clientCode.includes("diff.replaced"),

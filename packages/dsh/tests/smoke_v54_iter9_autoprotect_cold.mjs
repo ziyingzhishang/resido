@@ -11,6 +11,7 @@ import assert from "node:assert";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 
 import { openStore, closeAllStores, looksLikeHardConstraint } from "../lib/store.js";
 import { renderWorkingSet } from "../lib/workset.js";
@@ -375,7 +376,7 @@ console.log("\n[6] core/tools.js 纯 SQLite 零 Python 执行");
 console.log("\n[7] client.js UI 静检");
 {
   const clientCode = fs.readFileSync(
-    path.resolve(path.dirname(new URL(import.meta.url).pathname), "../client.js"),
+    path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../client.js"),
     "utf8",
   );
   ok(clientCode.includes("🛡️ 自动保护"), "client.js 渲染 🛡️ 自动保护徽章");

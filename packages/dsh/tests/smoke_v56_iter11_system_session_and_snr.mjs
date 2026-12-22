@@ -11,6 +11,7 @@ import assert from "node:assert";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 
 import { isInternalSystemSession } from "../lib/compact.js";
 import { evaluateSnrTrigger } from "../lib/snr.js";
@@ -142,7 +143,7 @@ console.log("\n[3] snr.js 精确区分冷启首轮 vs 已换页保底保护");
 console.log("\n[4] client.js 中文映射表校验");
 {
   const code = fs.readFileSync(
-    path.resolve(path.dirname(new URL(import.meta.url).pathname), "../client.js"),
+    path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../client.js"),
     "utf8",
   );
   ok(code.includes("post-checkpoint-in-turn") && code.includes("recent-turns-protected"),

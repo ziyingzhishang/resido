@@ -51,13 +51,15 @@ function writeProjCache(sid, cwd) {
   fs.writeFileSync(path.join(projCacheDir, `${sid}.json`), payload, "utf8");
 }
 
+const ALPHA_CWD = path.resolve("/work/projects/alpha");
+const BETA_CWD = path.resolve("/work/projects/beta");
 const NOW_MS = Date.parse("2026-12-05T10:00:00.000Z");
 const FRESH_TS = "2026-12-04T10:00:00.000Z";
 const STALE_TS = "2026-11-10T10:00:00.000Z"; // > 14 days before NOW_MS
 
-writeProjCache("sess-alpha-1", "/work/projects/alpha");
-writeProjCache("sess-alpha-2", "/work/projects/alpha");
-writeProjCache("sess-beta-1", "/work/projects/beta");
+writeProjCache("sess-alpha-1", ALPHA_CWD);
+writeProjCache("sess-alpha-2", ALPHA_CWD);
+writeProjCache("sess-beta-1", BETA_CWD);
 writeProjCache("sess-home-1", os.homedir());
 
 // 真实 superagent-mode 形态：WI 无 cwd，AT 无 sessionId/scope/cwd（仅 workitemId，且关联 WI 可能已 done）
@@ -103,9 +105,9 @@ try {
   // 1. 1KB projCache 头部反查测试
   console.log("\n[1] 1KB projCache 零解析 cwd 反查");
   clearMustKeepCache();
-  ok(resolveSessionCwdFromProjCache("sess-alpha-1", { projCacheDir }) === "/work/projects/alpha",
+  ok(resolveSessionCwdFromProjCache("sess-alpha-1", { projCacheDir }) === ALPHA_CWD,
     "精确提取 sess-alpha-1 的 identity.cwd");
-  ok(resolveSessionCwdFromProjCache("sess-beta-1", { projCacheDir }) === "/work/projects/beta",
+  ok(resolveSessionCwdFromProjCache("sess-beta-1", { projCacheDir }) === BETA_CWD,
     "精确提取 sess-beta-1 的 identity.cwd");
   ok(resolveSessionCwdFromProjCache("sess-nonexistent", { projCacheDir }) === "",
     "不存在的会话 fail-soft 返回空串");
@@ -113,7 +115,7 @@ try {
   // 2. Beta 项目新会话（无自身 WI，且与 Alpha / Home / Orphan / Global 完全隔离）
   console.log("\n[2] 异项目会话 fail-closed 零污染隔离");
   const mkBetaNew = readMustKeep({
-    dir: saDir, sessionId: "sess-beta-new", cwd: "/work/projects/beta",
+    dir: saDir, sessionId: "sess-beta-new", cwd: BETA_CWD,
     projCacheDir, nowMs: NOW_MS,
   });
   ok(mkBetaNew.status === "peer-only" && mkBetaNew.items.length === 0 && mkBetaNew.markers.length === 0,
@@ -138,7 +140,7 @@ try {
   // 4. Alpha-2 同项目并行会话：自己 WI 进 Tier 0，Alpha-1 同项目 WI/AT 降级为 ≤3 条弱参考，超 14 天僵尸单与 session 私有单被过滤
   console.log("\n[4] 同项目强弱分层 + 硬帽 ≤3 条 + 14 天陈旧过滤");
   const mkAlpha2 = readMustKeep({
-    dir: saDir, sessionId: "sess-alpha-2", cwd: "/work/projects/alpha",
+    dir: saDir, sessionId: "sess-alpha-2", cwd: ALPHA_CWD,
     projCacheDir, nowMs: NOW_MS,
   });
   ok(mkAlpha2.status === "ok" && mkAlpha2.items.length === 1 && mkAlpha2.items[0].id === "WI-A2-OWN",
@@ -162,7 +164,7 @@ try {
   ok(mkOrphanSelf.status === "ok" && mkOrphanSelf.markers.includes("[WI-ORPHAN|working]"),
     "缺少 cwd 的历史工单对其原 sessionId 仍可见");
   const mkSubOfA2 = readMustKeep({
-    dir: saDir, sessionId: "sess-sub-child", parentSessionId: "sess-alpha-2", cwd: "/work/projects/alpha",
+    dir: saDir, sessionId: "sess-sub-child", parentSessionId: "sess-alpha-2", cwd: ALPHA_CWD,
     projCacheDir, nowMs: NOW_MS, includePeerProject: false,
   });
   ok(mkSubOfA2.status === "ok" && mkSubOfA2.markers.includes("[WI-A2-OWN|working]") && mkSubOfA2.peerLines.length === 0,
@@ -216,7 +218,7 @@ try {
   });
   const gPeer = gatePeerOnly.runChecks({
     turn: 2, step: 1,
-    agent: { session: { id: "sess-beta-new", header: { cwd: "/work/projects/beta" }, surface: { nodes: [] }, eventAt: () => undefined } },
+    agent: { session: { id: "sess-beta-new", header: { cwd: BETA_CWD }, surface: { nodes: [] }, eventAt: () => undefined } },
     messages: [
       { role: "user", content: [{ type: "text", text: "<compacted-summary>〔当前目标〕\n  - Beta 新任务</compacted-summary>" }] },
       { role: "user", content: [{ type: "text", text: "继续完成 Beta 路由" }] },
@@ -237,7 +239,7 @@ try {
   });
   const gOwn = gateOwnMissing.runChecks({
     turn: 2, step: 1,
-    agent: { session: { id: "sess-alpha-2", header: { cwd: "/work/projects/alpha" }, surface: { nodes: [] }, eventAt: () => undefined } },
+    agent: { session: { id: "sess-alpha-2", header: { cwd: ALPHA_CWD }, surface: { nodes: [] }, eventAt: () => undefined } },
     messages: [
       { role: "user", content: [{ type: "text", text: "<compacted-summary>〔当前目标〕\n  - 漏了必保留</compacted-summary>" }] },
       { role: "user", content: [{ type: "text", text: "继续 Alpha-2" }] },
@@ -248,10 +250,10 @@ try {
 
   // 9. subagent.js buildParentWorksetBlock 不注入同项目他会话项
   console.log("\n[9] 子代理父工作集隔离验证");
-  store.createMemory({ sessionId: "sess-alpha-2", slot: "constraint", scope: "session", content: "Alpha2子代理必守约束", projectKey: "/work/projects/alpha" });
+  store.createMemory({ sessionId: "sess-alpha-2", slot: "constraint", scope: "session", content: "Alpha2子代理必守约束", projectKey: ALPHA_CWD });
   const subBlock = buildParentWorksetBlock({
     parentSessionId: "sess-alpha-2",
-    projectKey: "/work/projects/alpha",
+    projectKey: ALPHA_CWD,
     store,
     mustKeepFn: (o) => readMustKeep({ ...o, dir: saDir, projCacheDir, nowMs: NOW_MS }),
   });
