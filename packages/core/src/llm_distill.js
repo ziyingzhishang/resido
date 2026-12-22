@@ -1105,25 +1105,94 @@ async function readLlmStream(stream) {
   return { text, usage };
 }
 
-/** 执行一次 LLM 结构化蒸馏（全异常 fail-soft，返回 {used:true,...} 或 {used:false,reason,...}）。 */
+/** 消费通用宿主无关 complete 回调（兼容纯字符串或 { text, usage, provider, model }，带强超时竞态保护）。 */
+async function invokeCompleteAdapter(completeFn, req, signal) {
+  let onAbort;
+  const abortPromise = new Promise((_, reject) => {
+    if (signal && signal.aborted) {
+      reject(new Error("aborted:timeout"));
+      return;
+    }
+    onAbort = () => reject(new Error("aborted:timeout"));
+    if (signal && typeof signal.addEventListener === "function") {
+      signal.addEventListener("abort", onAbort, { once: true });
+    }
+  });
+  try {
+    const res = await Promise.race([
+      Promise.resolve().then(() => completeFn(req)),
+      abortPromise,
+    ]);
+    if (typeof res === "string") {
+      return { text: res, usage: null, provider: null, model: null };
+    }
+    if (res && typeof res === "object") {
+      const text = typeof res.text === "string"
+        ? res.text
+        : (typeof res.content === "string" ? res.content : "");
+      const usage = res.usage && typeof res.usage === "object"
+        ? extractStreamUsage({ usage: res.usage })
+        : null;
+      return {
+        text,
+        usage,
+        provider: typeof res.provider === "string" && res.provider.trim() ? res.provider.trim() : null,
+        model: typeof res.model === "string" && res.model.trim() ? res.model.trim() : null,
+      };
+    }
+    throw new Error("invalid-complete-result");
+  } finally {
+    if (signal && onAbort && typeof signal.removeEventListener === "function") {
+      signal.removeEventListener("abort", onAbort);
+    }
+  }
+}
+
+/** 执行一次 LLM 结构化蒸馏（支持 DSH llm.prepareCall/stream 或任意宿主无关 complete 回调；全异常 fail-soft）。 */
 export async function distillWithLlm(opts) {
   const {
-    llm, session, shadow, eventAt, ck, bridgeDir, config = {}, deadline = null,
+    llm, complete = null, session, shadow, eventAt, ck, bridgeDir, config = {}, deadline = null,
     existingMemories = null, lockedMemories = null, priorSummaries = null, timeoutMsOverride = null,
     settledTasksText = "",
     executionState = null,
     deltaMode = undefined,
+    provider: optProvider = "",
+    model: optModel = "",
   } = opts || {};
   const t0 = Date.now();
-  const cfg = readLlmDistillConfig(bridgeDir, config);
+  const rawCfg = (config && typeof config === "object") ? config : {};
+  const hasStreamAdapter = !!(llm && (typeof llm.prepareCall === "function" || typeof llm.stream === "function"));
+  const completeFn = !hasStreamAdapter
+    ? (typeof complete === "function" ? complete : (llm && typeof llm.complete === "function" ? llm.complete : null))
+    : null;
+  const explicitProvider = String(optProvider || rawCfg.provider || "").trim().slice(0, 120);
+  const explicitModel = String(optModel || rawCfg.model || "").trim().slice(0, 160);
+  const cfg = (completeFn && !bridgeDir)
+    ? {
+        ...DEFAULT_CFG,
+        enabled: rawCfg.enabled !== false && rawCfg.llmDistill !== false,
+        mode: (explicitProvider || explicitModel) ? "custom" : "inherit",
+        provider: explicitProvider,
+        model: explicitModel,
+        timeoutMs: clampInt(rawCfg.timeoutMs, 500, 120000, DEFAULT_CFG.timeoutMs),
+        maxTokens: clampInt(rawCfg.maxTokens, 400, 4096, DEFAULT_CFG.maxTokens),
+        maxInputChars: clampInt(rawCfg.maxInputChars, 4000, 60000, DEFAULT_CFG.maxInputChars),
+      }
+    : readLlmDistillConfig(bridgeDir, rawCfg);
   if (!cfg.enabled) return { used: false, reason: "switch-off", ms: 0 };
-  if (!llm || (typeof llm.stream !== "function" && typeof llm.prepareCall !== "function")) {
+  if (!hasStreamAdapter && !completeFn) {
     return { used: false, reason: "llm-unavailable", ms: 0 };
   }
   if (deadline && (deadline - Date.now()) < 5000) {
     return { used: false, reason: "deadline-tight", ms: 0 };
   }
-  let target = resolveTargetModel(cfg, session);
+  let target = (completeFn && (explicitProvider || explicitModel))
+    ? {
+        provider: explicitProvider || cfg.provider || "custom",
+        model: explicitModel || cfg.model || "custom",
+        source: "adapter",
+      }
+    : resolveTargetModel(cfg, session);
   if (!target && cfg.mode === "inherit" && llm && typeof llm.listProviders === "function") {
     try {
       const avail = await listAvailableModels(llm);
@@ -1132,6 +1201,13 @@ export async function distillWithLlm(opts) {
         target = { provider: first.provider, model: first.model, source: "host-default" };
       }
     } catch { /* ignore */ }
+  }
+  if (!target && completeFn) {
+    target = {
+      provider: explicitProvider || cfg.provider || "custom",
+      model: explicitModel || cfg.model || "custom",
+      source: "adapter",
+    };
   }
   if (!target) return { used: false, reason: "no-model", ms: 0 };
 
@@ -1155,41 +1231,66 @@ export async function distillWithLlm(opts) {
   const callMaxTokens = useDelta ? Math.max(1200, Math.min(cfg.maxTokens, 1600)) : Math.max(cfg.maxTokens, 2000);
   const sessionId = (session && (session.id || session.sessionId)) || undefined;
   const ac = new AbortController();
-  const baseTimeout = (Number(timeoutMsOverride) > 0) ? Math.max(cfg.timeoutMs, Number(timeoutMsOverride)) : cfg.timeoutMs;
+  const baseTimeout = (Number(timeoutMsOverride) > 0)
+    ? (completeFn ? Number(timeoutMsOverride) : Math.max(cfg.timeoutMs, Number(timeoutMsOverride)))
+    : cfg.timeoutMs;
   const timeoutMs = deadline ? Math.min(baseTimeout, Math.max(3000, deadline - Date.now() - 500)) : baseTimeout;
   const timer = setTimeout(() => { try { ac.abort(); } catch {} }, timeoutMs);
-  timer.unref?.();
+  if (!completeFn) timer.unref?.();
   try {
-    let stream;
+    let raw = "";
+    let providerUsage = null;
     let appliedEffort = null;
-    if (typeof llm.prepareCall === "function") {
-      const call = await llm.prepareCall(
-        { provider: target.provider, model: target.model, maxTokens: callMaxTokens },
-        ac.signal,
-        (controls, modelInfo) => selectDistillControls(controls, modelInfo, callMaxTokens),
-      );
-      appliedEffort = (call && call.config && call.config.reasoningEffort) ?? null;
-      stream = call.stream({
-        ...call.config,
-        system: sysPrompt,
-        messages: [{ role: "user", content: [{ type: "text", text: userPrompt }] }],
-        sessionId,
-        purpose: "compaction",
-        signal: ac.signal,
-      });
-    } else {
-      stream = llm.stream({
+    if (completeFn) {
+      const res = await invokeCompleteAdapter(completeFn, {
         provider: target.provider,
         model: target.model,
         system: sysPrompt,
-        messages: [{ role: "user", content: [{ type: "text", text: userPrompt }] }],
+        prompt: userPrompt,
+        messages: [{ role: "user", content: userPrompt }],
         maxTokens: callMaxTokens,
+        temperature: 0,
         sessionId,
         purpose: "compaction",
         signal: ac.signal,
-      });
+      }, ac.signal);
+      raw = res.text;
+      providerUsage = res.usage;
+      if (res.provider) target = { ...target, provider: res.provider };
+      if (res.model) target = { ...target, model: res.model };
+    } else {
+      let stream;
+      if (typeof llm.prepareCall === "function") {
+        const call = await llm.prepareCall(
+          { provider: target.provider, model: target.model, maxTokens: callMaxTokens },
+          ac.signal,
+          (controls, modelInfo) => selectDistillControls(controls, modelInfo, callMaxTokens),
+        );
+        appliedEffort = (call && call.config && call.config.reasoningEffort) ?? null;
+        stream = call.stream({
+          ...call.config,
+          system: sysPrompt,
+          messages: [{ role: "user", content: [{ type: "text", text: userPrompt }] }],
+          sessionId,
+          purpose: "compaction",
+          signal: ac.signal,
+        });
+      } else {
+        stream = llm.stream({
+          provider: target.provider,
+          model: target.model,
+          system: sysPrompt,
+          messages: [{ role: "user", content: [{ type: "text", text: userPrompt }] }],
+          maxTokens: callMaxTokens,
+          sessionId,
+          purpose: "compaction",
+          signal: ac.signal,
+        });
+      }
+      const streamRes = await readLlmStream(stream);
+      raw = streamRes.text;
+      providerUsage = streamRes.usage;
     }
-    const { text: raw, usage: providerUsage } = await readLlmStream(stream);
     const estIn = estimateTokens(sysPrompt + "\n" + userPrompt);
     const estOut = estimateTokens(raw);
     let usage;

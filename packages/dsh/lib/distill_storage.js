@@ -496,15 +496,17 @@ export async function snapshotSessionAsync(bridgeDir, sid, sessionPath, opts = {
       const sz = safeFileSize(sessionPath);
       const bak = path.join(dir, String(sid) + "-" + ts + ".jsonl.zstd");
       let cloned = false;
-      try {
-        await new Promise((resolve, reject) => {
-          execFile("/bin/cp", ["-c", sessionPath, bak], { timeout: 120000 }, (err) => {
-            if (err) reject(err);
-            else resolve();
+      if (process.platform === "darwin") {
+        try {
+          await new Promise((resolve, reject) => {
+            execFile("/bin/cp", ["-c", sessionPath, bak], { timeout: 120000 }, (err) => {
+              if (err) reject(err);
+              else resolve();
+            });
           });
-        });
-        cloned = true;
-      } catch { cloned = false; }
+          cloned = true;
+        } catch { cloned = false; }
+      }
       if (!cloned) {
         try {
           await fs.promises.copyFile(sessionPath, bak, fs.constants.COPYFILE_FICLONE);
@@ -585,10 +587,12 @@ export function snapshotSession(bridgeDir, sid, sessionPath) {
       // 注意：Node 的 COPYFILE_FICLONE 在 darwin 上实测不生效（df 实占 +204MB），
       // 故用 /bin/cp -c（clonefile 系统调用）；失败则退回普通复制，绝不阻断换页。
       let cloned = false;
-      try {
-        execFileSync("/bin/cp", ["-c", sessionPath, bak], { stdio: "ignore", timeout: 120000 });
-        cloned = true;
-      } catch { cloned = false; }
+      if (process.platform === "darwin") {
+        try {
+          execFileSync("/bin/cp", ["-c", sessionPath, bak], { stdio: "ignore", timeout: 120000 });
+          cloned = true;
+        } catch { cloned = false; }
+      }
       if (!cloned) {
         try {
           fs.copyFileSync(sessionPath, bak, fs.constants.COPYFILE_FICLONE);

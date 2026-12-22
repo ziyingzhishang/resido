@@ -9,6 +9,7 @@ import assert from "node:assert/strict";
 import { normalizeTranscriptMessages, extractEventPlainText } from "../src/transcript.js";
 import { evaluateSnrTrigger, measureSurfaceUsage } from "../src/snr.js";
 import { selectPrunableToolResults, planPruneBatch } from "../src/pruner.js";
+import { selectShadowSpan, eventDelta } from "../src/compact.js";
 
 let passed = 0;
 function ok(cond, msg) {
@@ -106,6 +107,74 @@ console.log("\n[3] Direct zero-DSH piping into @resido/core/snr + @resido/core/p
   const plan = planPruneBatch(sel, { triggerNoiseTokens: 3000, kvGateEnabled: false });
   ok(plan.shouldPrune === true && plan.selected.length >= 2,
     `planPruneBatch produces valid prune plan (${plan.selected.length} selected)`);
+}
+
+console.log("\n[4] Wave 3.1 regressions: Anthropic user tool_result, interrupted tool_calls & content:null");
+{
+  // 4a) Anthropic native protocol: tool_use in assistant + tool_result in role:"user"
+  const anthMsgs = [
+    { role: "user", content: "Inspect server logs" },
+    {
+      role: "assistant",
+      content: [
+        { type: "text", text: "Reading logs" },
+        { type: "tool_use", id: "tu_anth_1", name: "bash", input: { cmd: "cat server.log" } },
+      ],
+    },
+    {
+      role: "user",
+      content: [
+        { type: "tool_result", tool_use_id: "tu_anth_1", content: [{ type: "text", text: "server log noise payload line\n".repeat(450) }] },
+      ],
+    },
+    { role: "assistant", content: "Checked server.log." },
+    { role: "user", content: "Now check metrics." },
+    { role: "assistant", content: "Metrics look healthy." },
+    { role: "user", content: "Deploy build." },
+    { role: "assistant", content: "Deployed." },
+  ];
+  const anthNorm = normalizeTranscriptMessages(anthMsgs);
+  const anthCum = anthNorm.nodes.reduce((acc, s) => acc + eventDelta(anthNorm.eventAt(s)), 0);
+  const anthShadow = selectShadowSpan(anthNorm.nodes, anthNorm.eventAt, { keepRecentTurns: 1 });
+  const anthSnr = evaluateSnrTrigger({ nodes: anthNorm.nodes, eventAt: anthNorm.eventAt, contextWindow: 128000 });
+  const anthPrune = selectPrunableToolResults(anthNorm.session, { keepRecentToolResults: 0, thresholdTokens: 500 });
+  ok(anthCum === 0, `Anthropic tool_use + user tool_result balances cum === 0 (cum=${anthCum})`);
+  ok(anthShadow && anthShadow.shadowedSeqs.length >= 4, `Anthropic shadow span folds tool turn (${anthShadow?.shadowedSeqs?.length} seqs)`);
+  ok(anthSnr.metrics && anthSnr.metrics.toolNoiseTokens > 2500, `Anthropic tool_result counted as toolNoiseTokens (${anthSnr.metrics?.toolNoiseTokens})`);
+  ok(anthPrune.candidates.length === 1 && anthPrune.candidates[0].toolName === "bash",
+    `Anthropic tool_result visible to pruner with resolved toolName (${anthPrune.candidates[0]?.toolName})`);
+  ok(extractEventPlainText({ content: [{ type: "tool_result", content: [{ type: "text", text: "nested-ok" }] }] }).includes("nested-ok"),
+    "extractEventPlainText recursively extracts nested array blk.content");
+
+  // 4b) Interrupted OpenAI multi-tool call (2 calls, only 1 tool result) must auto-balance
+  const partialMsgs = [
+    { role: "user", content: "Run two checks" },
+    {
+      role: "assistant",
+      content: null,
+      tool_calls: [
+        { id: "c1", function: { name: "bash", arguments: '{"cmd":"a"}' } },
+        { id: "c2", function: { name: "bash", arguments: '{"cmd":"b"}' } },
+      ],
+    },
+    { role: "tool", tool_call_id: "c1", name: "bash", content: "output a" },
+    { role: "user", content: "Stop, switch task." },
+    { role: "assistant", content: "Switched." },
+    { role: "user", content: "Continue new task." },
+    { role: "assistant", content: "Continuing." },
+  ];
+  const pNorm = normalizeTranscriptMessages(partialMsgs);
+  const pCum = pNorm.nodes.reduce((acc, s) => acc + eventDelta(pNorm.eventAt(s)), 0);
+  const pShadow = selectShadowSpan(pNorm.nodes, pNorm.eventAt, { keepRecentTurns: 1 });
+  ok(pCum === 0 && pShadow && pShadow.shadowedSeqs.length >= 4,
+    `interrupted tool_calls auto-balanced (cum=${pCum}, shadowed=${pShadow?.shadowedSeqs?.length})`);
+  ok(pNorm.eventAt(2)?.data?.content === undefined && Array.isArray(pNorm.eventAt(2)?.data?.message?.content),
+    "OpenAI content:null + tool_calls omits empty string content so quickEventTokens inspects blocks");
+
+  // 4c) Object content serializes cleanly as JSON (never [object Object])
+  const objNorm = normalizeTranscriptMessages([{ role: "user", content: { ok: true, count: 3 } }]);
+  ok(objNorm.eventAt(1)?.data?.content === '{"ok":true,"count":3}',
+    "object message content serializes via JSON.stringify");
 }
 
 console.log(`\nsmoke_core_transcript: ${passed} passed, 0 failed.`);

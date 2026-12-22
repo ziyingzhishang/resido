@@ -60,32 +60,36 @@ try {
     assert.ok(tgz, `Tarball not produced for ${pkg.name}`);
     tarballs[pkg.name] = path.join(packDir, tgz);
 
-    const listRes = spawnSync("tar", ["-tzf", tarballs[pkg.name]], { encoding: "utf8" });
-    assert.equal(listRes.status, 0, `tar -tzf failed for ${tgz}`);
-    const entries = listRes.stdout.trim().split("\n").filter(Boolean);
+    const listRes = spawnSync("tar", ["-tzf", tgz], { cwd: packDir, encoding: "utf8" });
+    assert.equal(listRes.status, 0, `tar -tzf failed for ${tgz}: ${listRes.stderr || ""}`);
+    const entries = String(listRes.stdout || "").trim().split(/\r?\n/).filter(Boolean);
+    assert.ok(entries.length > 0, `Empty tarball listing for ${tgz}`);
     assert.ok(!entries.some((e) => e.includes("/tests/") || e.endsWith(".DS_Store")), `Forbidden test/OS files in ${tgz}`);
 
-    const pkgJsonRaw = spawnSync("tar", ["-xOzf", tarballs[pkg.name], "package/package.json"], { encoding: "utf8" }).stdout;
+    const pkgRes = spawnSync("tar", ["-xOzf", tgz, "package/package.json"], { cwd: packDir, encoding: "utf8" });
+    assert.equal(pkgRes.status, 0, `tar -xOzf package/package.json failed for ${tgz}: ${pkgRes.stderr || ""}`);
+    const pkgJsonRaw = String(pkgRes.stdout || "");
+    assert.ok(pkgJsonRaw.trim().length > 0, `Empty package/package.json extracted from ${tgz}`);
     assert.ok(!pkgJsonRaw.includes("workspace:"), `Unresolved workspace: protocol leaked into ${tgz} package.json`);
     console.log(`  ✓ ${pkg.name} -> ${tgz} (${entries.length} files, clean)`);
   }
 
   console.log("\n[2] Installing tarballs into isolated /tmp consumer project...");
-  const toFileUrl = (p) => `file:${String(p).replace(/\\/g, "/")}`;
+  const toRelTarball = (p) => `file:../tarballs/${path.basename(p)}`;
   const consumerPkg = {
     name: "resido-tarball-consumer",
     private: true,
     type: "module",
     dependencies: {
-      "@resido/core": toFileUrl(tarballs["@resido/core"]),
-      "@resido/mcp": toFileUrl(tarballs["@resido/mcp"]),
-      "@resido/dsh": toFileUrl(tarballs["@resido/dsh"]),
+      "@resido/core": toRelTarball(tarballs["@resido/core"]),
+      "@resido/mcp": toRelTarball(tarballs["@resido/mcp"]),
+      "@resido/dsh": toRelTarball(tarballs["@resido/dsh"]),
     },
   };
   fs.writeFileSync(path.join(appDir, "package.json"), JSON.stringify(consumerPkg, null, 2) + "\n");
   fs.writeFileSync(
     path.join(appDir, "pnpm-workspace.yaml"),
-    `overrides:\n  '@resido/core': '${toFileUrl(tarballs["@resido/core"])}'\n`,
+    `overrides:\n  '@resido/core': '${toRelTarball(tarballs["@resido/core"])}'\n`,
   );
   runPnpm(["install", "--offline", "--ignore-scripts"], appDir);
   console.log("  ✓ Isolated consumer install succeeded");
@@ -112,14 +116,21 @@ try {
     assert.equal(typeof coreTranscript.extractEventPlainText, "function", "@resido/core/transcript extractEventPlainText");
     const normCheck = coreTranscript.normalizeTranscriptMessages([{ role: "user", content: "ping" }]);
     assert.equal(normCheck.nodes.length, 1, "@resido/core/transcript runtime smoke");
+    assert.equal(typeof core.distillWithLlm, "function", "@resido/core distillWithLlm");
+    assert.equal(typeof core.defaultDataRoot, "function", "@resido/core defaultDataRoot");
+    assert.ok(core.defaultDataRoot(path.join(process.cwd(), "nonexistent-home")).endsWith(path.join(".resido", "data")), "@resido/core standalone defaultDataRoot");
     assert.equal(typeof dsh.apply, "function", "@resido/dsh apply");
     assert.equal(typeof dshCore.apply, "function", "@resido/dsh/core apply");
 
     const req = createRequire(import.meta.url);
     const coreRoot = path.dirname(req.resolve("@resido/core/package.json"));
     const mcpRoot = path.dirname(req.resolve("@resido/mcp/package.json"));
-    assert.ok(fs.existsSync(path.join(coreRoot, "types", "index.d.ts")), "missing @resido/core types/index.d.ts");
-    assert.ok(fs.existsSync(path.join(mcpRoot, "types", "index.d.ts")), "missing @resido/mcp types/index.d.ts");
+    for (const rel of ["types/index.d.ts", "types/pruner.d.ts", "types/transcript.d.ts", "types/store.d.ts", "types/paths.d.ts", "types/llm_distill.d.ts"]) {
+      assert.ok(fs.existsSync(path.join(coreRoot, rel)), "missing @resido/core " + rel);
+    }
+    for (const rel of ["types/index.d.ts", "types/handlers.d.ts", "types/hooks.d.ts", "types/inspect.d.ts", "types/protocol.d.ts"]) {
+      assert.ok(fs.existsSync(path.join(mcpRoot, rel)), "missing @resido/mcp " + rel);
+    }
     const dshPkgPath = req.resolve("@resido/dsh/package.json");
     const dshRoot = path.dirname(dshPkgPath);
     for (const rel of ["client.js", "icon.svg", "cordis.patch.yml", "locale/en.json", "locale/zh.json", "core/locale/en.json"]) {

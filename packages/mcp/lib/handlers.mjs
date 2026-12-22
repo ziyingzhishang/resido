@@ -10,12 +10,14 @@ import os from "node:os";
 import path from "node:path";
 import {
   openStore,
+  resolveDefaultDbPath,
   VALID_SLOTS,
   VALID_SCOPES,
   redactSecrets,
   normalizeProjectKey,
   looksLikeHardConstraint,
 } from "@resido/core/store";
+import { defaultDataRoot } from "@resido/core/paths";
 import {
   renderWorkingSet,
   normalizeSlotName,
@@ -57,7 +59,13 @@ export const MCP_VERSION = (() => {
   }
 })();
 
-export const DEFAULT_DB_PATH = path.join(os.homedir(), ".resido", "resido.db");
+export const DEFAULT_DB_PATH = (() => {
+  const legacyMcpDb = path.join(os.homedir(), ".resido", "resido.db");
+  try {
+    if (fs.existsSync(legacyMcpDb)) return legacyMcpDb;
+  } catch { /* ignore */ }
+  return resolveDefaultDbPath(defaultDataRoot());
+})();
 
 export const TOOLS = Object.freeze([
   {
@@ -195,7 +203,7 @@ export const TOOLS = Object.freeze([
             type: "object",
             required: ["role", "content"],
             properties: {
-              role: { type: "string", enum: ["system", "user", "assistant", "tool"] },
+              role: { type: "string", enum: ["system", "developer", "user", "assistant", "tool"] },
               content: {
                 description: "Message text or multimodal content blocks array (OpenAI image_url / Anthropic source / DSH attachment / MCP image).",
                 oneOf: [{ type: "string" }, { type: "array" }],

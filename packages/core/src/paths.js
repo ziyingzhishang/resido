@@ -4,7 +4,7 @@
  *   1. $RESIDO_DATA 或 $CL_DATA 环境变量
  *   2. <bridgeDir>/.data-root 指针文件（若 bridgeDir 与指针存在）
  *   3. <bridgeDir>/data（仅当 bridgeDir 目录在磁盘真实存在，兼容单测 tmpDir 与旧工作区）
- *   4. 默认用户数据根 ~/.dsh/contextledger/data（独立仓库 / npm 安装开箱即用，绝不写进仓库或 node_modules）
+ *   4. 默认用户数据根：非 DSH 环境落入 ~/.resido/data，既有 DSH 存量库无损沿用 ~/.dsh/resido/data 或 ~/.dsh/contextledger/data
  *
  * 纯只读解析，缺失/损坏一律 fail-soft 回落（绝不阻断插件）。
  */
@@ -15,22 +15,29 @@ import { fileURLToPath } from "node:url";
 
 const _HERE = path.dirname(fileURLToPath(import.meta.url));
 
-/** 默认用户数据根：
- *   - 优先使用已有 ~/.dsh/resido/data（若其中已存在 resido.db）
- *   - 若新目录尚未建库但旧路径 ~/.dsh/contextledger/data（含 ledger.db 或任意旧状态）已存在，自动沿用旧数据根确保零迁移、零丢数
- *   - 全新安装默认落入 ~/.dsh/resido/data
+/** 默认用户数据根（DB 文件优先 + 宿主无关优先 + DSH 存量 100% 零迁移兼容）：
+ *   1. DB 文件优先：~/.resido/data/resido.db → ~/.dsh/resido/data/resido.db → ~/.dsh/contextledger/data/ledger.db（防止空目录遮蔽存量旧库）
+ *   2. 目录次之：~/.resido/data → ~/.dsh/resido/data → ~/.dsh/contextledger/data → ~/.dsh（落 ~/.dsh/resido/data）
+ *   3. 全新非 DSH 环境：~/.resido/data（绝不凭空创建 ~/.dsh）
  */
-export function defaultDataRoot() {
-  const home = os.homedir();
-  const residoRoot = path.join(home, ".dsh", "resido", "data");
-  const legacyRoot = path.join(home, ".dsh", "contextledger", "data");
+export function defaultDataRoot(homeDir = os.homedir()) {
+  const home = String(homeDir ?? "").trim() || os.homedir();
+  const standaloneRoot = path.join(home, ".resido", "data");
+  const dshDir = path.join(home, ".dsh");
+  const dshResidoRoot = path.join(dshDir, "resido", "data");
+  const dshLegacyRoot = path.join(dshDir, "contextledger", "data");
   try {
-    if (fs.existsSync(path.join(residoRoot, "resido.db"))) return residoRoot;
-    if (fs.existsSync(path.join(legacyRoot, "ledger.db")) || fs.existsSync(legacyRoot)) {
-      return legacyRoot;
-    }
+    // 1) 优先按真实 SQLite 数据库文件存在性判定，避免空目录或仅含配置文件的目录遮蔽存量旧库
+    if (fs.existsSync(path.join(standaloneRoot, "resido.db"))) return standaloneRoot;
+    if (fs.existsSync(path.join(dshResidoRoot, "resido.db"))) return dshResidoRoot;
+    if (fs.existsSync(path.join(dshLegacyRoot, "ledger.db"))) return dshLegacyRoot;
+    // 2) 均尚无库文件时按既有目录回落
+    if (fs.existsSync(standaloneRoot)) return standaloneRoot;
+    if (fs.existsSync(dshResidoRoot)) return dshResidoRoot;
+    if (fs.existsSync(dshLegacyRoot)) return dshLegacyRoot;
+    if (fs.existsSync(dshDir)) return dshResidoRoot;
   } catch { /* ignore */ }
-  return residoRoot;
+  return standaloneRoot;
 }
 
 /** 默认 bridgeDir 推导：优先 $RESIDO_BRIDGE_DIR / $CL_BRIDGE_DIR，否则按当前包目录相对定位 contextledger-bridge（零硬编码个人路径）。 */

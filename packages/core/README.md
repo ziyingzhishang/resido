@@ -30,10 +30,12 @@ Every subsystem is exported both from `@resido/core` and as a focused subpath im
 | `@resido/core/workset` | Deterministic attention-budgeted working-set renderer (`≤ maxTokens`) with Tier-0 budget exemption and slot priority ordering. |
 | `@resido/core/recall` | 3-channel Push auto-recall engine (`direct`, `focus-augmented`, `tool-discovery`): hybrid FTS5 + CJK 2-gram + semantic `tags`, superseded-rule hiding, and Bayesian citation-feedback weighting. |
 | `@resido/core/compact` | Tool-call pairing invariant checker (`eventDelta`), balanced foldable-span selector (`selectShadowSpan` / `selectSubTurnShadowSpan`), active-turn user image protection (`protectUserTurnImages`), and constitutional `preserveSeqs` protection. |
-| `@resido/core/llm-distill` | Delta v2 (`keep / drop / replace / add`) prompt builder (preserving structured `[image: ... · ref=...]` placeholders on image-only turns) and tolerant JSON parser with head-tail anchoring for oversized tool floods. |
+| `@resido/core/llm-distill` | Delta v2 (`keep / drop / replace / add`) prompt builder, tolerant JSON parser, and host-agnostic `complete` callback adapter for `distillWithLlm()`. |
+| `@resido/core/pruner` | Host-agnostic 4-tier semantic tool-result pruner (`TOOL_CLASS`, `selectPrunableToolResults`, `planPruneBatch`, `detectReReadMisses`) with KV prefix-cost gate. |
+| `@resido/core/transcript` | Host-agnostic OpenAI / Anthropic / MCP chat transcript normalizer (`normalizeTranscriptMessages`, `extractEventPlainText`) preserving tool-call pairing balance. |
 | `@resido/core/tokens` | O(N) script-aware token estimator (CJK `0.68`, ASCII `0.25`, code `0.35`, emoji surrogate pairs) and KV-cache-aware ROI / break-even calculator. |
 | `@resido/core/mustkeep` | Fail-closed open workitem/attention reader with strict session & workspace scoping. |
-| `@resido/core/paths` | Portable data-root resolver (`$RESIDO_DATA`, default `~/.dsh/resido/data/resido.db`, with automatic zero-loss detection of legacy `~/.dsh/contextledger/data/ledger.db`). |
+| `@resido/core/paths` | Host-agnostic data-root resolver (`$RESIDO_DATA`, defaults to `~/.resido/data/resido.db` on standalone hosts, with automatic zero-migration detection of existing `~/.dsh/resido/data` or `~/.dsh/contextledger/data`). |
 
 ---
 

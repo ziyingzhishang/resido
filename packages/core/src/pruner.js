@@ -455,7 +455,7 @@ export function summarizePlanArtifactContent(blocks, seq, cfg = DEFAULT_PRUNER_C
     }
   }
 
-  const label = meta && meta.filePath ? ` (${meta.filePath.split("/").pop()})` : "";
+  const label = meta && meta.filePath ? ` (${String(meta.filePath).replace(/\\/g, "/").split("/").pop()})` : "";
   const outlineLines = [];
   const leadLines = rawLines.map((l) => l.trim()).filter(Boolean).slice(0, 2);
   if (headings.length) {
@@ -648,12 +648,16 @@ export function selectPrunableToolResults(session, cfg = DEFAULT_PRUNER_CONFIG) 
     runSuffix += nodeTokens[i];
     suffixFrom[i] = runSuffix;
   }
-  if (lastAsstIdx < 0 || toolIndices.length <= c.keepRecentToolResults) {
+  const keepRecent = (c.keepRecentToolResults !== null && c.keepRecentToolResults !== undefined && Number.isFinite(Number(c.keepRecentToolResults)))
+    ? Math.max(0, Math.floor(Number(c.keepRecentToolResults)))
+    : DEFAULT_PRUNER_CONFIG.keepRecentToolResults;
+  if (lastAsstIdx < 0 || toolIndices.length <= keepRecent) {
     return { ...empty, surfaceTokens, suffixFrom };
   }
 
   const protectPlans = c.executionPlanProtect !== false;
-  const emergencyPressure = Number.isFinite(Number(c.pressureRatio)) && Number(c.pressureRatio) >= 0.78;
+  const hasPrPressure = c.pressureRatio !== null && c.pressureRatio !== undefined && c.pressureRatio !== "" && Number.isFinite(Number(c.pressureRatio));
+  const emergencyPressure = hasPrPressure && Number(c.pressureRatio) >= 0.78;
   const execState = (protectPlans && hasExecTool)
     ? reduceExecutionState(nodes, eventAt, { deriveMessage, toolClassOverrides: overrides })
     : null;
@@ -665,7 +669,7 @@ export function selectPrunableToolResults(session, cfg = DEFAULT_PRUNER_CONFIG) 
     }
   }
 
-  const protectedCutoffIdx = toolIndices[toolIndices.length - c.keepRecentToolResults];
+  const protectedCutoffIdx = keepRecent > 0 ? toolIndices[toolIndices.length - keepRecent] : Infinity;
   const candidates = [];
   let reclaimableTokens = 0;
   let protectedPlanCount = 0;
@@ -802,7 +806,8 @@ export function planPruneBatch(sel, cfg = DEFAULT_PRUNER_CONFIG) {
   }
 
   if (warmKvActive && selected.length > 0) {
-    const pRatio = Number.isFinite(Number(c.pressureRatio)) ? Number(c.pressureRatio) : null;
+    const hasPressure = c.pressureRatio !== null && c.pressureRatio !== undefined && c.pressureRatio !== "" && Number.isFinite(Number(c.pressureRatio));
+    const pRatio = hasPressure ? Number(c.pressureRatio) : null;
     const elasticScale = computeWindowElasticScale(c.contextWindow || DEFAULT_CONTEXT_WINDOW);
     const selectedSaved = selected.reduce((acc, it) => acc + it.savedTok, 0);
     const minWarmBatch = Math.round(Math.max(c.triggerNoiseTokens * 2, 24000) * elasticScale);

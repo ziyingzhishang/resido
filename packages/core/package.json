@@ -25,23 +25,56 @@
       "types": "./types/index.d.ts",
       "default": "./src/index.js"
     },
-    "./paths": "./src/paths.js",
-    "./tokens": "./src/tokens.js",
-    "./media": "./src/media.js",
-    "./execution": "./src/execution.js",
-    "./compact": "./src/compact.js",
-    "./store": "./src/store.js",
-    "./mustkeep": "./src/mustkeep.js",
-    "./workset": "./src/workset.js",
-    "./snr": "./src/snr.js",
-    "./llm-distill": "./src/llm_distill.js",
-    "./recall": "./src/recall.js",
+    "./paths": {
+      "types": "./types/paths.d.ts",
+      "default": "./src/paths.js"
+    },
+    "./tokens": {
+      "types": "./types/tokens.d.ts",
+      "default": "./src/tokens.js"
+    },
+    "./media": {
+      "types": "./types/media.d.ts",
+      "default": "./src/media.js"
+    },
+    "./execution": {
+      "types": "./types/execution.d.ts",
+      "default": "./src/execution.js"
+    },
+    "./compact": {
+      "types": "./types/compact.d.ts",
+      "default": "./src/compact.js"
+    },
+    "./store": {
+      "types": "./types/store.d.ts",
+      "default": "./src/store.js"
+    },
+    "./mustkeep": {
+      "types": "./types/mustkeep.d.ts",
+      "default": "./src/mustkeep.js"
+    },
+    "./workset": {
+      "types": "./types/workset.d.ts",
+      "default": "./src/workset.js"
+    },
+    "./snr": {
+      "types": "./types/snr.d.ts",
+      "default": "./src/snr.js"
+    },
+    "./llm-distill": {
+      "types": "./types/llm_distill.d.ts",
+      "default": "./src/llm_distill.js"
+    },
+    "./recall": {
+      "types": "./types/recall.d.ts",
+      "default": "./src/recall.js"
+    },
     "./pruner": {
-      "types": "./types/index.d.ts",
+      "types": "./types/pruner.d.ts",
       "default": "./src/pruner.js"
     },
     "./transcript": {
-      "types": "./types/index.d.ts",
+      "types": "./types/transcript.d.ts",
       "default": "./src/transcript.js"
     },
     "./package.json": "./package.json"

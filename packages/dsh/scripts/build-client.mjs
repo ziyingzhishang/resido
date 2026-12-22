@@ -28,7 +28,7 @@ export function loadAndValidateLocales(srcDir = SRC_DIR) {
     if (!fs.existsSync(fp)) {
       throw new Error(`[i18n] 缺少语言字典文件: ${fp}`);
     }
-    const raw = fs.readFileSync(fp, "utf8");
+    const raw = fs.readFileSync(fp, "utf8").replace(/\r\n/g, "\n");
     if (raw.includes("\u200B") || raw.includes("\uFEFF")) {
       throw new Error(`[i18n] 语言字典 ${id}.json 含非法零宽字符或 BOM`);
     }
@@ -67,7 +67,7 @@ export function loadAndValidateLocales(srcDir = SRC_DIR) {
 export function buildClientSource(srcDir = SRC_DIR) {
   const files = fs.readdirSync(srcDir)
     .filter((f) => f.endsWith(".js"))
-    .sort((a, b) => a.localeCompare(b));
+    .sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
   if (files.length === 0) {
     throw new Error(`No client source files found in ${srcDir}`);
   }
@@ -80,9 +80,9 @@ export function buildClientSource(srcDir = SRC_DIR) {
   }
   const chunks = [];
   for (const name of files) {
-    const raw = fs.readFileSync(path.join(srcDir, name), "utf8");
+    const raw = fs.readFileSync(path.join(srcDir, name), "utf8").replace(/\r\n/g, "\n");
     hash.update(name + "\0" + raw + "\0");
-    chunks.push({ name, content: raw.replace(/\r\n/g, "\n").replace(/\n+$/, "") });
+    chunks.push({ name, content: raw.replace(/\n+$/, "") });
   }
   const manifestHash = hash.digest("hex").slice(0, 16);
 
@@ -140,7 +140,7 @@ function main() {
       console.error(`[build-client] FAIL: ${OUT_FILE} 不存在，请运行 node scripts/build-client.mjs`);
       process.exit(1);
     }
-    const existing = fs.readFileSync(OUT_FILE, "utf8");
+    const existing = fs.readFileSync(OUT_FILE, "utf8").replace(/\r\n/g, "\n");
     if (existing !== code) {
       console.error(`[build-client] FAIL: client.js 与 src/client/* 不同步 (expected manifest ${manifestHash})，请运行 node scripts/build-client.mjs`);
       process.exit(1);
@@ -153,6 +153,11 @@ function main() {
   console.log(`[build-client] 生成 ${path.relative(PKG_DIR, OUT_FILE)}（${files.length} 模块，manifest=${manifestHash}，${code.split("\n").length} 行）`);
 }
 
-if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+const isMain = process.argv[1] && (
+  process.platform === "win32"
+    ? path.resolve(process.argv[1]).toLowerCase() === fileURLToPath(import.meta.url).toLowerCase()
+    : path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)
+);
+if (isMain) {
   main();
 }

@@ -70,8 +70,26 @@ try {
   const pkgDir = path.resolve(path.dirname(new URL(import.meta.url).pathname), "..");
   const built = buildClientSource(path.join(pkgDir, "src", "client"));
   const diskClient = fs.readFileSync(path.join(pkgDir, "client.js"), "utf8");
-  ok(built.files.length === 8, `src/client 共 8 个模块（实际 ${built.files.length}）`);
+  ok(built.files.length === 9, `src/client 共 9 个模块（实际 ${built.files.length}）`);
   ok(diskClient === built.code, "client.js 与 src/client/01..08.js 字节级完全同步");
+  // Wave 3.1: Windows CRLF 检出场景下 buildClientSource 产出完全一致的 manifestHash 与 LF 代码
+  const crlfDir = path.join(tmpDir, "crlf-client");
+  fs.mkdirSync(path.join(crlfDir, "locales"), { recursive: true });
+  for (const f of fs.readdirSync(path.join(pkgDir, "src", "client"))) {
+    if (f.endsWith(".js")) {
+      const s = fs.readFileSync(path.join(pkgDir, "src", "client", f), "utf8").replace(/\r?\n/g, "\r\n");
+      fs.writeFileSync(path.join(crlfDir, f), s, "utf8");
+    }
+  }
+  for (const lf of fs.readdirSync(path.join(pkgDir, "src", "client", "locales"))) {
+    if (lf.endsWith(".json")) {
+      const s = fs.readFileSync(path.join(pkgDir, "src", "client", "locales", lf), "utf8").replace(/\r?\n/g, "\r\n");
+      fs.writeFileSync(path.join(crlfDir, "locales", lf), s, "utf8");
+    }
+  }
+  const crlfBuilt = buildClientSource(crlfDir);
+  ok(crlfBuilt.manifestHash === built.manifestHash && crlfBuilt.code === built.code,
+    `Windows CRLF 源文件与 LF 产出完全一致 manifestHash=${crlfBuilt.manifestHash}`);
   ok(diskClient.includes("src-manifest:") && diskClient.includes("ensureStylesMounted")
      && diskClient.includes("AbortController") && diskClient.includes("nextBeforeKeys")
      && diskClient.includes("visibilityState"),

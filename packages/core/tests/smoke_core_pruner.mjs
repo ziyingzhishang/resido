@@ -131,6 +131,36 @@ console.log("\n[2] Wave 2.1 Core fixes (port conflicts, execution folded counts,
     `extractStreamUsage preserves Vercel AI SDK v6 inclusive inputTokens=${su?.inputTokens}`);
   ok(eu && eu.promptTokens === 10000 && eu.cacheHitRatio === 0.7,
     `extractEventUsage preserves Vercel AI SDK v6 inclusive promptTokens=${eu?.promptTokens}, hit=${eu?.cacheHitRatio}`);
+
+  // Wave 3.1: pressureRatio: null MUST NOT be coerced to 0 (<25% low-waterline hold)
+  const bigSel = {
+    candidates: [
+      { seq: 2, nodeIdx: 1, toolClass: TOOL_CLASS.BULK, savedTok: 22000, stepAge: 6, pruned: { strategy: "head-tail" } },
+      { seq: 4, nodeIdx: 3, toolClass: TOOL_CLASS.BULK, savedTok: 22000, stepAge: 4, pruned: { strategy: "head-tail" } },
+    ],
+    reclaimableTokens: 44000,
+    surfaceTokens: 50000,
+    suffixFrom: [50000, 48000, 26000, 24000],
+    protectedPlanCount: 0,
+    supersededCount: 0,
+    planArtifactCount: 0,
+  };
+  const nullPrPlan = planPruneBatch(bigSel, { cacheHitRatio: 0.85, pressureRatio: null, contextWindow: 128000 });
+  ok(nullPrPlan.shouldPrune === true && nullPrPlan.selected.length === 2,
+    `planPruneBatch does not misread pressureRatio:null as 0% low-waterline (shouldPrune=${nullPrPlan.shouldPrune}, reason=${nullPrPlan.reason})`);
+
+  // Wave 3.1: Windows backslash path in summarizePlanArtifactContent + NaN keepRecentToolResults guard
+  const winPlan = summarizePlanArtifactContent(
+    "# Plan\n- [ ] Ship v0.5\n" + "Background line.\n".repeat(350),
+    12,
+    { thresholdTokens: 400, planArtifactMaxTokens: 300 },
+    { filePath: "C:\\Users\\dev\\repo\\docs\\plan.md" },
+  );
+  ok(winPlan && winPlan.content.includes("(plan.md)") && !winPlan.content.includes("C:\\Users"),
+    "summarizePlanArtifactContent normalizes Windows backslash paths to basename");
+  const nanKeepSel = selectPrunableToolResults({ surface: { nodes: [] }, eventAt: () => undefined }, { keepRecentToolResults: Number.NaN });
+  ok(Array.isArray(nanKeepSel.candidates) && nanKeepSel.candidates.length === 0,
+    "selectPrunableToolResults handles NaN keepRecentToolResults safely");
 }
 
 console.log(`\nsmoke_core_pruner: ${passed} passed, 0 failed`);

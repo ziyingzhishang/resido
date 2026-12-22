@@ -42,7 +42,7 @@ export interface MemoryItem {
 export interface MemoryConflictResult {
   conflict: boolean;
   confidence: number;
-  reason: "value-mismatch" | "polarity-mismatch" | "explicit-replacement" | null;
+  reason: "value-mismatch" | "polarity-mismatch" | "explicit-replacement" | "subject-divergence" | null;
   sharedAnchors: string[];
   details: string;
 }
@@ -57,7 +57,6 @@ export interface OpenStoreOptions {
 
 export interface ResidoStore {
   readonly dbPath: string;
-  readonly schemaVersion: number;
   createMemory(input: Partial<MemoryItem> & { content: string; sessionId?: string }): MemoryItem;
   getMemory(id: string): MemoryItem | null;
   updateMemory(id: string, patch: Partial<MemoryItem> & { recordLog?: boolean }): MemoryItem;
@@ -94,6 +93,9 @@ export interface ResidoStore {
   markCheckpointStatus(checkpointId: string, status: string): void;
   recordReReadMiss(checkpointId: string, delta?: number): { id: string; reReadMisses: number } | null;
   undoLastCuration(sessionId?: string | null): { ok: boolean; reason?: string; undone?: Record<string, unknown> };
+  upsertSessionSnapshot(snap: Record<string, unknown>): Record<string, unknown> | null;
+  getSessionSnapshot(sessionId: string): Record<string, unknown> | null;
+  listSessionSnapshots(limit?: number): Array<Record<string, unknown>>;
   getCockpitAnalytics(opts?: Record<string, unknown>): Record<string, unknown>;
   getGateSummary(sessionId?: string | null): Record<string, unknown>;
   getRecallSummary(sessionId?: string | null): Record<string, unknown>;
@@ -107,6 +109,7 @@ export const VALID_SLOTS: Set<MemorySlot>;
 export const VALID_SCOPES: Set<MemoryScope>;
 export const VALID_STATUSES: Set<MemoryStatus>;
 export const DEFAULT_RETENTION_CONFIG: Readonly<Record<string, number>>;
+export function resolveDefaultDbPath(root: string): string;
 export function openStore(bridgeDir?: string | null, opts?: OpenStoreOptions): ResidoStore;
 export function closeAllStores(): void;
 export function redactSecrets(text: string): string;
@@ -125,7 +128,13 @@ export function evaluateKvMutationRoi(opts: {
   distillCostTokens?: number;
   cacheHitRatio?: number | null;
   isPrune?: boolean;
-}): { rebuildPenalty: number; totalCost: number; breakEvenSteps: number; warmCache: boolean };
+}): {
+  breakEvenSteps: number;
+  rebuildPenalty: number;
+  effectiveCoef: number;
+  cacheHitRatio: number | null;
+  warmCache: boolean;
+};
 export function computeKvAwareRoi(opts: Record<string, unknown>): Record<string, unknown>;
 
 // workset.js
@@ -207,6 +216,44 @@ export function normalizeTranscriptMessages(messages?: Array<Record<string, unkn
   session: { surface: { nodes: number[] }; eventAt: (seq: number) => Record<string, unknown> | undefined };
 };
 
+// llm_distill.js (Wave 3C host-agnostic complete adapter)
+export interface DistillCompleteRequest {
+  provider: string;
+  model: string;
+  system: string;
+  prompt: string;
+  messages: Array<{ role: "user"; content: string }>;
+  maxTokens: number;
+  temperature: number;
+  sessionId?: string;
+  purpose: "compaction";
+  signal: AbortSignal;
+}
+export type DistillCompleteResult =
+  | string
+  | { text?: string; content?: string; usage?: Record<string, unknown>; provider?: string; model?: string };
+export type DistillCompleteFn = (req: DistillCompleteRequest) => Promise<DistillCompleteResult> | DistillCompleteResult;
+export function distillWithLlm(opts: {
+  complete?: DistillCompleteFn;
+  llm?: Record<string, unknown> & { complete?: DistillCompleteFn };
+  session?: Record<string, unknown>;
+  shadow: Record<string, unknown>;
+  eventAt: (seq: number) => unknown;
+  ck?: Record<string, unknown> | null;
+  bridgeDir?: string | null;
+  config?: Record<string, unknown>;
+  deadline?: number | null;
+  existingMemories?: MemoryItem[] | null;
+  lockedMemories?: MemoryItem[] | null;
+  priorSummaries?: string[] | null;
+  timeoutMsOverride?: number | null;
+  settledTasksText?: string;
+  executionState?: Record<string, unknown> | null;
+  deltaMode?: boolean;
+  provider?: string;
+  model?: string;
+}): Promise<Record<string, unknown>>;
+
 // execution.js, compact.js, media.js, paths.js
 export function reduceExecutionState(nodes: number[], eventAt: (seq: number) => unknown, opts?: Record<string, unknown>): Record<string, unknown>;
 export function extractExecutionStateFromWorkingSet(workingSetText: string): Record<string, unknown>;
@@ -217,5 +264,6 @@ export function isRealUserEvent(ev: unknown): boolean;
 export function inspectEventMedia(ev: unknown, opts?: Record<string, unknown>): Record<string, unknown>;
 export function selectOffloadableToolImagesFromEvents(nodes: number[], eventAt: (seq: number) => unknown, opts?: Record<string, unknown>): Record<string, unknown>;
 export function formatEventTextWithMedia(ev: unknown, opts?: Record<string, unknown>): string;
+export function defaultDataRoot(homeDir?: string): string;
 export function resolveDataRoot(bridgeDir?: string | null, env?: Record<string, string | undefined>): string;
 export function defaultBridgeDir(env?: Record<string, string | undefined>): string;

@@ -30,10 +30,12 @@
 | `@resido/core/workset` | 确定性注意力预算工作集渲染器（`≤ maxTokens`），支持 Tier-0 预算豁免与槽位优先级排序。 |
 | `@resido/core/recall` | 三通道 Push 自动召回引擎（`direct` / `focus-augmented` / `tool-discovery`）：FTS5 + 中文 2-gram + 语义 `tags`，自动隐藏已替代旧规并应用引用反馈加权。 |
 | `@resido/core/compact` | tool-call 配对平衡校验（`eventDelta`）、安全折叠区间选择（`selectShadowSpan` / `selectSubTurnShadowSpan`）、当轮用户参考图硬保护（`protectUserTurnImages`）与宪法段 `preserveSeqs` 保护。 |
-| `@resido/core/llm-distill` | Delta v2（`keep / drop / replace / add`）提示词构造器（保留纯图回合 `[图片: ... · ref=...]` 占位符）与容错 JSON 解析器，内置工具洪流首尾锚定策略。 |
+| `@resido/core/llm-distill` | Delta v2（`keep / drop / replace / add`）提示词构造器、容错 JSON 解析器与宿主无关 `complete` 回调适配器（`distillWithLlm`）。 |
+| `@resido/core/pruner` | 宿主无关 4 级语义工具结果瘦身算法（`TOOL_CLASS`、`selectPrunableToolResults`、`planPruneBatch`、`detectReReadMisses`）与 KV 前缀成本门控。 |
+| `@resido/core/transcript` | 宿主无关 OpenAI / Anthropic / MCP 对话消息归一化器（`normalizeTranscriptMessages`、`extractEventPlainText`），保持 tool-call 配对平衡。 |
 | `@resido/core/tokens` | O(N) 分语言加权 Token 估算器（CJK `0.68` / ASCII `0.25` / 代码 `0.35` / Emoji 代理对）与 KV Cache ROI / 回本步数计算器。 |
 | `@resido/core/mustkeep` | fail-closed 作用域隔离的未结事项（workitems/attention）读取器。 |
-| `@resido/core/paths` | 可移植数据根目录解析（`$RESIDO_DATA`，默认 `~/.dsh/resido/data/resido.db`，自动无损兼容存量 `~/.dsh/contextledger/data/ledger.db`）。 |
+| `@resido/core/paths` | 宿主无关数据根目录解析（`$RESIDO_DATA`，非 DSH 宿主默认 `~/.resido/data/resido.db`，自动无损兼容本机既有 `~/.dsh/resido/data` 与 `~/.dsh/contextledger/data`）。 |
 
 ---
 

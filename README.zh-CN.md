@@ -40,7 +40,7 @@
 
 ## 当前已取得的进展
 
-Resido 核心引擎已在 **DeepSeek Harness（DSH）** 真实生产环境中完成 **v0.5.0 / v0.8（Pruner KV 前缀重建门控、Schema v12 实测 `snr_after` 与 3 步回读误杀闭环遥测、跨会话项目记忆冲突提示、动态尾窗、全局 SSOT 设置治理、执行状态 Tier 0.5、语义双档水线瘦身、窗口弹性 SNR + 多模态与零拷贝回滚）** 落地，同时提供面向通用 AI Agent 的**零依赖 Stdio MCP Server + 生命周期钩子与 `inspect` 诊断 CLI（`@resido/mcp`）**，并在 GitHub Actions CI 中通过 **37 套自动化回归套件（`smoke_v44`–`smoke_v78` + `smoke_mcp`）** 与零 PII 公开可复现基准（`npm run bench:public`、`npm run bench:longmem`）验证：
+Resido 核心引擎已在 **DeepSeek Harness（DSH）** 真实生产环境中完成 **v0.5.0 / v0.8（Pruner KV 前缀重建门控、Schema v12 实测 `snr_after` 与 3 步回读误杀闭环遥测、跨会话项目记忆冲突提示、动态尾窗、全局 SSOT 设置治理、执行状态 Tier 0.5、语义双档水线瘦身、窗口弹性 SNR + 多模态与零拷贝回滚）** 落地，同时提供面向通用 AI Agent 的**零依赖 Stdio MCP Server + 生命周期钩子与 `inspect` 诊断 CLI（`@resido/mcp`）**，并在 GitHub Actions CI 中通过 **42 套自动化回归套件（`core/smoke_core_*` + `smoke_v44`–`smoke_v80` + `smoke_mcp`）** 与零 PII 公开可复现基准（`npm run bench:public`、`npm run bench:longmem`）验证：
 
 | 模块 | 当前状态 | 已落地并验证的能力 |
 |---|---|---|
@@ -55,7 +55,7 @@ Resido 核心引擎已在 **DeepSeek Harness（DSH）** 真实生产环境中完
 | **引用反馈加权三通道 Push 召回** | ✅ 已完成 | 零 LLM（`1–2 ms`）FTS5 + CJK 2-gram + 语义 `tags` 检索（`direct` / `focus-augmented` / `tool-discovery`），兼容 DSH claimed-batch 契约，自动屏蔽已被替代旧规，引入 `recall_hits`/`recall_cites` 贝叶斯平滑反馈加权与落库前密钥自动脱敏（`[REDACTED]`）。 |
 | **通用 MCP Server（`@resido/mcp`）** | ✅ 已完成 | 零外部依赖 JSON-RPC 2.0 Stdio MCP Server（依赖 `@resido/core`，兼容 `2024-11-05` & `2025-03-26`，同时支持 NDJSON 与 `Content-Length`），暴露 **8 个 `resido_*` 工具**（全面支持 Schema v12 闭环遥测、`kvMutationRoi`、跨会话 `conflictCandidates`、**Tier 0.5 `execution_plan`**、Schema v2 槽位别名、多模态 `mediaOffload` 及 `pre_fold_seq`）、**3 个 `resido://` 资源与 2 个 Prompt 模板**，并内置零依赖 **`hook`（`user-prompt` / `pre-compact`）、`init`（`claude-code` / `cursor`）与 `inspect [--json|--web]`** CLI 子命令。 |
 | **DSH 双态 5 语言工作台（`@resido/dsh`）** | ✅ 已完成 | 前端拆分为 `src/client/01..08.js` 自动构建 `client.js`（带 SHA-256 `src-manifest`），内置完整 **5 语言国际化（`zh-CN` / `en` / `zh-HK` / `zh-TW` / `ja`，每语种 1,170 键）**，11 条带 CSRF/Origin 守卫的 `/api/resido/v2/*` 路由，Tier 0.5 活跃执行计划只读区、驾驶舱低水位静默/KV 延迟防假告警、Token 化语义瘦身交互模拟器与窗口弹性高阶开关，7 个纯 SQLite Agent 工具（`resido_*`），子代理 Push-First 继承与宿主指令只读镜像。 |
-| **公网 npm 三包发布（`@resido/*`）** | ✅ 就绪（`0.5.0`） | `@resido/core`、`@resido/mcp`、`@resido/dsh`（零第三方运行时依赖），CI 内置 **37/37 测试套件**、公开基准 `--assert` 门禁与 `/tmp` 隔离 tarball 安装验证门禁（`npm run pack:verify`）。 |
+| **公网 npm 三包发布（`@resido/*`）** | ✅ 就绪（`0.5.0`） | `@resido/core`、`@resido/mcp`、`@resido/dsh`（零第三方运行时依赖），CI 内置 **42/42 测试套件**、公开基准 `--assert` 门禁与 `/tmp` 隔离 tarball 安装验证门禁（`npm run pack:verify`）。 |
 
 ---
 

@@ -16,10 +16,22 @@
       "types": "./types/index.d.ts",
       "default": "./lib/server.mjs"
     },
-    "./handlers": "./lib/handlers.mjs",
-    "./hooks": "./lib/hooks.mjs",
-    "./inspect": "./lib/inspect.mjs",
-    "./protocol": "./lib/protocol.mjs",
+    "./handlers": {
+      "types": "./types/handlers.d.ts",
+      "default": "./lib/handlers.mjs"
+    },
+    "./hooks": {
+      "types": "./types/hooks.d.ts",
+      "default": "./lib/hooks.mjs"
+    },
+    "./inspect": {
+      "types": "./types/inspect.d.ts",
+      "default": "./lib/inspect.mjs"
+    },
+    "./protocol": {
+      "types": "./types/protocol.d.ts",
+      "default": "./lib/protocol.mjs"
+    },
     "./package.json": "./package.json"
   },
   "files": [

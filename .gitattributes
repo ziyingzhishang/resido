@@ -1,0 +1,9 @@
+# Enforce consistent LF line endings across macOS, Linux, and Windows CI
+* text=auto eol=lf
+*.png binary
+*.jpg binary
+*.jpeg binary
+*.webp binary
+*.tgz binary
+*.zstd binary
+*.db binary

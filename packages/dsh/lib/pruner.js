@@ -317,7 +317,8 @@ export function createIntraTurnPruner(opts) {
               : (usage.cacheHitRatio ?? usage.recentPeakCacheHitRatio);
             liveContextWindow = Number((payload && payload.agent && payload.agent.contextWindow)
               || (session && session.contextWindow)
-              || DEFAULT_CONTEXT_WINDOW);
+              || (session && session.header && session.header.contextWindow)
+              || 0);
             if (liveContextWindow > 0 && usage.totalTokens > 0) {
               livePressureRatio = usage.totalTokens / liveContextWindow;
             }
