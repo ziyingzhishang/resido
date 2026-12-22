@@ -1,6 +1,6 @@
 # `@resido/mcp`
 
-> **Zero-dependency Model Context Protocol (MCP) server for attention-budget context governance.**  
+> **Zero-dependency Model Context Protocol (MCP) server for the Resido context runtime.**<br>
 > Backed by `@resido/core` (**Node.js ≥ 24 + built-in `node:sqlite`**, `Schema v12`, `WAL + FTS5`).  
 > [Main Docs](https://github.com/ziyingzhishang/resido#readme) · [简体中文 README](./README.zh-CN.md) · [Core Kernel (`@resido/core`)](https://www.npmjs.com/package/@resido/core) · [DSH Plugin (`@resido/dsh`)](https://www.npmjs.com/package/@resido/dsh)
 

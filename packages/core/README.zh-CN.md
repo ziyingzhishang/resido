@@ -1,7 +1,7 @@
 # `@resido/core`
 
-> **宿主无关的 AI Agent 注意力预算上下文治理内核。**  
-> 纯 **Node.js ≥ 24** + 内置 **`node:sqlite`**（`Schema v11`，`WAL + FTS5`）· **零外部 npm 运行时依赖**。  
+> **Resido 的宿主无关上下文运行时：面向长会话 AI Agent 的确定性工作集与结构化记忆。**<br>
+> 纯 **Node.js ≥ 24** + 内置 **`node:sqlite`**（`Schema v12`，`WAL + FTS5`）· **零外部 npm 运行时依赖**。<br>
 > [English README](./README.md) · [项目主页](https://github.com/ziyingzhishang/resido/blob/main/README.zh-CN.md) · [架构导读](https://github.com/ziyingzhishang/resido/blob/main/docs/architecture.zh-CN.md) · [MCP (`@resido/mcp`)](https://www.npmjs.com/package/@resido/mcp) · [DSH (`@resido/dsh`)](https://www.npmjs.com/package/@resido/dsh)
 
 ---
@@ -24,7 +24,7 @@
 
 | 子路径 | 核心职责 |
 |---|---|
-| `@resido/core/store` | 单库 SQLite WAL + FTS5 存储引擎（`Schema v11`）：7 语义槽位、`project_key` 项目隔离、Tier-0a/0b 保护、Delta v2 `supersedes_id` 演化链、逻辑回滚锚点（`pre_fold_seq` / `rollback_kind`）、换页前可逆快照（`memories_snapshot_json`）与自动密钥脱敏（`[REDACTED]`）。 |
+| `@resido/core/store` | 单库 SQLite WAL + FTS5 存储引擎（`Schema v12`）：7 语义槽位、`project_key` 项目隔离、Tier-0a/0b 保护、Delta v2 `supersedes_id` 演化链、逻辑回滚锚点（`pre_fold_seq` / `rollback_kind`）、换页前可逆快照（`memories_snapshot_json`）与自动密钥脱敏（`[REDACTED]`）。 |
 | `@resido/core/media` | 跨 LLM 多模态图片归一化器：统一兼容 DSH（`attachment`）、Anthropic（`source`）、OpenAI（`image_url` / `input_image`）与 MCP（`mimeType`/`data`）四类图片块，支持 `offloaded` 幂等识别、512×512 瓦片视觉 Token 估算、溯源占位符与轮内工具截图批量卸载筛选。 |
 | `@resido/core/snr` | 零 LLM（`<1 ms`）可折叠区间 SNR 探针（计入 `mediaNoiseTokens` 与 `maxShadowImages=4` 活跃图片上限）与三臂触发器（`snr-degraded` / `snr-coldstart` / `capacity-ceiling`），覆盖三类冷启治理。 |
 | `@resido/core/workset` | 确定性注意力预算工作集渲染器（`≤ maxTokens`），支持 Tier-0 预算豁免与槽位优先级排序。 |
@@ -59,7 +59,7 @@ import {
   evaluatePushRecall,
 } from "@resido/core";
 
-// 1. 打开单文件 SQLite 记忆库（WAL + FTS5，Schema v11）
+// 1. 打开单文件 SQLite 记忆库（WAL + FTS5，Schema v12）
 const store = openStore(null, {
   dataRoot: "/tmp/resido-demo",
   dbPath: "/tmp/resido-demo/resido.db",

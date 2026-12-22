@@ -2,7 +2,7 @@
 
 [English](./dsh-guide.md) | [简体中文](./dsh-guide.zh-CN.md) · [Back to README](../README.md)
 
-This guide explains how **Resido** (`@resido/dsh` / `packages/dsh/`, v2.8 / Schema v11, with 5-language i18n) runs inside **DeepSeek Harness (DSH)** via **npm** or local `link:` development mode, and how to configure its switches, workbench UI, and 7 agent tools.
+This guide explains how **Resido** (`@resido/dsh` / `packages/dsh/`, v0.5.0 / Schema v12, with 5-language i18n) runs inside **DeepSeek Harness (DSH)** via **npm** or local `link:` development mode, and how to configure its switches, workbench UI, and 7 agent tools.
 
 ---
 
@@ -114,7 +114,7 @@ Once enabled, Resido adds a native theme-aligned sidebar tab with 4 views:
 ### 7 Pure-SQLite Agent Tools
 
 Exposed via `@resido/dsh/core` (gated by `plugin_gate` and strict `project_key` isolation):
-- `resido_status` — Master gate, Schema v11 DB footprint, active/locked/auto-protected counts, gate & must-keep summary.
+- `resido_status` — Master gate, Schema v12 DB footprint, active/locked/auto-protected counts, gate & must-keep summary.
 - `resido_report` — Read-only working-set token breakdown, slot distribution, gate/recall stats, and cold session overview.
 - `resido_recall` — Read-only hybrid FTS5 + CJK substring recall (strictly session/project-isolated).
 - `resido_live` — Inspect the deterministic rendered working set for the active session.

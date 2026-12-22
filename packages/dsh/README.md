@@ -1,7 +1,7 @@
 # `@resido/dsh`
 
-> **Native DeepSeek Harness (DSH) plugin for Resido (v2.8) — automatic long-session context governance & 4-view 5-language workbench.**  
-> Pure **Node.js ≥ 24** + built-in **`node:sqlite`** (`Schema v11`, `WAL + FTS5`) · **Zero Python subprocesses, zero external npm runtime dependencies**.  
+> **DeepSeek Harness (DSH) plugin for Resido 0.5.0 — keep your AI on task in long sessions, with a 4-view 5-language workbench.**<br>
+> Pure **Node.js ≥ 24** + built-in **`node:sqlite`** (`Schema v12`, `WAL + FTS5`) · **Zero Python subprocesses, zero external npm runtime dependencies**.<br>
 > [DSH 中文使用指南](https://github.com/ziyingzhishang/resido/blob/main/docs/dsh-guide.zh-CN.md) · [DSH Guide (EN)](https://github.com/ziyingzhishang/resido/blob/main/docs/dsh-guide.md) · [Main Docs](https://github.com/ziyingzhishang/resido#readme) · [Core (`@resido/core`)](https://www.npmjs.com/package/@resido/core) · [MCP (`@resido/mcp`)](https://www.npmjs.com/package/@resido/mcp)
 
 ---
@@ -14,7 +14,7 @@ Long engineering sessions in DeepSeek Harness routinely trigger 20–60 tool cal
 2. **Opaque compaction drops hard constraints**: Generic rolling summaries silently erase early architecture constraints, exact thresholds, and active workitems.
 3. **No human-in-the-loop control or safe rollback**: Once context is compacted, you cannot inspect what was kept vs. dropped, pin a rule immediately, or roll back both transcript and memory atomically.
 
-`@resido/dsh` integrates `@resido/core` directly into DSH's Cordis lifecycle (`session/event`, `agent/pre-step`, `connection.fetch`, `slots`, `sidebarRight`) with a **one-click plugin switch** for zero-risk A/B comparison.
+`@resido/dsh` integrates `@resido/core` directly into DSH's Cordis lifecycle (`session/event`, `agent/pre-step`, `connection.fetch`, `slots`, `sidebarRight`) with a **one-click plugin switch** for A/B comparison.
 
 ---
 
@@ -45,7 +45,7 @@ Follows DSH's native theme tokens (`--dsw-alias-*`), macOS titlebar clearance (`
 
 Installed and registered automatically with `@resido/dsh` (zero manual preset YAML editing required; gated by `plugin_gate` and strict `project_key` isolation; `@resido/dsh/core` subpath also remains available for explicit preset mounting):
 
-- `resido_status` — Master gate, Schema v11 DB footprint, invariant counts, and gate/must-keep summary.
+- `resido_status` — Master gate, Schema v12 DB footprint, invariant counts, and gate/must-keep summary.
 - `resido_report` — Read-only working-set token breakdown, slot distribution, and gate/recall metrics.
 - `resido_recall` — Hybrid FTS5 + CJK substring recall (strictly session/project isolated).
 - `resido_live` — Deterministic rendered working set for the current session.
@@ -98,7 +98,7 @@ Runtime configuration and SQLite storage default to **`~/.dsh/resido/data/resido
 
 ## Roadmap
 
-- **Cross-model KV-ROI calibration**: Auto-tune sub-turn compaction cooldown and thresholds per provider prompt-cache policy using persisted Schema v11 `usage` telemetry.
+- **Cross-model KV-ROI calibration**: Auto-tune sub-turn compaction cooldown and thresholds per provider prompt-cache policy using persisted Schema v12 `usage` telemetry.
 - **Session handoff export**: One-click export of a session's constitutional invariants and active working set into `@resido/mcp` or Markdown handoff briefs.
 - **Expanded i18n & accessibility**: Keyboard shortcuts for workspace curation and automated a11y checks across all 4 views.
 - **Decoupled host adapter interface**: Extract DSH-specific Cordis bindings cleanly to make building adapters for other desktop agent hosts straightforward.

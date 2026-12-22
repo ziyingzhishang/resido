@@ -2,7 +2,7 @@
 
 [English](./dsh-guide.md) | **简体中文** · [返回中文 README](../README.zh-CN.md)
 
-本文档说明 **Resido**（`@resido/dsh` / `packages/dsh/`，当前 v2.8 / Schema v11，支持 5 语言国际化）在 **DeepSeek Harness（DSH）** 中通过 **npm 一键安装**或**本地开发态挂载**的完整用法，以及配置开关、工作台与 7 个 Agent 工具说明。
+本文档说明 **Resido**（`@resido/dsh` / `packages/dsh/`，当前 v0.5.0 / Schema v12，支持 5 语言国际化）在 **DeepSeek Harness（DSH）** 中通过 **npm 一键安装**或**本地开发态挂载**的完整用法，以及配置开关、工作台与 7 个 Agent 工具说明。
 
 ---
 
@@ -114,7 +114,7 @@ dsh plugin --profile desktop update @resido/dsh@latest
 ### 7 个纯 SQLite Agent 工具
 
 经 `@resido/dsh/core` 暴露（受 `plugin_gate` 与 `project_key` 严格隔离）：
-- `resido_status`：查看总闸、Schema v11 单库体积、活跃/锁定/自动保护计数、守门与必保留概况。
+- `resido_status`：查看总闸、Schema v12 单库体积、活跃/锁定/自动保护计数、守门与必保留概况。
 - `resido_report`：单会话工作集常驻 Token、槽位分布、守门/召回真实统计与冷会话概况（只读）。
 - `resido_recall`：按线索执行 FTS5 + 中文子串双通道召回（严格会话/项目隔离，只读）。
 - `resido_live`：读取当前会话确定性渲染工作集。

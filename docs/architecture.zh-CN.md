@@ -2,7 +2,7 @@
 
 [English](./architecture.md) | **简体中文** · [返回中文 README](../README.zh-CN.md) · [参与贡献](../CONTRIBUTING.zh-CN.md)
 
-本文梳理 Resido 三包 Monorepo 拓扑、在线热路径数据流、SQLite Schema v11 表结构、DSH 前端模块拆分与 26 套回归套件索引，帮助新贡献者在 5 分钟内定位任意子系统。
+本文梳理 Resido 三包 Monorepo 拓扑、在线热路径数据流、SQLite Schema v12 表结构、DSH 前端模块拆分与回归套件索引（快照；当前清单见 `scripts/run-tests.mjs`），帮助新贡献者在 5 分钟内定位任意子系统。
 
 ---
 
@@ -33,7 +33,7 @@
 
 ---
 
-## 3. SQLite Schema v11 表结构速查（`@resido/core/store`）
+## 3. SQLite Schema v12 表结构速查（`@resido/core/store`）
 
 单文件 SQLite（`WAL` + `FTS5` + 新库默认 `PRAGMA auto_vacuum = INCREMENTAL` + 自动 `WAL TRUNCATE` 与 `DEFAULT_RETENTION_CONFIG` 有界清理），全新安装默认落 `~/.dsh/resido/data/resido.db`，若检测到存量 `~/.dsh/contextledger/data/ledger.db` 则自动无损沿用。四层有界持久化防单调膨胀：`skipped` 换页记录 3 天清理，`checkpoints` 每会话 50 条 / 全局 1,500 条封顶，`memories_snapshot_json` 仅保最新 3 条且 ≤7 天，`working_set`/`diff_json` 仅保最新 10 条且 ≤14 天；超 30 天无活动会话的非锁定活跃记忆自动归档，`project` 活跃记忆每项目封顶 30 条（`user_locked=1` 100% 豁免）；`curation_log` 30 天 / 1,500 条封顶（保底留最新 200 条）；每次维护执行非阻塞 `PRAGMA incremental_vacuum(128)`：
 
@@ -64,9 +64,9 @@
 
 ---
 
-## 5. 回归测试套件索引（共 26 套）
+## 5. 回归测试套件索引（历史快照；当前清单见 `scripts/run-tests.mjs`）
 
-通过 `npm test`（`scripts/run-tests.mjs`）一键运行，全量约 3 秒完成：
+通过 `npm test`（`scripts/run-tests.mjs`）一键运行。本表为 v67 时期快照；0.5.0 当前为 42 套，以该 runner 的输出为准。
 
 | 分组 | 套件 | 验证范围 |
 |---|---|---|

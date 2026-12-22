@@ -1,7 +1,7 @@
 {
   "name": "@resido/dsh",
   "version": "0.5.0",
-  "description": "Resido v2.9 plugin for DeepSeek Harness — attention-budget context governance, multi-turn ROI workbench UI (5 languages), and 7 SQLite agent tools.",
+  "description": "Resido — keep your AI on task in long sessions. DeepSeek Harness context plugin: clears irrelevant context noise and keeps goals, hard constraints, and unfinished plans in view. Pure Node.js 24 + local SQLite.",
   "author": "ziyingzhishang",
   "icon": "./icon.svg",
   "type": "module",

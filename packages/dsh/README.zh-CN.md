@@ -1,7 +1,7 @@
 # `@resido/dsh`
 
-> **Resido（v2.8）DeepSeek Harness 原生插件 — 长会话注意力预算治理引擎与四视图 5 语言工作台。**  
-> 纯 **Node.js ≥ 24** + 内置 **`node:sqlite`**（`Schema v11`，`WAL + FTS5`）· **零 Python 子进程、零外部 npm 运行时依赖**。  
+> **Resido 0.5.0 的 DeepSeek Harness（DSH）插件 —— 让你的 AI 在长任务里保持专注，附四视图 5 语言工作台。**<br>
+> 纯 **Node.js ≥ 24** + 内置 **`node:sqlite`**（`Schema v12`，`WAL + FTS5`）· **零 Python 子进程、零外部 npm 运行时依赖**。<br>
 > [English README](./README.md) · [DSH 完整指南](https://github.com/ziyingzhishang/resido/blob/main/docs/dsh-guide.zh-CN.md) · [项目主页](https://github.com/ziyingzhishang/resido/blob/main/README.zh-CN.md) · [Core (`@resido/core`)](https://www.npmjs.com/package/@resido/core) · [MCP (`@resido/mcp`)](https://www.npmjs.com/package/@resido/mcp)
 
 ---
@@ -14,7 +14,7 @@
 2. **黑盒摘要静默吞掉硬约束**：通用滚动摘要会在多次压缩中不断丢掉早期架构约束、精确阈值和未结工单。
 3. **缺乏人机协同与可逆回滚**：一旦被宿主压缩，无法直观查看保留/丢弃 Diff、无法临时锁定约束即时生效，也无法原子回滚对话与记忆状态。
 
-`@resido/dsh` 将 `@resido/core` 直接接入 DSH 生命周期，装上即自动启用全链路治理、四视图工作台与 7 个 `resido_*` 工具，并支持在插件页**一键启停做零风险 A/B 对比**。
+`@resido/dsh` 将 `@resido/core` 直接接入 DSH 生命周期，装上即自动启用全链路治理、四视图工作台与 7 个 `resido_*` 工具，并支持在插件页**一键启停做 A/B 对比**。
 
 ---
 
@@ -78,7 +78,7 @@ dsh plugin --profile desktop update @resido/dsh@latest
 
 ## 迭代路线图
 
-- **跨模型 KV-ROI 自动标定**：基于 Schema v11 实测 `usage` 数据，按不同模型厂商的 Prompt Cache 策略自动微调单轮分段换页冷却与阈值。
+- **跨模型 KV-ROI 自动标定**：基于 Schema v12 实测 `usage` 数据，按不同模型厂商的 Prompt Cache 策略自动微调单轮分段换页冷却与阈值。
 - **跨端工作集一键交接导出**：将当前会话的宪法约束与活跃工作集一键导出至 `@resido/mcp` 或 Markdown 交接简报。
 - **快捷键与无障碍增强**：为 4 视图工作台补齐键盘快捷操作与自动化可访问性检查。
 - **解耦宿主适配层**：抽象 DSH 专属 Cordis 绑定，方便社区扩展至更多桌面 Agent 宿主。

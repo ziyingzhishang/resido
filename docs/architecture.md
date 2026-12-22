@@ -2,7 +2,7 @@
 
 **English** | [简体中文](./architecture.zh-CN.md) · [Back to README](../README.md) · [Contributing](../CONTRIBUTING.md)
 
-This document maps the 3-package monorepo, data flows, SQLite Schema v11 layout, and regression test suites so new contributors can locate and modify any subsystem in minutes.
+This document maps the 3-package monorepo, data flows, SQLite Schema v12 layout, and a snapshot of the regression test suites so new contributors can locate and modify any subsystem in minutes.
 
 ---
 
@@ -34,7 +34,7 @@ Inside `@resido/dsh` (and via equivalent tool calls in `@resido/mcp`), every age
 
 ---
 
-## 3. SQLite Schema v11 Quick Reference (`@resido/core/store`)
+## 3. SQLite Schema v12 Quick Reference (`@resido/core/store`)
 
 Single-file SQLite (`WAL` + `FTS5` + `PRAGMA auto_vacuum = INCREMENTAL` on new DBs + automatic `WAL TRUNCATE` & bounded retention via `DEFAULT_RETENTION_CONFIG`), default path `~/.dsh/resido/data/resido.db` (auto-reusing legacy `~/.dsh/contextledger/data/ledger.db` if present). Tiered retention keeps steady-state DB size bounded (`skipped` checkpoints >3 d pruned; `50/session` & `1,500` global checkpoint cap; `memories_snapshot_json` kept for latest `3/session` & `7 d`; `working_set`/`diff_json` kept for latest `10/session` & `14 d`; inactive `>30 d` session active memories archived; `project` active memories capped at `30/project_key` while `user_locked=1` stays 100% exempt; `curation_log` 30 d / `1,500` cap keeping newest `200`; non-blocking `PRAGMA incremental_vacuum(128)`):
 
@@ -65,9 +65,9 @@ Never edit `packages/dsh/client.js` directly. It is deterministically assembled 
 
 ---
 
-## 5. Regression Test Suite Index (26 Suites)
+## 5. Regression Test Suite Index (snapshot; see `scripts/run-tests.mjs`)
 
-All suites run via `npm test` (`scripts/run-tests.mjs`) in ~3 seconds total:
+All suites run via `npm test` (`scripts/run-tests.mjs`). This table is a snapshot from the v67 era; the current suite list (42 suites at 0.5.0) is the output of that runner.
 
 | Group | Suites | Coverage |
 |---|---|---|

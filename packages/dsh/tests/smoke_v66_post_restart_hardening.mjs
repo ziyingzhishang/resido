@@ -6,7 +6,7 @@
  *      纯密钥输入直接按 trivial-cue 跳过且 recordRecallEvent 落库永不留明文密钥；正常代码标识符零误伤。
  *   3. #4a v2_api POST 跨站守卫：拒绝外网 http(s) Origin 与 Sec-Fetch-Site: cross-site（HTTP 403），
  *      放行无 Origin 内部 IPC、localhost/127.0.0.1 以及 app:// / dsh:// / file:// 协议。
- *   4. #4c README.md 已同步至 v2.8 / Schema v10。
+ *   4. #4c README.md 已同步至 0.5.0 / Schema v12。
  */
 import assert from "node:assert/strict";
 import fs from "node:fs";
@@ -188,8 +188,8 @@ try {
     path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../README.md"),
     "utf8",
   );
-  ok(readme.includes("v2.8") && readme.includes("Schema v11") && readme.includes("build-client.mjs") && !readme.includes("engine_v2_switch"),
-    "README.md 已同步至 v2.8 / Schema v11 并移除退役开关说明");
+  ok(readme.includes("0.5.0") && readme.includes("Schema v12") && readme.includes("build-client.mjs") && !readme.includes("engine_v2_switch"),
+    "README.md 已同步至 0.5.0 / Schema v12 并移除退役开关说明");
 
   // ── 5. Resido 命名标准化与双轨向后兼容验证 ─────────────────────────────
   console.log("\n[5] Resido 命名标准化与双轨向后兼容验证");

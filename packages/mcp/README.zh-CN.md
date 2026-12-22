@@ -1,6 +1,6 @@
 # `@resido/mcp`
 
-> **零外部依赖的 Model Context Protocol（MCP）注意力预算上下文治理服务端。**  
+> **零外部依赖的 Model Context Protocol（MCP）服务端，接入 Resido 上下文运行时。**<br>
 > 由 `@resido/core`（**Node.js ≥ 24 + 内置 `node:sqlite`**，`Schema v12`，`WAL + FTS5`）直接驱动。  
 > [English README](./README.md) · [项目主页](https://github.com/ziyingzhishang/resido/blob/main/README.zh-CN.md) · [Core (`@resido/core`)](https://www.npmjs.com/package/@resido/core) · [DSH (`@resido/dsh`)](https://www.npmjs.com/package/@resido/dsh)
 
