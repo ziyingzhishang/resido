@@ -16,6 +16,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 ### Changed
 - **Documentation-only republish (no runtime changes)**: `@resido/core`, `@resido/mcp`, and `@resido/dsh` are republished so the npm package pages carry the corrected 0.5.0 READMEs and package descriptions. The runtime code, API, Schema v12, and behavior are unchanged from 0.5.0.
 - Synced the current-version references in the docs and README tables to 0.5.1; the version assertions in the release/README smoke tests now expect 0.5.1.
+- **CI/test-only load tolerance**: in `smoke_v48_iter1_iter2.mjs`, the 1.5 MB gate stress check now requires zero timeouts after the cold warm-up step, and recall citation tracking checks the functional counts/rate without enforcing an `avgMs` ceiling. This only removes shared-runner timing flakes; no runtime code changed. CI now uses `macos-15-intel` for the macOS matrix leg after the arm64 runner repeatedly failed to acquire capacity.
 
 ---
 

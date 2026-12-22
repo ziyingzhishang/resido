@@ -16,6 +16,7 @@
 ### 变更（Changed）
 - **仅文档订正重发（无运行时变化）**：重新发布 `@resido/core`、`@resido/mcp`、`@resido/dsh`，让 npm 包页面展示经过订正的 0.5.0 README 与包描述。运行时代码、API、Schema v12 与行为均与 0.5.0 一致。
 - 文档与 README 表中的当前版本引用同步到 0.5.1；发布/README 冒烟测试中的版本断言同步为 0.5.1。
+- **仅测试/CI 的负载容错**：`smoke_v48_iter1_iter2.mjs` 的 1.5MB gate 压测改为要求冷启动预热后的稳态零 timeout；召回引用闭环只断言功能计数与引用率，不再把 `avgMs` 当硬门槛。仅消除共享 runner 的计时抖动，不改运行时代码。macOS 矩阵因 arm64 runner 多次未获容量，CI 改用 `macos-15-intel`。
 
 ---
 
