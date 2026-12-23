@@ -1209,5 +1209,12 @@
   "wm2.injectBudgetWarn": "接近護欄",
   "wm2.injectBudgetCrit": "低優裁剪中",
   "wm2.injectBudgetDropped": "已折 {n} 條",
-  "wm2.injectBudgetTip": "換頁時固定注入對話頂部的精煉記憶體積（當前 ~{used} tok，內核護欄 {max} tok / {pct}%）；超限僅自動摺疊未鎖定低優條目，鎖定與核心護欄永不丟棄。當前分佈：{dist}"
+  "wm2.injectBudgetTip": "換頁時固定注入對話頂部的精煉記憶體積（當前 ~{used} tok，內核護欄 {max} tok / {pct}%）；超限僅自動摺疊未鎖定低優條目，鎖定與核心護欄永不丟棄。當前分佈：{dist}",
+  "ck2.quadSafeZone": "安全健康區",
+  "ck2.quadLowSnr": "低 SNR 待換頁",
+  "ck2.quadWall50": "50% 牆",
+  "ck2.quadStateLive": "● 活躍",
+  "ck2.quadStateSnap": "◐ 快照",
+  "ck2.quadTipHint": "單擊右側速覽 · 雙擊進單會話駕駛艙",
+  "ck2.quadFooterCap": "{pct}% 兜底 · 50% 牆"
 }

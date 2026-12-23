@@ -1,6 +1,6 @@
 # `@resido/dsh`
 
-> **Resido 0.5.1 的 DeepSeek Harness（DSH）插件 —— 让你的 AI 在长任务里保持专注，附四视图 5 语言工作台。**<br>
+> **Resido 0.5.2 的 DeepSeek Harness（DSH）插件 —— 让你的 AI 在长任务里保持专注，附四视图 5 语言工作台。**<br>
 > 纯 **Node.js ≥ 24** + 内置 **`node:sqlite`**（`Schema v12`，`WAL + FTS5`）· **零 Python 子进程、零外部 npm 运行时依赖**。<br>
 > [English README](./README.md) · [30 秒演示](https://github.com/ziyingzhishang/resido/blob/main/docs/demo-0.5.1.zh-CN.md) · [DSH 完整指南](https://github.com/ziyingzhishang/resido/blob/main/docs/dsh-guide.zh-CN.md) · [项目主页](https://github.com/ziyingzhishang/resido/blob/main/README.zh-CN.md) · [Core (`@resido/core`)](https://www.npmjs.com/package/@resido/core) · [MCP (`@resido/mcp`)](https://www.npmjs.com/package/@resido/mcp)
 

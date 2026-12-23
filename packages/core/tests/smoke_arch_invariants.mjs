@@ -1,0 +1,306 @@
+/**
+ * smoke_arch_invariants.mjs — Automated architectural & SSOT invariants gate (Wave D).
+ * Verifies:
+ *   1. SETTINGS_BOUNDS SSOT parity across @resido/core/config and v2_api GET /settings.
+ *   2. Unified settings.json roundtrip, legacy flat-file mtimeNs override, detection & migration.
+ *   3. KV mutation ROI gate wiring in both snr.js and pruner.js.
+ *   4. Structured protocol anchors (resido:meta / resido:exec / source.residoMeta) + legacy regex fallback.
+ *   5. MustKeepProvider inversion overriding default DSH filesystem reader cleanly.
+ */
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import {
+  SETTINGS_BOUNDS,
+  SETTINGS_FILE,
+  clearConfigCaches,
+  readConfigSection,
+  writeConfigSection,
+  readCachedJson,
+  detectLegacyConfigFiles,
+  migrateLegacyConfigs,
+} from "../src/config.js";
+import { readLlmDistillConfig } from "../src/llm_distill.js";
+import { readTriggerConfig, writeTriggerConfig } from "../src/snr.js";
+import { readPrunerConfig, writePrunerConfig } from "../src/pruner.js";
+import { readRecallConfig, writeRecallConfig } from "../src/recall.js";
+import {
+  DISTILL_PROVIDER,
+  buildCheckpointMessage,
+  formatResidoMetaComment,
+  parseResidoMetaComment,
+  isResidoCheckpointEvent,
+} from "../src/compact.js";
+import {
+  EXECUTION_STATE_HEADER,
+  formatExecutionStateSection,
+  parseExecutionStateFromCheckpointText,
+  formatExecutionMetaComment,
+  parseExecutionMetaComment,
+} from "../src/execution.js";
+import {
+  readMustKeep,
+  setDefaultMustKeepProvider,
+  getDefaultMustKeepProvider,
+  createMustKeepResolver,
+} from "../src/mustkeep.js";
+
+let passed = 0;
+function check(name, fn) {
+  fn();
+  passed += 1;
+  console.log(`  PASS  ${name}`);
+}
+
+const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "resido-arch-inv-"));
+try {
+  // 1. SETTINGS_BOUNDS sanity + key completeness
+  check("SETTINGS_BOUNDS has all 27 canonical keys with valid [min, max]", () => {
+    const expectedKeys = [
+      "cadTurns", "snrPct", "minNoise", "coldNoise", "maxFold", "capPct", "stormNoise",
+      "minGapSec", "keepRecentTurns", "tailTokenBudget", "maxShadowImages", "llmTimeout",
+      "llmMaxTok", "pruneKeep", "pruneNoise", "pruneThresh", "waterlineBulkPct",
+      "waterlineHighPct", "imgKeepRecent", "imgMinTokens", "imgMinCount", "recMaxItems",
+      "recMaxTok", "recMinScore", "tailMaxMb", "tailMaxPerSess", "auditMaxMb",
+    ];
+    for (const k of expectedKeys) {
+      assert.ok(Array.isArray(SETTINGS_BOUNDS[k]), `Missing bound key: ${k}`);
+      const [lo, hi] = SETTINGS_BOUNDS[k];
+      assert.ok(Number.isFinite(lo) && Number.isFinite(hi) && lo <= hi, `Invalid range for ${k}: [${lo}, ${hi}]`);
+    }
+    assert.equal(SETTINGS_BOUNDS.maxShadowImages[1], 32);
+    const v2SettingsSrc = fs.readFileSync(path.resolve(import.meta.dirname, "../../dsh/lib/v2_api_settings.js"), "utf8");
+    assert.ok(v2SettingsSrc.includes("SETTINGS_BOUNDS"), "v2_api_settings.js must consume SETTINGS_BOUNDS directly");
+    assert.ok(v2SettingsSrc.includes("bounds: SETTINGS_BOUNDS"), "GET /settings must emit SETTINGS_BOUNDS directly");
+    const uiSettingsSrc = fs.readFileSync(path.resolve(import.meta.dirname, "../../dsh/src/client/07-settings.js"), "utf8");
+    assert.ok(uiSettingsSrc.includes("maxShadowImages: 4"), "07-settings.js offline default must match DEFAULT_SNR_CONFIG");
+  });
+
+  // 2. Unified settings.json write/read + legacy mtimeNs override + migration
+  check("Unified settings.json roundtrip & mirroring", () => {
+    clearConfigCaches();
+    writeTriggerConfig(tmpDir, { minNoiseTokens: 7777, maxShadowImages: 9 });
+    writePrunerConfig(tmpDir, { thresholdTokens: 1800, waterlineBulkRatio: 0.30, waterlineHighValueRatio: 0.60 });
+    writeRecallConfig(tmpDir, { maxItems: 6, maxTokens: 700 });
+
+    const sPath = path.join(tmpDir, "data", SETTINGS_FILE);
+    assert.ok(fs.existsSync(sPath), "settings.json must be created");
+    const unified = JSON.parse(fs.readFileSync(sPath, "utf8"));
+    assert.equal(unified.schemaVersion, 1);
+    assert.equal(unified.trigger.minNoiseTokens, 7777);
+    assert.equal(unified.pruner.thresholdTokens, 1800);
+    assert.equal(unified.recall.maxItems, 6);
+
+    const trig = readTriggerConfig(tmpDir);
+    assert.equal(trig.source, "settings.json");
+    assert.equal(trig.minNoiseTokens, 7777);
+    assert.equal(trig.maxShadowImages, 9);
+    assert.equal(readPrunerConfig(tmpDir).thresholdTokens, 1800);
+    assert.equal(readRecallConfig(tmpDir).maxTokens, 700);
+  });
+
+  check("Newer legacy flat file overrides older settings.json (test/script compat)", () => {
+    const dataDir = path.join(tmpDir, "data");
+    const legacyTrig = path.join(dataDir, "trigger.json");
+    const futureDate = new Date(Date.now() + 5000);
+    fs.writeFileSync(legacyTrig, JSON.stringify({ minNoiseTokens: 12345, mode: "snr" }, null, 2));
+    fs.utimesSync(legacyTrig, futureDate, futureDate);
+    clearConfigCaches();
+    const trig = readTriggerConfig(tmpDir);
+    assert.equal(trig.source, "trigger.json");
+    assert.equal(trig.minNoiseTokens, 12345);
+  });
+
+  check("detectLegacyConfigFiles & migrateLegacyConfigs({ archive: true })", () => {
+    const dir2 = fs.mkdtempSync(path.join(os.tmpdir(), "resido-mig-"));
+    try {
+      const data2 = path.join(dir2, "data");
+      fs.mkdirSync(data2, { recursive: true });
+      fs.writeFileSync(path.join(data2, "pruner.json"), JSON.stringify({ thresholdTokens: 2100 }));
+      fs.writeFileSync(path.join(data2, "gate_switch"), "check\n");
+      fs.writeFileSync(path.join(data2, "llm_distill_switch"), "off\n");
+      clearConfigCaches();
+      const found = detectLegacyConfigFiles(dir2);
+      assert.ok(found.includes("pruner.json") && found.includes("gate_switch") && found.includes("llm_distill_switch"));
+      const res = migrateLegacyConfigs(dir2, { archive: true });
+      assert.equal(res.ok, true);
+      assert.equal(detectLegacyConfigFiles(dir2).length, 0);
+      assert.ok(fs.existsSync(path.join(data2, ".legacy-config-backup", "pruner.json")));
+      assert.equal(readPrunerConfig(dir2).thresholdTokens, 2100);
+      assert.equal(readConfigSection(dir2, "gateMode", [{ file: "gate_switch", kind: "text" }]).raw, "check");
+      assert.equal(readLlmDistillConfig(dir2).enabled, false, "llm_distill_switch=off must migrate to llmDistill.enabled=false");
+    } finally {
+      fs.rmSync(dir2, { recursive: true, force: true });
+    }
+  });
+
+  check("readCachedJson returns isolated clones & cross-section mtimeNs isolation", () => {
+    const dirIso = fs.mkdtempSync(path.join(os.tmpdir(), "resido-iso-"));
+    try {
+      clearConfigCaches();
+      writePrunerConfig(dirIso, { thresholdTokens: 1500 });
+      const fp = path.join(dirIso, "data", "pruner.json");
+      const first = readCachedJson(fp);
+      first.thresholdTokens = 999999;
+      assert.equal(readCachedJson(fp).thresholdTokens, 1500, "mutating cached object must not corrupt cache");
+
+      // Simulate external edit to pruner.json AFTER settings.json was written
+      const future = new Date(Date.now() + 5000);
+      fs.writeFileSync(fp, JSON.stringify({ thresholdTokens: 4321 }, null, 2));
+      fs.utimesSync(fp, future, future);
+      // Save an UNRELATED section (recall) right now; must NOT clobber newer external pruner.json!
+      writeRecallConfig(dirIso, { maxItems: 4 });
+      clearConfigCaches();
+      assert.equal(readPrunerConfig(dirIso).thresholdTokens, 4321, "unrelated section write must not hide newer legacy file");
+
+      // migrateLegacyConfigs must never overwrite newer settings.json sections with older legacy files
+      const oldTime = new Date(Date.now() - 60_000);
+      const recFp = path.join(dirIso, "data", "recall.json");
+      fs.writeFileSync(recFp, JSON.stringify({ maxItems: 1 }, null, 2));
+      fs.utimesSync(recFp, oldTime, oldTime);
+      migrateLegacyConfigs(dirIso);
+      assert.equal(readRecallConfig(dirIso).maxItems, 4, "stale legacy file must not overwrite newer settings.json");
+    } finally {
+      fs.rmSync(dirIso, { recursive: true, force: true });
+    }
+  });
+
+  check("RESIDO_LEGACY_CONFIG_MIRROR=0 writes settings.json only", () => {
+    const dir3 = fs.mkdtempSync(path.join(os.tmpdir(), "resido-nomirror-"));
+    const prev = process.env.RESIDO_LEGACY_CONFIG_MIRROR;
+    try {
+      process.env.RESIDO_LEGACY_CONFIG_MIRROR = "0";
+      writeConfigSection(dir3, "recall", { maxItems: 3 }, { legacyFile: "recall.json" });
+      assert.ok(fs.existsSync(path.join(dir3, "data", "settings.json")));
+      assert.ok(!fs.existsSync(path.join(dir3, "data", "recall.json")));
+    } finally {
+      if (prev === undefined) delete process.env.RESIDO_LEGACY_CONFIG_MIRROR;
+      else process.env.RESIDO_LEGACY_CONFIG_MIRROR = prev;
+      fs.rmSync(dir3, { recursive: true, force: true });
+    }
+  });
+
+  // 3. KV mutation ROI gate wired in both snr.js and pruner.js
+  check("evaluateKvMutationRoi wired in both snr.js and pruner.js", () => {
+    const snrSrc = fs.readFileSync(path.resolve(import.meta.dirname, "../src/snr.js"), "utf8");
+    const prunerSrc = fs.readFileSync(path.resolve(import.meta.dirname, "../src/pruner.js"), "utf8");
+    assert.ok(snrSrc.includes("evaluateKvMutationRoi("), "snr.js must call evaluateKvMutationRoi");
+    assert.ok(prunerSrc.includes("evaluateKvMutationRoi("), "pruner.js must call evaluateKvMutationRoi");
+  });
+
+  // 4. Structured protocol anchors + legacy fallback
+  check("Structured resido:meta comment & source.residoMeta roundtrip + legacy fallback", () => {
+    const comment = formatResidoMetaComment({ v: 1, provider: DISTILL_PROVIDER, mode: "delta" });
+    const parsed = parseResidoMetaComment(`hello\n${comment}\nworld`);
+    assert.equal(parsed.provider, DISTILL_PROVIDER);
+    assert.equal(parsed.mode, "delta");
+
+    const msg = buildCheckpointMessage("custom-123", "plain body without Chinese tags", "m1", null, { v: 1, provider: DISTILL_PROVIDER });
+    assert.equal(msg.source.residoMeta.provider, DISTILL_PROVIDER);
+    assert.equal(isResidoCheckpointEvent({ type: "user/message", data: msg }), true);
+
+    const legacyEv = {
+      type: "user/message",
+      data: {
+        source: { kind: "compact-checkpoint", compactionId: "opaque-99" },
+        content: [{ type: "text", text: "〔人工锁定·永不丢失〕\n- keep rule" }],
+      },
+    };
+    assert.equal(isResidoCheckpointEvent(legacyEv), true);
+  });
+
+  check("Structured resido:exec comment roundtrip + legacy Chinese regex fallback", () => {
+    const execComment = formatExecutionMetaComment({ v: 1, all: 0, done: 3, total: 8, ip: 1, blk: 1, pend: 3, folded: 2, src: "todo_write" });
+    const meta = parseExecutionMetaComment(`${EXECUTION_STATE_HEADER}\n${execComment}`);
+    assert.equal(meta.done, 3);
+    assert.equal(meta.total, 8);
+    assert.equal(meta.folded, 2);
+
+    const rendered = formatExecutionStateSection({
+      hasPlan: true,
+      active: true,
+      allCompleted: false,
+      staleCompleted: false,
+      shouldRender: true,
+      source: { toolName: "update_plan", seq: 42 },
+      counts: { total: 4, completed: 1, inProgress: 1, blocked: 0, pending: 2, cancelled: 0, remaining: 3 },
+      items: [
+        { id: "1", title: "Step active", status: "in_progress" },
+        { id: "2", title: "Step next", status: "pending" },
+        { id: "3", title: "Step later", status: "pending" },
+      ],
+    });
+    assert.ok(rendered.includes("<!-- resido:exec "), "Rendered execution section must emit structured anchor");
+    const parsedStruct = parseExecutionStateFromCheckpointText(rendered);
+    assert.equal(parsedStruct.completedSummaryCount, 1);
+    assert.equal(parsedStruct.totalHint, 4);
+    assert.equal(parsedStruct.toolName, "update_plan");
+
+    // Legacy Chinese-only checkpoint without structured comment must still parse cleanly
+    const legacyText = `${EXECUTION_STATE_HEADER}\n  进度：已完成 2/5 · 进行中 1 · 阻塞 0 · 待办 2（来源: todo_write, seq=9）\n  - [进行中] Finish migration\n  - …（另有 1 项未完成任务已按 600 tok 预算折叠）`;
+    const parsedLegacy = parseExecutionStateFromCheckpointText(legacyText);
+    assert.equal(parsedLegacy.completedSummaryCount, 2);
+    assert.equal(parsedLegacy.totalHint, 5);
+    assert.equal(parsedLegacy.foldedRemainingHint, 1);
+
+    // Active task title containing literal "[all-completed]" must NOT wipe the entire plan
+    const trickyRendered = formatExecutionStateSection({
+      hasPlan: true,
+      active: true,
+      allCompleted: false,
+      staleCompleted: false,
+      shouldRender: true,
+      source: { toolName: "todo_write", seq: 77 },
+      counts: { total: 2, completed: 0, inProgress: 1, blocked: 0, pending: 1, cancelled: 0, remaining: 2 },
+      items: [
+        { id: "1", title: "Fix [all-completed] substring false positive", status: "in_progress" },
+        { id: "2", title: "Run tests", status: "pending" },
+      ],
+    }, { maxTokens: 160 });
+    assert.ok(trickyRendered.includes("<!-- resido:exec "), "Tight budget must still preserve <!-- resido:exec --> anchor");
+    const parsedTricky = parseExecutionStateFromCheckpointText(trickyRendered);
+    assert.equal(parsedTricky.allCompletedReceipt, false, "Active task containing [all-completed] must NOT retire plan");
+    assert.ok(parsedTricky.items.length >= 1, "Active items must survive parsing");
+  });
+
+  // 5. MustKeepProvider inversion
+  check("MustKeepProvider injection overrides default reader and restores cleanly", () => {
+    const prev = getDefaultMustKeepProvider();
+    try {
+      const mockProvider = {
+        readMustKeep: (opts) => ({
+          status: "ok",
+          scopeMode: "scoped",
+          dir: "mock://provider",
+          header: "〔未结事项·必保留〕",
+          lines: [`  - [MOCK-1|open] from ${opts.sessionId || "none"}`],
+          markers: ["[MOCK-1|open]"],
+          items: [{ id: "MOCK-1", state: "open" }],
+          total: 1,
+          shown: 1,
+          peerHeader: "",
+          peerLines: [],
+          peerItems: [],
+          peerTotal: 0,
+          peerShown: 0,
+          filtered: {},
+        }),
+        readRecentSettledTasks: () => ({ lines: ["- [MOCK-1|done]"], text: "- [MOCK-1|done]" }),
+      };
+      setDefaultMustKeepProvider(mockProvider);
+      const res = readMustKeep({ sessionId: "sess-xyz" });
+      assert.equal(res.dir, "mock://provider");
+      assert.ok(res.lines[0].includes("sess-xyz"));
+
+      const resolver = createMustKeepResolver(mockProvider);
+      assert.equal(resolver.readRecentSettledTasks({ sessionId: "sess-xyz" }).text, "- [MOCK-1|done]");
+    } finally {
+      setDefaultMustKeepProvider(prev);
+    }
+  });
+
+  console.log(`\nsmoke_arch_invariants: ${passed}/${passed} PASSED.`);
+} finally {
+  fs.rmSync(tmpDir, { recursive: true, force: true });
+}

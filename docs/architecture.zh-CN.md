@@ -10,8 +10,13 @@
 
 ![Resido v0.6 / v0.3 真实运行链路、零拷贝回滚与三包开源架构](./paper/figures/fig3-v2-runtime-delta-rollback.zh-CN.svg)
 
-- **架构红线 1**：`@resido/core` 严禁包含宿主耦合逻辑与任何第三方运行时依赖。
+- **架构红线 1**：`@resido/core` 严禁包含宿主耦合逻辑与任何第三方运行时依赖（通过 `MustKeepProvider` 注入机制解耦 DSH `superagent-mode`，由 `scripts/check-all.mjs` G6 门禁拦截）。
 - **架构红线 2**：`eval/` 仅只读引用 `@resido/core` 执行评测，严禁被生产运行时反向导入。
+- **Wave D 模块化拆分与统一配置注册表（`@resido/core/config`）**：
+  - 统一策略文件 `settings.json`（`schemaVersion: 1`）+ `SETTINGS_BOUNDS` 边界唯一真源 + `statSig`/`atomicWriteFileSync`/`boundMap`/`boundSet` 热路径原语。
+  - 三个历史巨型文件已完成无环拆分：`store.js` → `store_memories.js` / `store_memories_ops.js` / `store_events.js`；`v2_api.js` → `v2_api_sessions.js` / `v2_api_memories.js` / `v2_api_settings.js` / `v2_api_cockpit.js`；`distill.js` → `distill_rewrite.js` / `distill_pipeline.js` / `distill_predistill.js` / `distill_adopt.js`。
+  - DSH 必保留适配器已抽离至 `packages/dsh/lib/dsh_mustkeep_provider.js`；`compact.js` 与 `execution.js` 新增结构化协议锚点（`source.residoMeta`、`<!-- resido:meta ... -->`、`<!-- resido:exec ... -->`）。
+- **旧独立配置文件 3 阶段废弃与移除路线**：Phase 1（v0.5.x，当前）双读双写兼容桥（较新旧文件 mtime 优先，`RESIDO_LEGACY_CONFIG_MIRROR=0` 可关闭镜像）→ Phase 2（v0.6.0，≥90 天废弃期）默认只写 `settings.json` 并在 `inspect`/设置页展示非阻塞废弃提示 + `migrateLegacyConfigs({ archive: true })` → Phase 3（v1.0.0）最后一次启动自动归档至 `.legacy-config-backup/` 后彻底移除 11 个旧独立策略文件读口（运行态文件 `plugin_gate`/`distill_status.json`/`.auto-prune.json` 保持独立）。
 - 延伸图示：[三平面注意力预算架构](./paper/figures/fig1-attention-budget-architecture.zh-CN.svg) · [可折叠区间 SNR 与三类冷启状态机](./paper/figures/fig2-snr-trigger-coldstart.zh-CN.svg)。
 
 ---
@@ -51,12 +56,13 @@
 
 ## 4. DSH 前端模块化架构（`packages/dsh/src/client/`）
 
-**严禁直接修改 `packages/dsh/client.js`**。它由 `packages/dsh/scripts/build-client.mjs` 从 8 个源码模块 + 5 语言字典（`zh-CN`、`en`、`zh-HK`、`zh-TW`、`ja`）确定性组装：
+**严禁直接修改 `packages/dsh/client.js`**。它由 `packages/dsh/scripts/build-client.mjs` 从 9 个源码模块 + 5 语言字典（`zh-CN`、`en`、`zh-HK`、`zh-TW`、`ja`，每语种 1,218 键）确定性组装：
 
 - `01-constants.js`：5 语言 i18n 运行时、宿主语言同步、持久化键（`resido-*` 兼容 `cl-v2-*`）
 - `02-styles.js`：单例宿主令牌样式表（`--dsw-alias-*`、`--dsh-frame-top-clearance`、Container Queries）
 - `03-utils.js`：带 `AbortController` 的 `apiJson`、格式化工具、统一分页器 `PaginationBar`
 - `04-cockpit.js`：全局驾驶舱（KPI、KV-ROI、实时 SNR 象限、多粒度时间桶、会话抽屉）
+- `04-session-cockpit.js`：单会话驾驶舱卡片、双轨脉搏图与实时健康徽标
 - `05-workspace.js`：会话工作台（健康条、6 判据条、工作集所见即所得协作、Diff、原文溯源）
 - `06-timeline.js`：运作时间线（同毫秒复合游标分页、降噪筛选、双态一键回滚）
 - `07-settings.js`：策略配置编辑器、蒸馏模型选择器、冷会话发现与只读导入
@@ -66,7 +72,7 @@
 
 ## 5. 回归测试套件索引（历史快照；当前清单见 `scripts/run-tests.mjs`）
 
-通过 `npm test`（`scripts/run-tests.mjs`）一键运行。本表为 v67 时期快照；0.5.1 当前为 42 套，以该 runner 的输出为准。
+通过 `npm test`（`scripts/run-tests.mjs`）一键运行。本表为历史分组索引；当前共 **45 套回归套件**（含 `core/smoke_arch_invariants.mjs` 与 `dsh/smoke_v82_efficiency_and_hardening.mjs`），以 runner 实时输出为准。
 
 | 分组 | 套件 | 验证范围 |
 |---|---|---|

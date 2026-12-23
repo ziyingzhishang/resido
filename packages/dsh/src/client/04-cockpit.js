@@ -21,6 +21,12 @@
       } catch { /* ignore */ }
       return "prompt";
     }
+    const isCockpitQuietDefer = (r) => r === "low-pressure-deadzone" || r === "kv-roi-deferred";
+    const isCockpitWarnSession = (s, ceilRatio, snrThresh) => (
+      (Number(s.pressureRatio) || 0) >= ceilRatio
+      || !!s.shouldTrigger
+      || (s.stateKind !== "live" && s.snr != null && Number(s.snr) < snrThresh && !isCockpitQuietDefer(s.snrReason))
+    );
 
     function readSavedAsideWidth() {
       try {
@@ -111,12 +117,7 @@
 
       const hasLargeWin = useMemo(() => observed.some((s) => Number(s.contextWindow) > 200000), [observed]);
       const quietX = hasLargeWin ? xOf(Math.min(maxP, 0.18)) : padL;
-      const isQuietDefer = (r) => r === "low-pressure-deadzone" || r === "kv-roi-deferred";
-      const isWarnSess = (s) => (
-        (Number(s.pressureRatio) || 0) >= pressureCeiling
-        || !!s.shouldTrigger
-        || (s.stateKind !== "live" && s.snr != null && Number(s.snr) < snrThreshold && !isQuietDefer(s.snrReason))
-      );
+      const isWarnSess = (s) => isCockpitWarnSession(s, pressureCeiling, snrThreshold);
       const netOf = (s) => s.multiTurn ? (roiMode === "kv" ? s.multiTurn.kvNet : s.multiTurn.promptNet) : (Number(s.totalSavedTokens) || 0);
 
       return h("div", { className: "ck2-chart-card" },
@@ -154,14 +155,14 @@
                 h("line", { x1: padL, x2: plotW - padR, y1: snrY, y2: snrY, stroke: "var(--cl-warn)", strokeDasharray: "4 3", strokeWidth: 1.3 }),
 
                 // 分区清晰文字标注
-                h("text", { x: padL + 7, y: padT + 15, fontSize: 11.5, fontWeight: 600, fill: "var(--cl-ok)" }, "安全健康区"),
+                h("text", { x: padL + 7, y: padT + 15, fontSize: 11.5, fontWeight: 600, fill: "var(--cl-ok)" }, t("ck2.quadSafeZone")),
                 hasLargeWin && quietX > padL + 58
                   ? h("text", { x: padL + 7, y: H - padB - 7, fontSize: 10.5, fontWeight: 600, fill: "var(--cl-acc)" }, t("ck2.quadQuietZone"))
-                  : h("text", { x: padL + 7, y: H - padB - 7, fontSize: 11.5, fontWeight: 600, fill: "var(--cl-warn)" }, "低 SNR 待换页"),
+                  : h("text", { x: padL + 7, y: H - padB - 7, fontSize: 11.5, fontWeight: 600, fill: "var(--cl-warn)" }, t("ck2.quadLowSnr")),
                 hasLargeWin && quietX > padL + 58 && wallX > quietX + 68
-                  ? h("text", { x: quietX + 6, y: H - padB - 7, fontSize: 11, fontWeight: 600, fill: "var(--cl-warn)" }, "低 SNR 待换页")
+                  ? h("text", { x: quietX + 6, y: H - padB - 7, fontSize: 11, fontWeight: 600, fill: "var(--cl-warn)" }, t("ck2.quadLowSnr"))
                   : null,
-                h("text", { x: plotW - padR - 4, y: padT + 15, fontSize: 11.5, fontWeight: 600, fill: "var(--cl-crit)", textAnchor: "end" }, "50% 墙"),
+                h("text", { x: plotW - padR - 4, y: padT + 15, fontSize: 11.5, fontWeight: 600, fill: "var(--cl-crit)", textAnchor: "end" }, t("ck2.quadWall50")),
 
                 // 非活跃历史快照：极简淡点 + 11px 隐形热区
                 snapItems.map((s) => {
@@ -214,7 +215,7 @@
             },
               h("div", { style: { display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8, paddingBottom: 6, borderBottom: "1px solid var(--cl-line)" } },
                 h("strong", { style: { overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" } }, hs.title || shortSid(hs.sessionId)),
-                h("span", { className: "clv2-pill " + (hs.stateKind === "live" ? "ok" : ""), style: { padding: "0 6px", fontSize: 10.5 } }, hs.stateKind === "live" ? "● 活跃" : "◐ 快照")),
+                h("span", { className: "clv2-pill " + (hs.stateKind === "live" ? "ok" : ""), style: { padding: "0 6px", fontSize: 10.5 } }, hs.stateKind === "live" ? t("ck2.quadStateLive") : t("ck2.quadStateSnap"))),
               h("div", { style: { marginTop: 6, display: "flex", flexDirection: "column", gap: 4, fontSize: 11.5 } },
                 h("div", { className: "ck2-kpi-row" },
                   h("span", { className: "clv2-muted" }, t("sc.kpiPressure")),
@@ -228,7 +229,7 @@
                   : null,
                 h("div", { className: "ck2-kpi-row" }, h("span", { className: "clv2-muted" }, t("ck2.sessColSaved")), h("strong", { className: "ck-mono", style: { color: nv < 0 ? "var(--cl-warn)" : "var(--cl-ok)" } }, fmtSignedTok(nv) + " tok"))),
               h("div", { style: { marginTop: 6, paddingTop: 5, borderTop: "1px solid var(--cl-line)", fontSize: 10.5, color: "var(--cl-ink3)" } },
-                "单击右侧速览 · 双击进单会话驾驶舱"));
+                t("ck2.quadTipHint")));
           })() : null),
 
         h("div", { className: "ck2-chart-ft" },
@@ -239,7 +240,7 @@
             h("span", { style: { display: "inline-flex", alignItems: "center", gap: 5 } },
               h("span", { style: { width: 6, height: 6, borderRadius: "999px", background: "var(--cl-ink3)", opacity: 0.45, display: "inline-block" } }),
               t("ck2.quadSnapLegend", { n: snapItems.length }))),
-          h("span", { className: "ck-mono", style: { flex: "none" } }, `${Math.round(pressureCeiling * 100)}% 兜底 · 50% 墙`)));
+          h("span", { className: "ck-mono", style: { flex: "none" } }, t("ck2.quadFooterCap", { pct: Math.round(pressureCeiling * 100) }))));
     }
 
     /** 右主图：8H 视口 × 24H 横向可滚动细粒度堆叠柱状图 ⇄ 7天/30天/全部汇总图（图例置卡片右下角） */
@@ -385,26 +386,35 @@
         }
       }, [isLiveRange]);
 
-      // 3s 轻量轮询与画布重绘完全解耦：切换「净省/压力」或缩放窗口不再中断请求、不重置用户滚动位置
+      // 3s 轻量轮询与画布重绘完全解耦：首次全量拉取后改传增量 sinceTs，避免后端每次同步重扫全部活会话
+      const lastPulseTsRef = useRef(0);
+      const fallbackGlobalPtsRef = useRef([]);
       useEffect(() => {
-        if (!isLiveRange) return;
+        if (!isLiveRange || paused || !docVisible) return;
         let cancelled = false;
         let ac = null;
+        lastPulseTsRef.current = 0;
+        fallbackGlobalPtsRef.current = [];
         const pull = async (initial) => {
           if (cancelled) return;
           if (!initial && (paused || !docVisible)) return;
           if (ac) { try { ac.abort(); } catch {} }
           ac = typeof AbortController === "function" ? new AbortController() : null;
           try {
-            const j = await apiJson("/api/resido/v2/live-pulse?windowHours=24&buckets=24h&sinceTs=0", ac ? { signal: ac.signal } : undefined);
+            const since = initial ? 0 : (lastPulseTsRef.current || 0);
+            const j = await apiJson("/api/resido/v2/live-pulse?windowHours=24&buckets=24h&sinceTs=" + since, ac ? { signal: ac.signal } : undefined);
             if (cancelled || !j || j.ok === false) return;
+            if (Number(j.serverTs) > 0) lastPulseTsRef.current = Number(j.serverTs);
+            else lastPulseTsRef.current = Date.now();
             const srvList = (j.buckets24h && Array.isArray(j.buckets24h.buckets)) ? j.buckets24h.buckets : [];
             if (srvList.length) {
               hasServerBucketsRef.current = true;
               bucketsRef.current = srvList;
             } else {
+              const inc = Array.isArray(j.globalPoints) ? j.globalPoints : [];
+              fallbackGlobalPtsRef.current = initial ? inc.slice(-288) : fallbackGlobalPtsRef.current.concat(inc).slice(-288);
               const tb = timelineRef.current && timelineRef.current.buckets;
-              bucketsRef.current = synthesize24hBucketsFallback(tb, j.globalPoints, Date.now());
+              bucketsRef.current = synthesize24hBucketsFallback(tb, fallbackGlobalPtsRef.current, Date.now());
             }
             updateTickerRef.current();
             redrawRef.current();
@@ -654,7 +664,7 @@
 
       const ranked = (() => {
         if (mKind === "warn") {
-          return sessions.filter((s) => (Number(s.pressureRatio) || 0) >= ceilRatio || (s.snr != null && s.snr < snrThresh) || !!s.shouldTrigger)
+          return sessions.filter((s) => isCockpitWarnSession(s, ceilRatio, snrThresh))
             .sort((a, b) => (Number(b.pressureRatio) || 0) - (Number(a.pressureRatio) || 0))
             .slice(0, 30)
             .map((s) => {
@@ -817,7 +827,7 @@
             const engS = j.engineStatus || {};
             const ceil = Number(engS.pressureCeiling) || CLIENT_FALLBACKS.softCeiling;
             const snrT = Number(engS.snrThreshold) || CLIENT_FALLBACKS.snrThreshold;
-            const firstWarn = (j.sessions || []).find((s) => (Number(s.pressureRatio) || 0) >= ceil || (s.snr != null && s.snr < snrT) || s.shouldTrigger);
+            const firstWarn = (j.sessions || []).find((s) => isCockpitWarnSession(s, ceil, snrT));
             onHeaderMeta({
               warnCount: Number((j.liveSummary && j.liveSummary.warnCount) || 0),
               warnSid: firstWarn ? firstWarn.sessionId : "",
@@ -919,12 +929,7 @@
       const pressureCeiling = Number(eng.pressureCeiling) || CLIENT_FALLBACKS.softCeiling;
       const hardCeiling = Number(eng.hardCeiling) || CLIENT_FALLBACKS.hardCeiling;
       const snrThreshold = Number(eng.snrThreshold) || CLIENT_FALLBACKS.snrThreshold;
-      const isQuietDefer = (r) => r === "low-pressure-deadzone" || r === "kv-roi-deferred";
-      const isWarnSess = useCallback((s) => (
-        (Number(s.pressureRatio) || 0) >= pressureCeiling
-        || !!s.shouldTrigger
-        || (s.stateKind !== "live" && s.snr != null && s.snr < snrThreshold && !isQuietDefer(s.snrReason))
-      ), [pressureCeiling, snrThreshold]);
+      const isWarnSess = useCallback((s) => isCockpitWarnSession(s, pressureCeiling, snrThreshold), [pressureCeiling, snrThreshold]);
 
       const openInspectSession = useCallback((sid, backMetric = null) => {
         const hit = sessions.find((s) => s.sessionId === sid) || { sessionId: sid };
@@ -1303,7 +1308,7 @@
                         const pPct = s.pressureRatio != null ? Math.round(Number(s.pressureRatio) * 100) : null;
                         const pCol = pPct == null ? "var(--cl-ink3)" : pPct >= 50 ? "var(--cl-crit)" : pPct >= Math.round(pressureCeiling * 100) ? "var(--cl-warn)" : "var(--cl-ok)";
                         const snrPct = s.snr != null ? Math.round(Number(s.snr) * 100) : null;
-                        const quietDefer = !s.shouldTrigger && isQuietDefer(s.snrReason);
+                        const quietDefer = !s.shouldTrigger && isCockpitQuietDefer(s.snrReason);
                         const snrCol = snrPct == null ? "var(--cl-ink3)"
                           : quietDefer ? "var(--cl-acc)"
                           : snrPct < Math.round(snrThreshold * 100) ? "var(--cl-warn)"

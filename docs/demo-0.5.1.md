@@ -2,7 +2,7 @@
 
 **English** | [简体中文](./demo-0.5.1.zh-CN.md)
 
-[![Play the 30-second Resido 0.5.1 demo](./assets/resido-0.5.1/resido-0.5.1-demo-cover.png)](./assets/resido-0.5.1/resido-0.5.1-demo-30s.mp4)
+[![Play the 30-second Resido 0.5.1 demo](./assets/resido-0.5.1/resido-0.5.1-demo-cover.en.png)](./assets/resido-0.5.1/resido-0.5.1-demo-30s.mp4)
 
 **▶ [Play the 30-second MP4](./assets/resido-0.5.1/resido-0.5.1-demo-30s.mp4)** · [简体中文 captions](./assets/resido-0.5.1/resido-0.5.1-demo-30s.srt) · [English subtitles](./assets/resido-0.5.1/resido-0.5.1-demo-30s.en.srt)  
 1920×1080 · 30 fps · H.264 High / AAC-LC 48 kHz stereo · 30.000 s
@@ -46,7 +46,7 @@ The retained 11 items: 3 active constraints, 2 key decisions, 1 current goal, 1 
 - **Fictional sample data.** The trip comparison and its constraints are local test data, not a customer, production, or real-user trace.
 - **Edited presentation.** The dashboard readings are captured from the real DSH interface. Titles, comparison overlays, narration, and sound were added in editing. The 7.93–13.20 s passage replays selected keyframes from the original capture at compressed timing, not at real-time speed.
 - **Voice and captions.** Narration is synthesized Mandarin Chinese. The SRT files are external captions, not burned into the video; the English file translates the Chinese narration for readers.
-- **Privacy.** Public stills were cropped from the full capture to remove the sidebar and unrelated sessions. The full raw capture is not part of this repository or the public demo package.
+- **Privacy.** Public stills were cropped from the full capture to remove the sidebar and unrelated sessions, and internal model identifiers shown in the UI were redacted. The full raw capture is not part of this repository or the public demo package.
 - **Independent project.** Resido is an independent open-source plugin, not an official DeepSeek Harness product or plugin.
 - **Documentation-only release.** Resido 0.5.1 aligns documentation and package metadata with 0.5.0; runtime code and behavior are unchanged.
 

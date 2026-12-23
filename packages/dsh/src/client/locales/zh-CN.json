@@ -1209,5 +1209,12 @@
   "wm2.injectBudgetWarn": "接近护栏",
   "wm2.injectBudgetCrit": "低优裁剪中",
   "wm2.injectBudgetDropped": "已折 {n} 条",
-  "wm2.injectBudgetTip": "换页时固定注入对话顶部的精炼记忆体积（当前 ~{used} tok，内核护栏 {max} tok / {pct}%）；超限仅自动折叠未锁定低优条目，锁定与核心护栏永不丢弃。当前分布：{dist}"
+  "wm2.injectBudgetTip": "换页时固定注入对话顶部的精炼记忆体积（当前 ~{used} tok，内核护栏 {max} tok / {pct}%）；超限仅自动折叠未锁定低优条目，锁定与核心护栏永不丢弃。当前分布：{dist}",
+  "ck2.quadSafeZone": "安全健康区",
+  "ck2.quadLowSnr": "低 SNR 待换页",
+  "ck2.quadWall50": "50% 墙",
+  "ck2.quadStateLive": "● 活跃",
+  "ck2.quadStateSnap": "◐ 快照",
+  "ck2.quadTipHint": "单击右侧速览 · 双击进单会话驾驶舱",
+  "ck2.quadFooterCap": "{pct}% 兜底 · 50% 墙"
 }

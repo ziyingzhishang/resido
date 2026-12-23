@@ -1,97 +1,87 @@
-/** lib/distill.js — WI-133 B 路：宿主 compaction 产出后的工作集改写（推式无感生效）。
- *
- * 接缝依据：contextledger-bridge/compaction_seam.md（app.asar 解包实证）。
- * 观察点：session/event 捕获官方 checkpoint（user/message + source.kind==='compact-checkpoint'）
- * —— 即 "compaction 产出后"。生效动作：cl.py checkpoint 产工作集 →
- * selectShadowSpan(preserveSeqs 宪法段硬排除) → applyContextRefresh 用工作集 checkpoint
- * 替换阴影区间（含官方 checkpoint 节点）。
- *
- * 铁律（fail-soft）：仅当 config.distillCheckpoint（缺省 OFF）∧ plugin_gate=on ∧
- * 会话命中 sessions.json 白名单 才生效；否则/任何异常 → 原样保留官方 compaction-basic
- * 产出，绝不让会话压缩失败。每次实际生效记 audit.jsonl。
- * 防递归：本机制自产 compactionId 入册跳过 + 会话级冷却。
+/**
+ * Resido 换页编排器：onSessionEvent 观测 + 跨轮 SNR/turns 触发 + B 路改写与单轮分段换页装配。
+ * 子模块：distill_rewrite.js / distill_pipeline.js / distill_predistill.js / distill_adopt.js。
  */
 import fs from "node:fs";
-import os from "node:os";
 import path from "node:path";
 import {
   applyContextRefresh, selectShadowSpan, selectSubTurnShadowSpan, makeCompactionId,
   isCheckpointEvent, isInternalSystemSession, eventDelta, DISTILL_PROVIDER,
 } from "./compact.js";
 import { gateState, sessionGateCheck } from "../core/tools.js";
-import { resolveDataRoot, auditLogPath } from "../core/paths.js";
+import { resolveDataRoot, auditLogPath, resolveDshHome } from "../core/paths.js";
 import {
-  effectiveLlmDistillSwitch,
-  readLlmDistillConfig,
-  distillWithLlm,
-  LLM_DISTILL_TAG,
-  OFFICIAL_PRESERVED_TAG,
+  atomicWriteFileSync, boundMap, boundSet, readCachedText, readConfigSection,
+  readSectionMtimeNs, statMtimeNs,
+} from "@resido/core/config";
+import {
+  effectiveLlmDistillSwitch, readLlmDistillConfig, distillWithLlm,
+  LLM_DISTILL_TAG, OFFICIAL_PRESERVED_TAG,
 } from "./llm_distill.js";
 import { openStore } from "./store.js";
 import { readMustKeep, readRecentSettledTasks } from "./mustkeep.js";
 import { renderWorkingSet, buildFallbackWorkingSet, prependDeterministicGuards } from "./workset.js";
 import { reduceExecutionState, ensureExecutionStateMaterialized, normalizeToolClassOverrides } from "./execution.js";
-import { SUMMARY_OPEN_TAG, SUMMARY_CLOSE_TAG } from "./compact.js";
+import { readPrunerConfig } from "@resido/core/pruner";
 import {
   readTriggerConfig, writeTriggerConfig, evaluateSnrTrigger, evaluateSubTurnTrigger,
-  measureSpanSnr, computeWindowElasticScale, measureSurfaceUsage,
+  measureSpanSnr, computeWindowElasticScale, measureSurfaceUsage, resolveEffectiveCacheHitRatio,
 } from "./snr.js";
 import { estimateTokens as _estimateTokens } from "./tokens.js";
 import { rollbackZstdSessionToCompaction, restoreFromTailBackup } from "./zstd_rollback.js";
 import {
-  DEFAULT_STORAGE_CONFIG,
-  readStorageConfig,
-  writeStorageConfig,
-  isZstdFile,
-  maybeRotateAuditLog,
-  snapMinIntervalSec,
-  SNAP_MIN_INTERVAL_ENV,
-  LEGACY_SNAP_MIN_INTERVAL_ENV,
-  snapBeforeMode,
-  lastSnapshotTs,
-  inspectSnapshotsUsage,
-  pruneSnapshotsNative,
-  maybeAutoPrune,
-  prepareFoldRollbackBackup,
-  snapshotSession,
-  readCompactions,
+  DEFAULT_STORAGE_CONFIG, readStorageConfig, writeStorageConfig, isZstdFile, maybeRotateAuditLog,
+  snapMinIntervalSec, SNAP_MIN_INTERVAL_ENV, LEGACY_SNAP_MIN_INTERVAL_ENV, snapBeforeMode,
+  lastSnapshotTs, inspectSnapshotsUsage, pruneSnapshotsNative, maybeAutoPrune,
+  prepareFoldRollbackBackup, snapshotSession, readCompactions,
 } from "./distill_storage.js";
+import { createDistillRewriter } from "./distill_rewrite.js";
+import { createDistillPipeline } from "./distill_pipeline.js";
+import { createPreDistiller } from "./distill_predistill.js";
+import { createAdoptAndRollback } from "./distill_adopt.js";
 
 export {
-  readTriggerConfig,
-  writeTriggerConfig,
-  evaluateSnrTrigger,
-  evaluateSubTurnTrigger,
-  measureSpanSnr,
-  restoreFromTailBackup,
-  DEFAULT_STORAGE_CONFIG,
-  readStorageConfig,
-  writeStorageConfig,
-  isZstdFile,
-  maybeRotateAuditLog,
-  snapMinIntervalSec,
-  SNAP_MIN_INTERVAL_ENV,
-  LEGACY_SNAP_MIN_INTERVAL_ENV,
-  snapBeforeMode,
-  inspectSnapshotsUsage,
-  pruneSnapshotsNative,
-  maybeAutoPrune,
-  readCompactions,
+  readTriggerConfig, writeTriggerConfig, evaluateSnrTrigger, evaluateSubTurnTrigger,
+  measureSpanSnr, restoreFromTailBackup, DEFAULT_STORAGE_CONFIG, readStorageConfig,
+  writeStorageConfig, isZstdFile, maybeRotateAuditLog, snapMinIntervalSec,
+  SNAP_MIN_INTERVAL_ENV, LEGACY_SNAP_MIN_INTERVAL_ENV, snapBeforeMode,
+  inspectSnapshotsUsage, pruneSnapshotsNative, maybeAutoPrune, readCompactions,
 };
+
+/** 显式检查 distill_switch / settings.json.trigger.enabled 是否被手动置为 off（较新 mtime 优先）。 */
+function isDistillSwitchExplicitlyOff(bridgeDir) {
+  const swPath = path.join(resolveDataRoot(bridgeDir), "distill_switch");
+  const swMtime = statMtimeNs(swPath);
+  const secMtime = readSectionMtimeNs(bridgeDir, "trigger");
+  const parseSw = () => {
+    const raw = readCachedText(swPath);
+    if (raw == null) return false;
+    const v = raw.trim().toLowerCase();
+    return v === "off" || v === "0" || v === "false";
+  };
+  if (swMtime > 0n && (secMtime === 0n || swMtime > secMtime)) return parseSw();
+  if (secMtime > 0n) {
+    const sec = readConfigSection(bridgeDir, "trigger", []);
+    if (sec.raw && typeof sec.raw === "object" && typeof sec.raw.enabled === "boolean") {
+      return sec.raw.enabled === false;
+    }
+  }
+  return swMtime > 0n ? parseSw() : false;
+}
 
 function isExecutionPlanProtectEnabled(bridgeDir, config) {
   if (config && config.executionPlanProtect === false) return false;
   try {
-    const j = JSON.parse(fs.readFileSync(path.join(resolveDataRoot(bridgeDir), "pruner.json"), "utf8"));
-    if (j && j.executionPlanProtect === false) return false;
+    const pCfg = readPrunerConfig(bridgeDir);
+    if (pCfg && pCfg.executionPlanProtect === false) return false;
   } catch { /* 默认开启 */ }
   return true;
 }
 
 function readToolClassOverrides(bridgeDir) {
   try {
-    const j = JSON.parse(fs.readFileSync(path.join(resolveDataRoot(bridgeDir), "pruner.json"), "utf8"));
-    const ov = normalizeToolClassOverrides(j && j.toolClassOverrides);
+    const pCfg = readPrunerConfig(bridgeDir);
+    const ov = normalizeToolClassOverrides(pCfg && pCfg.toolClassOverrides);
     return Object.keys(ov).length ? ov : null;
   } catch {
     return null;
@@ -114,52 +104,67 @@ export function writeStatus(bridgeDir, patch) {
     let cur = {};
     try { cur = JSON.parse(fs.readFileSync(p, "utf8")); } catch { /* 首次 */ }
     const next = { ...cur, ...patch, updatedAt: new Date().toISOString() };
-    fs.mkdirSync(path.dirname(p), { recursive: true });
-    fs.writeFileSync(p, JSON.stringify(next, null, 1));
+    atomicWriteFileSync(p, JSON.stringify(next, null, 1));
     return next;
   } catch { return null; }
 }
 
-/** 有效 B 路开关：data/distill_switch 文件（on/off）优先于插件 config（快照可能过期）。 */
-export function effectiveSwitch(bridgeDir, config) {
-  try {
-    const v = fs.readFileSync(path.join(resolveDataRoot(bridgeDir), "distill_switch"), "utf8").trim();
-    if (v === "on") return true;
-    if (v === "off") return false;
-  } catch { /* 无文件=走 config */ }
-  return !!config?.distillCheckpoint;
-}
-
-/** 显式检查 data/distill_switch 是否被手动置为 off（用于全链路统一止闸：SNR / sub-turn / pre-distill / day-0 adopt）。 */
-function isDistillSwitchExplicitlyOff(bridgeDir) {
-  try {
-    const v = fs.readFileSync(path.join(resolveDataRoot(bridgeDir), "distill_switch"), "utf8").trim().toLowerCase();
-    return v === "off" || v === "0" || v === "false";
-  } catch {
-    return false;
+/** 有效 B 路开关：在真实存在的 distill_switch 与 settings.json.trigger.enabled 间按 mtimeNs 取最新，兜底 config.distillCheckpoint。 */
+function resolveDistillSwitch(bridgeDir, config) {
+  const swPath = path.join(resolveDataRoot(bridgeDir), "distill_switch");
+  const swMtime = statMtimeNs(swPath);
+  const secMtime = readSectionMtimeNs(bridgeDir, "trigger");
+  let swVal = null;
+  if (swMtime > 0n) {
+    const raw = readCachedText(swPath);
+    if (raw != null) {
+      const v = raw.trim().toLowerCase();
+      if (v === "on") swVal = true;
+      else if (v === "off") swVal = false;
+    }
   }
+  if (swVal !== null && (secMtime === 0n || swMtime > secMtime)) {
+    return { enabled: swVal, source: "file:" + (swVal ? "on" : "off") };
+  }
+  if (secMtime > 0n) {
+    const sec = readConfigSection(bridgeDir, "trigger", []);
+    if (sec.raw && typeof sec.raw === "object" && typeof sec.raw.enabled === "boolean") {
+      return { enabled: sec.raw.enabled, source: "settings:" + (sec.raw.enabled ? "on" : "off") };
+    }
+  }
+  if (swVal !== null) {
+    return { enabled: swVal, source: "file:" + (swVal ? "on" : "off") };
+  }
+  const fb = !!config?.distillCheckpoint;
+  return { enabled: fb, source: fb ? "config:on" : "config:off" };
 }
 
-/** 会话 id → 会话文件路径（~/.dsh/sessions/<ws>/<id>/session.v4.jsonl.zstd）；找不到=null。
- * 进程内正/负命中缓存（正命中封顶 512，负命中 TTL 3s 封顶 256）：避免每次 agent/pre-step 与 session/event 都同步遍历 ~/.dsh/sessions。 */
+export function effectiveSwitch(bridgeDir, config) {
+  return resolveDistillSwitch(bridgeDir, config).enabled;
+}
+
+/** 会话 id → 会话文件路径（<DSH_HOME>/sessions/<ws>/<id>/session.v4.jsonl.zstd）；找不到=null。
+ * 进程内正/负命中缓存（按 DSH_HOME 隔离键；正命中封顶 512，负命中 TTL 3s 封顶 256）。 */
 const _sessionFileCache = new Map();
 const _sessionFileNegCache = new Map();
 const SESSION_FILE_NEG_TTL_MS = 3000;
 export function defaultSessionFile(id) {
   const key = String(id || "");
   if (!key) return null;
-  const hit = _sessionFileCache.get(key);
+  const dshHome = resolveDshHome();
+  const cacheKey = `${dshHome}::${key}`;
+  const hit = _sessionFileCache.get(cacheKey);
   if (hit) {
     try {
       if (fs.existsSync(hit)) return hit;
     } catch { /* 失效重扫 */ }
-    _sessionFileCache.delete(key);
+    _sessionFileCache.delete(cacheKey);
   }
-  const negAt = _sessionFileNegCache.get(key);
+  const negAt = _sessionFileNegCache.get(cacheKey);
   if (negAt && (Date.now() - negAt) < SESSION_FILE_NEG_TTL_MS) {
     return null;
   }
-  const root = path.join(os.homedir(), ".dsh", "sessions");
+  const root = path.join(dshHome, "sessions");
   const bare = key.replace(/^session-/, "");
   try {
     for (const d of fs.readdirSync(root)) {
@@ -167,12 +172,12 @@ export function defaultSessionFile(id) {
         if (!cand) continue;
         const p = path.join(root, d, cand, "session.v4.jsonl.zstd");
         if (fs.existsSync(p)) {
-          _sessionFileNegCache.delete(key);
+          _sessionFileNegCache.delete(cacheKey);
           if (_sessionFileCache.size >= 512) {
             const oldest = _sessionFileCache.keys().next().value;
             if (oldest !== undefined) _sessionFileCache.delete(oldest);
           }
-          _sessionFileCache.set(key, p);
+          _sessionFileCache.set(cacheKey, p);
           return p;
         }
       }
@@ -182,7 +187,7 @@ export function defaultSessionFile(id) {
     const oldest = _sessionFileNegCache.keys().next().value;
     if (oldest !== undefined) _sessionFileNegCache.delete(oldest);
   }
-  _sessionFileNegCache.set(key, Date.now());
+  _sessionFileNegCache.set(cacheKey, Date.now());
   return null;
 }
 
@@ -211,13 +216,9 @@ export function parseCheckpointJson(out) {
   return JSON.parse(lines[lines.length - 1] || "null");
 }
 
-/** 开关来源标注（自证用）：distill_switch 文件 > config.distillCheckpoint。 */
+/** 开关来源标注（自证用）：distill_switch / settings.json.trigger.enabled > config.distillCheckpoint。 */
 function readSwitchSource(bridgeDir, config) {
-  try {
-    const v = fs.readFileSync(path.join(resolveDataRoot(bridgeDir), "distill_switch"), "utf8").trim();
-    if (v === "on" || v === "off") return "file:" + v;
-  } catch { /* 无文件 */ }
-  return config && config.distillCheckpoint ? "config:on" : "config:off";
+  return resolveDistillSwitch(bridgeDir, config).source;
 }
 
 /** 官方 compaction/summary 原文快照（checkpoint 邻近反查，供归因；长列表截断）。 */
@@ -298,7 +299,7 @@ export function collectSnapshot(session, event, official, pressureFn) {
   // 压力口径三级兜底链（v0.5 Iter 2：tokenMeter → assistant/message.data.usage 厂商精确计量 → 表面估算）
   let pressureTokens = null, contextWindow = null, basis = "unavailable", note = null;
   const usageSnap = nodesArr.length > 0 ? measureSurfaceUsage(nodesArr, eventAt) : { found: false };
-  const cacheHitRatio = usageSnap.found ? usageSnap.cacheHitRatio : null;
+  const cacheHitRatio = resolveEffectiveCacheHitRatio(usageSnap);
   const cacheReadTokens = usageSnap.found ? usageSnap.cacheReadTokens : null;
   if (typeof pressureFn === "function") {
     try {
@@ -391,15 +392,13 @@ export function watermarkLine(opts) {
     + " tok · " + icon + label + extra + " · " + hhmm + " · " + (compactionId || "-") + "〕";
 }
 
-/** 节奏换页配置：data/cadence.json {enabled, turns}（文件权威；缺省=开/6 轮，用户裁定混合口径）。 */
+/** 节奏换页配置：经 @resido/core/config 读取 settings.json[trigger]（兼容 cadence.json / trigger.json）。 */
 export function readCadenceConfig(bridgeDir) {
-  try {
-    const j = JSON.parse(fs.readFileSync(path.join(resolveDataRoot(bridgeDir), "cadence.json"), "utf8"));
-    return {
-      enabled: j.enabled !== false,
-      turns: Number.isInteger(j.turns) && j.turns > 0 ? j.turns : 6,
-    };
-  } catch { return { enabled: true, turns: 6 }; }
+  const t = readTriggerConfig(bridgeDir, { defaultMode: "turns" });
+  return {
+    enabled: t.enabled !== false,
+    turns: Number.isInteger(t.turns) && t.turns > 0 ? t.turns : 6,
+  };
 }
 
 /**
@@ -421,6 +420,7 @@ export function createDistiller(opts) {
     store = null,                 // v2 SQLite 存储实例（唯一生产引擎，零 Python 子进程）
     mustKeepFn = null,            // 测试可注入替身（缺省走 lib/mustkeep.readMustKeep）
     resolveSessionCwd = null,     // 链式反查会话 cwd（供 mustkeep.js 严格隔离同/异项目未结项）
+    beforeFoldFlushFn = null,     // 换页提交前回调（供 index.js 触发 gate.flush 消除换页前步数时间戳漂移）
     auditFn = null,
     log = () => {},
   } = opts || {};
@@ -449,69 +449,35 @@ export function createDistiller(opts) {
     }
     return true;
   };
-  const boundSet = (set, val, cap = 512) => {
-    if (set.size >= cap && !set.has(val)) {
-      const oldest = set.values().next().value;
-      if (oldest !== undefined) set.delete(oldest);
-    }
-    set.add(val);
-  };
-  const boundMap = (map, key, val, cap = 512) => {
-    if (map.size >= cap && !map.has(key)) {
-      const oldest = map.keys().next().value;
-      if (oldest !== undefined) map.delete(oldest);
-    }
-    map.set(key, val);
-  };
   const activeSessions = new Set(); // 同会话在途换页互斥锁（防 25s LLM 蒸馏窗口内与 B 路/G2/pruner 撞车）
   const preDistillCache = new Map();       // Iter 6：跨轮后台预蒸馏缓存 sid → { startSeq, endSeq, seqCount, memVersion, dr, createdAt }
   const preDistillInflight = new Map();    // Iter 6：跨轮在途后台预蒸馏合并 sid → { startSeq, endSeq, seqCount, promise }
   const subTurnPreCache = new Map();       // v0.5 Iter 1：超长单轮 sub-turn 精确前缀预蒸馏缓存
   const subTurnPreInflight = new Map();    // v0.5 Iter 1：超长单轮 sub-turn 在途预蒸馏合并
   const lastSubTurnAtBySid = new Map();    // Iter 6：同会话单轮分段换页冷却时间戳
+  const lastFoldAtBySid = new Map();       // Wave A：任意换页提交时间戳（供 pruner 联动冷却，消除换页后 2s 二次劈砍共振）
   const adoptedSessions = new Set();       // Iter 8：已完成/在途只读建基的既有会话（防重复触发）
+  const freshSessions = new Set();         // 本进程内从早期轮次（<=2 轮且无官方摘要）自然起跑的全新会话，豁免 day0-adopt 防误触发与记忆污染
   const PRE_DISTILL_TTL_MS = 30 * 60 * 1000;
   const SUBTURN_PRE_TTL_MS = 5 * 60 * 1000;
-  function spanMatchesPre(rec, shadow, curMemVersion = null) {
-    if (!(rec && shadow && Array.isArray(shadow.shadowedSeqs)
-      && rec.startSeq === shadow.startSeq
-      && rec.endSeq === shadow.endSeq
-      && rec.seqCount === shadow.shadowedSeqs.length)) return false;
-    if (curMemVersion != null && rec.memVersion != null && rec.memVersion !== curMemVersion) return false;
-    return true;
-  }
-  /** v0.5 Iter 1：检验 sub-turn 预蒸馏前缀缓存是否仍是当前 targetShadow 的合法平衡前缀（零信息丢失、零破配对）。 */
-  function matchSubTurnPre(rec, targetShadow, eventAt, curMemVersion = null, targetNoiseTokens = 0) {
-    if (!rec || !targetShadow || !targetShadow.subTurn || !Array.isArray(targetShadow.shadowedSeqs)) return null;
-    if (rec.startSeq !== targetShadow.startSeq) return null;
-    if (curMemVersion != null && rec.memVersion != null && rec.memVersion !== curMemVersion) return null;
-    if (rec.createdAt && (Date.now() - rec.createdAt) >= SUBTURN_PRE_TTL_MS) return null;
-    const endPos = targetShadow.shadowedSeqs.indexOf(rec.endSeq);
-    if (endPos < 1) return null;
-    const snappedSeqs = targetShadow.shadowedSeqs.slice(0, endPos + 1);
-    // 严格核验切口 tool-call 配对余额 === 0（防止 pruner 替换节点后引入悬挂调用）
-    let bal = 0;
-    for (const sq of snappedSeqs) bal += eventDelta(eventAt(sq));
-    if (bal !== 0) return null;
-    // 覆盖率底线：至少覆盖当前可折叠区 50% 节点或 55% 噪声，避免复用过小陈旧前缀
-    const seqRatio = snappedSeqs.length / Math.max(1, targetShadow.shadowedSeqs.length);
-    const noiseRatio = (targetNoiseTokens > 0 && rec.noiseTokens > 0) ? (rec.noiseTokens / targetNoiseTokens) : 0;
-    if (seqRatio < 0.5 && noiseRatio < 0.55) return null;
-    return {
-      shadow: {
-        ...targetShadow,
-        startSeq: snappedSeqs[0],
-        endSeq: snappedSeqs[snappedSeqs.length - 1],
-        shadowedSeqs: snappedSeqs,
-        endIdx: Number.isInteger(targetShadow.startIdx) ? (targetShadow.startIdx + snappedSeqs.length - 1) : targetShadow.endIdx,
-      },
-      dr: rec.dr || null,
-    };
-  }
+  let _refreshPipelineRef = null;
+  const getRefreshPipeline = () => _refreshPipelineRef;
+
+  const { spanMatchesPre, matchSubTurnPre, maybePreDistill, maybeSubTurnPreDistill, maybeSubTurnRefresh } = createPreDistiller({
+    bridgeDir, config, gateStateFn, sessionGateFn, sessionFileFn, pressureFn,
+    llm, llmDistillFn, isV2Mode, getV2Store, isDistillSwitchExplicitlyOff,
+    isInComp, activeSessions, inflight, preDistillCache, preDistillInflight,
+    subTurnPreCache, subTurnPreInflight, lastSubTurnAtBySid,
+    PRE_DISTILL_TTL_MS, SUBTURN_PRE_TTL_MS,
+    sessionIdOf, collectSnapshot, isExecutionPlanProtectEnabled, readToolClassOverrides,
+    writeStatus, getRefreshPipeline, log,
+  });
+
   // 节奏自证（WI-150 断点定位）：双信号计数——轮起点(user/message)已实证送达；
   // turn/end 在真实环境未观测送达订阅面（零痕迹），仅计数观察不驱动触发。
   const cadenceSelf = { turnSignal: "user-message-turn-start",
                         turnEndSeen: 0, userTurnSeen: 0, lastTriggerTs: null };
+
   function cadenceState() {
     return {
       subscribed: "session/event(global)", turnSignal: cadenceSelf.turnSignal,
@@ -533,709 +499,43 @@ export function createDistiller(opts) {
     } catch { /* 审计失败不影响主流程（官方产出已保留） */ }
   }
 
-  function extractOfficialBody(ev) {
-    if (!ev || !ev.data) return "";
-    const d = ev.data;
-    const c = d.content ?? (d.message && d.message.content) ?? d.text ?? "";
-    const raw = Array.isArray(c) ? c.map((b) => (b && b.text) || "").join("\n") : String(c || "");
-    const i1 = raw.indexOf(SUMMARY_OPEN_TAG);
-    const i2 = raw.lastIndexOf(SUMMARY_CLOSE_TAG);
-    if (i1 < 0 || i2 <= i1) return "";
-    const body = raw.slice(i1 + SUMMARY_OPEN_TAG.length, i2).trim();
-    return body.length >= 20 ? body : "";
+
+  const { rewrite } = createDistillRewriter({
+    bridgeDir, config, gateStateFn, sessionGateFn, sessionFileFn, sessionIdOf,
+    mustKeepFn, resolveSessionCwd, beforeFoldFlushFn, isV2Mode, getV2Store,
+    activeSessions, lastFoldAtBySid, mine, writeStatus, findOfficialSummary, shadowPriceTokens,
+    isExecutionPlanProtectEnabled, readToolClassOverrides, estimateTokens,
+    watermarkLine, audit, log,
+  });
+
+  function scheduleDeferred(taskFn) {
+    let done;
+    const p = new Promise((resolve) => { done = resolve; });
+    inflight.add(p);
+    p.finally(() => inflight.delete(p));
+    defer(() => {
+      Promise.resolve()
+        .then(taskFn)
+        .catch(() => {})
+        .finally(() => done());
+    });
+    return p;
   }
 
-  /** 单次改写内核（全部失败路径=返回 {applied:false}，官方 checkpoint 原样保留）。 */
-  async function _rewriteInner(session, event, snap = null) {
-    const t0 = Date.now();
-    const official = (event.data && event.data.source) || {};
-    const sid = sessionIdOf(session);
-    if (activeSessions.has(sid)) {
-      return { applied: false, reason: "refresh-in-progress" };
-    }
-    activeSessions.add(sid);
-    try {
-      const sessionPath = sessionFileFn(sid);
-      const v2 = isV2Mode();
-      // ---- 闸门（缺一即回退）----
-      if (gateStateFn(bridgeDir) !== "on") {
-        return { applied: false, reason: "gate-off" };
-      }
-      if (!sessionPath && !v2) {
-        return { applied: false, reason: "session-path-unknown" };
-      }
-      if (sessionPath) {
-        const g = sessionGateFn(bridgeDir, sessionPath);
-        if (!g || !g.allowed) {
-          return { applied: false, reason: "whitelist-miss" };
-        }
-      }
-      // ---- 工作集取数：纯 SQLite + mustKeep（零 Python 子进程）----
-      const v2Store = getV2Store();
-      const sessCwd = (session && session.header && session.header.cwd) || (session && session.cwd) || undefined;
-      const parentSessionId = (session && session.header && (session.header.parentSession || session.header.parentSessionId)) || undefined;
-      const v2Mk = (mustKeepFn || readMustKeep)({ sessionId: sid, parentSessionId, cwd: sessCwd, store: v2Store, resolveSessionCwd });
-      const v2Mems = v2Store.listMemories({ sessionId: sid, projectKey: sessCwd, status: "active", includeShared: true, limit: 200 });
-      // ---- 折叠区间 ----
-      let nodes;
-      try {
-        nodes = Array.from((session.surface && session.surface.nodes) || []);
-      } catch {
-        return { applied: false, reason: "surface-read-failed" };
-      }
-      const eventAt = (seq) => { try { return session.eventAt(seq); } catch { return undefined; } };
-      const preserveSeqs = [];
-      const preserveSet = new Set();
-      // 锚点=官方 checkpoint 节点自身（事件身份，非区间猜测；官方 summary 证明单节点替换合法）
-      let cpSeq = Number.isFinite(event.seq) ? Number(event.seq) : null;
-      if (cpSeq === null || !nodes.includes(cpSeq)) {
-        cpSeq = nodes.find((n) => {
-          const e = eventAt(n);
-          return e && e.data && e.data.source && official.compactionId
-            && e.data.source.compactionId === official.compactionId;
-        }) ?? null;
-      }
-      const cfgKeepTurns = readTriggerConfig(bridgeDir, { defaultMode: "snr" }).keepRecentTurns;
-      const shadow0 = selectShadowSpan(nodes, eventAt, {
-        keepRecentTurns: cfgKeepTurns, preserveSeqs,
-      });
-      // 快照（无论走哪条路都留档，下次一眼归因）
-      const inputs = {
-        nodes: nodes.length, nodesTail: nodes.slice(-8),
-        keepRecentTurns: cfgKeepTurns,
-        select: shadow0 ? (shadow0.skipped ? "skipped:" + shadow0.reason
-          : "range[" + shadow0.startSeq + ".." + shadow0.endSeq + "]") : "null",
-        officialSummary: findOfficialSummary(eventAt, cpSeq, official.compactionId),
-        anchor: cpSeq,
-      };
-      let shadow = null;
-      if (shadow0 && !shadow0.skipped && cpSeq !== null
-          && shadow0.startIdx <= nodes.indexOf(cpSeq) && nodes.indexOf(cpSeq) <= shadow0.endIdx) {
-        shadow = shadow0;                       // 增强路径：区间含 checkpoint，顺带折叠残留旧史
-        inputs.decision = "span";
-      } else if (cpSeq !== null && nodes.includes(cpSeq)) {
-        if (preserveSet.has(cpSeq)) {
-          writeStatus(bridgeDir, { lastInputs: inputs, lastDecision: "skip:anchor-in-preserve" });
-          return { applied: false, reason: "anchor-in-preserve" };
-        }
-        // 锚定 fallback：单节点替换（与官方 compactRegion start=end 同形态）
-        shadow = { startSeq: cpSeq, endSeq: cpSeq, shadowedSeqs: [cpSeq],
-                   startIdx: nodes.indexOf(cpSeq), endIdx: nodes.indexOf(cpSeq),
-                   preservedCount: 0, preservedSeqs: [], anchored: true };
-        inputs.decision = "anchor";
-      } else {
-        writeStatus(bridgeDir, { lastInputs: inputs, lastDecision: "skip:anchor-missing" });
-        return { applied: false, reason: "anchor-missing", inputs: inputs };
-      }
-      writeStatus(bridgeDir, { lastInputs: inputs });
-      // ---- 改写前备份策略（默认零拷贝 zstd-tail：真实 Zstd 会话 0 字节拷贝）----
-      const backupPrep = await prepareFoldRollbackBackup(bridgeDir, sid, sessionPath, log);
-      if (!backupPrep.ok) {
-        return { applied: false, reason: backupPrep.reason || "snapshot-failed" };
-      }
-      const snapRec = backupPrep.snapRec;
-      const rollbackKind = backupPrep.rollbackKind;
-      const preFoldSeq = Number.isInteger(session && session.seq) && session.seq > 0
-        ? session.seq - 1
-        : (nodes.length ? nodes[nodes.length - 1] : null);
-      // ---- 改写（compact.js 4 事件事务；失败=官方产出保留 + end{error} 释锁）----
-      const compactionId = makeCompactionId();
-      boundSet(mine, compactionId, 512);
-      const price = shadowPriceTokens(eventAt, shadow.shadowedSeqs);
-      let chosenWs = "";
-      let distillMode = "sqlite-fallback";
-      let wmTag = "";
-      const officialBody = extractOfficialBody(event);
-      const llmCfg = readLlmDistillConfig(bridgeDir, config);
-      const deriveMsg = (session && typeof session.deriveEventMessage === "function")
-        ? (e) => session.deriveEventMessage(e) : null;
-      const execState = !isExecutionPlanProtectEnabled(bridgeDir, config)
-        ? null
-        : reduceExecutionState(nodes, eventAt, { shadowedSeqs: shadow.shadowedSeqs, deriveMessage: deriveMsg, toolClassOverrides: readToolClassOverrides(bridgeDir) });
-      const checkpointExecState = (execState && execState.shouldRender && !execState.inTail) ? execState : null;
-      if (llmCfg.officialMode !== "preserve-official" && v2Mems.length > 0) {
-        // Schema v2 默认 B 路护栏：已有结构化活跃记忆时优先渲染严格 6 槽工作集，避免被宿主自由文本散文摘要覆写
-        const rendered = renderWorkingSet({ mustKeep: v2Mk, memories: v2Mems, executionState: checkpointExecState });
-        chosenWs = rendered.text;
-        distillMode = "official-structured";
-        wmTag = LLM_DISTILL_TAG;
-      } else if (officialBody && effectiveLlmDistillSwitch(bridgeDir, config)) {
-        chosenWs = prependDeterministicGuards(officialBody, { mustKeep: v2Mk, memories: v2Mems, executionState: checkpointExecState });
-        distillMode = "official-preserved";
-        wmTag = OFFICIAL_PRESERVED_TAG;
-      } else {
-        const fb = buildFallbackWorkingSet({ mustKeep: v2Mk, memories: v2Mems, executionState: checkpointExecState, shadow, eventAt });
-        chosenWs = fb.text;
-      }
-      if (checkpointExecState) {
-        chosenWs = ensureExecutionStateMaterialized(chosenWs, checkpointExecState);
-      }
-      const beforeTok = Math.max(price, Number(snap && snap.pressure && snap.pressure.pressureTokens) || 0);
-      const afterTok = estimateTokens(chosenWs);
-      const watermarked = watermarkLine({
-        triggerSource: (snap && snap.triggerSource) || "unknown",
-        beforeTokens: beforeTok,
-        afterTokens: afterTok,
-        compactionId,
-        tag: wmTag,
-      }) + "\n" + chosenWs;
-      const r = applyContextRefresh(session, {
-        compactionId,
-        workingSet: watermarked,
-        shadow,
-        shadowedTokenCount: price > 0 ? price : estimateTokens(chosenWs),
-        provider: DISTILL_PROVIDER,
-        model: "cl-v2-official",
-        focusId: null,
-      });
-      if (!r || !r.ok) {
-        return { applied: false, reason: "apply-failed", error: r && r.error };
-      }
-      if (v2Store) {
-        try {
-          const snrBefore = (snap && snap.snr && Number.isFinite(Number(snap.snr.snr)))
-            ? Number(snap.snr.snr) : null;
-          let snrAfter = null;
-          try {
-            const postNodes = Array.from((session && session.surface && session.surface.nodes) || []);
-            if (postNodes.length > 0) {
-              const evAtPost = (seq) => { try { return session.eventAt(seq); } catch { return undefined; } };
-              const mAfter = measureSpanSnr(postNodes, evAtPost);
-              if (mAfter && Number.isFinite(Number(mAfter.snr))) snrAfter = Number(mAfter.snr);
-            }
-          } catch { /* ignore */ }
-          v2Store.recordCheckpoint({
-            id: compactionId,
-            sessionId: sid,
-            officialCompactionId: official.compactionId || null,
-            triggerSource: (snap && snap.triggerSource) || "auto",
-            triggerBasis: (snap && snap.triggerBasis) || "official-compaction",
-            distillMode,
-            status: "applied",
-            shadowStartSeq: shadow.startSeq,
-            shadowEndSeq: shadow.endSeq,
-            shadowedCount: shadow.shadowedSeqs.length,
-            beforeTokens: beforeTok,
-            afterTokens: afterTok,
-            workingSet: chosenWs,
-            snapshotPath: (snapRec && snapRec.backup) || null,
-            preFoldSeq,
-            rollbackKind,
-            snrBefore,
-            snrAfter,
-            durationMs: Date.now() - t0,
-          });
-        } catch { /* 留痕失败不阻断换页 */ }
-      }
-      audit({
-        session: sid, sessionPath,
-        compactionId, officialCompactionId: official.compactionId || null,
-        triggerSource: (snap && snap.triggerSource) || "unknown",
-        triggerBasis: (snap && snap.triggerBasis) || null,
-        pressure: (snap && snap.pressure) || null,
-        mode: shadow.anchored ? "anchor" : "span",
-        distillMode,
-        shadowedCount: shadow.shadowedSeqs.length,
-        preservedCount: shadow.preservedCount || 0,
-        preservedSeqs: shadow.preservedSeqs || [],
-        beforeTokens: beforeTok,
-        afterTokens: afterTok,
-        snapshotPath: (snapRec && snapRec.backup) || null,
-        preFoldSeq,
-        rollbackKind,
-      });
-      log("distill-checkpoint applied: " + compactionId);
-      return { applied: true, compactionId, shadowedCount: shadow.shadowedSeqs.length };
-    } catch (e) {
-      // 铁律兜底：任何异常 → 官方 checkpoint 原样保留
-      return { applied: false, reason: "exception", error: String((e && e.message) || e).slice(0, 160) };
-    } finally {
-      activeSessions.delete(sid);
-    }
-  }
+  /** Iter 6：助手答复完成（无未决 tool-call）后，利用用户阅读空窗在后台只读预蒸馏下一轮的可折叠区间，
+   *  不改动 session.surface（零 KV Cache 扰动、零并发冲突），待下轮真人输入到达时实现 <15ms 零等待换页。 */
 
-  /** 单次改写（决策单出口：生效记 distill-checkpoint，未生效记 distill-skip 供对账）。 */
-  async function rewrite(session, event, snap = null) {
-    const r = await _rewriteInner(session, event, snap);
-    if (!r.applied) {
-      audit({ action: "distill-skip",
-              session: sessionIdOf(session),
-              officialCompactionId: ((event.data || {}).source || {}).compactionId || null,
-              triggerSource: (snap && snap.triggerSource) || "unknown",
-              triggerBasis: (snap && snap.triggerBasis) || null,
-              pressure: (snap && snap.pressure) || null,
-              reason: r.reason, error: r.error || null });
-    }
-    return r;
-  }
-
-  /** 换页流水线（WI-139 节奏 / WI-150 G2 gate / 面板人工触发共用，唯一写回出口=applyContextRefresh）。
-   * v2 模式零 Python 子进程：直读 SQLite + mustkeep + LLM 增量蒸馏，并落盘完整 workingSet 与 diff。 */
-  async function refreshPipeline(session, snap, triggerBasis, deadline = null, abortSignal = null, extraOpts = {}) {
-    const t0 = Date.now();
-    const sid = sessionIdOf(session);
-    const v2 = isV2Mode();
-    const forceApplyMemories = !!(extraOpts && extraOpts.forceApplyMemories);
-    const bypassMinInterval = !!(extraOpts && extraOpts.bypassMinInterval);
-    const keepTurns = (extraOpts && Number.isInteger(extraOpts.keepRecentTurns) && extraOpts.keepRecentTurns >= 1)
-      ? extraOpts.keepRecentTurns
-      : (readTriggerConfig(bridgeDir, { defaultMode: "snr" }).keepRecentTurns || KEEP_RECENT_TURNS);
-    const skip = (reason, extra) => {
-      const ex = extra || {};
-      audit({ action: "distill-skip", session: sid, officialCompactionId: null,
-              triggerSource: snap.triggerSource, triggerBasis, pressure: snap.pressure,
-              reason, memoriesPersisted: !!ex.memoriesPersisted, error: ex.error || null });
-      if (v2) {
-        try {
-          const pInfo = snap && snap.pressure;
-          const pRatio = (pInfo && Number(pInfo.contextWindow) > 0 && Number.isFinite(Number(pInfo.pressureTokens)))
-            ? Number(pInfo.pressureTokens) / Number(pInfo.contextWindow) : null;
-          const snrVal = (snap && snap.snr && Number.isFinite(Number(snap.snr.snr)))
-            ? Number(snap.snr.snr) : null;
-          getV2Store().recordCheckpoint({
-            id: "skip-" + Date.now() + "-" + Math.random().toString(36).slice(2, 6),
-            sessionId: sid,
-            triggerSource: snap.triggerSource,
-            triggerBasis,
-            distillMode: ex.distillMode || (forceApplyMemories ? "manual-apply" : "llm"),
-            provider: (ex.llmMeta && ex.llmMeta.provider) || null,
-            model: (ex.llmMeta && ex.llmMeta.model) || null,
-            reasoningEffort: (ex.llmMeta && ex.llmMeta.reasoningEffort) || null,
-            status: "skipped",
-            skipReason: ex.memoriesPersisted ? (reason + ":memories-saved") : reason,
-            workingSet: ex.workingSet || null,
-            diff: ex.diff || null,
-            durationMs: Date.now() - t0,
-            snrBefore: snrVal,
-            pressureRatioBefore: pRatio,
-          });
-        } catch { /* 留痕失败不阻断 */ }
-      }
-      return { applied: false, reason, memoriesPersisted: !!ex.memoriesPersisted };
-    };
-    if (abortSignal && abortSignal.aborted) return skip("aborted");
-    if (gateStateFn(bridgeDir) !== "on") return skip("gate-off");
-    if (isInComp(sid)) return skip("compaction-in-progress");       // 防撞车：官方事务进行中跳过本轮（带 TTL）
-    if (activeSessions.has(sid)) return skip("refresh-in-progress"); // 同会话在途换页互斥（防 25s LLM 窗口撞车）
-    activeSessions.add(sid);
-    try {
-      const sessionPath = sessionFileFn(sid);
-      if (!sessionPath && !v2) return skip("session-path-unknown");
-      if (sessionPath) {
-        const g = sessionGateFn(bridgeDir, sessionPath);
-        if (!g || !g.allowed) return skip("whitelist-miss");
-      }
-      const minGapSec = snapMinIntervalSec();
-      if (!bypassMinInterval && minGapSec > 0) {
-        let lastTs = lastSnapshotTs(bridgeDir, sid);
-        try {
-          const prevCk = getV2Store().getLatestCheckpoint(sid, "applied");
-          if (prevCk && prevCk.createdAt > lastTs) lastTs = prevCk.createdAt;
-        } catch { /* ignore */ }
-        const gapMs = Date.now() - lastTs;
-        if (gapMs >= 0 && gapMs < minGapSec * 1000) return skip("min-interval");
-      }
-      let snapRec = null;
-      let rollbackKind = "logical";
-      const sessCwd = (session && session.header && session.header.cwd) || (session && session.cwd) || undefined;
-      const parentSessionId = (session && session.header && (session.header.parentSession || session.header.parentSessionId)) || undefined;
-      const v2Store = getV2Store();
-      const v2Mk = (mustKeepFn || readMustKeep)({ sessionId: sid, parentSessionId, cwd: sessCwd, store: v2Store, resolveSessionCwd });
-      const v2PrevMems = v2Store.listMemories({ sessionId: sid, projectKey: sessCwd, status: "active", includeShared: true, limit: 200 });
-      const ck = null;
-      let nodes;
-      try {
-        nodes = Array.from((session.surface && session.surface.nodes) || []);
-      } catch {
-        return skip("surface-read-failed");
-      }
-      const eventAt = (seq) => { try { return session.eventAt(seq); } catch { return undefined; } };
-      const preserveSeqs = [];
-      let shadow = (extraOpts && extraOpts.subTurnShadow)
-        ? extraOpts.subTurnShadow
-        : selectShadowSpan(nodes, eventAt, { keepRecentTurns: keepTurns, preserveSeqs });
-      // 面板点击「立即应用已编辑记忆」时，即使近期回合数不足，若已有 checkpoint 节点可直接原地更新最新 checkpoint
-      if ((!shadow || shadow.skipped) && v2 && forceApplyMemories) {
-        let cpIdx = -1;
-        for (let i = nodes.length - 1; i >= 0; i--) {
-          if (isCheckpointEvent(eventAt(nodes[i]))) { cpIdx = i; break; }
-        }
-        if (cpIdx >= 0) {
-          const cpSeq = nodes[cpIdx];
-          shadow = {
-            startSeq: cpSeq, endSeq: cpSeq, shadowedSeqs: [cpSeq],
-            startIdx: cpIdx, endIdx: cpIdx, preservedCount: 0, preservedSeqs: [], anchored: true,
-          };
-        }
-      }
-      if (!shadow) return skip("no-foldable");
-      if (shadow.skipped) return skip(shadow.reason);
-      if (deadline && Date.now() > deadline) return skip("deadline");
-
-      const curMemVersion = (v2 && v2Store && typeof v2Store.getMemoryVersion === "function")
-        ? v2Store.getMemoryVersion(sid, { projectKey: sessCwd })
-        : null;
-      let preDistillHit = false;
-      let preSnappedDr = null;
-      // v0.5 Iter 1：sub-turn 精确前缀预蒸馏复用（先合流在途请求，再将 shadow 精确收敛至预热前缀，保证下游 price/execState/回滚 100% 对齐）
-      if (v2 && shadow.subTurn && !forceApplyMemories) {
-        const targetNoise = (snap && snap.snr && Number(snap.snr.noiseTokens)) || 0;
-        const inflightSub = subTurnPreInflight.get(sid);
-        if (inflightSub && matchSubTurnPre(inflightSub, shadow, eventAt, curMemVersion, targetNoise)) {
-          try { await inflightSub.promise; } catch { /* 预蒸馏异常回退现算 */ }
-        }
-        const cachedSub = subTurnPreCache.get(sid);
-        const matchedSub = cachedSub ? matchSubTurnPre(cachedSub, shadow, eventAt, curMemVersion, targetNoise) : null;
-        if (matchedSub && matchedSub.dr) {
-          subTurnPreCache.delete(sid);
-          shadow = matchedSub.shadow;
-          preSnappedDr = matchedSub.dr;
-          preDistillHit = true;
-        }
-      }
-
-      const compactionId = makeCompactionId();
-      boundSet(mine, compactionId, 512);
-      const price = shadowPriceTokens(eventAt, shadow.shadowedSeqs);
-      const deriveMsg = (session && typeof session.deriveEventMessage === "function")
-        ? (e) => session.deriveEventMessage(e) : null;
-      const execState = !isExecutionPlanProtectEnabled(bridgeDir, config)
-        ? null
-        : reduceExecutionState(nodes, eventAt, { shadowedSeqs: shadow.shadowedSeqs, deriveMessage: deriveMsg, toolClassOverrides: readToolClassOverrides(bridgeDir) });
-      // Tier 0.5 物化原则：仅当最新执行状态位于待折叠区间（!inTail）时物化进 Checkpoint；若在未折叠尾窗则留原文零重复
-      const checkpointExecState = (execState && execState.shouldRender && !execState.inTail) ? execState : null;
-
-      let chosenWs = "";
-      let distillMode = v2 ? "sqlite-fallback" : "rules";
-      let llmMeta = null;
-      let wmTag = "";
-      let diffObj = null;
-      let pendingLlmDr = null;
-      const runLlmDistill = llmDistillFn || distillWithLlm;
-
-      if (v2 && forceApplyMemories) {
-        const rendered = renderWorkingSet({ mustKeep: v2Mk, memories: v2PrevMems, executionState: checkpointExecState });
-        chosenWs = rendered.text || buildFallbackWorkingSet({ mustKeep: v2Mk, memories: v2PrevMems, executionState: checkpointExecState, shadow, eventAt }).text;
-        distillMode = "manual-apply";
-        wmTag = "🔒apply";
-      } else if (snap.triggerSource !== "gate" || !deadline || (deadline - Date.now()) >= 5000) {
-        const lockedMems = v2 ? v2PrevMems.filter((m) => m.userLocked) : null;
-        const unlockedMems = v2 ? v2PrevMems.filter((m) => !m.userLocked) : null;
-        try {
-          // Iter 6 + Phase 1 + v0.5 Iter 1：优先复用后台预蒸馏（跨轮精确匹配 / sub-turn 精确前缀收敛）
-          let dr = preSnappedDr;
-          if (!dr && v2 && !shadow.subTurn) {
-            const inflightPre = preDistillInflight.get(sid);
-            if (inflightPre && spanMatchesPre(inflightPre, shadow, curMemVersion)) {
-              try { await inflightPre.promise; } catch { /* 预蒸馏异常回退现算 */ }
-            }
-            const cachedPre = preDistillCache.get(sid);
-            if (cachedPre && spanMatchesPre(cachedPre, shadow, curMemVersion) && (Date.now() - cachedPre.createdAt) < PRE_DISTILL_TTL_MS) {
-              preDistillCache.delete(sid);
-              dr = cachedPre.dr;
-              preDistillHit = true;
-            }
-          }
-          if (!dr) {
-            let settledTasksText = "";
-            try {
-              settledTasksText = readRecentSettledTasks({ sessionId: sid, parentSessionId }).text || "";
-            } catch { /* fail-soft */ }
-            dr = await runLlmDistill({
-              llm, session, shadow, eventAt, ck, bridgeDir, config, deadline,
-              existingMemories: unlockedMems, lockedMemories: lockedMems, settledTasksText,
-              executionState: checkpointExecState,
-              timeoutMsOverride: (shadow.subTurn || snap.triggerSource === "snr-coldstart") ? 35000 : null,
-            });
-          }
-          if (dr && dr.used && (dr.parsed || dr.workingSet)) {
-            if (preDistillHit) {
-              writeStatus(bridgeDir, {
-                lastPreDistill: {
-                  at: new Date().toISOString(),
-                  session: sid,
-                  kind: shadow.subTurn ? "sub-turn" : "cross-turn",
-                  status: "hit",
-                  ms: Date.now() - t0,
-                  span: [shadow.startSeq, shadow.endSeq],
-                },
-              });
-            }
-            pendingLlmDr = dr;
-            if (!v2 || !dr.parsed) {
-              chosenWs = dr.workingSet;
-            }
-            distillMode = preDistillHit ? "llm-predistill" : (dr.deltaMode ? "llm-delta" : "llm");
-            wmTag = preDistillHit ? "⚡llm-pre" : (dr.deltaMode ? "⚡llm-delta" : LLM_DISTILL_TAG);
-            llmMeta = {
-              used: true, preDistillHit, deltaMode: !!dr.deltaMode, deltaMeta: dr.deltaMeta || null,
-              provider: dr.provider || null, model: dr.model || null,
-              modelSource: dr.modelSource || null, reasoningEffort: dr.reasoningEffort ?? null,
-              usage: dr.usage || null,
-              ms: preDistillHit ? (Date.now() - t0) : (dr.ms || 0),
-              preDistillMs: preDistillHit ? (dr.ms || 0) : null,
-              inChars: dr.inChars || 0, rawOutChars: dr.rawOutChars || 0, outChars: dr.outChars || 0, counts: dr.counts || null,
-            };
-          } else if (dr) {
-            llmMeta = { used: false, reason: dr.reason || "fallback", error: dr.error || null, ms: dr.ms || 0 };
-          }
-        } catch (e) {
-          llmMeta = { used: false, reason: "exception", error: String((e && e.message) || e).slice(0, 120) };
-        }
-      } else {
-        // Phase 1 防失忆硬护栏：G2 守门 2s 紧预算无法跑 LLM 蒸馏时，绝不允许用旧轮次 sqlite-fallback 盲折未蒸馏新对话！
-        // 改为跳过同步折叠并延后异步发起完整 LLM 蒸馏换页（不丢新进展、不阻断出站）。
-        llmMeta = { used: false, reason: "gate-deadline-skip" };
-        if (v2 && !shadow.anchored) {
-          scheduleDeferred(() => refreshPipeline(session, { ...snap, triggerSource: "gate-deferred" }, triggerBasis, null, null, {
-            bypassMinInterval: true,
-          }));
-          return skip("gate-defer-llm", { distillMode: "llm", llmMeta });
-        }
-      }
-
-      if (!chosenWs && !(v2 && pendingLlmDr && pendingLlmDr.parsed)) {
-        // Iter 8 防失忆硬护栏：单轮分段换页折叠的是当前轮尚未入库的新步骤，
-        // 若 LLM 蒸馏超时/失败，绝不允许用旧轮次 sqlite-fallback 覆盖并抹掉本轮前 N 步进展！
-        if (shadow.subTurn) {
-          const llmErr = llmMeta && (llmMeta.error || llmMeta.reason) ? `${llmMeta.reason || "err"}:${llmMeta.error || ""}` : null;
-          return skip("subturn-llm-failed", { distillMode: "llm", llmMeta, error: llmErr });
-        }
-        // 实机复核加固：snr-coldstart / snr-degraded 遇瞬时 LLM 超时/报错且压力未达 70% 紧急线时，
-        // 跳过本次折叠等下轮重试，绝不用 500 tok 的 sqlite-fallback 盲折数万 tok 未蒸馏对话！
-        const llmTransientFail = !!(llmMeta && (llmMeta.reason === "timeout" || llmMeta.reason === "llm-error" || llmMeta.reason === "exception"));
-        const pInfoGuard = snap && snap.pressure;
-        const pRatioGuard = (pInfoGuard && Number(pInfoGuard.contextWindow) > 0 && Number.isFinite(Number(pInfoGuard.pressureTokens)))
-          ? (Number(pInfoGuard.pressureTokens) / Number(pInfoGuard.contextWindow)) : 0;
-        if (v2 && llmTransientFail
-            && (snap.triggerSource === "snr-coldstart" || snap.triggerSource === "snr-degraded")
-            && pRatioGuard < 0.70) {
-          const llmErr = `${llmMeta.reason || "err"}:${llmMeta.error || ""}`;
-          return skip("llm-failed-skip", { distillMode: "llm", llmMeta, error: llmErr });
-        }
-        if (v2) {
-          chosenWs = buildFallbackWorkingSet({ mustKeep: v2Mk, memories: v2PrevMems, executionState: checkpointExecState, shadow, eventAt }).text;
-          distillMode = "sqlite-fallback";
-        } else {
-          chosenWs = ck.workingSet;
-          distillMode = "rules";
-        }
-      }
-
-      // 写回前二次校验（Phase 1 消除 SQLite/Surface 状态撕裂）：
-      // 先校验 abort/deadline/inComp/surface-changed，再决定提交方式：
-      //   - abort/deadline/inComp：零写 SQLite 直接跳过；
-      //   - surface-changed：仅做非破坏性增量落库（不归档旧记忆、不重复累加 survivalCount、不提前晋升），既不白烧 15s LLM 又不撕裂状态。
-      const checkSurfaceIntact = () => {
-        const curNodes = Array.from((session.surface && session.surface.nodes) || []);
-        const sIdx = curNodes.indexOf(shadow.startSeq);
-        const eIdx = curNodes.indexOf(shadow.endSeq);
-        return sIdx >= 0 && eIdx >= sIdx
-          && (eIdx - sIdx + 1) === shadow.shadowedSeqs.length
-          && shadow.shadowedSeqs.every((sq, idx) => curNodes[sIdx + idx] === sq);
-      };
-
-      if (abortSignal && abortSignal.aborted) return skip("aborted", { distillMode, llmMeta });
-      if (deadline && Date.now() > deadline) return skip("deadline", { distillMode, llmMeta });
-      if (isInComp(sid)) return skip("compaction-in-progress", { distillMode, llmMeta });
-      let surfaceIntact = false;
-      try { surfaceIntact = checkSurfaceIntact(); } catch { return skip("surface-read-failed", { distillMode, llmMeta }); }
-      if (!surfaceIntact) {
-        let nonDestructiveDiff = null;
-        let savedWs = chosenWs || null;
-        if (v2 && pendingLlmDr && pendingLlmDr.parsed) {
-          try {
-            const applied = v2Store.applyDistilledSlots(sid, pendingLlmDr.parsed, {
-              checkpointId: compactionId,
-              projectKey: sessCwd,
-              sourceSeqs: (pendingLlmDr.sourceSeqs && pendingLlmDr.sourceSeqs.length) ? pendingLlmDr.sourceSeqs : shadow.shadowedSeqs,
-              archiveMissing: false,
-              bumpSurvival: false,
-              autoPromote: false,
-            });
-            nonDestructiveDiff = applied.diff;
-            savedWs = renderWorkingSet({ mustKeep: v2Mk, memories: applied.memories, executionState: checkpointExecState }).text || pendingLlmDr.workingSet || savedWs;
-          } catch { /* fail-soft */ }
-        }
-        return skip("surface-changed", {
-          memoriesPersisted: !!(v2 && nonDestructiveDiff),
-          diff: nonDestructiveDiff,
-          workingSet: savedWs,
-          distillMode,
-          llmMeta,
-        });
-      }
-
-      // 换页前备份策略（默认 zero-copy：真实 Zstd 日志 0 字节拷贝，仅记 preFoldSeq + rollbackKind="zstd-tail"）
-      const backupPrep = await prepareFoldRollbackBackup(bridgeDir, sid, sessionPath, log);
-      if (!backupPrep.ok) return skip(backupPrep.reason || "snapshot-failed", { distillMode, llmMeta });
-      snapRec = backupPrep.snapRec;
-      rollbackKind = backupPrep.rollbackKind;
-
-      // 备份准备后极速复核 surface 未在窗口内飘移，再落库 SQLite 并提交 surface
-      try { if (!checkSurfaceIntact()) return skip("surface-changed", { distillMode, llmMeta }); }
-      catch { return skip("surface-read-failed", { distillMode, llmMeta }); }
-
-      const preFoldSeq = Number.isInteger(session && session.seq) && session.seq > 0
-        ? session.seq - 1
-        : (nodes.length ? nodes[nodes.length - 1] : null);
-
-      let preMemoriesSnapshot = null;
-      if (v2 && v2Store && typeof v2Store.captureSessionMemoriesSnapshot === "function") {
-        try { preMemoriesSnapshot = v2Store.captureSessionMemoriesSnapshot(sid, { projectKey: sessCwd }); }
-        catch { preMemoriesSnapshot = null; }
-      }
-      if (v2 && pendingLlmDr && pendingLlmDr.parsed) {
-        const applied = v2Store.applyDistilledSlots(sid, pendingLlmDr.parsed, {
-          checkpointId: compactionId,
-          projectKey: sessCwd,
-          sourceSeqs: (pendingLlmDr.sourceSeqs && pendingLlmDr.sourceSeqs.length) ? pendingLlmDr.sourceSeqs : shadow.shadowedSeqs,
-        });
-        const rendered = renderWorkingSet({ mustKeep: v2Mk, memories: applied.memories, executionState: checkpointExecState });
-        chosenWs = rendered.text || pendingLlmDr.workingSet;
-        diffObj = applied.diff;
-      }
-
-      // Iter 6：单轮分段换页时，若当前轮的原始用户诉求落入被折叠区间，确定性置顶保留原文，绝不让模型丢失当前任务目标
-      if (shadow.subTurn && shadow.activeTurnUserText && !chosenWs.includes("〔本轮原始诉求〕")) {
-        chosenWs = `〔本轮原始诉求〕\n  - ${shadow.activeTurnUserText}\n\n` + chosenWs;
-      }
-      // v0.7 Iter 1 硬不变量（先物化、后清理）：若最新执行计划位于待折叠区间，提交前必含 Tier 0.5 〔当前执行计划〕
-      if (checkpointExecState) {
-        chosenWs = ensureExecutionStateMaterialized(chosenWs, checkpointExecState);
-      }
-
-      const beforeTok = v2
-        ? Math.max(price, Number(snap && snap.pressure && snap.pressure.pressureTokens) || 0)
-        : (Number(ck && ck.stats && ck.stats.fullTokens) || 0);
-      const afterTok = (v2 || distillMode.startsWith("llm"))
-        ? estimateTokens(chosenWs)
-        : (Number(ck && ck.stats && ck.stats.residentTokens) || 0);
-      const watermarked = watermarkLine({
-        triggerSource: snap.triggerSource,
-        beforeTokens: beforeTok,
-        afterTokens: afterTok,
-        compactionId,
-        tag: wmTag,
-      }) + "\n" + chosenWs;
-
-      const r = applyContextRefresh(session, {
-        compactionId,
-        workingSet: watermarked,
-        shadow,
-        shadowedTokenCount: price > 0 ? price : estimateTokens(chosenWs),
-        provider: DISTILL_PROVIDER,
-        model: distillMode.startsWith("llm") && llmMeta && llmMeta.model
-          ? ("cl-llm:" + llmMeta.model)
-          : (v2 ? ("cl-v2-" + distillMode) : ("cl-distill-" + DISTILL_VER)),
-        turn: null,
-        focusId: null,
-      });
-      if (!r || !r.ok) {
-        // Phase 3D 原子补偿：若 surface 提交失败，立即用换页前快照还原 SQLite，避免台账与表面分裂
-        if (v2 && v2Store && preMemoriesSnapshot && typeof v2Store.restoreMemoriesFromSnapshotJson === "function") {
-          try { v2Store.restoreMemoriesFromSnapshotJson(sid, preMemoriesSnapshot, compactionId, { recordCuration: false }); }
-          catch { /* ignore */ }
-        }
-        return skip("apply-failed", { error: r && r.error, distillMode, llmMeta });
-      }
-
-      preDistillCache.delete(sid);
-      subTurnPreCache.delete(sid);
-      if (shadow.subTurn) boundMap(lastSubTurnAtBySid, sid, Date.now(), 512);
-
-      if (v2 && v2Store) {
-        try {
-          let snrBefore = (snap && snap.snr && Number.isFinite(Number(snap.snr.snr)))
-            ? Number(snap.snr.snr) : null;
-          if (snrBefore === null && shadow && Array.isArray(shadow.shadowedSeqs) && shadow.shadowedSeqs.length) {
-            try {
-              const evAt = (seq) => { try { return session.eventAt(seq); } catch { return undefined; } };
-              const m = measureSpanSnr(shadow.shadowedSeqs, evAt);
-              if (m && Number.isFinite(Number(m.snr))) snrBefore = Number(m.snr);
-            } catch { /* ignore */ }
-          }
-          let snrAfter = null;
-          try {
-            const postNodes = Array.from((session && session.surface && session.surface.nodes) || []);
-            if (postNodes.length > 0) {
-              const evAtPost = (seq) => { try { return session.eventAt(seq); } catch { return undefined; } };
-              const mAfter = measureSpanSnr(postNodes, evAtPost);
-              if (mAfter && Number.isFinite(Number(mAfter.snr))) snrAfter = Number(mAfter.snr);
-            }
-          } catch { /* ignore */ }
-          const pInfo = snap && snap.pressure;
-          const pressureRatioBefore = (pInfo && Number(pInfo.contextWindow) > 0 && Number.isFinite(Number(pInfo.pressureTokens)))
-            ? Number(pInfo.pressureTokens) / Number(pInfo.contextWindow) : null;
-          v2Store.recordCheckpoint({
-            id: compactionId,
-            sessionId: sid,
-            triggerSource: snap.triggerSource,
-            triggerBasis,
-            distillMode,
-            provider: (llmMeta && llmMeta.provider) || null,
-            model: (llmMeta && llmMeta.model) || null,
-            reasoningEffort: (llmMeta && llmMeta.reasoningEffort) || null,
-            status: "applied",
-            shadowStartSeq: shadow.startSeq,
-            shadowEndSeq: shadow.endSeq,
-            shadowedCount: shadow.shadowedSeqs.length,
-            beforeTokens: beforeTok,
-            afterTokens: afterTok,
-            workingSet: chosenWs,
-            diff: diffObj,
-            snapshotPath: (snapRec && snapRec.backup) || null,
-            preFoldSeq,
-            rollbackKind,
-            durationMs: Date.now() - t0,
-            snrBefore,
-            snrAfter,
-            pressureRatioBefore,
-            llmInputTokens: (llmMeta && llmMeta.usage && llmMeta.usage.inputTokens) || 0,
-            llmOutputTokens: (llmMeta && llmMeta.usage && llmMeta.usage.outputTokens) || 0,
-            llmCachedTokens: (llmMeta && llmMeta.usage && llmMeta.usage.cachedInputTokens) || 0,
-            usageSource: (llmMeta && llmMeta.usage && llmMeta.usage.source) || null,
-            memoriesSnapshotJson: preMemoriesSnapshot,
-          });
-        } catch { /* 留痕失败不阻断 */ }
-      }
-
-      audit({
-        action: "distill-checkpoint", session: sid, sessionPath,
-        compactionId, officialCompactionId: null,
-        triggerSource: snap.triggerSource, triggerBasis,
-        pressure: snap.pressure,
-        snr: snap.snr || null,
-        coldStart: snap.coldStart ?? null,
-        effectiveKeepTurns: keepTurns,
-        mode: shadow.anchored ? "anchor" : "span",
-        distillMode,
-        llmDistill: llmMeta,
-        shadowedCount: shadow.shadowedSeqs.length,
-        preservedCount: shadow.preservedCount || 0,
-        preservedSeqs: shadow.preservedSeqs || [],
-        beforeTokens: beforeTok,
-        afterTokens: afterTok,
-        snapshotPath: (snapRec && snapRec.backup) || null,
-        preFoldSeq,
-        rollbackKind,
-      });
-      log(snap.triggerSource + " 换页 applied: " + compactionId);
-      return {
-        applied: true,
-        compactionId,
-        distillMode,
-        preDistillHit,
-        subTurn: !!shadow.subTurn,
-        shadowedCount: shadow.shadowedSeqs.length,
-        beforeTokens: beforeTok,
-        afterTokens: afterTok,
-        diff: diffObj,
-      };
-    } finally {
-      activeSessions.delete(sid);
-    }
-  }
+  const { refreshPipeline } = createDistillPipeline({
+    bridgeDir, config, gateStateFn, sessionGateFn, sessionFileFn, llm, llmDistillFn,
+    mustKeepFn, resolveSessionCwd, beforeFoldFlushFn, isV2Mode, getV2Store,
+    isInComp, activeSessions, mine, preDistillCache, preDistillInflight,
+    subTurnPreCache, subTurnPreInflight, lastSubTurnAtBySid, lastFoldAtBySid,
+    PRE_DISTILL_TTL_MS, KEEP_RECENT_TURNS, DISTILL_VER,
+    spanMatchesPre, matchSubTurnPre, sessionIdOf, isRealUserTurnEvent,
+    isExecutionPlanProtectEnabled, readToolClassOverrides, shadowPriceTokens,
+    estimateTokens, watermarkLine, writeStatus, audit, scheduleDeferred, log,
+  });
+  _refreshPipelineRef = refreshPipeline;
 
   function trackInflight(promise) {
     inflight.add(promise);
@@ -1279,655 +579,13 @@ export function createDistiller(opts) {
    *    随后原子还原 SQLite 换页前记忆态（保留换页后人工锁定项）。
    *  Phase 1 活会话护栏：若目标会话正处于内存打开态（opts.isLiveSession=true）且未传 opts.force=true，
    *  拒绝裸覆写磁盘文件以免与内存态互相覆盖损坏日志。 */
-  function rollbackCheckpoint(checkpointId, opts = {}) {
-    const st = getV2Store();
-    const cp = st.getCheckpoint(checkpointId);
-    if (!cp) return { ok: false, error: "未找到换页记录: " + checkpointId };
-    if (opts && opts.memoriesOnly) {
-      const memoryRollback = typeof st.restoreSessionMemoriesSnapshot === "function"
-        ? st.restoreSessionMemoriesSnapshot(cp.id)
-        : { restored: false, reason: "unsupported" };
-      if (!memoryRollback.restored) {
-        return { ok: false, error: "该次换页无可用的记忆态快照: " + (memoryRollback.reason || "unknown"), memoryRollback };
-      }
-      st.markCheckpointStatus(cp.id, "rolled_back");
-      audit({ action: "distill-rollback-memories", session: cp.sessionId, checkpointId: cp.id, memoryRollback });
-      return { ok: true, method: "memories-only", checkpointId: cp.id, sessionId: cp.sessionId, restoredFrom: null, memoryRollback };
-    }
-    if (opts && opts.isLiveSession && !opts.force) {
-      return { ok: false, code: "session-live", error: "该会话正在内存中打开，请先关闭或切换离开该会话后再回滚（避免内存态覆写磁盘快照）" };
-    }
-    const targetPath = sessionFileFn(cp.sessionId);
-    // 路径 1：历史/显式整文件快照恢复（向后兼容）
-    if (cp.snapshotPath && fs.existsSync(cp.snapshotPath)) {
-      const snapRoot = path.resolve(resolveDataRoot(bridgeDir), "cl_snapshots");
-      const resolvedSnap = path.resolve(cp.snapshotPath);
-      if (!resolvedSnap.startsWith(snapRoot + path.sep)) {
-        return { ok: false, error: "快照路径越界，拒绝回滚" };
-      }
-      if (!targetPath || !fs.existsSync(targetPath)) {
-        return { ok: false, error: "找不到对应会话文件: " + cp.sessionId };
-      }
-      // 回滚前留一份当前文件安全副本，保证回滚本身也可逆
-      const preBak = snapshotSession(bridgeDir, cp.sessionId + "-pre-rollback", targetPath);
-      fs.copyFileSync(resolvedSnap, targetPath);
-      // Phase 3D：同步原子还原 SQLite 换页前记忆态（保留换页后人工锁定项）
-      const memoryRollback = typeof st.restoreSessionMemoriesSnapshot === "function"
-        ? st.restoreSessionMemoriesSnapshot(cp.id)
-        : { restored: false, reason: "unsupported" };
-      st.markCheckpointStatus(cp.id, "rolled_back");
-      audit({
-        action: "distill-rollback",
-        method: "snapshot-restore",
-        session: cp.sessionId,
-        checkpointId: cp.id,
-        restoredFrom: resolvedSnap,
-        preRollbackBackup: preBak && preBak.backup || null,
-        memoryRollback,
-      });
-      return { ok: true, method: "snapshot-restore", checkpointId: cp.id, sessionId: cp.sessionId, restoredFrom: resolvedSnap, memoryRollback };
-    }
 
-    // 路径 2：默认跨平台零拷贝 Zstd 帧级回滚（仅保存极小 .tail.zstd 差分备份）
-    if (!targetPath || !fs.existsSync(targetPath)) {
-      return { ok: false, error: "该次换页无写前快照文件，且找不到对应会话文件: " + cp.sessionId };
-    }
-    if (!isZstdFile(targetPath)) {
-      return { ok: false, error: "该次换页无可用的写前快照文件，且会话文件非标准 Zstd 容器" };
-    }
-    const tailBackupDir = path.join(resolveDataRoot(bridgeDir), "cl_snapshots", "tails");
-    const zRes = rollbackZstdSessionToCompaction({
-      filePath: targetPath,
-      compactionId: cp.id,
-      tailBackupDir,
-      sessionId: cp.sessionId,
-    });
-    if (!zRes || !zRes.ok) {
-      return {
-        ok: false,
-        code: (zRes && zRes.code) || "zstd-rollback-failed",
-        error: (zRes && zRes.error) || "Zstd 帧级回滚失败",
-      };
-    }
-    const memoryRollback = typeof st.restoreSessionMemoriesSnapshot === "function"
-      ? st.restoreSessionMemoriesSnapshot(cp.id)
-      : { restored: false, reason: "unsupported" };
-    st.markCheckpointStatus(cp.id, "rolled_back");
-    maybeAutoPrune(bridgeDir);
-    audit({
-      action: "distill-rollback",
-      method: "zstd-frame-truncate",
-      session: cp.sessionId,
-      checkpointId: cp.id,
-      truncateOffset: zRes.truncateOffset,
-      removedTailBytes: zRes.removedTailBytes,
-      removedFrames: zRes.removedFrames,
-      splitMixedFrame: zRes.splitMixedFrame,
-      tailBackupPath: zRes.tailBackupPath,
-      memoryRollback,
-    });
-    return {
-      ok: true,
-      method: "zstd-frame-truncate",
-      checkpointId: cp.id,
-      sessionId: cp.sessionId,
-      restoredFrom: null,
-      tailBackupPath: zRes.tailBackupPath,
-      truncateOffset: zRes.truncateOffset,
-      removedTailBytes: zRes.removedTailBytes,
-      removedFrames: zRes.removedFrames,
-      splitMixedFrame: zRes.splitMixedFrame,
-      memoryRollback,
-    };
-  }
+  const { adoptExistingSession, rollbackCheckpoint } = createAdoptAndRollback({
+    bridgeDir, config, gateStateFn, sessionGateFn, sessionFileFn, llm, llmDistillFn,
+    isV2Mode, getV2Store, isDistillSwitchExplicitlyOff, isInComp, activeSessions,
+    adoptedSessions, sessionIdOf, isRealUserTurnEvent, writeStatus, audit, log,
+  });
 
-  /** 将异步任务真正推迟到 defer(...)（默认 setTimeout(0)）之后再启动，同时纳入 inflight 供 drain() 等待。 */
-  function scheduleDeferred(taskFn) {
-    let done;
-    const p = new Promise((resolve) => { done = resolve; });
-    inflight.add(p);
-    p.finally(() => inflight.delete(p));
-    defer(() => {
-      Promise.resolve()
-        .then(taskFn)
-        .catch(() => {})
-        .finally(() => done());
-    });
-    return p;
-  }
-
-  /** Iter 6：助手答复完成（无未决 tool-call）后，利用用户阅读空窗在后台只读预蒸馏下一轮的可折叠区间，
-   *  不改动 session.surface（零 KV Cache 扰动、零并发冲突），待下轮真人输入到达时实现 <15ms 零等待换页。 */
-  async function maybePreDistill(session) {
-    try {
-      if (!session || !isV2Mode()) return { started: false, reason: "not-v2" };
-      const sid = sessionIdOf(session);
-      if (!sid) return { started: false, reason: "no-sid" };
-      if (gateStateFn(bridgeDir) !== "on") return { started: false, reason: "gate-off" };
-      if (isDistillSwitchExplicitlyOff(bridgeDir)) return { started: false, reason: "distill-switch-off" };
-      if (activeSessions.has(sid) || isInComp(sid)) return { started: false, reason: "busy" };
-      const trigCfg = readTriggerConfig(bridgeDir, { defaultMode: "snr" });
-      if (!trigCfg.enabled || trigCfg.mode !== "snr" || !trigCfg.preDistillEnabled) {
-        return { started: false, reason: "predistill-disabled" };
-      }
-      const sp = sessionFileFn(sid);
-      if (sp) {
-        const g = sessionGateFn(bridgeDir, sp);
-        if (!g || !g.allowed) return { started: false, reason: "whitelist-miss" };
-      }
-      let nodes = [];
-      try { nodes = Array.from((session.surface && session.surface.nodes) || []); } catch { nodes = []; }
-      const eventAt = (seq) => { try { return session.eventAt(seq); } catch { return undefined; } };
-      // 关键几何对齐：当前轮刚结束时的 keepRecentTurns-1 恰好等于下轮真人输入到达后的 keepRecentTurns！
-      const lookaheadKeep = Math.max(1, (trigCfg.keepRecentTurns || 2) - 1);
-      const snap0 = collectSnapshot(session, { seq: null, data: {} }, {}, pressureFn);
-      let hasPriorCheckpoint = false;
-      try { hasPriorCheckpoint = !!getV2Store().getLatestCheckpoint(sid, "applied"); } catch { /* ignore */ }
-      const ev = evaluateSnrTrigger({
-        nodes,
-        eventAt,
-        hasPriorCheckpoint,
-        lastCheckpointAt: 0,
-        pressureTokens: snap0.pressure && snap0.pressure.pressureTokens,
-        contextWindow: snap0.pressure && snap0.pressure.contextWindow,
-        config: { ...trigCfg, keepRecentTurns: lookaheadKeep, minIntervalSec: 0 },
-      });
-      let shadow = (ev.shouldTrigger && ev.shadow && !ev.shadow.skipped) ? ev.shadow : null;
-      // Iter 8 冷启第 1 轮早轮风暴预热：当仅完成第 1 轮（realTurns === 1）且工具噪声已越过早轮风暴阈值，
-      // 下一轮真人消息到来时 keep=1 折叠的正是当前第 1 轮全部平衡节点，可提前在阅读空窗预蒸馏！
-      if (!shadow && ev.realTurns === 1 && nodes.length >= 2) {
-        const isConv = (t) => t === "user/message" || t === "assistant/message" || t === "tool/result";
-        let sIdx = -1;
-        let bal = 0;
-        let lastBalancedIdx = -1;
-        for (let i = 0; i < nodes.length; i++) {
-          const e = eventAt(nodes[i]);
-          if (sIdx < 0 && e && isConv(e.type)) sIdx = i;
-          bal += eventDelta(e);
-          if (sIdx >= 0 && bal === 0) lastBalancedIdx = i;
-        }
-        if (sIdx >= 0 && lastBalancedIdx >= sIdx) {
-          const seqs = nodes.slice(sIdx, lastBalancedIdx + 1);
-          const m1 = measureSpanSnr(seqs, eventAt);
-          if (m1.noiseTokens >= trigCfg.earlyTurnStormNoiseTokens) {
-            shadow = {
-              startSeq: seqs[0],
-              endSeq: seqs[seqs.length - 1],
-              shadowedSeqs: seqs,
-              startIdx: sIdx,
-              endIdx: lastBalancedIdx,
-              preservedCount: 0,
-              preservedSeqs: [],
-            };
-          }
-        }
-      }
-      if (!shadow) {
-        writeStatus(bridgeDir, {
-          lastPreDistill: {
-            at: new Date().toISOString(),
-            session: sid,
-            status: "skip",
-            reason: ev.reason || "not-needed",
-          },
-        });
-        return { started: false, reason: ev.reason || "not-needed" };
-      }
-      const v2Store = getV2Store();
-      const preCwd = (session && session.header && session.header.cwd) || (session && session.cwd) || undefined;
-      const preMemVersion = typeof v2Store.getMemoryVersion === "function"
-        ? v2Store.getMemoryVersion(sid, { projectKey: preCwd })
-        : null;
-      const curCached = preDistillCache.get(sid);
-      if (curCached && spanMatchesPre(curCached, shadow, preMemVersion) && (Date.now() - curCached.createdAt) < PRE_DISTILL_TTL_MS) {
-        return { started: false, reason: "already-cached" };
-      }
-      const curInflight = preDistillInflight.get(sid);
-      if (curInflight && spanMatchesPre(curInflight, shadow, preMemVersion)) {
-        return { started: false, reason: "already-inflight" };
-      }
-      const prevMems = v2Store.listMemories({ sessionId: sid, projectKey: preCwd, status: "active", includeShared: true, limit: 200 });
-      const lockedMems = prevMems.filter((m) => m.userLocked);
-      const unlockedMems = prevMems.filter((m) => !m.userLocked);
-      const runLlmDistill = llmDistillFn || distillWithLlm;
-      const promise = (async () => {
-        try {
-          const preParentSid = (session && session.header && (session.header.parentSession || session.header.parentSessionId)) || undefined;
-          let settledTasksText = "";
-          try {
-            settledTasksText = readRecentSettledTasks({ sessionId: sid, parentSessionId: preParentSid }).text || "";
-          } catch { /* fail-soft */ }
-          const preDeriveMsg = (session && typeof session.deriveEventMessage === "function")
-            ? (e) => session.deriveEventMessage(e) : null;
-          const preExecState = !isExecutionPlanProtectEnabled(bridgeDir, config)
-            ? null
-            : reduceExecutionState(nodes, eventAt, { shadowedSeqs: shadow.shadowedSeqs, deriveMessage: preDeriveMsg, toolClassOverrides: readToolClassOverrides(bridgeDir) });
-          const preCheckpointExecState = (preExecState && preExecState.shouldRender && !preExecState.inTail) ? preExecState : null;
-          const dr = await runLlmDistill({
-            llm, session, shadow, eventAt, ck: null, bridgeDir, config, deadline: null,
-            existingMemories: unlockedMems, lockedMemories: lockedMems, settledTasksText,
-            executionState: preCheckpointExecState,
-          });
-          if (dr && dr.used && (dr.parsed || dr.workingSet)) {
-            boundMap(preDistillCache, sid, {
-              startSeq: shadow.startSeq,
-              endSeq: shadow.endSeq,
-              seqCount: shadow.shadowedSeqs.length,
-              memVersion: preMemVersion,
-              dr,
-              createdAt: Date.now(),
-            }, 128);
-            writeStatus(bridgeDir, {
-              lastPreDistill: {
-                at: new Date().toISOString(),
-                session: sid,
-                status: "ready",
-                ms: dr.ms || 0,
-                span: [shadow.startSeq, shadow.endSeq],
-              },
-            });
-            log(`pre-distill ready: sid=${sid.slice(0, 12)} span=[${shadow.startSeq}..${shadow.endSeq}] (${dr.ms || 0}ms)`);
-            return { ok: true, cached: true };
-          }
-          writeStatus(bridgeDir, {
-            lastPreDistill: {
-              at: new Date().toISOString(),
-              session: sid,
-              status: "skip",
-              reason: (dr && dr.reason) || "llm-unused",
-            },
-          });
-          return { ok: false, reason: (dr && dr.reason) || "llm-unused" };
-        } catch (e) {
-          return { ok: false, reason: "exception", error: String((e && e.message) || e).slice(0, 120) };
-        } finally {
-          const cur = preDistillInflight.get(sid);
-          if (cur && cur.promise === promise) preDistillInflight.delete(sid);
-        }
-      })();
-      preDistillInflight.set(sid, {
-        startSeq: shadow.startSeq,
-        endSeq: shadow.endSeq,
-        seqCount: shadow.shadowedSeqs.length,
-        memVersion: preMemVersion,
-        promise,
-      });
-      inflight.add(promise);
-      promise.finally(() => inflight.delete(promise));
-      return { started: true, startSeq: shadow.startSeq, endSeq: shadow.endSeq, promise };
-    } catch {
-      return { started: false, reason: "error" };
-    }
-  }
-
-  /** v0.5 Iter 1：超长单轮 sub-turn 后台精确前缀预蒸馏（不加 activeSessions 锁、零阻塞工具执行与 pruner）。 */
-  function maybeSubTurnPreDistill(session, opts = {}) {
-    try {
-      if (!session || !isV2Mode()) return { started: false, reason: "not-v2" };
-      if (isInternalSystemSession(session)) return { started: false, reason: "internal-system-session" };
-      const sid = sessionIdOf(session);
-      if (!sid) return { started: false, reason: "no-sid" };
-      if (gateStateFn(bridgeDir) !== "on") return { started: false, reason: "gate-off" };
-      if (isDistillSwitchExplicitlyOff(bridgeDir)) return { started: false, reason: "distill-switch-off" };
-      if (activeSessions.has(sid) || isInComp(sid)) return { started: false, reason: "busy" };
-      const trigCfg = opts.trigCfg || readTriggerConfig(bridgeDir, { defaultMode: "snr" });
-      if (!trigCfg.enabled || !trigCfg.subTurnEnabled || !trigCfg.preDistillEnabled) {
-        return { started: false, reason: "predistill-disabled" };
-      }
-      const step = Number(opts && opts.step);
-      const earlyStep = Math.max(3, Math.min(trigCfg.subTurnMinStep, Number(trigCfg.subTurnEarlyStep) || 6));
-      if (!Number.isFinite(step) || step < earlyStep) return { started: false, reason: "below-min-step" };
-      const lastSubAt = lastSubTurnAtBySid.get(sid) || 0;
-      if (trigCfg.subTurnCooldownSec > 0 && lastSubAt > 0 && ((Date.now() - lastSubAt) / 1000) < trigCfg.subTurnCooldownSec) {
-        return { started: false, reason: "subturn-cooldown" };
-      }
-      const sp = sessionFileFn(sid);
-      if (sp) {
-        const g = sessionGateFn(bridgeDir, sp);
-        if (!g || !g.allowed) return { started: false, reason: "whitelist-miss" };
-      }
-      let nodes = opts.nodes;
-      if (!Array.isArray(nodes)) {
-        try { nodes = Array.from((session.surface && session.surface.nodes) || []); } catch { nodes = []; }
-      }
-      const eventAt = opts.eventAt || ((seq) => { try { return session.eventAt(seq); } catch { return undefined; } });
-      const snap0 = opts.snap0 || collectSnapshot(session, { seq: null, data: {} }, {}, pressureFn);
-      const retainSteps = Math.max(4, Math.min(6, Number(trigCfg.subTurnRetainSteps) || 6));
-      const preShadow = selectSubTurnShadowSpan(nodes, eventAt, {
-        retainTailSteps: retainSteps,
-        minFoldSteps: 4,
-        protectUserTurnImages: trigCfg.protectUserTurnImages !== false,
-      });
-      if (!preShadow || !Array.isArray(preShadow.shadowedSeqs) || preShadow.shadowedSeqs.length < 2) {
-        return { started: false, reason: "no-subturn-span" };
-      }
-      const preMetrics = measureSpanSnr(preShadow.shadowedSeqs, eventAt);
-      const elasticScale = computeWindowElasticScale(snap0.pressure && snap0.pressure.contextWindow, trigCfg);
-      const preNoiseMin = Math.round(trigCfg.subTurnNoiseTokens * elasticScale * 0.68);
-      const preVolMin = Math.round(trigCfg.subTurnHardFoldTokens * elasticScale * 0.72);
-      const noiseWarm = preMetrics.snr < Math.max(trigCfg.snrThreshold, 0.45) && preMetrics.noiseTokens >= preNoiseMin;
-      const volWarm = preMetrics.newFoldTokens >= preVolMin;
-      if (!noiseWarm && !volWarm) {
-        return { started: false, reason: "below-preheat-threshold", noiseTokens: preMetrics.noiseTokens, preNoiseMin };
-      }
-
-      const v2Store = getV2Store();
-      const preCwd = (session && session.header && session.header.cwd) || (session && session.cwd) || undefined;
-      const preMemVersion = typeof v2Store.getMemoryVersion === "function"
-        ? v2Store.getMemoryVersion(sid, { projectKey: preCwd })
-        : null;
-      const curCached = subTurnPreCache.get(sid);
-      if (curCached && curCached.startSeq === preShadow.startSeq
-          && (preMemVersion == null || curCached.memVersion == null || curCached.memVersion === preMemVersion)
-          && (Date.now() - curCached.createdAt) < SUBTURN_PRE_TTL_MS) {
-        return { started: false, reason: "already-cached" };
-      }
-      const curInflight = subTurnPreInflight.get(sid);
-      if (curInflight && curInflight.startSeq === preShadow.startSeq
-          && (preMemVersion == null || curInflight.memVersion == null || curInflight.memVersion === preMemVersion)) {
-        return { started: false, reason: "already-inflight" };
-      }
-
-      const prevMems = v2Store.listMemories({ sessionId: sid, projectKey: preCwd, status: "active", includeShared: true, limit: 200 });
-      const lockedMems = prevMems.filter((m) => m.userLocked);
-      const unlockedMems = prevMems.filter((m) => !m.userLocked);
-      const runLlmDistill = llmDistillFn || distillWithLlm;
-      const promise = (async () => {
-        try {
-          const preParentSid = (session && session.header && (session.header.parentSession || session.header.parentSessionId)) || undefined;
-          let settledTasksText = "";
-          try {
-            settledTasksText = readRecentSettledTasks({ sessionId: sid, parentSessionId: preParentSid }).text || "";
-          } catch { /* fail-soft */ }
-          const preDeriveMsg = (session && typeof session.deriveEventMessage === "function")
-            ? (e) => session.deriveEventMessage(e) : null;
-          const preExecState = !isExecutionPlanProtectEnabled(bridgeDir, config)
-            ? null
-            : reduceExecutionState(nodes, eventAt, { shadowedSeqs: preShadow.shadowedSeqs, deriveMessage: preDeriveMsg, toolClassOverrides: readToolClassOverrides(bridgeDir) });
-          const preCheckpointExecState = (preExecState && preExecState.shouldRender && !preExecState.inTail) ? preExecState : null;
-          const dr = await runLlmDistill({
-            llm, session, shadow: preShadow, eventAt, ck: null, bridgeDir, config, deadline: null,
-            existingMemories: unlockedMems, lockedMemories: lockedMems, settledTasksText,
-            executionState: preCheckpointExecState,
-            timeoutMsOverride: 35000,
-          });
-          if (dr && dr.used && (dr.parsed || dr.workingSet)) {
-            boundMap(subTurnPreCache, sid, {
-              startSeq: preShadow.startSeq,
-              endSeq: preShadow.endSeq,
-              seqCount: preShadow.shadowedSeqs.length,
-              noiseTokens: preMetrics.noiseTokens,
-              memVersion: preMemVersion,
-              dr,
-              createdAt: Date.now(),
-            }, 128);
-            writeStatus(bridgeDir, {
-              lastPreDistill: {
-                at: new Date().toISOString(),
-                session: sid,
-                kind: "sub-turn",
-                status: "ready",
-                ms: dr.ms || 0,
-                span: [preShadow.startSeq, preShadow.endSeq],
-              },
-            });
-            log(`sub-turn pre-distill ready: sid=${sid.slice(0, 12)} span=[${preShadow.startSeq}..${preShadow.endSeq}] (${dr.ms || 0}ms)`);
-            return { ok: true, cached: true };
-          }
-          return { ok: false, reason: (dr && dr.reason) || "llm-unused" };
-        } catch (e) {
-          return { ok: false, reason: "exception", error: String((e && e.message) || e).slice(0, 120) };
-        } finally {
-          const cur = subTurnPreInflight.get(sid);
-          if (cur && cur.promise === promise) subTurnPreInflight.delete(sid);
-        }
-      })();
-      subTurnPreInflight.set(sid, {
-        startSeq: preShadow.startSeq,
-        endSeq: preShadow.endSeq,
-        seqCount: preShadow.shadowedSeqs.length,
-        noiseTokens: preMetrics.noiseTokens,
-        memVersion: preMemVersion,
-        promise,
-      });
-      inflight.add(promise);
-      promise.finally(() => inflight.delete(promise));
-      return { started: true, startSeq: preShadow.startSeq, endSeq: preShadow.endSeq, noiseTokens: preMetrics.noiseTokens, promise };
-    } catch {
-      return { started: false, reason: "error" };
-    }
-  }
-
-  /** Iter 6 + v0.5 Iter 1：超长单轮分段换页入口（挂在 agent/pre-step，在进入工具循环高步数且噪声越线时触发；未越线但进入预热区时静默触发后台预蒸馏）。
-   *  同步置位 activeSessions 锁（在首个 await 前），保证同步内的 pruner.js 自动避让零碰撞。 */
-  function maybeSubTurnRefresh(session, opts = {}) {
-    try {
-      if (!session || !isV2Mode()) return { triggered: false, reason: "not-v2" };
-      if (isInternalSystemSession(session)) return { triggered: false, reason: "internal-system-session" };
-      const sid = sessionIdOf(session);
-      if (!sid) return { triggered: false, reason: "no-sid" };
-      if (gateStateFn(bridgeDir) !== "on") return { triggered: false, reason: "gate-off" };
-      if (isDistillSwitchExplicitlyOff(bridgeDir)) return { triggered: false, reason: "distill-switch-off" };
-      if (activeSessions.has(sid) || isInComp(sid)) return { triggered: false, reason: "busy" };
-      const trigCfg = readTriggerConfig(bridgeDir, { defaultMode: "snr" });
-      if (!trigCfg.enabled || !trigCfg.subTurnEnabled) return { triggered: false, reason: "subturn-disabled" };
-      const step = Number(opts && opts.step);
-      const earlyStep = Math.max(3, Math.min(trigCfg.subTurnMinStep, Number(trigCfg.subTurnEarlyStep) || 6));
-      if (!Number.isFinite(step) || step < earlyStep) return { triggered: false, reason: "below-min-step" };
-      const sp = sessionFileFn(sid);
-      if (sp) {
-        const g = sessionGateFn(bridgeDir, sp);
-        if (!g || !g.allowed) return { triggered: false, reason: "whitelist-miss" };
-      }
-      let nodes = [];
-      try { nodes = Array.from((session.surface && session.surface.nodes) || []); } catch { nodes = []; }
-      const eventAt = (seq) => { try { return session.eventAt(seq); } catch { return undefined; } };
-      const snap0 = collectSnapshot(session, { seq: null, data: {} }, {}, pressureFn);
-      const ev = evaluateSubTurnTrigger({
-        nodes,
-        eventAt,
-        step,
-        config: trigCfg,
-        contextWindow: snap0.pressure && snap0.pressure.contextWindow,
-        pressureTokens: snap0.pressure && snap0.pressure.pressureTokens,
-        lastSubTurnAt: lastSubTurnAtBySid.get(sid) || 0,
-      });
-      if (!ev.shouldTrigger || !ev.shadow) {
-        // v0.5 Iter 1：未达正式分段线时，顺手检查是否进入 70% 预热区，后台非阻塞启动 sub-turn 预蒸馏
-        if (trigCfg.preDistillEnabled && (ev.reason === "subturn-healthy" || ev.reason === "below-min-step")) {
-          maybeSubTurnPreDistill(session, { step, nodes, eventAt, trigCfg, snap0 });
-        }
-        return { triggered: false, reason: ev.reason || "subturn-healthy" };
-      }
-      const snap = {
-        triggerSource: "sub-turn",
-        triggerBasis: ev.triggerBasis,
-        pressure: snap0.pressure,
-        snr: ev.metrics,
-        coldStart: false,
-        effectiveKeepTurns: 0,
-      };
-      // 直接启动 refreshPipeline（首个 await 前会同步写入 activeSessions.add(sid)），
-      // 使得紧随其后的 pruner.js 立刻感知到在途蒸馏并避让，彻底消除并发串扰。
-      const p = refreshPipeline(session, snap, ev.triggerBasis, null, null, {
-        subTurnShadow: ev.shadow,
-        bypassMinInterval: true,
-      }).then((r) => {
-        writeStatus(bridgeDir, {
-          lastSubTurn: {
-            at: new Date().toISOString(),
-            session: sid,
-            step,
-            triggerBasis: ev.triggerBasis,
-            decision: r && r.applied ? "applied" : ("skip:" + (r && r.reason)),
-          },
-        });
-        return r;
-      }).catch(() => null);
-      inflight.add(p);
-      p.finally(() => inflight.delete(p));
-      return { triggered: true, reason: ev.reason, triggerBasis: ev.triggerBasis, promise: p };
-    } catch {
-      return { triggered: false, reason: "error" };
-    }
-  }
-
-  /** Iter 8（Day-0 既有会话 Shadow-First 只读建基）：
-   *  首次遇到从未入库 SQLite 的既有长会话（含已被宿主官方 compaction-basic 压缩过的 B 类会话）时，
-   *  轻扫其历史事件流（历次真人 user/message + 历次 compaction/summary + 当前表面关键对话），
-   *  后台只读提炼结构化记忆写入 SQLite（origin='adopted'），绝不立刻强改 session.surface（保 KV Cache、零扰动）。 */
-  async function adoptExistingSession(session, opts = {}) {
-    const t0 = Date.now();
-    try {
-      if (!session || !isV2Mode()) return { adopted: false, reason: "not-v2" };
-      const sid = sessionIdOf(session);
-      if (!sid) return { adopted: false, reason: "no-sid" };
-      if (!opts.force && adoptedSessions.has(sid)) return { adopted: false, reason: "already-adopted" };
-      if (gateStateFn(bridgeDir) !== "on") return { adopted: false, reason: "gate-off" };
-      if (!opts.force && isDistillSwitchExplicitlyOff(bridgeDir)) return { adopted: false, reason: "distill-switch-off" };
-      if (activeSessions.has(sid) || isInComp(sid)) return { adopted: false, reason: "busy" };
-
-      const v2Store = getV2Store();
-      if (!opts.force) {
-        const existingMems = v2Store.listMemories({ sessionId: sid, status: "active", includeShared: false, limit: 1 });
-        const existingCk = v2Store.getLatestCheckpoint(sid, "applied", { includePrune: false });
-        if (existingMems.length > 0 || existingCk) {
-          adoptedSessions.add(sid);
-          return { adopted: false, reason: "has-baseline" };
-        }
-      }
-
-      const sp = sessionFileFn(sid);
-      if (sp) {
-        const g = sessionGateFn(bridgeDir, sp);
-        if (!g || !g.allowed) return { adopted: false, reason: "whitelist-miss" };
-      }
-
-      adoptedSessions.add(sid);
-      const eventAt = (seq) => { try { return session.eventAt(seq); } catch { return undefined; } };
-      let nodes = [];
-      try { nodes = Array.from((session.surface && session.surface.nodes) || []); } catch { nodes = []; }
-
-      // 轻扫历史事件流（上限 100,000 seq，仅提取历次 compaction/summary 与被官方折走的早期真人提问，O(N) <10ms）
-      const priorSummaries = [];
-      const histUserSeqs = [];
-      const surfaceSet = new Set(nodes);
-      const maxSeq = Number.isInteger(session.seq) && session.seq > 0
-        ? Math.min(session.seq, 100000)
-        : (nodes.length ? Math.min(nodes[nodes.length - 1] + 1, 100000) : 0);
-
-      for (let seq = 0; seq < maxSeq; seq++) {
-        const ev = eventAt(seq);
-        if (!ev || !ev.type) continue;
-        if (ev.type === "compaction/summary") {
-          const sb = ev.data && ev.data.summary;
-          const txt = Array.isArray(sb)
-            ? sb.map((b) => (b && typeof b.text === "string" ? b.text : "")).join("\n").trim()
-            : String(sb || "").trim();
-          if (txt.length >= 20) priorSummaries.push(txt.slice(0, 2000));
-        } else if (ev.type === "user/message" && !surfaceSet.has(seq) && isRealUserTurnEvent(ev)) {
-          histUserSeqs.push(seq);
-        }
-      }
-
-      // 组合建基输入：保留早期被官方折走的真人提问（首 5 条 + 末 5 条）+ 当前 surface 全部非 system 对话节点
-      const pickedHistUsers = histUserSeqs.length <= 10
-        ? histUserSeqs
-        : [...histUserSeqs.slice(0, 5), ...histUserSeqs.slice(-5)];
-      const convSurface = nodes.filter((seq) => {
-        const ev = eventAt(seq);
-        return ev && (ev.type === "user/message" || ev.type === "assistant/message" || ev.type === "tool/result");
-      });
-      const combinedSeqs = [...new Set([...pickedHistUsers, ...convSurface])].sort((a, b) => a - b);
-      if (!combinedSeqs.length && !priorSummaries.length) {
-        return { adopted: false, reason: "empty-history" };
-      }
-
-      const syntheticShadow = {
-        startSeq: combinedSeqs[0] ?? 0,
-        endSeq: combinedSeqs[combinedSeqs.length - 1] ?? 0,
-        shadowedSeqs: combinedSeqs,
-        adoptReadOnly: true,
-      };
-      const runLlmDistill = llmDistillFn || distillWithLlm;
-      const dr = await runLlmDistill({
-        llm, session, shadow: syntheticShadow, eventAt, ck: null, bridgeDir, config, deadline: null,
-        existingMemories: [], lockedMemories: [],
-        priorSummaries: priorSummaries.slice(-3),
-        timeoutMsOverride: 35000,
-      });
-
-      if (!dr || !dr.used || !dr.parsed) {
-        adoptedSessions.delete(sid); // 允许后续重试
-        writeStatus(bridgeDir, {
-          lastAdoption: {
-            at: new Date().toISOString(),
-            session: sid,
-            status: "skip",
-            reason: (dr && dr.reason) || "llm-unused",
-          },
-        });
-        return { adopted: false, reason: (dr && dr.reason) || "llm-unused" };
-      }
-
-      const adoptId = "adopt-" + Date.now() + "-" + Math.random().toString(36).slice(2, 6);
-      const adoptCwd = (session && session.header && session.header.cwd) || (session && session.cwd) || undefined;
-      const applied = v2Store.applyDistilledSlots(sid, dr.parsed, {
-        checkpointId: adoptId,
-        projectKey: adoptCwd,
-        sourceSeqs: (dr.sourceSeqs && dr.sourceSeqs.length) ? dr.sourceSeqs : combinedSeqs.slice(-12),
-        origin: "adopted",
-      });
-      v2Store.recordCheckpoint({
-        id: adoptId,
-        sessionId: sid,
-        triggerSource: "day0-adopt",
-        triggerBasis: `adopt:histUsers=${histUserSeqs.length},priorSummaries=${priorSummaries.length},surf=${convSurface.length}`,
-        distillMode: "adopt-readonly",
-        provider: dr.provider || null,
-        model: dr.model || null,
-        reasoningEffort: dr.reasoningEffort ?? null,
-        llmInputTokens: (dr.usage && dr.usage.inputTokens) || 0,
-        llmOutputTokens: (dr.usage && dr.usage.outputTokens) || 0,
-        llmCachedTokens: (dr.usage && dr.usage.cachedInputTokens) || 0,
-        usageSource: (dr.usage && dr.usage.source) || null,
-        status: "adopted",
-        shadowStartSeq: syntheticShadow.startSeq,
-        shadowEndSeq: syntheticShadow.endSeq,
-        shadowedCount: combinedSeqs.length,
-        beforeTokens: 0,
-        afterTokens: 0,
-        workingSet: dr.workingSet || "",
-        diff: applied.diff,
-        durationMs: Date.now() - t0,
-      });
-      writeStatus(bridgeDir, {
-        lastAdoption: {
-          at: new Date().toISOString(),
-          session: sid,
-          status: "adopted",
-          memoriesAdded: (applied.diff && applied.diff.added && applied.diff.added.length) || 0,
-          priorSummaries: priorSummaries.length,
-          histUsers: histUserSeqs.length,
-          ms: Date.now() - t0,
-        },
-      });
-      log(`day0-adopt ready (readonly): sid=${sid.slice(0, 12)} memories=${(applied.diff && applied.diff.added && applied.diff.added.length) || 0} (${Date.now() - t0}ms)`);
-      return {
-        adopted: true,
-        adoptId,
-        memoriesCount: (applied.memories && applied.memories.length) || 0,
-        diff: applied.diff,
-        priorSummariesCount: priorSummaries.length,
-        histUsersCount: histUserSeqs.length,
-      };
-    } catch (e) {
-      return { adopted: false, reason: "error", error: String((e && e.message) || e).slice(0, 120) };
-    }
-  }
-
-  /** session/event 观察入口（生产注册于 index.js，须传 {global:true} 绕过 Scoped 作用域过滤）。
-   * 候选（官方 compact-checkpoint）无论开关都写 distill_status.json 自证计数；开关开才走改写。 */
   function onSessionEvent(session, event) {
     try {
       if (!event || !event.type) return;
@@ -1993,6 +651,7 @@ export function createDistiller(opts) {
             lastCheckpointAt: lastCkAt,
             pressureTokens: snap0.pressure && snap0.pressure.pressureTokens,
             contextWindow: snap0.pressure && snap0.pressure.contextWindow,
+            cacheHitRatio: snap0.pressure && snap0.pressure.cacheHitRatio,
             config: { ...trigCfg, minIntervalSec: effectiveMinInterval },
           });
           writeStatus(bridgeDir, {
@@ -2015,11 +674,15 @@ export function createDistiller(opts) {
             },
             cadence: cadenceState(),
           });
+          // 记录本进程内从早期轮次（<=2 轮且无官方摘要）自然起跑的全新会话：
+          // 全新会话的所有历史均仍在活 surface 上，绝不该在第 3 轮误触发 day0-adopt（白烧 LLM 且把单轮临时指令固化成记忆）。
+          if (ev.coldStart && !ev.hasOfficialCheckpointOnly && ev.realTurns <= 2) {
+            boundSet(freshSessions, sid, 512);
+          }
           if (!ev.shouldTrigger) {
             // Iter 8 Day-0 Shadow-First 只读建基：
-            // 当既有会话（已被官方压缩过的 B 类，或已有 >=3 轮历史但尚无 SQLite 记忆的 A/C 类）未触发换页时，
-            // 后台只读提取既有目标/约束/决策落库（零 surface 改动、零 KV Cache 扰动）。
-            if (v2 && ev.coldStart && !adoptedSessions.has(sid)
+            // 仅针对真正既有历史会话（已被官方压缩过的 B 类，或重启首次接管时即已有 >=3 轮历史的非全新会话）后台只读建基。
+            if (v2 && ev.coldStart && !adoptedSessions.has(sid) && !freshSessions.has(sid)
                 && (ev.hasOfficialCheckpointOnly || ev.realTurns >= 3)) {
               scheduleDeferred(() => adoptExistingSession(session));
             }
@@ -2036,6 +699,7 @@ export function createDistiller(opts) {
           scheduleDeferred(() => refreshPipeline(session, snap, snap.triggerBasis, null, null, {
             keepRecentTurns: ev.effectiveKeepTurns,
             bypassMinInterval: ev.coldStart || effectiveMinInterval === 0,
+            originTurnSeq: Number.isFinite(event && event.seq) ? Number(event.seq) : null,
           }).then((r) => {
             cadenceSelf.lastTriggerTs = new Date().toISOString();
             writeStatus(bridgeDir, {
@@ -2056,16 +720,18 @@ export function createDistiller(opts) {
         const cad = readCadenceConfig(bridgeDir);
         const c = (turnCounts.get(sid) || 0) + 1;
         if (c < cad.turns) {
-          turnCounts.set(sid, c);
+          boundMap(turnCounts, sid, c, 512);
           writeStatus(bridgeDir, { cadence: cadenceState(), triggerMode: "turns" });
           return;
         }
-        turnCounts.set(sid, 0);                     // 先清零防同窗重入；若因瞬态阻断跳过则在回调里回退 1 轮重试
+        boundMap(turnCounts, sid, 0, 512);                     // 先清零防同窗重入；若因瞬态阻断跳过则在回调里回退 1 轮重试
         writeStatus(bridgeDir, { cadence: cadenceState(), triggerMode: "turns" });
         const snap0 = collectSnapshot(session, { seq: null, data: {} }, {}, pressureFn);
         const snap = { triggerSource: "cadence",
                        triggerBasis: "turns=" + cad.turns, pressure: snap0.pressure };
-        scheduleDeferred(() => refreshPipeline(session, snap, snap.triggerBasis, null)
+        scheduleDeferred(() => refreshPipeline(session, snap, snap.triggerBasis, null, null, {
+          originTurnSeq: Number.isFinite(event && event.seq) ? Number(event.seq) : null,
+        })
           .then((r) => {
             if (r && !r.applied && (r.reason === "compaction-in-progress"
                 || r.reason === "min-interval" || r.reason === "refresh-in-progress"
@@ -2106,7 +772,7 @@ export function createDistiller(opts) {
       const key = sessionIdOf(session) || "unknown";
       const now = Date.now();
       if (lastRun.has(key) && now - lastRun.get(key) < COOLDOWN_MS) return;
-      lastRun.set(key, now);
+      boundMap(lastRun, key, now, 512);
       // 真正延后到 defer（默认 setTimeout(0)）执行：绝不夹在官方 compaction 4 事件事务中间
       scheduleDeferred(() => rewrite(session, event, snap).then((r) => {
         writeStatus(bridgeDir, { lastDecision: (r.applied ? "applied" : "skip:" + r.reason),
@@ -2133,9 +799,14 @@ export function createDistiller(opts) {
     return inflight.size > 0 || activeSessions.size > 0;
   }
 
+  /** 查询指定会话最近一次换页成功提交的时间戳（供 pruner.js 联动冷却，避免换页后 2s 二次劈砍前缀）。 */
+  function getLastFoldAt(sid) {
+    return lastFoldAtBySid.get(String(sid || "")) || 0;
+  }
+
   return {
     onSessionEvent, rewrite, drain, hasInflight, mine,
-    isSessionDistilling, maybePreDistill, maybeSubTurnPreDistill, maybeSubTurnRefresh, adoptExistingSession,
+    isSessionDistilling, getLastFoldAt, maybePreDistill, maybeSubTurnPreDistill, maybeSubTurnRefresh, adoptExistingSession,
     triggerRefresh, manualRefresh, rollbackCheckpoint,
   };
 }

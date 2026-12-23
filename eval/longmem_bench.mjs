@@ -62,6 +62,7 @@ function parseArgs(argv) {
     noReport: false,
     json: false,
     assert: false,
+    singleMode: "", // "", "oracle-meta", or "zero-meta"
     zeroMeta: false,
     outBase: "",
   };
@@ -70,8 +71,8 @@ function parseArgs(argv) {
     if (a === "--dataset" && argv[i + 1]) out.dataset = path.resolve(argv[++i]);
     else if (a === "--live") out.live = true;
     else if (a === "--offline-oracle") out.offlineOracle = true;
-    else if (a === "--zero-meta") out.zeroMeta = true;
-    else if (a === "--oracle-meta") out.zeroMeta = false;
+    else if (a === "--zero-meta") { out.zeroMeta = true; out.singleMode = "zero-meta"; }
+    else if (a === "--oracle-meta") { out.zeroMeta = false; out.singleMode = "oracle-meta"; }
     else if (a === "--limit" && argv[i + 1]) out.limit = Math.max(1, Number(argv[++i]) || 0);
     else if (a === "--base-url" && argv[i + 1]) out.baseUrl = argv[++i];
     else if (a === "--api-key" && argv[i + 1]) out.apiKey = argv[++i];
@@ -145,7 +146,6 @@ function buildResidoContext(item, turns, opts = {}) {
 
   const preferRe = /\b(always|never|must|do not|strictly|prefer|constraint|requirement|rule|only use|forbid|prohibit)\b/i;
   const updateRe = /\b(updated?|switched?|changed?|migrated?|moved?|replaced?|supersed(?:ed|ing)?|now uses?|deprecated?)\b/i;
-  const todoRe = /\b(completed|in_progress|pending|milestone|step \d+|phase \d+|blocked)\b/i;
 
   for (let i = 0; i < turns.length; i++) {
     const t = turns[i];
@@ -172,8 +172,14 @@ function buildResidoContext(item, turns, opts = {}) {
     // Split into clean sentences/lines (skipping pure noise lines)
     const sentences = cleanText.split(/(?<=[.!?。\n])\s+/).map((x) => x.trim()).filter((x) => x.length >= 12 && !x.startsWith("[log:"));
 
+    const settingDeclRe = /\b(configured|updated?|switched?|changed?|migrated?|moved?|replaced?|supersed|now uses?|set\s+to|effective immediately)\b/i;
     for (const sent of sentences) {
-      const key = m.factKey || (sent.match(/\b([a-zA-Z0-9_-]+(?:_port|_url|_ttl|_limit|_mode|_db|_engine|_key|_budget|_region|_version|_timeout))\b/i) || [])[1] || "";
+      const regexKey = (!useOracleMeta && !m.kind && settingDeclRe.test(sent))
+        ? ((sent.match(/\b([a-zA-Z0-9_-]+(?:_port|_url|_ttl|_limit|_mode|_db|_engine|_key|_budget|_region|_version|_timeout|_host|_path|_policy|_format|_level|_threshold|_strategy|_backend|_provider|_model|_window|_ratio|_cap|_size|_count|_endpoint|_retention|_schedule|_interval|_driver|_store|_cache))\b(?!\/)/i) || [])[1]
+            || (sent.match(/\b([a-z][a-z0-9]*(?:_[a-z0-9]+)+)\b(?!\/)/) || [])[1]
+            || "")
+        : "";
+      const key = m.factKey || regexKey;
 
       // 1) Knowledge initial & superseding update -> real store.supersedeMemory lineage
       if (m.kind === "fact-initial" || (t.role === "assistant" && key && !activeByKey.has(key) && !updateRe.test(sent))) {
@@ -310,6 +316,57 @@ function buildResidoContext(item, turns, opts = {}) {
   };
 }
 
+/**
+ * Deterministic extractive summary baseline (replaces hardcoded boilerplate strawman).
+ * Strips `[log:...]` noise, scores sentences by information density (numbers, identifiers,
+ * preferences, update markers, and first/last turn anchors), and assembles top unique
+ * sentences chronologically within `maxTokens`.
+ */
+function buildExtractiveSummary(turns, maxTokens = 180) {
+  const signalRe = /\b(always|never|must|prefer|rule|updated?|switched?|changed?|migrated?|now uses?|decided|configured|port|url|ttl|limit|mode|region|version|timeout|budget|database|db|redis|postgres|tls|key)\b/i;
+  const numOrIdRe = /\b([a-z]+_[a-z0-9_]+|\d+(?:\.\d+)?(?:ms|s|m|h|k|mb|gb|%)?|[A-Z]{2,}-\d+)\b/i;
+  const candidates = [];
+  const seen = new Set();
+  let rawSignalTok = 0;
+
+  for (let ti = 0; ti < turns.length; ti++) {
+    const t = turns[ti];
+    const clean = String(t.content || "").replace(/\[log:[^\n]+\n?/g, "").trim();
+    if (!clean) continue;
+    const sents = clean.split(/(?<=[.!?。\n])\s+/).map((x) => x.trim()).filter((x) => x.length >= 16 && !x.startsWith("[log:"));
+    for (let si = 0; si < sents.length; si++) {
+      const s = sents[si].slice(0, 260);
+      const norm = s.toLowerCase().replace(/\s+/g, " ");
+      if (seen.has(norm)) continue;
+      seen.add(norm);
+      rawSignalTok += estimateTokens(s);
+      let score = 0;
+      if (signalRe.test(s)) score += 3;
+      if (numOrIdRe.test(s)) score += 2;
+      if (t.role === "user") score += 1;
+      if (ti === 0 || ti >= turns.length - 2) score += 1.5;
+      if (si === 0) score += 0.5;
+      candidates.push({ ti, si, date: t.date, role: t.role, text: s, score });
+    }
+  }
+
+  const effMaxTokens = Math.min(maxTokens, Math.max(60, Math.round(rawSignalTok * 0.45)));
+  candidates.sort((a, b) => (b.score - a.score) || (a.ti - b.ti));
+  const picked = [];
+  let used = 24;
+  for (const c of candidates) {
+    const line = `[${c.date} ${c.role}] ${c.text}`;
+    const tok = estimateTokens(line) + 1;
+    if (used + tok > effMaxTokens) continue;
+    picked.push({ ...c, line });
+    used += tok;
+    if (used >= effMaxTokens - 10) break;
+  }
+  picked.sort((a, b) => (a.ti - b.ti) || (a.si - b.si));
+  if (!picked.length) return "<compacted-summary>\n(No salient history extracted)\n</compacted-summary>";
+  return `<compacted-summary>\n${picked.map((p) => p.line).join("\n")}\n</compacted-summary>`;
+}
+
 function buildArmContexts(item, opts = {}) {
   const turns = flattenSessions(item);
 
@@ -320,9 +377,8 @@ function buildArmContexts(item, opts = {}) {
   const swTurns = turns.slice(-4).map((t) => `[${t.date} ${t.role}] ${t.content}`).join("\n");
   const swPrompt = swTurns.length > 9600 ? swTurns.slice(-9600) : swTurns;
 
-  // 3) Naive-Summary (generic prose digest of earlier sessions + last 2 turns)
-  const topics = [...new Set(turns.slice(0, -2).map((t) => t.sessionId))].join(", ");
-  const naiveSummary = `<compacted-summary>\nEarlier sessions (${topics || "history"}) covered software engineering configuration, refactoring, testing logs, and milestone progress. Several parameters and preferences were discussed and adjusted over time.\n</compacted-summary>`;
+  // 3) Naive-Summary (deterministic extractive digest up to 450 tok + last 2 turns)
+  const naiveSummary = buildExtractiveSummary(turns.slice(0, -2), 450);
   const naiveTail = turns.slice(-2).map((t) => `[${t.date} ${t.role}] ${t.content}`).join("\n");
   const naivePrompt = `${naiveSummary}\n\n${naiveTail}`;
 
@@ -479,7 +535,24 @@ function fmtPct(v) {
   return `${(v * 100).toFixed(1)}%`;
 }
 
-function renderReport(datasetLabel, mode, summary) {
+function renderArmTable(arms, full, labels) {
+  const rows = [
+    "| Arm | Answer Recall | Stale-Fact Exposure (Update Qs) | Clean Accuracy (Answer ∧ ¬Stale) | Avg Prompt Tok | Total Prompt Tok (Δ vs Full) | Est. DeepSeek-V3 $ | Est. Sonnet-4 $ |",
+    "|---|---:|---:|---:|---:|---:|---:|---:|",
+  ];
+  for (const id of ["full-context", "sliding-window", "naive-summary", "resido"]) {
+    const a = arms[id];
+    const delta = id === "full-context"
+      ? "base"
+      : `${((a.totalPromptTokens - full.totalPromptTokens) / Math.max(1, full.totalPromptTokens) * 100).toFixed(1)}%`;
+    rows.push(
+      `| **${labels[id]}** | ${fmtPct(a.answerRecall)} | ${fmtPct(a.staleDriftRate)} (${a.staleHits}/${a.staleChecks}) | **${fmtPct(a.cleanAccuracy)}** | ${a.avgPromptTokens.toLocaleString()} | ${(a.totalPromptTokens / 1000).toFixed(1)}k (${delta}) | $${a.estCostsUsd["deepseek-v3"].toFixed(3)} | $${a.estCostsUsd["claude-sonnet-4"].toFixed(3)} |`
+    );
+  }
+  return rows;
+}
+
+function renderReport(datasetLabel, mode, summary, zeroMetaSummary = null) {
   const { categories, arms } = summary;
   const full = arms["full-context"];
   const res = arms["resido"];
@@ -487,31 +560,29 @@ function renderReport(datasetLabel, mode, summary) {
     ? (((full.totalPromptTokens - res.totalPromptTokens) / full.totalPromptTokens) * 100).toFixed(1)
     : "0.0";
 
-  const lines = [
-    "# Resido v0.5.0 LongMemEval Standardized Long-Memory Benchmark Report",
-    "",
-    `> Mode: \`${mode}\` · Dataset: \`${datasetLabel}\` (${full.questions} questions across ${categories.length} categories). Compatible with official LongMemEval-S (\`--dataset /path/to/longmemeval_s.json\`).`,
-    "",
-    "## 1. Overall 4-Arm Comparison",
-    "",
-    "| Arm | Answer Recall | Stale-Fact Exposure (Update Qs) | Clean Accuracy (Answer ∧ ¬Stale) | Avg Prompt Tok | Total Prompt Tok (Δ vs Full) | Est. DeepSeek-V3 $ | Est. Sonnet-4 $ |",
-    "|---|---:|---:|---:|---:|---:|---:|---:|",
-  ];
-
   const labels = {
     "full-context": "Full-Context (Raw Haystack)",
     "sliding-window": "Sliding-Window (Last 4 Turns)",
-    "naive-summary": "Naive Summary (Prose + Tail)",
-    "resido": "Resido v0.5.0 (SQLite + Tier 0/0.5 + FTS5)",
+    "naive-summary": "Extractive Summary (450 tok + Tail)",
+    "resido": "Resido v0.5.x (SQLite + Tier 0/0.5 + FTS5)",
   };
 
-  for (const id of ["full-context", "sliding-window", "naive-summary", "resido"]) {
-    const a = arms[id];
-    const delta = id === "full-context"
-      ? "base"
-      : `${((a.totalPromptTokens - full.totalPromptTokens) / Math.max(1, full.totalPromptTokens) * 100).toFixed(1)}%`;
+  const lines = [
+    "# Resido v0.5.x LongMemEval Standardized Long-Memory Benchmark Report",
+    "",
+    `> Mode: \`${mode}\` · Dataset: \`${datasetLabel}\` (${full.questions} questions across ${categories.length} categories). Compatible with official LongMemEval-S (\`--dataset /path/to/longmemeval_s.json\`).`,
+    "",
+    "## 1. Overall 4-Arm Comparison (`oracle-meta`: Structured Distiller / MCP Upper Bound)",
+    "",
+    ...renderArmTable(arms, full, labels),
+  ];
+
+  if (zeroMetaSummary) {
     lines.push(
-      `| **${labels[id]}** | ${fmtPct(a.answerRecall)} | ${fmtPct(a.staleDriftRate)} (${a.staleHits}/${a.staleChecks}) | **${fmtPct(a.cleanAccuracy)}** | ${a.avgPromptTokens.toLocaleString()} | ${(a.totalPromptTokens / 1000).toFixed(1)}k (${delta}) | $${a.estCostsUsd["deepseek-v3"].toFixed(3)} | $${a.estCostsUsd["claude-sonnet-4"].toFixed(3)} |`
+      "",
+      "## 1b. Pure Regex Ingestion Without Metadata Hints (`zero-meta` Honest Floor)",
+      "",
+      ...renderArmTable(zeroMetaSummary.arms, zeroMetaSummary.arms["full-context"], labels),
     );
   }
 
@@ -519,17 +590,24 @@ function renderReport(datasetLabel, mode, summary) {
     "",
     "## 2. Per-Category Breakdown (Clean Accuracy: Answer Present ∧ Zero Stale Pollution)",
     "",
-    "| Category | Questions | Full-Context | Sliding-Window | Naive-Summary | **Resido v0.5.0** |",
-    "|---|---:|---:|---:|---:|---:|"
+    zeroMetaSummary
+      ? "| Category | Questions | Full-Context | Sliding-Window | Naive-Summary | **Resido (`oracle-meta`)** | Resido (`zero-meta`) |"
+      : "| Category | Questions | Full-Context | Sliding-Window | Naive-Summary | **Resido v0.5.0** |",
+    zeroMetaSummary
+      ? "|---|---:|---:|---:|---:|---:|---:|"
+      : "|---|---:|---:|---:|---:|---:|"
   );
 
   for (const c of categories) {
     const n = full.byCategory[c].total;
-    const cell = (id) => {
-      const b = arms[id].byCategory[c];
+    const cell = (id, src = arms) => {
+      const b = src[id].byCategory[c];
       return `${fmtPct(b.cleanHits / Math.max(1, b.total))} (${b.cleanHits}/${b.total})`;
     };
-    lines.push(`| \`${c}\` | ${n} | ${cell("full-context")} | ${cell("sliding-window")} | ${cell("naive-summary")} | **${cell("resido")}** |`);
+    const row = zeroMetaSummary
+      ? `| \`${c}\` | ${n} | ${cell("full-context")} | ${cell("sliding-window")} | ${cell("naive-summary")} | **${cell("resido")}** | ${cell("resido", zeroMetaSummary.arms)} |`
+      : `| \`${c}\` | ${n} | ${cell("full-context")} | ${cell("sliding-window")} | ${cell("naive-summary")} | **${cell("resido")}** |`;
+    lines.push(row);
   }
 
   lines.push(
@@ -561,18 +639,23 @@ async function main() {
     process.exit(1);
   }
 
-  const metaTag = args.zeroMeta ? "zero-meta" : "oracle-meta";
-  const mode = args.live ? `live (${args.model}, ${metaTag})` : `offline-oracle, ${metaTag}`;
-  const perItem = [];
-  for (const item of items) {
-    const contexts = buildArmContexts(item, { zeroMeta: args.zeroMeta });
-    const res = args.live
-      ? await evaluateLiveItem(args, item, contexts)
-      : evaluateOfflineItem(item, contexts);
-    perItem.push(res);
-  }
+  const runOne = async (zeroMetaFlag, label) => {
+    const perItem = [];
+    for (const item of items) {
+      const contexts = buildArmContexts(item, { zeroMeta: zeroMetaFlag });
+      const res = args.live
+        ? await evaluateLiveItem(args, item, contexts)
+        : evaluateOfflineItem(item, contexts);
+      perItem.push(res);
+    }
+    return summarizeResults(items, perItem, label);
+  };
 
-  const summary = summarizeResults(items, perItem, mode);
+  const dualOffline = !args.live && !args.singleMode;
+  const metaTag = dualOffline ? "oracle-meta+zero-meta" : (args.zeroMeta ? "zero-meta" : "oracle-meta");
+  const mode = args.live ? `live (${args.model}, ${metaTag})` : `offline-oracle, ${metaTag}`;
+  const summary = await runOne(dualOffline ? false : args.zeroMeta, mode);
+  const zeroMetaSummary = dualOffline ? await runOne(true, "offline-oracle, zero-meta") : null;
   const repoRoot = path.resolve(__dirname, "..");
   const dsLabel = path.relative(repoRoot, args.dataset) || path.basename(args.dataset);
 
@@ -581,36 +664,49 @@ async function main() {
       ? args.outBase.replace(/\.(md|json)$/i, "")
       : path.join(REPORT_DIR, "longmem_bench_v0.5");
     fs.mkdirSync(path.dirname(base), { recursive: true });
-    const md = renderReport(dsLabel, mode, summary);
+    const md = renderReport(dsLabel, mode, summary, zeroMetaSummary);
     fs.writeFileSync(`${base}.md`, md, "utf8");
     fs.writeFileSync(
       `${base}.json`,
-      JSON.stringify({ generatedAt: new Date().toISOString(), mode, dataset: dsLabel, ...summary }, null, 2) + "\n",
+      JSON.stringify({
+        generatedAt: new Date().toISOString(),
+        mode,
+        dataset: dsLabel,
+        ...summary,
+        ...(zeroMetaSummary ? { zeroMetaSummary } : {}),
+      }, null, 2) + "\n",
       "utf8"
     );
   }
 
   if (args.json) {
-    console.log(JSON.stringify(summary, null, 2));
-    if (args.assert) verifyLongMemAssertions(summary, args.live);
+    console.log(JSON.stringify(zeroMetaSummary ? { ...summary, zeroMetaSummary } : summary, null, 2));
+    if (args.assert) verifyLongMemAssertions(summary, args.live, zeroMetaSummary);
     return;
   }
 
-  console.log(`=== Resido v0.5.0 LongMemEval Benchmark (${mode}, ${items.length} questions) ===`);
-  for (const id of ["full-context", "sliding-window", "naive-summary", "resido"]) {
-    const a = summary.arms[id];
-    console.log(
-      `[ARM] ${id.padEnd(16)} Recall=${fmtPct(a.answerRecall).padStart(6)} | ` +
-      `Stale=${fmtPct(a.staleDriftRate).padStart(5)} (${a.staleHits}/${a.staleChecks}) | ` +
-      `CleanAcc=${fmtPct(a.cleanAccuracy).padStart(6)} | ` +
-      `AvgTok=${String(a.avgPromptTokens).padStart(5)} | ` +
-      `TotalTok=${(a.totalPromptTokens / 1000).toFixed(1).padStart(6)}k`
-    );
+  console.log(`=== Resido v0.5.x LongMemEval Benchmark (${mode}, ${items.length} questions) ===`);
+  const printSummary = (tag, sumObj) => {
+    if (tag) console.log(`--- ${tag} ---`);
+    for (const id of ["full-context", "sliding-window", "naive-summary", "resido"]) {
+      const a = sumObj.arms[id];
+      console.log(
+        `[ARM] ${id.padEnd(16)} Recall=${fmtPct(a.answerRecall).padStart(6)} | ` +
+        `Stale=${fmtPct(a.staleDriftRate).padStart(5)} (${a.staleHits}/${a.staleChecks}) | ` +
+        `CleanAcc=${fmtPct(a.cleanAccuracy).padStart(6)} | ` +
+        `AvgTok=${String(a.avgPromptTokens).padStart(5)} | ` +
+        `TotalTok=${(a.totalPromptTokens / 1000).toFixed(1).padStart(6)}k`
+      );
+    }
+  };
+  printSummary(dualOffline ? "oracle-meta (structured-distiller / MCP upper bound)" : "", summary);
+  if (zeroMetaSummary) {
+    printSummary("zero-meta (pure regex ingestion, honest floor)", zeroMetaSummary);
   }
-  if (args.assert) verifyLongMemAssertions(summary, args.live);
+  if (args.assert) verifyLongMemAssertions(summary, args.live, zeroMetaSummary);
 }
 
-function verifyLongMemAssertions(summary, isLive) {
+function verifyLongMemAssertions(summary, isLive, zeroMetaSummary = null) {
   const full = summary.arms["full-context"];
   const res = summary.arms["resido"];
   if (!full || !res) {
@@ -624,11 +720,20 @@ function verifyLongMemAssertions(summary, isLive) {
         ["Resido Prompt Tokens < 20% of Full", res.totalPromptTokens < full.totalPromptTokens * 0.20, `${res.totalPromptTokens} vs ${full.totalPromptTokens}`],
       ]
     : [
-        ["Resido Answer Recall === 100%", res.answerRecall === 1, `got ${fmtPct(res.answerRecall)}`],
-        ["Resido Clean Accuracy === 100%", res.cleanAccuracy === 1, `got ${fmtPct(res.cleanAccuracy)}`],
-        ["Resido Stale Exposure === 0%", res.staleHits === 0, `got ${res.staleHits}/${res.staleChecks}`],
-        ["Resido Prompt Tokens < 15% of Full", res.totalPromptTokens < full.totalPromptTokens * 0.15, `${res.totalPromptTokens} vs ${full.totalPromptTokens}`],
+        ["[oracle-meta] Resido Answer Recall === 100%", res.answerRecall === 1, `got ${fmtPct(res.answerRecall)}`],
+        ["[oracle-meta] Resido Clean Accuracy === 100%", res.cleanAccuracy === 1, `got ${fmtPct(res.cleanAccuracy)}`],
+        ["[oracle-meta] Resido Stale Exposure === 0%", res.staleHits === 0, `got ${res.staleHits}/${res.staleChecks}`],
+        ["[oracle-meta] Resido Prompt Tokens < 15% of Full", res.totalPromptTokens < full.totalPromptTokens * 0.15, `${res.totalPromptTokens} vs ${full.totalPromptTokens}`],
       ];
+  if (zeroMetaSummary) {
+    const zFull = zeroMetaSummary.arms["full-context"];
+    const zRes = zeroMetaSummary.arms["resido"];
+    checks.push(
+      ["[zero-meta] Resido Prompt Tokens < 25% of Full", zRes.totalPromptTokens < zFull.totalPromptTokens * 0.25, `${zRes.totalPromptTokens} vs ${zFull.totalPromptTokens}`],
+      ["[zero-meta] Resido Answer Recall >= 30%", zRes.answerRecall >= 0.30, `got ${fmtPct(zRes.answerRecall)}`],
+      ["[zero-meta] Resido Clean Accuracy >= 25%", zRes.cleanAccuracy >= 0.25, `got ${fmtPct(zRes.cleanAccuracy)}`],
+    );
+  }
   const failures = checks.filter(([, ok]) => !ok);
   if (failures.length) {
     console.error(`[ASSERT FAIL] ${failures.length}/${checks.length} longmem_bench regression gates breached:`);

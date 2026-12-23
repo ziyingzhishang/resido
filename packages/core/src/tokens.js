@@ -152,7 +152,10 @@ export function computeKvRebuildCoef(cacheHitRatio) {
 /**
  * 统一 KV Cache 前缀改写回本评估真源（供 snr.js 跨轮换页与 pruner.js 轮内瘦身共享）。
  * - 显式测得 cacheHitRatio < 0.05（未启用 Prompt Cache）：重建惩罚 = 0，直接放行；
- * - 显式测得热缓存（cacheHitRatio >= 0.50）：按 r × (1 + 3.0 × r^2) 折算真实缓存写/读倍损；
+ * - 显式测得热缓存（cacheHitRatio >= 0.50）：按真实 Prompt Cache 折价模型核算：
+ *     每步保留旧内容的有效单价系数 c_eff = max(d, 1 - r × (1 - d))（默认 d = DEFAULT_CACHE_DISCOUNT = 0.10），
+ *     改写后缀的一次性重建净损失 = r × (1 - d) × suffix，蒸馏成本按未命中原价计入，
+ *     折算至每步缓存折价节省（saved × c_eff）后，等效重建系数 = r × (1 - d) / c_eff（r=0.85 约 3.26，r=0.99 约 8.10）；
  * - 无实测 cacheHitRatio（null/undefined）：回退既有保守系数 computeKvRebuildCoef(null)（0.35），保持旧契约零回归。
  */
 export function evaluateKvMutationRoi({
@@ -160,6 +163,7 @@ export function evaluateKvMutationRoi({
   savedTokens = 0,
   distillCostTokens = 0,
   cacheHitRatio = null,
+  cacheDiscount = DEFAULT_CACHE_DISCOUNT,
   isPrune = false,
 } = {}) {
   const suffix = Math.max(0, Number(invalidatedSuffixTokens) || 0);
@@ -167,6 +171,9 @@ export function evaluateKvMutationRoi({
   const distillCost = Math.max(0, Number(distillCostTokens) || 0);
   const hasHit = cacheHitRatio !== null && cacheHitRatio !== undefined && Number.isFinite(Number(cacheHitRatio));
   const hit = hasHit ? Math.max(0, Math.min(1, Number(cacheHitRatio))) : null;
+  const discount = Number.isFinite(Number(cacheDiscount))
+    ? Math.max(0.05, Math.min(0.50, Number(cacheDiscount)))
+    : DEFAULT_CACHE_DISCOUNT;
 
   if (hit !== null && hit < KV_COLD_HIT_THRESHOLD) {
     const be = saved > 0 ? Number((distillCost / saved).toFixed(2)) : Infinity;
@@ -175,15 +182,18 @@ export function evaluateKvMutationRoi({
 
   let effectiveCoef;
   let warmCache = false;
+  let cEff = 1;
   if (hit !== null && hit >= KV_WARM_HIT_THRESHOLD) {
     warmCache = true;
-    effectiveCoef = Number((hit * (1 + KV_WARM_REBUILD_SLOPE * hit * hit)).toFixed(4));
+    cEff = Math.max(discount, 1 - hit * (1 - discount));
+    effectiveCoef = Number(((hit * (1 - discount)) / cEff).toFixed(4));
   } else {
     effectiveCoef = computeKvRebuildCoef(hit);
   }
   const baseFixed = isPrune ? 0 : 1200;
   const rebuildPenalty = Math.round(effectiveCoef * suffix + baseFixed);
-  const totalCost = rebuildPenalty + distillCost;
+  const effectiveDistillCost = warmCache ? Math.round(distillCost / cEff) : distillCost;
+  const totalCost = rebuildPenalty + effectiveDistillCost;
   const breakEvenSteps = saved > 0 ? Number((totalCost / saved).toFixed(2)) : Infinity;
   return {
     breakEvenSteps,
@@ -197,6 +207,7 @@ export function evaluateKvMutationRoi({
 export function computeKvAwareRoi(params = {}) {
   const savedTokens = Math.max(0, Number(params.savedTokens) || 0);
   const afterTokens = Math.max(0, Number(params.afterTokens) || 0);
+  const retainedTailTokens = Math.max(0, Number(params.retainedTailTokens) || 0);
   const llmInputTokens = Math.max(0, Number(params.llmInputTokens) || 0);
   const llmOutputTokens = Math.max(0, Number(params.llmOutputTokens) || 0);
   const cachedInputTokens = Math.min(llmInputTokens, Math.max(0, Number(params.cachedInputTokens) || 0));
@@ -206,7 +217,9 @@ export function computeKvAwareRoi(params = {}) {
   const nonCachedIn = Math.max(0, llmInputTokens - cachedInputTokens);
   const distillWeightedCost = Math.round(nonCachedIn + cachedInputTokens * 0.25 + llmOutputTokens * 3);
   const distillRawTokens = llmInputTokens + llmOutputTokens;
-  const kvPenalty = savedTokens > 0 ? Math.round(afterTokens * (isPrune ? KV_PRUNE_PENALTY_COEF : KV_PAGE_PENALTY_COEF)) : 0;
+  // 换页改写 surface 前缀导致「工作集 + 未折叠保留尾窗」整体冷重建；老记录无 retainedTailTokens 时平滑回退 afterTokens
+  const kvRebuildBase = isPrune ? afterTokens : (afterTokens + retainedTailTokens);
+  const kvPenalty = savedTokens > 0 ? Math.round(kvRebuildBase * (isPrune ? KV_PRUNE_PENALTY_COEF : KV_PAGE_PENALTY_COEF)) : 0;
   const directCost = distillWeightedCost + kvPenalty;
   const breakEvenSteps = savedTokens > 0 ? Number((directCost / savedTokens).toFixed(2)) : null;
 
@@ -241,6 +254,7 @@ export const AGED_GATE_FALLBACK_STEPS = 3;
 export function computeMultiTurnEventRoi(ev = {}) {
   const savedTokens = Math.max(0, Number(ev.savedTokens) || 0);
   const afterTokens = Math.max(0, Number(ev.afterTokens) || 0);
+  const retainedTailTokens = Math.max(0, Number(ev.retainedTailTokens) || 0);
   const llmInputTokens = Math.max(0, Number(ev.llmInputTokens) || 0);
   const llmOutputTokens = Math.max(0, Number(ev.llmOutputTokens) || 0);
   const cachedInputTokens = Math.min(llmInputTokens, Math.max(0, Number(ev.cachedInputTokens) || 0));
@@ -254,6 +268,7 @@ export function computeMultiTurnEventRoi(ev = {}) {
   const roi = computeKvAwareRoi({
     savedTokens,
     afterTokens,
+    retainedTailTokens,
     llmInputTokens,
     llmOutputTokens,
     cachedInputTokens,

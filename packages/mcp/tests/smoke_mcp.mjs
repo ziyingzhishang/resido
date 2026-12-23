@@ -405,6 +405,8 @@ try {
   ok(folded.ok === true && folded.reversible === true && folded.netSavedTokens > 30000
      && folded.preFoldSeq === 128 && folded.rollbackKind === "logical",
     `resido_fold applies structured checkpoint with reversible snapshot & preFoldSeq=128 (saved=${folded.netSavedTokens} tok)`);
+  ok(folded.roi && folded.roi.distillRawTokens === 2720 && folded.roi.distillWeightedCost > 0,
+    `resido_fold reports truthful non-zero distillation cost (raw=${folded.roi && folded.roi.distillRawTokens}, weighted=${folded.roi && folded.roi.distillWeightedCost})`);
 
   // Add a post-fold manually locked invariant — rollback MUST preserve it!
   const postLock = await client.callTool("resido_remember", {
@@ -482,10 +484,10 @@ try {
     "prompts/get resido-distill generates M1..Mn Strict 6-Slot Schema v2 Delta catalog from live SQLite memories");
 
   const status = await client.callTool("resido_status", {});
-  ok(status.engine === "resido-mcp" && status.version === "0.5.1" && status.schemaVersion === 12
+  ok(status.engine === "resido-mcp" && status.version === "0.5.2" && status.schemaVersion === 12
      && status.sessionActiveMemories >= 2 && status.stats.autoVacuum === 2
      && status.closedLoop && typeof status.closedLoop.reReadMisses === "number",
-    `resido_status reports v0.5.1 Schema v12 closed-loop telemetry & autoVacuum=INCREMENTAL (active=${status.sessionActiveMemories}, locked=${status.sessionLockedCount})`);
+    `resido_status reports v0.5.2 Schema v12 closed-loop telemetry & autoVacuum=INCREMENTAL (active=${status.sessionActiveMemories}, locked=${status.sessionLockedCount})`);
 
   // ── 9. v0.7 Tier 0.5 execution_plan across resido_snr_check / resido_fold / resido_workset ──
   console.log("\n[9] v0.7 Tier 0.5 execution_plan & elastic SNR telemetry");
@@ -724,9 +726,12 @@ try {
   assert.equal(inspJsonRun.status, 0, `inspect --json failed: ${inspJsonRun.stderr}`);
   const inspJson = JSON.parse(inspJsonRun.stdout);
   ok(inspJson.exists === true && inspJson.db.schemaVersion === 12
+     && Number.isInteger(inspJson.db.memoriesActive) && inspJson.db.memoriesActive >= 2
+     && Number.isInteger(inspJson.db.memoriesLocked)
+     && Number.isInteger(inspJson.db.memoriesAutoProtected)
      && Array.isArray(inspJson.conflicts) && inspJson.conflicts.length >= 1
      && Array.isArray(inspJson.activeMemories) && inspJson.activeMemories.length >= 2,
-    `CLI inspect --json reports Schema v12 health, active memories, and ${inspJson.conflicts.length} conflict(s)`);
+    `CLI inspect --json reports Schema v12 health, active memories (${inspJson.db.memoriesActive}), and ${inspJson.conflicts.length} conflict(s)`);
 
   const inspTermRun = spawnSync(process.execPath, [BIN, "inspect", "--db", dbPath, "--project", projA], {
     encoding: "utf8",

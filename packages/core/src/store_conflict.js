@@ -47,9 +47,17 @@ export function memorySimilarity(a, b) {
   };
 }
 
+/** 识别仅限当前单轮生效的临时过程/阶段指令（严禁固化为 auto_protected 永久约束，防止污染后续轮次）。 */
+export function isEphemeralTurnDirective(text) {
+  const s = String(text || "");
+  if (s.length < 4) return false;
+  return /(本轮|此轮|当前只做|当前仅做|只读核查[①②③④⑤1-9]?|暂不给最终|暂不输出最终|先不要给最终|先不输出最终|暂不做最终|不凭前文记忆|this turn only|for this round only|do not (?:give|output) (?:the )?final)/i.test(s);
+}
+
 export function looksLikeHardConstraint(text) {
   const s = String(text || "");
   if (s.length < 6) return false;
+  if (isEphemeralTurnDirective(s)) return false;
   return /(严禁|禁止|不得|绝不|必须|务必|红线|铁律|不可覆盖|不可绕过|零容忍|MUST NOT|NEVER|FORBIDDEN)/i.test(s);
 }
 

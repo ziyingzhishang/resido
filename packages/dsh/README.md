@@ -1,6 +1,6 @@
 # `@resido/dsh`
 
-> **DeepSeek Harness (DSH) plugin for Resido 0.5.1 — keep your AI on task in long sessions, with a 4-view 5-language workbench.**<br>
+> **DeepSeek Harness (DSH) plugin for Resido 0.5.2 — keep your AI on task in long sessions, with a 4-view 5-language workbench.**<br>
 > Pure **Node.js ≥ 24** + built-in **`node:sqlite`** (`Schema v12`, `WAL + FTS5`) · **Zero Python subprocesses, zero external npm runtime dependencies**.<br>
 > [30-second demo](https://github.com/ziyingzhishang/resido/blob/main/docs/demo-0.5.1.md) · [DSH 中文使用指南](https://github.com/ziyingzhishang/resido/blob/main/docs/dsh-guide.zh-CN.md) · [DSH Guide (EN)](https://github.com/ziyingzhishang/resido/blob/main/docs/dsh-guide.md) · [Main Docs](https://github.com/ziyingzhishang/resido#readme) · [Core (`@resido/core`)](https://www.npmjs.com/package/@resido/core) · [MCP (`@resido/mcp`)](https://www.npmjs.com/package/@resido/mcp)
 
@@ -53,11 +53,11 @@ Installed and registered automatically with `@resido/dsh` (zero manual preset YA
 - `resido_workset` — Protected constraints + task-relevant recall block for subagents.
 - `resido_result` — Write settled subagent findings back into the parent session's working memory.
 
-### 4. 10 Local HTTP Routes (`/api/resido/v2/*`)
+### 4. 12 Local HTTP Routes (`/api/resido/v2/*`)
 
 All `POST` routes enforce CSRF/Origin protection; all routes also serve backward-compatible `/api/contextledger/v2/*` aliases:
 
-- `GET`: `/sessions`, `/workspace`, `/source`, `/timeline`, `/cockpit`
+- `GET`: `/sessions`, `/workspace`, `/source`, `/timeline`, `/savings`, `/cockpit`, `/live-pulse`
 - `POST`: `/memories`, `/memories/act`, `/memories/undo`, `/actions`
 - `GET|POST`: `/settings`
 
@@ -107,9 +107,9 @@ Runtime configuration and SQLite storage default to **`~/.dsh/resido/data/resido
 
 ## Development & Documentation
 
-- **Frontend build**: Edit modular sources under `src/client/01-constants.js`–`08-workbench.js` (never hand-edit `client.js`), then run `node scripts/build-client.mjs` to regenerate `client.js` with a verified SHA-256 `src-manifest`.
+- **Frontend build**: Edit the 9 modular sources under `src/client/01-constants.js`–`08-workbench.js` (incl. `04-session-cockpit.js`; never hand-edit `client.js`), then run `node scripts/build-client.mjs` to regenerate `client.js` with a verified SHA-256 `src-manifest`.
 - **Host-side edits (`index.js`, `core/`, `lib/`)**: Restart DeepSeek Harness to load updated routes and hooks.
-- **Verification**: Run `npm run check`, `npm test` (25 DSH suites + MCP suite), and `npm run pack:verify` from the monorepo root.
+- **Verification**: Run `npm run check`, `npm test` (45 suites: 4 core + 40 DSH + 1 MCP), and `npm run pack:verify` from the monorepo root.
 - **Full Guides & Historical Dev Archive**:
   - [DeepSeek Harness Guide (EN)](https://github.com/ziyingzhishang/resido/blob/main/docs/dsh-guide.md) · [DSH 中文指南](https://github.com/ziyingzhishang/resido/blob/main/docs/dsh-guide.zh-CN.md)
   - [Architecture Overview](https://github.com/ziyingzhishang/resido/blob/main/docs/architecture.md) · [Changelog](https://github.com/ziyingzhishang/resido/blob/main/CHANGELOG.md)

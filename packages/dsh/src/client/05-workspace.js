@@ -91,6 +91,13 @@
         return () => clearInterval(iv);
       }, [load]);
 
+      useEffect(() => {
+        if (typeof window === "undefined" || typeof window.addEventListener !== "function") return;
+        const onSettingsChanged = () => { load(); };
+        window.addEventListener("resido:settings-changed", onSettingsChanged);
+        return () => { try { window.removeEventListener("resido:settings-changed", onSettingsChanged); } catch {} };
+      }, [load]);
+
       const loadSource = useCallback(async (mem) => {
         const seq = ++srcReqSeqRef.current;
         setSelMem(mem);

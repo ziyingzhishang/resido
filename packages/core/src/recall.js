@@ -15,6 +15,7 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { resolveDataRoot } from "./paths.js";
+import { SETTINGS_BOUNDS, readConfigSection, writeConfigSection } from "./config.js";
 import { isRealUserEvent, isCheckpointEvent, isInternalSystemSession } from "./compact.js";
 import { memorySimilarity, redactSecrets } from "./store.js";
 import { estimateTokens } from "./tokens.js";
@@ -225,54 +226,33 @@ function clampNum(v, fallback, lo, hi) {
   return Math.max(lo, Math.min(hi, n));
 }
 
-const _recallCfgCache = new Map();
-function statSig(p) {
-  try {
-    const st = fs.statSync(p, { bigint: true });
-    return `${st.mtimeNs}:${st.size}:${st.ino}`;
-  } catch {
-    return "missing";
-  }
-}
+const RECALL_LEGACY_SPECS = Object.freeze([{ file: "recall.json", kind: "json" }]);
 
 export function readRecallConfig(bridgeDir) {
-  const root = resolveDataRoot(bridgeDir);
-  const cfgPath = path.join(root, "recall.json");
-  const sig = statSig(cfgPath);
-  const hit = _recallCfgCache.get(root);
-  if (hit && hit.sig === sig) return { ...hit.val };
-
-  let j = {};
-  try {
-    j = JSON.parse(fs.readFileSync(cfgPath, "utf8")) || {};
-  } catch { j = {}; }
-  const val = {
+  const sec = readConfigSection(bridgeDir, "recall", RECALL_LEGACY_SPECS);
+  const j = (sec.raw && typeof sec.raw === "object") ? sec.raw : {};
+  const B = SETTINGS_BOUNDS;
+  return {
     enabled: j.enabled !== false,
-    maxItems: Math.round(clampNum(j.maxItems, DEFAULT_RECALL_CONFIG.maxItems, 1, 10)),
-    maxTokens: Math.round(clampNum(j.maxTokens, DEFAULT_RECALL_CONFIG.maxTokens, 100, 2000)),
-    minScore: clampNum(j.minScore, DEFAULT_RECALL_CONFIG.minScore, 0.10, 0.90),
+    maxItems: Math.round(clampNum(j.maxItems, DEFAULT_RECALL_CONFIG.maxItems, B.recMaxItems[0], B.recMaxItems[1])),
+    maxTokens: Math.round(clampNum(j.maxTokens, DEFAULT_RECALL_CONFIG.maxTokens, B.recMaxTok[0], B.recMaxTok[1])),
+    minScore: clampNum(j.minScore, DEFAULT_RECALL_CONFIG.minScore, B.recMinScore[0] / 100, B.recMinScore[1] / 100),
     dedupeThreshold: clampNum(j.dedupeThreshold, DEFAULT_RECALL_CONFIG.dedupeThreshold, 0.30, 0.98),
   };
-  if (_recallCfgCache.size >= 64) _recallCfgCache.clear();
-  _recallCfgCache.set(root, { sig, val });
-  return { ...val };
 }
 
 export function writeRecallConfig(bridgeDir, patch) {
   const cur = readRecallConfig(bridgeDir);
   const p = (patch && typeof patch === "object") ? patch : {};
+  const B = SETTINGS_BOUNDS;
   const next = {
     enabled: p.enabled !== undefined ? !!p.enabled : cur.enabled,
-    maxItems: Math.round(clampNum(p.maxItems !== undefined ? p.maxItems : cur.maxItems, cur.maxItems, 1, 10)),
-    maxTokens: Math.round(clampNum(p.maxTokens !== undefined ? p.maxTokens : cur.maxTokens, cur.maxTokens, 100, 2000)),
-    minScore: clampNum(p.minScore !== undefined ? p.minScore : cur.minScore, cur.minScore, 0.10, 0.90),
+    maxItems: Math.round(clampNum(p.maxItems !== undefined ? p.maxItems : cur.maxItems, cur.maxItems, B.recMaxItems[0], B.recMaxItems[1])),
+    maxTokens: Math.round(clampNum(p.maxTokens !== undefined ? p.maxTokens : cur.maxTokens, cur.maxTokens, B.recMaxTok[0], B.recMaxTok[1])),
+    minScore: clampNum(p.minScore !== undefined ? p.minScore : cur.minScore, cur.minScore, B.recMinScore[0] / 100, B.recMinScore[1] / 100),
     dedupeThreshold: clampNum(p.dedupeThreshold !== undefined ? p.dedupeThreshold : cur.dedupeThreshold, cur.dedupeThreshold, 0.30, 0.98),
   };
-  const root = resolveDataRoot(bridgeDir);
-  fs.mkdirSync(root, { recursive: true });
-  const cfgPath = path.join(root, "recall.json");
-  fs.writeFileSync(cfgPath, JSON.stringify(next, null, 2) + "\n");
-  _recallCfgCache.set(root, { sig: statSig(cfgPath), val: next });
+  writeConfigSection(bridgeDir, "recall", next, { legacyFile: "recall.json" });
   return { ...next };
 }
 

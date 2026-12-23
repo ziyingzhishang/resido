@@ -1,0 +1,34 @@
+{
+  "maxNewFileLines": 800,
+  "maxEmptyCatches": 234,
+  "fileLineCeilings": {
+    "packages/core/src/execution.js": 1014,
+    "packages/core/src/llm_distill.js": 1420,
+    "packages/core/src/pruner.js": 986,
+    "packages/core/src/snr.js": 1135,
+    "packages/core/src/store_analytics.js": 956,
+    "packages/core/src/store_events.js": 814,
+    "packages/dsh/lib/distill.js": 815,
+    "packages/dsh/lib/gate.js": 920,
+    "packages/dsh/src/client/02-styles.js": 2034,
+    "packages/dsh/src/client/03-utils.js": 1823,
+    "packages/dsh/src/client/04-cockpit.js": 1422,
+    "packages/dsh/src/client/04-session-cockpit.js": 887,
+    "packages/dsh/src/client/05-workspace.js": 881,
+    "packages/dsh/src/client/07-settings.js": 1572,
+    "packages/mcp/lib/handlers.mjs": 1092
+  },
+  "clientHardcodedCjkLines": {
+    "packages/dsh/src/client/01-constants.js": 20,
+    "packages/dsh/src/client/03-utils.js": 27,
+    "packages/dsh/src/client/04-cockpit.js": 101,
+    "packages/dsh/src/client/04-session-cockpit.js": 26,
+    "packages/dsh/src/client/07-settings.js": 1,
+    "packages/dsh/src/client/08-workbench.js": 1
+  },
+  "coreDshCouplingAllowlist": [
+    "packages/core/src/paths.js",
+    "packages/core/src/mustkeep.js",
+    "packages/core/src/compact.js"
+  ]
+}

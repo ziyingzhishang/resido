@@ -8,9 +8,10 @@
 import fs from "node:fs";
 import path from "node:path";
 import { resolveDataRoot } from "./paths.js";
+import { SETTINGS_BOUNDS, readConfigSection, writeConfigSection } from "./config.js";
 import { estimateTokens, evaluateKvMutationRoi, KV_WARM_HIT_THRESHOLD } from "./tokens.js";
 import { computeWindowElasticScale, DEFAULT_CONTEXT_WINDOW } from "./snr.js";
-import { DEFAULT_MEDIA_OFFLOAD_CONFIG } from "./media.js";
+import { DEFAULT_MEDIA_OFFLOAD_CONFIG, inspectEventMedia } from "./media.js";
 import {
   isExecutionToolName,
   extractToolCallsFromEvent,
@@ -92,133 +93,179 @@ function clampRatio(v, fallback, lo, hi) {
 
 function resolveThresholdTokensFromObj(obj, fallbackTok = DEFAULT_PRUNER_CONFIG.thresholdTokens) {
   if (!obj || typeof obj !== "object") return fallbackTok;
+  const B = SETTINGS_BOUNDS.pruneThresh;
   if (obj.thresholdTokens !== undefined && Number.isFinite(Number(obj.thresholdTokens))) {
-    return clampInt(obj.thresholdTokens, fallbackTok, 400, 15000);
+    return clampInt(obj.thresholdTokens, fallbackTok, B[0], B[1]);
   }
   if (obj.thresholdChars !== undefined && Number.isFinite(Number(obj.thresholdChars))) {
-    return clampInt(Math.round(Number(obj.thresholdChars) / 2), fallbackTok, 400, 15000);
+    return clampInt(Math.round(Number(obj.thresholdChars) / 2), fallbackTok, B[0], B[1]);
   }
   return fallbackTok;
 }
 
-const _prunerCfgCache = new Map();
-function statSig(p) {
-  try {
-    const st = fs.statSync(p, { bigint: true });
-    return `${st.mtimeNs}:${st.size}:${st.ino}`;
-  } catch {
-    return "missing";
-  }
-}
+const PRUNER_LEGACY_SPECS = Object.freeze([{ file: "pruner.json", kind: "json" }]);
 
 export function readPrunerConfig(bridgeDir) {
-  const root = resolveDataRoot(bridgeDir);
-  const cfgPath = path.join(root, "pruner.json");
-  const sig = statSig(cfgPath);
-  const hit = _prunerCfgCache.get(root);
-  if (hit && hit.sig === sig) {
-    return { ...hit.val, toolClassOverrides: { ...hit.val.toolClassOverrides } };
-  }
-  let j = {};
-  try {
-    j = JSON.parse(fs.readFileSync(cfgPath, "utf8")) || {};
-  } catch { j = {}; }
+  const sec = readConfigSection(bridgeDir, "pruner", PRUNER_LEGACY_SPECS);
+  const j = (sec.raw && typeof sec.raw === "object") ? sec.raw : {};
+  const B = SETTINGS_BOUNDS;
   const thresholdTokens = resolveThresholdTokensFromObj(j, DEFAULT_PRUNER_CONFIG.thresholdTokens);
   const thresholdChars = (j.thresholdChars !== undefined && j.thresholdTokens === undefined)
-    ? clampInt(j.thresholdChars, DEFAULT_PRUNER_CONFIG.thresholdChars, 800, 30000)
-    : clampInt(thresholdTokens * 2, DEFAULT_PRUNER_CONFIG.thresholdChars, 800, 30000);
-  const waterlineBulkRatio = clampRatio(j.waterlineBulkRatio, DEFAULT_PRUNER_CONFIG.waterlineBulkRatio, 0.15, 0.70);
+    ? clampInt(j.thresholdChars, DEFAULT_PRUNER_CONFIG.thresholdChars, B.pruneThresh[0] * 2, B.pruneThresh[1] * 2)
+    : clampInt(thresholdTokens * 2, DEFAULT_PRUNER_CONFIG.thresholdChars, B.pruneThresh[0] * 2, B.pruneThresh[1] * 2);
+  const waterlineBulkRatio = clampRatio(j.waterlineBulkRatio, DEFAULT_PRUNER_CONFIG.waterlineBulkRatio, B.waterlineBulkPct[0] / 100, B.waterlineBulkPct[1] / 100);
   const waterlineHighValueRatio = Math.max(
     waterlineBulkRatio,
-    clampRatio(j.waterlineHighValueRatio, DEFAULT_PRUNER_CONFIG.waterlineHighValueRatio, 0.25, 0.85)
+    clampRatio(j.waterlineHighValueRatio, DEFAULT_PRUNER_CONFIG.waterlineHighValueRatio, B.waterlineHighPct[0] / 100, B.waterlineHighPct[1] / 100)
   );
-  const val = {
+  return {
     enabled: j.enabled !== false,
     minStep: clampInt(j.minStep, DEFAULT_PRUNER_CONFIG.minStep, 2, 30),
-    keepRecentToolResults: clampInt(j.keepRecentToolResults, DEFAULT_PRUNER_CONFIG.keepRecentToolResults, 1, 16),
+    keepRecentToolResults: clampInt(j.keepRecentToolResults, DEFAULT_PRUNER_CONFIG.keepRecentToolResults, B.pruneKeep[0], B.pruneKeep[1]),
     thresholdTokens,
     thresholdChars,
     executionPlanProtect: j.executionPlanProtect !== false,
     planArtifactMaxTokens: clampInt(j.planArtifactMaxTokens, DEFAULT_PRUNER_CONFIG.planArtifactMaxTokens, 200, 2000),
     headChars: clampInt(j.headChars, DEFAULT_PRUNER_CONFIG.headChars, 100, 4000),
     tailChars: clampInt(j.tailChars, DEFAULT_PRUNER_CONFIG.tailChars, 100, 4000),
-    triggerNoiseTokens: clampInt(j.triggerNoiseTokens, DEFAULT_PRUNER_CONFIG.triggerNoiseTokens, 2000, 80000),
+    triggerNoiseTokens: clampInt(j.triggerNoiseTokens, DEFAULT_PRUNER_CONFIG.triggerNoiseTokens, B.pruneNoise[0], B.pruneNoise[1]),
     waterlineBulkRatio,
     waterlineHighValueRatio,
     toolClassOverrides: normalizeToolClassOverrides(j.toolClassOverrides),
     minIntervalMs: clampInt(j.minIntervalMs, DEFAULT_PRUNER_CONFIG.minIntervalMs, 0, 300000),
     imageOffloadEnabled: j.imageOffloadEnabled !== false,
-    keepRecentToolImages: clampInt(j.keepRecentToolImages, DEFAULT_PRUNER_CONFIG.keepRecentToolImages, 0, 16),
-    imageOffloadMinTokens: clampInt(j.imageOffloadMinTokens, DEFAULT_PRUNER_CONFIG.imageOffloadMinTokens, 500, 50000),
-    imageOffloadMinCount: clampInt(j.imageOffloadMinCount, DEFAULT_PRUNER_CONFIG.imageOffloadMinCount, 1, 32),
+    keepRecentToolImages: clampInt(j.keepRecentToolImages, DEFAULT_PRUNER_CONFIG.keepRecentToolImages, B.imgKeepRecent[0], B.imgKeepRecent[1]),
+    imageOffloadMinTokens: clampInt(j.imageOffloadMinTokens, DEFAULT_PRUNER_CONFIG.imageOffloadMinTokens, B.imgMinTokens[0], B.imgMinTokens[1]),
+    imageOffloadMinCount: clampInt(j.imageOffloadMinCount, DEFAULT_PRUNER_CONFIG.imageOffloadMinCount, B.imgMinCount[0], B.imgMinCount[1]),
     kvGateEnabled: j.kvGateEnabled !== false,
     kvPressureBypassRatio: clampRatio(j.kvPressureBypassRatio, DEFAULT_PRUNER_CONFIG.kvPressureBypassRatio, 0.20, 0.70),
     kvMaxBreakEvenSteps: clampInt(j.kvMaxBreakEvenSteps, DEFAULT_PRUNER_CONFIG.kvMaxBreakEvenSteps, 1, 30),
     kvBypassNoiseTokens: clampInt(j.kvBypassNoiseTokens, DEFAULT_PRUNER_CONFIG.kvBypassNoiseTokens, 12000, 120000),
     drainBulkOnPrune: j.drainBulkOnPrune !== false,
   };
-  if (_prunerCfgCache.size >= 64) _prunerCfgCache.clear();
-  _prunerCfgCache.set(root, { sig, val });
-  return { ...val, toolClassOverrides: { ...val.toolClassOverrides } };
 }
 
 export function writePrunerConfig(bridgeDir, patch) {
   const cur = readPrunerConfig(bridgeDir);
   const p = (patch && typeof patch === "object") ? patch : {};
+  const B = SETTINGS_BOUNDS;
   let thresholdTokens = cur.thresholdTokens;
   let thresholdChars = cur.thresholdChars;
   if (p.thresholdTokens !== undefined && Number.isFinite(Number(p.thresholdTokens))) {
-    thresholdTokens = clampInt(p.thresholdTokens, cur.thresholdTokens, 400, 15000);
-    thresholdChars = clampInt(thresholdTokens * 2, cur.thresholdChars, 800, 30000);
+    thresholdTokens = clampInt(p.thresholdTokens, cur.thresholdTokens, B.pruneThresh[0], B.pruneThresh[1]);
+    thresholdChars = clampInt(thresholdTokens * 2, cur.thresholdChars, B.pruneThresh[0] * 2, B.pruneThresh[1] * 2);
   } else if (p.thresholdChars !== undefined && Number.isFinite(Number(p.thresholdChars))) {
-    thresholdChars = clampInt(p.thresholdChars, cur.thresholdChars, 800, 30000);
-    thresholdTokens = clampInt(Math.round(thresholdChars / 2), cur.thresholdTokens, 400, 15000);
+    thresholdChars = clampInt(p.thresholdChars, cur.thresholdChars, B.pruneThresh[0] * 2, B.pruneThresh[1] * 2);
+    thresholdTokens = clampInt(Math.round(thresholdChars / 2), cur.thresholdTokens, B.pruneThresh[0], B.pruneThresh[1]);
   }
-  const nextBulkRatio = clampRatio(p.waterlineBulkRatio !== undefined ? p.waterlineBulkRatio : cur.waterlineBulkRatio, cur.waterlineBulkRatio, 0.15, 0.70);
+  const nextBulkRatio = clampRatio(p.waterlineBulkRatio !== undefined ? p.waterlineBulkRatio : cur.waterlineBulkRatio, cur.waterlineBulkRatio, B.waterlineBulkPct[0] / 100, B.waterlineBulkPct[1] / 100);
   const nextHighRatio = Math.max(
     nextBulkRatio,
-    clampRatio(p.waterlineHighValueRatio !== undefined ? p.waterlineHighValueRatio : cur.waterlineHighValueRatio, cur.waterlineHighValueRatio, 0.25, 0.85)
+    clampRatio(p.waterlineHighValueRatio !== undefined ? p.waterlineHighValueRatio : cur.waterlineHighValueRatio, cur.waterlineHighValueRatio, B.waterlineHighPct[0] / 100, B.waterlineHighPct[1] / 100)
   );
   const next = {
     enabled: p.enabled !== undefined ? !!p.enabled : cur.enabled,
     minStep: clampInt(p.minStep !== undefined ? p.minStep : cur.minStep, cur.minStep, 2, 30),
-    keepRecentToolResults: clampInt(p.keepRecentToolResults !== undefined ? p.keepRecentToolResults : cur.keepRecentToolResults, cur.keepRecentToolResults, 1, 16),
+    keepRecentToolResults: clampInt(p.keepRecentToolResults !== undefined ? p.keepRecentToolResults : cur.keepRecentToolResults, cur.keepRecentToolResults, B.pruneKeep[0], B.pruneKeep[1]),
     thresholdTokens,
     thresholdChars,
     executionPlanProtect: p.executionPlanProtect !== undefined ? !!p.executionPlanProtect : cur.executionPlanProtect,
     planArtifactMaxTokens: clampInt(p.planArtifactMaxTokens !== undefined ? p.planArtifactMaxTokens : cur.planArtifactMaxTokens, cur.planArtifactMaxTokens, 200, 2000),
     headChars: clampInt(p.headChars !== undefined ? p.headChars : cur.headChars, cur.headChars, 100, 4000),
     tailChars: clampInt(p.tailChars !== undefined ? p.tailChars : cur.tailChars, cur.tailChars, 100, 4000),
-    triggerNoiseTokens: clampInt(p.triggerNoiseTokens !== undefined ? p.triggerNoiseTokens : cur.triggerNoiseTokens, cur.triggerNoiseTokens, 2000, 80000),
+    triggerNoiseTokens: clampInt(p.triggerNoiseTokens !== undefined ? p.triggerNoiseTokens : cur.triggerNoiseTokens, cur.triggerNoiseTokens, B.pruneNoise[0], B.pruneNoise[1]),
     waterlineBulkRatio: nextBulkRatio,
     waterlineHighValueRatio: nextHighRatio,
     toolClassOverrides: p.toolClassOverrides !== undefined ? normalizeToolClassOverrides(p.toolClassOverrides) : cur.toolClassOverrides,
     minIntervalMs: clampInt(p.minIntervalMs !== undefined ? p.minIntervalMs : cur.minIntervalMs, cur.minIntervalMs, 0, 300000),
     imageOffloadEnabled: p.imageOffloadEnabled !== undefined ? !!p.imageOffloadEnabled : cur.imageOffloadEnabled,
-    keepRecentToolImages: clampInt(p.keepRecentToolImages !== undefined ? p.keepRecentToolImages : cur.keepRecentToolImages, cur.keepRecentToolImages, 0, 16),
-    imageOffloadMinTokens: clampInt(p.imageOffloadMinTokens !== undefined ? p.imageOffloadMinTokens : cur.imageOffloadMinTokens, cur.imageOffloadMinTokens, 500, 50000),
-    imageOffloadMinCount: clampInt(p.imageOffloadMinCount !== undefined ? p.imageOffloadMinCount : cur.imageOffloadMinCount, cur.imageOffloadMinCount, 1, 32),
+    keepRecentToolImages: clampInt(p.keepRecentToolImages !== undefined ? p.keepRecentToolImages : cur.keepRecentToolImages, cur.keepRecentToolImages, B.imgKeepRecent[0], B.imgKeepRecent[1]),
+    imageOffloadMinTokens: clampInt(p.imageOffloadMinTokens !== undefined ? p.imageOffloadMinTokens : cur.imageOffloadMinTokens, cur.imageOffloadMinTokens, B.imgMinTokens[0], B.imgMinTokens[1]),
+    imageOffloadMinCount: clampInt(p.imageOffloadMinCount !== undefined ? p.imageOffloadMinCount : cur.imageOffloadMinCount, cur.imageOffloadMinCount, B.imgMinCount[0], B.imgMinCount[1]),
     kvGateEnabled: p.kvGateEnabled !== undefined ? !!p.kvGateEnabled : cur.kvGateEnabled,
     kvPressureBypassRatio: clampRatio(p.kvPressureBypassRatio !== undefined ? p.kvPressureBypassRatio : cur.kvPressureBypassRatio, cur.kvPressureBypassRatio, 0.20, 0.70),
     kvMaxBreakEvenSteps: clampInt(p.kvMaxBreakEvenSteps !== undefined ? p.kvMaxBreakEvenSteps : cur.kvMaxBreakEvenSteps, cur.kvMaxBreakEvenSteps, 1, 30),
     kvBypassNoiseTokens: clampInt(p.kvBypassNoiseTokens !== undefined ? p.kvBypassNoiseTokens : cur.kvBypassNoiseTokens, cur.kvBypassNoiseTokens, 12000, 120000),
     drainBulkOnPrune: p.drainBulkOnPrune !== undefined ? !!p.drainBulkOnPrune : cur.drainBulkOnPrune,
   };
-  const root = resolveDataRoot(bridgeDir);
-  fs.mkdirSync(root, { recursive: true });
-  const cfgPath = path.join(root, "pruner.json");
-  fs.writeFileSync(cfgPath, JSON.stringify(next, null, 2) + "\n");
-  _prunerCfgCache.set(root, { sig: statSig(cfgPath), val: next });
+  writeConfigSection(bridgeDir, "pruner", next, { legacyFile: "pruner.json" });
   return { ...next, toolClassOverrides: { ...next.toolClassOverrides } };
+}
+
+function measureEventNodeTokens(ev, msgC) {
+  let tok = measureBlocksTokens(msgC);
+  if (Array.isArray(msgC)) {
+    for (const b of msgC) {
+      if (!b || typeof b !== "object") continue;
+      if (b.type === "tool-call" || b.type === "tool_call" || b.type === "tool_use" || b.type === "function_call") {
+        const argRaw = b.input !== undefined
+          ? b.input
+          : (b.arguments !== undefined
+              ? b.arguments
+              : (b.args !== undefined ? b.args : (b.function && b.function.arguments)));
+        if (argRaw !== undefined) {
+          const argStr = typeof argRaw === "string" ? argRaw : (() => { try { return JSON.stringify(argRaw); } catch { return ""; } })();
+          if (argStr) tok += estimateTokens(argStr);
+        }
+      } else if (b.type === "thinking" || b.type === "reasoning" || b.type === "redacted_thinking") {
+        const thTxt = typeof b.thinking === "string" ? b.thinking : (typeof b.text === "string" ? b.text : (typeof b.content === "string" ? b.content : ""));
+        if (thTxt) tok += estimateTokens(thTxt);
+      }
+    }
+  }
+  try {
+    const media = inspectEventMedia(ev);
+    if (media && media.activeVisionTokens > 0) tok += media.activeVisionTokens;
+  } catch { /* ignore */ }
+  return tok;
+}
+
+/** 码点安全的局部头尾切片（避免对 200KB+ 大字符串整串 Array.from() 分配巨型临时数组）。 */
+function sliceHeadCodePoints(str, n) {
+  let idx = 0;
+  let count = 0;
+  while (idx < str.length && count < n) {
+    const code = str.codePointAt(idx);
+    idx += code > 0xFFFF ? 2 : 1;
+    count += 1;
+  }
+  return str.slice(0, idx);
+}
+function sliceTailCodePoints(str, n) {
+  let idx = str.length;
+  let count = 0;
+  while (idx > 0 && count < n) {
+    const prev = str.charCodeAt(idx - 1);
+    if (prev >= 0xDC00 && prev <= 0xDFFF && idx >= 2) {
+      const lead = str.charCodeAt(idx - 2);
+      if (lead >= 0xD800 && lead <= 0xDBFF) { idx -= 2; count += 1; continue; }
+    }
+    idx -= 1;
+    count += 1;
+  }
+  return str.slice(idx);
+}
+function countCodePoints(str) {
+  if (!str) return 0;
+  let count = 0;
+  for (let i = 0; i < str.length; i++) {
+    const c = str.charCodeAt(i);
+    if (c >= 0xD800 && c <= 0xDBFF && i + 1 < str.length) {
+      const n = str.charCodeAt(i + 1);
+      if (n >= 0xDC00 && n <= 0xDFFF) i += 1;
+    }
+    count += 1;
+  }
+  return count;
 }
 
 function measureBlocksChars(blocks) {
   let chars = 0;
-  if (typeof blocks === "string") return Array.from(blocks).length;
+  if (typeof blocks === "string") return countCodePoints(blocks);
   if (!Array.isArray(blocks)) return 0;
   for (const b of blocks) {
     if (b && b.type === "text" && typeof b.text === "string") {
-      chars += Array.from(b.text).length;
+      chars += countCodePoints(b.text);
     }
   }
   return chars;
@@ -386,7 +433,9 @@ export function classifyToolResult({ toolName = "", filePath = "", text = "", ov
   if (looksLikePlanDocumentText(text)) {
     return TOOL_CLASS.PLAN_ARTIFACT;
   }
-  if (HIGH_SIGNAL_TOOL_RE.test(name) || HIGH_SIGNAL_TEXT_RE.test(String(text || "").slice(0, 6000))) {
+  const rawTxt = String(text || "");
+  const errSample = rawTxt.length <= 10000 ? rawTxt : (rawTxt.slice(0, 4000) + "\n" + rawTxt.slice(-6000));
+  if (HIGH_SIGNAL_TOOL_RE.test(name) || HIGH_SIGNAL_TEXT_RE.test(errSample)) {
     return TOOL_CLASS.HIGH_SIGNAL;
   }
   return TOOL_CLASS.BULK;
@@ -519,9 +568,8 @@ export function pruneToolContent(blocks, seq, cfg = DEFAULT_PRUNER_CONFIG) {
   const marker = `\n\n${CL_PRUNE_MARKER_PREFIX} · 原始 seq=${seq} · 省 ~${savedTok} tok · 完整日志已留档可按需重读]\n\n`;
 
   if (typeof blocks === "string") {
-    const pts = Array.from(blocks);
-    const out = pts.slice(0, headChars).join("") + marker + pts.slice(Math.max(headChars, pts.length - tailChars)).join("");
-    const afterChars = Array.from(out).length;
+    const out = sliceHeadCodePoints(blocks, headChars) + marker + sliceTailCodePoints(blocks, tailChars);
+    const afterChars = countCodePoints(out);
     if (afterChars >= totalChars) return null;
     return { content: out, charsBefore: totalChars, charsAfter: afterChars, origTok, afterTok: estimateTokens(out), strategy: "head-tail" };
   }
@@ -538,15 +586,18 @@ export function pruneToolContent(blocks, seq, cfg = DEFAULT_PRUNER_CONFIG) {
       pruned.push(block);
       continue;
     }
-    const pts = Array.from(block.text);
+    const bLen = countCodePoints(block.text);
     const bStart = consumed;
-    const bEnd = bStart + pts.length;
-    const hEnd = Math.min(pts.length, Math.max(0, removedStart - bStart));
-    const tStart = Math.min(pts.length, Math.max(0, removedEnd - bStart));
+    const bEnd = bStart + bLen;
+    const hEnd = Math.min(bLen, Math.max(0, removedStart - bStart));
+    const tStart = Math.min(bLen, Math.max(0, removedEnd - bStart));
     const intersects = bStart < removedEnd && bEnd > removedStart;
     const insMarker = (intersects && !markerInserted) ? marker : "";
     if (insMarker) markerInserted = true;
-    const text = pts.slice(0, hEnd).join("") + insMarker + pts.slice(tStart).join("");
+    const headPart = hEnd > 0 ? sliceHeadCodePoints(block.text, hEnd) : "";
+    const tailCount = bLen - tStart;
+    const tailPart = tailCount > 0 ? sliceTailCodePoints(block.text, tailCount) : "";
+    const text = headPart + insMarker + tailPart;
     if (text.length > 0) pruned.push({ ...block, text });
     consumed = bEnd;
   }
@@ -600,6 +651,7 @@ export function selectPrunableToolResults(session, cfg = DEFAULT_PRUNER_CONFIG) 
     surfaceTokens: 0,
     suffixFrom: [],
     protectedPlanCount: 0,
+    reReadExemptCount: 0,
     supersededCount: 0,
     planArtifactCount: 0,
   };
@@ -623,8 +675,14 @@ export function selectPrunableToolResults(session, cfg = DEFAULT_PRUNER_CONFIG) 
     const e = evs[i];
     if (!e) continue;
     const d = e.data || {};
-    const msgC = (d.message && d.message.content) ?? d.content ?? d.text ?? "";
-    const nt = measureBlocksTokens(msgC);
+    let msgC = (d.message && d.message.content) ?? d.content ?? d.text ?? "";
+    if ((!msgC || (Array.isArray(msgC) && msgC.length === 0)) && deriveMessage) {
+      try {
+        const dm = deriveMessage(e);
+        if (dm && dm.content !== undefined) msgC = dm.content;
+      } catch { /* fallback */ }
+    }
+    const nt = measureEventNodeTokens(e, msgC);
     nodeTokens[i] = nt;
     surfaceTokens += nt;
     if (e.type === "assistant/message") {
@@ -673,6 +731,7 @@ export function selectPrunableToolResults(session, cfg = DEFAULT_PRUNER_CONFIG) 
   const candidates = [];
   let reclaimableTokens = 0;
   let protectedPlanCount = 0;
+  let reReadExemptCount = 0;
   let supersededCount = 0;
   let planArtifactCount = 0;
 
@@ -689,6 +748,12 @@ export function selectPrunableToolResults(session, cfg = DEFAULT_PRUNER_CONFIG) 
     const callInfo = srcMeta.callId ? callById.get(srcMeta.callId) : null;
     const toolName = srcMeta.toolName || (callInfo && callInfo.name) || "";
     const filePath = callInfo ? extractFilePathFromCallInput(callInfo.input) : "";
+    // Wave A 闭环：本轮刚触发过 Re-read Miss 的路径免剪保护，杜绝二次误杀
+    const normExemptFp = normalizeReReadPath(filePath);
+    if (normExemptFp && c.exemptPaths instanceof Set && c.exemptPaths.has(normExemptFp)) {
+      reReadExemptCount += 1;
+      continue;
+    }
     const plainText = blocksToPlainText(extracted.content);
     const toolClass = classifyToolResult({ toolName, filePath, text: plainText, overrides });
 
@@ -745,6 +810,7 @@ export function selectPrunableToolResults(session, cfg = DEFAULT_PRUNER_CONFIG) 
     surfaceTokens,
     suffixFrom,
     protectedPlanCount,
+    reReadExemptCount,
     supersededCount,
     planArtifactCount,
   };
@@ -760,11 +826,12 @@ export function planPruneBatch(sel, cfg = DEFAULT_PRUNER_CONFIG) {
   const candidates = Array.isArray(sel && sel.candidates) ? sel.candidates : [];
   const reclaimableTokens = Number(sel && sel.reclaimableTokens) || 0;
   const protectedPlanCount = Number(sel && sel.protectedPlanCount) || 0;
+  const reReadExemptCount = Number(sel && sel.reReadExemptCount) || 0;
   const supersededCount = Number(sel && sel.supersededCount) || 0;
   const planArtifactCount = Number(sel && sel.planArtifactCount) || 0;
 
   if (!candidates.length) {
-    return { shouldPrune: false, reason: "no-candidates", selected: [], protectedPlanCount, supersededCount, planArtifactCount };
+    return { shouldPrune: false, reason: "no-candidates", selected: [], protectedPlanCount, reReadExemptCount, supersededCount, planArtifactCount };
   }
   if (reclaimableTokens < c.triggerNoiseTokens) {
     return {
@@ -774,6 +841,7 @@ export function planPruneBatch(sel, cfg = DEFAULT_PRUNER_CONFIG) {
       candidateCount: candidates.length,
       reclaimableTokens,
       protectedPlanCount,
+      reReadExemptCount,
       supersededCount,
       planArtifactCount,
     };
@@ -792,17 +860,43 @@ export function planPruneBatch(sel, cfg = DEFAULT_PRUNER_CONFIG) {
   let stoppedAtWaterline = false;
   let activeWaterlineTarget = bulkWaterline;
 
-  for (const item of candidates) {
-    const isSuperseded = item.pruned && item.pruned.strategy === "superseded-execution";
-    const isHighValue = item.toolClass === TOOL_CLASS.HIGH_SIGNAL || item.toolClass === TOOL_CLASS.PLAN_ARTIFACT;
-    const targetLine = isHighValue ? hvWaterline : bulkWaterline;
-    if (!isSuperseded && selected.length > 0 && remainingNoise <= targetLine) {
-      stoppedAtWaterline = true;
-      activeWaterlineTarget = targetLine;
-      break;
+  if (warmKvActive && c.drainBulkOnPrune !== false) {
+    // Wave A 修复：热缓存单趟排空时，先独立排空全部 BULK 与 superseded-execution（不被排在前面的旧 HIGH_SIGNAL 提前 break 截断）
+    const selectedSet = new Set();
+    for (const item of candidates) {
+      const isSuperseded = item.pruned && item.pruned.strategy === "superseded-execution";
+      const isHighValue = item.toolClass === TOOL_CLASS.HIGH_SIGNAL || item.toolClass === TOOL_CLASS.PLAN_ARTIFACT;
+      if (isSuperseded || !isHighValue) {
+        selected.push(item);
+        selectedSet.add(item);
+        remainingNoise = Math.max(0, remainingNoise - item.savedTok);
+      }
     }
-    selected.push(item);
-    remainingNoise = Math.max(0, remainingNoise - item.savedTok);
+    for (const item of candidates) {
+      if (selectedSet.has(item)) continue;
+      if (selected.length > 0 && remainingNoise <= hvWaterline) {
+        stoppedAtWaterline = true;
+        activeWaterlineTarget = hvWaterline;
+        break;
+      }
+      selected.push(item);
+      selectedSet.add(item);
+      remainingNoise = Math.max(0, remainingNoise - item.savedTok);
+    }
+    selected.sort((a, b) => (a.utility - b.utility) || (a.seq - b.seq));
+  } else {
+    for (const item of candidates) {
+      const isSuperseded = item.pruned && item.pruned.strategy === "superseded-execution";
+      const isHighValue = item.toolClass === TOOL_CLASS.HIGH_SIGNAL || item.toolClass === TOOL_CLASS.PLAN_ARTIFACT;
+      const targetLine = isHighValue ? hvWaterline : bulkWaterline;
+      if (!isSuperseded && selected.length > 0 && remainingNoise <= targetLine) {
+        stoppedAtWaterline = true;
+        activeWaterlineTarget = targetLine;
+        break;
+      }
+      selected.push(item);
+      remainingNoise = Math.max(0, remainingNoise - item.savedTok);
+    }
   }
 
   if (warmKvActive && selected.length > 0) {
@@ -842,6 +936,7 @@ export function planPruneBatch(sel, cfg = DEFAULT_PRUNER_CONFIG) {
           candidateCount: candidates.length,
           reclaimableTokens,
           protectedPlanCount,
+          reReadExemptCount,
           supersededCount,
           planArtifactCount,
         };
@@ -849,6 +944,10 @@ export function planPruneBatch(sel, cfg = DEFAULT_PRUNER_CONFIG) {
     }
   }
 
+  const finalSelectedSet = new Set(selected);
+  const deferredHighValueCount = candidates.filter(
+    (it) => !finalSelectedSet.has(it) && (it.toolClass === TOOL_CLASS.HIGH_SIGNAL || it.toolClass === TOOL_CLASS.PLAN_ARTIFACT)
+  ).length;
   return {
     shouldPrune: selected.length > 0,
     reason: selected.length > 0 ? "ready" : "no-candidates",
@@ -857,10 +956,9 @@ export function planPruneBatch(sel, cfg = DEFAULT_PRUNER_CONFIG) {
     waterlineTargetTokens: activeWaterlineTarget,
     remainingNoiseAfter: remainingNoise,
     deferredCount: Math.max(0, candidates.length - selected.length),
-    deferredHighValueCount: candidates.slice(selected.length).filter(
-      (it) => it.toolClass === TOOL_CLASS.HIGH_SIGNAL || it.toolClass === TOOL_CLASS.PLAN_ARTIFACT
-    ).length,
+    deferredHighValueCount,
     protectedPlanCount,
+    reReadExemptCount,
     supersededCount,
     planArtifactCount,
   };

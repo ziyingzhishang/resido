@@ -25,9 +25,9 @@ import {
   planPruneBatch,
 } from "@resido/core/pruner";
 import { gateState, sessionGateCheck } from "../core/tools.js";
-import { defaultSessionFile } from "./distill.js";
+import { defaultSessionFile, resolveContextWindow } from "./distill.js";
 import { isInternalSystemSession } from "./compact.js";
-import { KV_WARM_HIT_THRESHOLD } from "./tokens.js";
+import { KV_WARM_HIT_THRESHOLD, evaluateKvMutationRoi, estimateTokens } from "./tokens.js";
 import { measureSpanSnr, measureSurfaceUsage, DEFAULT_CONTEXT_WINDOW } from "./snr.js";
 import { selectOffloadableToolImagesFromEvents } from "./media.js";
 
@@ -105,6 +105,8 @@ export function pruneConsumedToolResults(session, cfg = DEFAULT_PRUNER_CONFIG) {
     protectedPlanCount,
   } = plan;
 
+  const snrBefore = c.measureSnr ? measureSessionSurfaceSnr(session) : null;
+
   let count = 0;
   let beforeTokens = 0;
   let afterTokens = 0;
@@ -169,6 +171,7 @@ export function pruneConsumedToolResults(session, cfg = DEFAULT_PRUNER_CONFIG) {
     deferredCount,
     deferredHighValueCount,
     utilityRange,
+    ...(snrBefore !== null ? { snrBefore } : {}),
     durationMs: Number((performance.now() - t0).toFixed(2)),
   };
 }
@@ -193,7 +196,7 @@ export function selectOffloadableToolImages(session, cfg = DEFAULT_PRUNER_CONFIG
 /**
  * v0.3：复用 DSH 原生 `image/offload` 投影协议批量卸载旧工具截图像素（零消息重写、原图永久留存附件库）。
  */
-export function offloadConsumedToolImages(session, cfg = DEFAULT_PRUNER_CONFIG) {
+export function offloadConsumedToolImages(session, cfg = DEFAULT_PRUNER_CONFIG, opts = {}) {
   const t0 = performance.now();
   const c = { ...DEFAULT_PRUNER_CONFIG, ...(cfg || {}) };
   if (!c.imageOffloadEnabled) {
@@ -202,7 +205,9 @@ export function offloadConsumedToolImages(session, cfg = DEFAULT_PRUNER_CONFIG) 
   if (!session || typeof session.append !== "function") {
     return { offloaded: false, reason: "no-session-append", imageCount: 0, targetCount: 0, savedTokens: 0, seqs: [], durationMs: 0 };
   }
-  const sel = selectOffloadableToolImages(session, c);
+  const sel = (opts && opts.preselected && typeof opts.preselected === "object")
+    ? opts.preselected
+    : selectOffloadableToolImages(session, c);
   if (!sel.shouldOffload || !sel.targets.length) {
     return {
       offloaded: false,
@@ -252,6 +257,8 @@ export function createIntraTurnPruner(opts) {
     gateStateFn = gateState,
     sessionGateFn = sessionGateCheck,
     sessionFileFn = defaultSessionFile,
+    pressureFn = null,
+    getLastFoldAtFn = null,
     isDistillActiveFn = null,
     now = () => Date.now(),
     log = () => {},
@@ -260,6 +267,7 @@ export function createIntraTurnPruner(opts) {
   const lastPruneAtBySid = new Map();
   const lastImgOffloadAtBySid = new Map();
   const recentPrunesBySid = new Map();
+  const reReadExemptBySid = new Map();
 
   async function middleware(payload, next) {
     try {
@@ -268,6 +276,9 @@ export function createIntraTurnPruner(opts) {
       const step = Number(payload && payload.step);
       const session = payload && payload.agent && payload.agent.session;
       const sid = String((session && (session.id || session.sessionId)) || "");
+      if (sid && Number.isFinite(step) && step <= 1) {
+        reReadExemptBySid.delete(sid);
+      }
       if (!Number.isFinite(step) || step < cfg.minStep) {
         if (sid && Number.isFinite(step) && recentPrunesBySid.has(sid)) {
           const prev = recentPrunesBySid.get(sid);
@@ -285,9 +296,21 @@ export function createIntraTurnPruner(opts) {
         const det = detectReReadMisses(session, tracked, step, 3);
         if (det.remaining.length > 0) recentPrunesBySid.set(sid, det.remaining);
         else recentPrunesBySid.delete(sid);
-        if (det.hits.length > 0 && store && typeof store.recordReReadMiss === "function") {
+        if (det.hits.length > 0) {
+          let exSet = reReadExemptBySid.get(sid);
+          if (!exSet) {
+            if (reReadExemptBySid.size >= 128) {
+              const oldestSid = reReadExemptBySid.keys().next().value;
+              if (oldestSid !== undefined) reReadExemptBySid.delete(oldestSid);
+            }
+            exSet = new Set();
+            reReadExemptBySid.set(sid, exSet);
+          }
           for (const h of det.hits) {
-            try { store.recordReReadMiss(h.checkpointId, 1); } catch { /* ignore */ }
+            if (h.path && exSet.size < 16) exSet.add(normalizeReReadPath(h.path));
+            if (store && typeof store.recordReReadMiss === "function") {
+              try { store.recordReReadMiss(h.checkpointId, 1); } catch { /* ignore */ }
+            }
           }
           log(`intra-turn-prune: re-read miss detected sid=${sid.slice(0, 12)} count=${det.hits.length} paths=${det.hits.map((h) => h.path).join(",")}`);
         }
@@ -306,31 +329,42 @@ export function createIntraTurnPruner(opts) {
       let liveCacheHitRatio = null;
       let livePressureRatio = null;
       let liveContextWindow = 0;
+      let surfUsageTokens = 0;
       try {
+        const winRes = resolveContextWindow(session, pressureFn);
+        liveContextWindow = Number(winRes && winRes.contextWindow)
+          || Number((payload && payload.agent && payload.agent.contextWindow) || 0);
         const surfNodes = Array.from((session && session.surface && session.surface.nodes) || []);
         if (surfNodes.length > 0) {
           const evAtSurf = (s) => { try { return session.eventAt(s); } catch { return undefined; } };
           const usage = measureSurfaceUsage(surfNodes, evAtSurf);
           if (usage && usage.found) {
+            surfUsageTokens = Number(usage.totalTokens) || 0;
             liveCacheHitRatio = (usage.recentPeakCacheHitRatio !== null && usage.cacheHitRatio !== null)
               ? Math.max(usage.cacheHitRatio, usage.recentPeakCacheHitRatio)
               : (usage.cacheHitRatio ?? usage.recentPeakCacheHitRatio);
-            liveContextWindow = Number((payload && payload.agent && payload.agent.contextWindow)
-              || (session && session.contextWindow)
-              || (session && session.header && session.header.contextWindow)
-              || 0);
-            if (liveContextWindow > 0 && usage.totalTokens > 0) {
-              livePressureRatio = usage.totalTokens / liveContextWindow;
+            if (liveContextWindow > 0 && surfUsageTokens > 0) {
+              livePressureRatio = surfUsageTokens / liveContextWindow;
             }
           }
         }
       } catch { /* fail-soft */ }
 
+      // Wave A：换页—瘦身联动冷却（消除 sub-turn 换页后 2~4s 内 pruner 二次劈砍前缀的共振）
+      const lastFoldAt = (typeof getLastFoldAtFn === "function") ? (Number(getLastFoldAtFn(sid)) || 0) : 0;
+      const foldCooldownMs = Math.max(Number(cfg.minIntervalMs) || 15000, 60000);
+      if (lastFoldAt > 0 && (tNow - lastFoldAt) >= 0 && (tNow - lastFoldAt) < foldCooldownMs
+          && (livePressureRatio === null || livePressureRatio < 0.70)) {
+        return next();
+      }
+
       let prunedThisStep = false;
       if (cfg.enabled && !(cfg.minIntervalMs > 0 && lastAt > 0 && (tNow - lastAt) < cfg.minIntervalMs)) {
-        const snrBeforePrune = measureSessionSurfaceSnr(session);
+        const exemptPaths = reReadExemptBySid.get(sid) || null;
         const pruneCfg = {
           ...cfg,
+          measureSnr: true,
+          ...(exemptPaths && exemptPaths.size > 0 ? { exemptPaths } : {}),
           ...(liveCacheHitRatio !== null ? { cacheHitRatio: liveCacheHitRatio } : {}),
           ...(livePressureRatio !== null ? { pressureRatio: livePressureRatio } : {}),
           ...(liveContextWindow > 0 ? { contextWindow: liveContextWindow } : {}),
@@ -338,6 +372,7 @@ export function createIntraTurnPruner(opts) {
         const res = pruneConsumedToolResults(session, pruneCfg);
         if (res.pruned) {
           prunedThisStep = true;
+          const snrBeforePrune = res.snrBefore ?? null;
           const snrAfterPrune = measureSessionSurfaceSnr(session);
           if (lastPruneAtBySid.size >= 512 && !lastPruneAtBySid.has(sid)) {
             const oldest = lastPruneAtBySid.keys().next().value;
@@ -409,7 +444,34 @@ export function createIntraTurnPruner(opts) {
         const imgCfg = warmImgWait
           ? { ...cfg, imageOffloadMinCount: Math.max(cfg.imageOffloadMinCount, 4), imageOffloadMinTokens: Math.max(cfg.imageOffloadMinTokens * 2, 6000) }
           : cfg;
-        const imgRes = offloadConsumedToolImages(session, imgCfg);
+        let skipImgKv = false;
+        let preselectedImg = null;
+        if (warmImgWait && (livePressureRatio === null || livePressureRatio < 0.65)) {
+          preselectedImg = selectOffloadableToolImages(session, imgCfg);
+          if (preselectedImg && preselectedImg.shouldOffload && preselectedImg.targets.length > 0) {
+            const nodesNow = Array.from((session && session.surface && session.surface.nodes) || []);
+            const firstSeq = preselectedImg.targets[0].seq;
+            const firstIdx = nodesNow.indexOf(firstSeq);
+            const tailRatio = (nodesNow.length > 0 && firstIdx >= 0)
+              ? Math.max(0.25, (nodesNow.length - firstIdx) / nodesNow.length)
+              : 0.5;
+            const estSuffix = surfUsageTokens > 0
+              ? Math.max(0, Math.round(surfUsageTokens * tailRatio) - preselectedImg.reclaimableVisionTokens)
+              : Math.max(0, preselectedImg.reclaimableVisionTokens);
+            const imgRoi = evaluateKvMutationRoi({
+              invalidatedSuffixTokens: estSuffix,
+              savedTokens: preselectedImg.reclaimableVisionTokens,
+              distillCostTokens: 0,
+              cacheHitRatio: liveCacheHitRatio,
+              isPrune: true,
+            });
+            const maxImgBe = Math.max(1, Number(cfg.kvMaxBreakEvenSteps ?? DEFAULT_PRUNER_CONFIG.kvMaxBreakEvenSteps));
+            if (imgRoi.breakEvenSteps > maxImgBe) skipImgKv = true;
+          }
+        }
+        const imgRes = skipImgKv
+          ? { offloaded: false, reason: "kv-prefix-deferred", imageCount: 0, targetCount: 0, savedTokens: 0, seqs: [], durationMs: 0 }
+          : offloadConsumedToolImages(session, imgCfg, preselectedImg ? { preselected: preselectedImg } : undefined);
         if (imgRes.offloaded) {
           if (lastImgOffloadAtBySid.size >= 512 && !lastImgOffloadAtBySid.has(sid)) {
             const oldest = lastImgOffloadAtBySid.keys().next().value;

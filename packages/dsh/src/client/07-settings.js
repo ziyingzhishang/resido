@@ -102,8 +102,6 @@
       ];
     }
 
-    let activeServerBounds = null;
-
     function getSliderSpec(specKey, boundsOverride = null) {
       const rec = (v) => t("st.tickRec", { val: v });
       const turns = (n) => t("st.tickTurns", { n });
@@ -186,7 +184,7 @@
           ticks: [{ v: 100, l: "100" }, { v: 500, l: rec("500"), rec: true }, { v: 1000, l: "1k" }, { v: 1500, l: "1.5k" }, { v: 2000, l: "2k" }],
         },
         maxShadowImages: {
-          vMin: 1, vMax: 12, cMin: 1, cMax: 24, step: 1,
+          vMin: 1, vMax: 12, cMin: 1, cMax: 32, step: 1,
           ticks: [{ v: 1, l: "1" }, { v: 4, l: rec("4"), rec: true }, { v: 8, l: "8" }, { v: 12, l: "12" }],
         },
         imgKeepRecent: {
@@ -231,7 +229,7 @@
         },
       };
       const base = map[specKey];
-      const b = boundsOverride || activeServerBounds;
+      const b = boundsOverride;
       if (!base || !b || !Array.isArray(b[specKey])) return base;
       const bLo = Number(b[specKey][0]);
       const bHi = Number(b[specKey][1]);
@@ -342,7 +340,7 @@
         keepRecentTurns: clampSettingBound(b, "keepRecentTurns", tr.keepRecentTurns, fb.keepRecentTurns, 1, 6),
         preDistillEnabled: tr.preDistillEnabled !== undefined ? tr.preDistillEnabled !== false : fb.preDistillEnabled,
         subTurnEnabled: tr.subTurnEnabled !== undefined ? tr.subTurnEnabled !== false : fb.subTurnEnabled,
-        maxShadowImages: clampSettingBound(b, "maxShadowImages", tr.maxShadowImages, fb.maxShadowImages, 1, 24),
+        maxShadowImages: clampSettingBound(b, "maxShadowImages", tr.maxShadowImages, fb.maxShadowImages, 1, 32),
         protectUserTurnImages: tr.protectUserTurnImages !== undefined ? tr.protectUserTurnImages !== false : fb.protectUserTurnImages,
         elasticWindowEnabled: tr.elasticWindowEnabled !== undefined ? tr.elasticWindowEnabled !== false : fb.elasticWindowEnabled,
         tailTokenBudget: clampSettingBound(b, "tailTokenBudget", tr.tailTokenBudget, fb.tailTokenBudget, 0, 150000),
@@ -397,8 +395,9 @@
         variant = "default", // "default" | "ok" | "snr" | "cap" | "recall"
         thumbTone = "",
         ariaLabel = "",
+        bounds = null,
       } = props;
-      const spec = getSliderSpec(specKey);
+      const spec = getSliderSpec(specKey, bounds);
       const numVal = Number(value);
       const pct = settingsPctOf(numVal, spec.vMin, spec.vMax);
       const clampedRange = Math.max(spec.vMin, Math.min(spec.vMax, numVal));
@@ -491,9 +490,9 @@
       const {
         specKey, title, badge = null, hint, unit, value, changed = false,
         onChange, variant = "default", thumbTone = "", footer = null, extraBody = null,
-        compactHeader = false,
+        compactHeader = false, bounds = null,
       } = props;
-      const spec = getSliderSpec(specKey);
+      const spec = getSliderSpec(specKey, bounds);
       return h("div", { className: "clst-card" + (changed ? " changed" : "") },
         h("div", { className: "clst-card-hd", style: compactHeader ? { minHeight: "auto" } : undefined },
           h("div", { className: "clst-card-hd-l" },
@@ -514,7 +513,7 @@
             }),
             h("span", { className: "clst-unit" }, unit))),
         extraBody,
-        h(TickSlider, { specKey, value, onChange, variant, thumbTone, ariaLabel: title }),
+        h(TickSlider, { specKey, value, onChange, variant, thumbTone, ariaLabel: title, bounds }),
         footer);
     }
 
@@ -541,7 +540,6 @@
       const snapPruneTimerRef = useRef(null);
 
       const serverBounds = (cfg && cfg.bounds && typeof cfg.bounds === "object") ? cfg.bounds : null;
-      activeServerBounds = serverBounds;
       const effectiveDefaults = useMemo(() => (
         cfg && cfg.defaults ? parseSettingsForm(cfg.defaults, SETTINGS_DEFAULTS, serverBounds) : SETTINGS_DEFAULTS
       ), [cfg, serverBounds]);
@@ -649,7 +647,7 @@
                 keepRecentTurns: cb("keepRecentTurns", form.keepRecentTurns, 1, 6),
                 preDistillEnabled: form.preDistillEnabled,
                 subTurnEnabled: form.subTurnEnabled,
-                maxShadowImages: cb("maxShadowImages", form.maxShadowImages, 1, 24),
+                maxShadowImages: cb("maxShadowImages", form.maxShadowImages, 1, 32),
                 protectUserTurnImages: form.protectUserTurnImages,
                 elasticWindowEnabled: !!form.elasticWindowEnabled,
                 tailTokenBudget: cb("tailTokenBudget", form.tailTokenBudget, 0, 150000),
@@ -863,7 +861,7 @@
                 form.trigMode === "snr"
                   ? [
                       h("div", { key: "snr2", className: "clst-grid" },
-                        h(SliderCard, {
+                        h(SliderCard, { bounds: serverBounds,
                           specKey: "snrPct",
                           title: t("st.trig.snrTitle"),
                           badge: snrBadge,
@@ -878,7 +876,7 @@
                             h("span", { className: "clst-leg" }, h("i", { className: "clst-leg-sw", style: { background: "var(--cl-ok)" } }), t("st.trig.legSig")),
                             h("span", { className: "clst-leg" }, h("i", { className: "clst-leg-sw", style: { background: "var(--cl-warn)" } }), t("st.trig.legNoi"))),
                         }),
-                        h(SliderCard, {
+                        h(SliderCard, { bounds: serverBounds,
                           specKey: "capPct",
                           title: t("st.trig.capTitle"),
                           badge: capBadge,
@@ -899,7 +897,7 @@
                         t("st.trig.rule3"), h("b", null, form.capPct + "%"),
                         t("st.trig.rule4"), h("b", null, form.minGapSec + " " + t("common.unitSec")), t("st.trig.rule5"),
                         form.elasticWindowEnabled ? h("span", { style: { marginLeft: 6, color: "var(--cl-acc)" } }, t("st.trig.ruleElastic")) : null),
-                      h(SliderCard, {
+                      h(SliderCard, { bounds: serverBounds,
                         key: "gap",
                         specKey: "minGapSec",
                         title: t("st.trig.gapTitle"),
@@ -943,16 +941,16 @@
                             h("span", { className: "clv2-pill ck-mono" }, t("st.trig.advTailBudget", { v: form.tailTokenBudget > 0 ? settingsFmtK(form.tailTokenBudget) : t("common.off") })))),
                         snrAdvOpen ? h("div", { className: "clst-adv-bd" },
                           h("div", { className: "clst-grid" },
-                            h(SliderCard, { specKey: "minNoise", title: t("st.field.minNoise"), hint: t("st.trig.minNoiseHint"), unit: "tok", value: form.minNoise, changed: changedKeys.has("minNoise"), onChange: (v) => setField("minNoise", v) }),
-                            h(SliderCard, { specKey: "coldNoise", title: t("st.field.coldNoise"), hint: t("st.trig.coldNoiseHint"), unit: "tok", value: form.coldNoise, changed: changedKeys.has("coldNoise"), onChange: (v) => setField("coldNoise", v) }),
-                            h(SliderCard, { specKey: "maxFold", title: t("st.field.maxFold"), hint: t("st.trig.maxFoldHint"), unit: "tok", value: form.maxFold, changed: changedKeys.has("maxFold"), onChange: (v) => setField("maxFold", v) }),
-                            h(SliderCard, { specKey: "stormNoise", title: t("st.field.stormNoise"), hint: t("st.trig.stormNoiseHint"), unit: "tok", value: form.stormNoise, changed: changedKeys.has("stormNoise"), onChange: (v) => setField("stormNoise", v) }),
-                            h(SliderCard, { specKey: "maxShadowImages", title: t("st.field.maxShadowImages"), hint: t("st.trig.maxImgHint"), unit: t("common.unitItemShort"), value: form.maxShadowImages, changed: changedKeys.has("maxShadowImages"), onChange: (v) => setField("maxShadowImages", v) }),
-                            h(SliderCard, { specKey: "tailTokenBudget", title: t("st.field.tailTokenBudget"), hint: t("st.trig.tailBudgetHint"), unit: "tok", value: form.tailTokenBudget, changed: changedKeys.has("tailTokenBudget"), onChange: (v) => setField("tailTokenBudget", v) }),
-                            h(SliderCard, { specKey: "keepRecentTurns", title: t("st.field.keepRecentTurns"), hint: t("st.trig.keepRecentHint"), unit: t("common.unitTurnShort"), value: form.keepRecentTurns, changed: changedKeys.has("keepRecentTurns"), onChange: (v) => setField("keepRecentTurns", v) }))) : null),
+                            h(SliderCard, { bounds: serverBounds, specKey: "minNoise", title: t("st.field.minNoise"), hint: t("st.trig.minNoiseHint"), unit: "tok", value: form.minNoise, changed: changedKeys.has("minNoise"), onChange: (v) => setField("minNoise", v) }),
+                            h(SliderCard, { bounds: serverBounds, specKey: "coldNoise", title: t("st.field.coldNoise"), hint: t("st.trig.coldNoiseHint"), unit: "tok", value: form.coldNoise, changed: changedKeys.has("coldNoise"), onChange: (v) => setField("coldNoise", v) }),
+                            h(SliderCard, { bounds: serverBounds, specKey: "maxFold", title: t("st.field.maxFold"), hint: t("st.trig.maxFoldHint"), unit: "tok", value: form.maxFold, changed: changedKeys.has("maxFold"), onChange: (v) => setField("maxFold", v) }),
+                            h(SliderCard, { bounds: serverBounds, specKey: "stormNoise", title: t("st.field.stormNoise"), hint: t("st.trig.stormNoiseHint"), unit: "tok", value: form.stormNoise, changed: changedKeys.has("stormNoise"), onChange: (v) => setField("stormNoise", v) }),
+                            h(SliderCard, { bounds: serverBounds, specKey: "maxShadowImages", title: t("st.field.maxShadowImages"), hint: t("st.trig.maxImgHint"), unit: t("common.unitItemShort"), value: form.maxShadowImages, changed: changedKeys.has("maxShadowImages"), onChange: (v) => setField("maxShadowImages", v) }),
+                            h(SliderCard, { bounds: serverBounds, specKey: "tailTokenBudget", title: t("st.field.tailTokenBudget"), hint: t("st.trig.tailBudgetHint"), unit: "tok", value: form.tailTokenBudget, changed: changedKeys.has("tailTokenBudget"), onChange: (v) => setField("tailTokenBudget", v) }),
+                            h(SliderCard, { bounds: serverBounds, specKey: "keepRecentTurns", title: t("st.field.keepRecentTurns"), hint: t("st.trig.keepRecentHint"), unit: t("common.unitTurnShort"), value: form.keepRecentTurns, changed: changedKeys.has("keepRecentTurns"), onChange: (v) => setField("keepRecentTurns", v) }))) : null),
                     ]
                   : [
-                      h(SliderCard, {
+                      h(SliderCard, { bounds: serverBounds,
                         key: "turns",
                         specKey: "cadTurns",
                         title: t("st.trig.cadTitle"),
@@ -1057,8 +1055,8 @@
                             h("input", { className: "clv2-input ck-mono", style: { width: "100%" }, placeholder: t("st.llm.modelPh"), value: form.llmModel, onChange: (e) => setField("llmModel", e.target.value) }))) : null)),
 
                 h("div", { className: "clst-grid" },
-                  h(SliderCard, { specKey: "llmTimeout", title: t("st.llm.timeoutTitle"), hint: t("st.llm.timeoutHint"), unit: t("common.unitSec"), value: form.llmTimeout, changed: changedKeys.has("llmTimeout"), onChange: (v) => setField("llmTimeout", v) }),
-                  h(SliderCard, { specKey: "llmMaxTok", title: t("st.llm.maxTokTitle"), hint: t("st.llm.maxTokHint"), unit: "tok", value: form.llmMaxTok, changed: changedKeys.has("llmMaxTok"), onChange: (v) => setField("llmMaxTok", v) })),
+                  h(SliderCard, { bounds: serverBounds, specKey: "llmTimeout", title: t("st.llm.timeoutTitle"), hint: t("st.llm.timeoutHint"), unit: t("common.unitSec"), value: form.llmTimeout, changed: changedKeys.has("llmTimeout"), onChange: (v) => setField("llmTimeout", v) }),
+                  h(SliderCard, { bounds: serverBounds, specKey: "llmMaxTok", title: t("st.llm.maxTokTitle"), hint: t("st.llm.maxTokHint"), unit: "tok", value: form.llmMaxTok, changed: changedKeys.has("llmMaxTok"), onChange: (v) => setField("llmMaxTok", v) })),
 
                 h("div", { style: { display: "flex", gap: 6, flexWrap: "wrap" } },
                   h("span", { className: "clv2-pill ok" }, t("st.llm.guard1")),
@@ -1097,7 +1095,7 @@
                 h("span", null, t("st.prune.offNotice")),
                 h("button", { className: "clv2-btn sm pri", onClick: () => setField("pruneEnabled", true) }, t("st.trig.enableNow"))) : null,
               h("div", { className: "clst-off-dim" },
-                h(SliderCard, {
+                h(SliderCard, { bounds: serverBounds,
                   specKey: "pruneKeep",
                   title: t("st.prune.keepTitle"),
                   badge: h("span", { className: "clst-badge ok" }, t("st.prune.keepBadge")),
@@ -1130,8 +1128,8 @@
                 }),
 
                 h("div", { className: "clst-grid" },
-                  h(SliderCard, { specKey: "pruneNoise", title: t("st.prune.noiseTitle"), hint: t("st.prune.noiseHint"), unit: "tok", value: form.pruneNoise, changed: changedKeys.has("pruneNoise"), onChange: (v) => setField("pruneNoise", v) }),
-                  h(SliderCard, { specKey: "pruneThresh", title: t("st.prune.threshTitle"), hint: t("st.prune.threshHint", { k: settingsFmtK(form.pruneThresh) }), unit: "tok", value: form.pruneThresh, changed: changedKeys.has("pruneThresh"), onChange: (v) => setField("pruneThresh", v) })),
+                  h(SliderCard, { bounds: serverBounds, specKey: "pruneNoise", title: t("st.prune.noiseTitle"), hint: t("st.prune.noiseHint"), unit: "tok", value: form.pruneNoise, changed: changedKeys.has("pruneNoise"), onChange: (v) => setField("pruneNoise", v) }),
+                  h(SliderCard, { bounds: serverBounds, specKey: "pruneThresh", title: t("st.prune.threshTitle"), hint: t("st.prune.threshHint", { k: settingsFmtK(form.pruneThresh) }), unit: "tok", value: form.pruneThresh, changed: changedKeys.has("pruneThresh"), onChange: (v) => setField("pruneThresh", v) })),
 
                 h("div", { className: "clst-feat-row", style: { marginTop: 4 } },
                   h("div", null,
@@ -1158,8 +1156,8 @@
 
                 h("div", { style: { borderTop: "1px solid var(--cl-line)", paddingTop: 10, marginTop: 4, display: "flex", flexDirection: "column", gap: 10 } },
                   h("div", { className: "clst-grid" },
-                    h(SliderCard, { specKey: "waterlineBulkPct", title: t("st.field.waterlineBulkPct"), hint: t("st.prune.wlBulkHint"), unit: "%", value: form.waterlineBulkPct, changed: changedKeys.has("waterlineBulkPct"), onChange: (v) => setField("waterlineBulkPct", v) }),
-                    h(SliderCard, { specKey: "waterlineHighPct", title: t("st.field.waterlineHighPct"), hint: t("st.prune.wlHighHint"), unit: "%", value: form.waterlineHighPct, changed: changedKeys.has("waterlineHighPct"), onChange: (v) => setField("waterlineHighPct", v) })),
+                    h(SliderCard, { bounds: serverBounds, specKey: "waterlineBulkPct", title: t("st.field.waterlineBulkPct"), hint: t("st.prune.wlBulkHint"), unit: "%", value: form.waterlineBulkPct, changed: changedKeys.has("waterlineBulkPct"), onChange: (v) => setField("waterlineBulkPct", v) }),
+                    h(SliderCard, { bounds: serverBounds, specKey: "waterlineHighPct", title: t("st.field.waterlineHighPct"), hint: t("st.prune.wlHighHint"), unit: "%", value: form.waterlineHighPct, changed: changedKeys.has("waterlineHighPct"), onChange: (v) => setField("waterlineHighPct", v) })),
                   h("div", { style: { display: "flex", flexDirection: "column", gap: 5 } },
                     h("div", { style: { display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8 } },
                       h("span", { style: { fontSize: 12, fontWeight: 600 } }, t("st.field.toolClassOverrides")),
@@ -1185,9 +1183,9 @@
                     h(ToggleSwitch, { checked: form.imgOffloadEnabled, onChange: (v) => setField("imgOffloadEnabled", v), tone: "acc", title: t("st.prune.imgSwitchTip") })),
                   form.imgOffloadEnabled ? [
                     h("div", { key: "img-grid", className: "clst-grid" },
-                      h(SliderCard, { specKey: "imgKeepRecent", title: t("st.field.imgKeepRecent"), hint: t("st.prune.imgKeepHint"), unit: t("common.unitItemShort"), value: form.imgKeepRecent, changed: changedKeys.has("imgKeepRecent"), onChange: (v) => setField("imgKeepRecent", v), variant: "ok", thumbTone: "ok" }),
-                      h(SliderCard, { specKey: "imgMinTokens", title: t("st.field.imgMinTokens"), hint: t("st.prune.imgTokHint"), unit: "tok", value: form.imgMinTokens, changed: changedKeys.has("imgMinTokens"), onChange: (v) => setField("imgMinTokens", v) }),
-                      h(SliderCard, { specKey: "imgMinCount", title: t("st.field.imgMinCount"), hint: t("st.prune.imgCntHint"), unit: t("common.unitItemShort"), value: form.imgMinCount, changed: changedKeys.has("imgMinCount"), onChange: (v) => setField("imgMinCount", v) })),
+                      h(SliderCard, { bounds: serverBounds, specKey: "imgKeepRecent", title: t("st.field.imgKeepRecent"), hint: t("st.prune.imgKeepHint"), unit: t("common.unitItemShort"), value: form.imgKeepRecent, changed: changedKeys.has("imgKeepRecent"), onChange: (v) => setField("imgKeepRecent", v), variant: "ok", thumbTone: "ok" }),
+                      h(SliderCard, { bounds: serverBounds, specKey: "imgMinTokens", title: t("st.field.imgMinTokens"), hint: t("st.prune.imgTokHint"), unit: "tok", value: form.imgMinTokens, changed: changedKeys.has("imgMinTokens"), onChange: (v) => setField("imgMinTokens", v) }),
+                      h(SliderCard, { bounds: serverBounds, specKey: "imgMinCount", title: t("st.field.imgMinCount"), hint: t("st.prune.imgCntHint"), unit: t("common.unitItemShort"), value: form.imgMinCount, changed: changedKeys.has("imgMinCount"), onChange: (v) => setField("imgMinCount", v) })),
                     h("div", { key: "img-guards", style: { display: "flex", gap: 6, flexWrap: "wrap" } },
                       h("span", { className: "clv2-pill ok" }, t("st.prune.imgGuard1")),
                       h("span", { className: "clv2-pill" }, t("st.prune.imgGuard2")),
@@ -1218,7 +1216,7 @@
                 h("span", null, t("st.rec.offNotice")),
                 h("button", { className: "clv2-btn sm pri", onClick: () => setField("recEnabled", true) }, t("st.trig.enableNow"))) : null,
               h("div", { className: "clst-off-dim" },
-                h(SliderCard, {
+                h(SliderCard, { bounds: serverBounds,
                   specKey: "recMinScore",
                   title: t("st.rec.scoreTitle"),
                   badge: recBadge,
@@ -1236,8 +1234,8 @@
                 }),
 
                 h("div", { className: "clst-grid" },
-                  h(SliderCard, { specKey: "recMaxItems", title: t("st.rec.maxItemsTitle"), hint: t("st.rec.maxItemsHint"), unit: t("common.unitItemShort"), value: form.recMaxItems, changed: changedKeys.has("recMaxItems"), onChange: (v) => setField("recMaxItems", v) }),
-                  h(SliderCard, { specKey: "recMaxTok", title: t("st.rec.maxTokTitle"), hint: t("st.rec.maxTokHint"), unit: "tok", value: form.recMaxTok, changed: changedKeys.has("recMaxTok"), onChange: (v) => setField("recMaxTok", v) })),
+                  h(SliderCard, { bounds: serverBounds, specKey: "recMaxItems", title: t("st.rec.maxItemsTitle"), hint: t("st.rec.maxItemsHint"), unit: t("common.unitItemShort"), value: form.recMaxItems, changed: changedKeys.has("recMaxItems"), onChange: (v) => setField("recMaxItems", v) }),
+                  h(SliderCard, { bounds: serverBounds, specKey: "recMaxTok", title: t("st.rec.maxTokTitle"), hint: t("st.rec.maxTokHint"), unit: "tok", value: form.recMaxTok, changed: changedKeys.has("recMaxTok"), onChange: (v) => setField("recMaxTok", v) })),
 
                 h("div", { className: "clst-rule-bar" },
                   t("st.rec.rule1"), h("b", null, form.recMaxItems + " " + t("common.unitItemShort")),
@@ -1366,9 +1364,9 @@
                       h("div", { className: "clst-rcard-t" }, t("st.data.rbCowTitle")),
                       h("div", { className: "clst-rcard-d" }, t("st.data.rbCowDesc")))))),
               h("div", { className: "clst-grid" },
-                h(SliderCard, { specKey: "tailMaxMb", title: t("st.field.tailMaxMb"), hint: t("st.data.tailMbHint"), unit: "MB", value: form.tailMaxMb, changed: changedKeys.has("tailMaxMb"), onChange: (v) => setField("tailMaxMb", v) }),
-                h(SliderCard, { specKey: "tailMaxPerSess", title: t("st.field.tailMaxPerSess"), hint: t("st.data.tailSessHint"), unit: t("common.unitItemShort"), value: form.tailMaxPerSess, changed: changedKeys.has("tailMaxPerSess"), onChange: (v) => setField("tailMaxPerSess", v) }),
-                h(SliderCard, { specKey: "auditMaxMb", title: t("st.field.auditMaxMb"), hint: t("st.data.auditMbHint"), unit: "MB", value: form.auditMaxMb, changed: changedKeys.has("auditMaxMb"), onChange: (v) => setField("auditMaxMb", v) })),
+                h(SliderCard, { bounds: serverBounds, specKey: "tailMaxMb", title: t("st.field.tailMaxMb"), hint: t("st.data.tailMbHint"), unit: "MB", value: form.tailMaxMb, changed: changedKeys.has("tailMaxMb"), onChange: (v) => setField("tailMaxMb", v) }),
+                h(SliderCard, { bounds: serverBounds, specKey: "tailMaxPerSess", title: t("st.field.tailMaxPerSess"), hint: t("st.data.tailSessHint"), unit: t("common.unitItemShort"), value: form.tailMaxPerSess, changed: changedKeys.has("tailMaxPerSess"), onChange: (v) => setField("tailMaxPerSess", v) }),
+                h(SliderCard, { bounds: serverBounds, specKey: "auditMaxMb", title: t("st.field.auditMaxMb"), hint: t("st.data.auditMbHint"), unit: "MB", value: form.auditMaxMb, changed: changedKeys.has("auditMaxMb"), onChange: (v) => setField("auditMaxMb", v) })),
               h("div", { className: "clst-feat-row" },
                 h("div", null,
                   h("div", { className: "clst-feat-t" }, t("st.data.pruneSnapTitle")),

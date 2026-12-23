@@ -16,6 +16,7 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { resolveDshHome } from "./paths.js";
 
 export const MUSTKEEP_HEADER = "〔未结事项·必保留〕";
 export const PEER_MUSTKEEP_HEADER = "〔同项目其他会话未结·仅供参考，非本会话指派勿主动执行〕";
@@ -24,7 +25,50 @@ const DEFAULT_PEER_MAX_LINES = 3;
 const DEFAULT_PEER_MAX_AGE_DAYS = 14;
 const STATUS_RANK = { working: 0, assigned: 1, open: 2 };
 
+let _defaultMustKeepProvider = null;
+let _mustKeepReentrant = false;
+
+/**
+ * Register a host-provided MustKeepProvider so @resido/core stays decoupled from host filesystems.
+ * Passing null clears the registered provider.
+ */
+export function setDefaultMustKeepProvider(provider) {
+  _defaultMustKeepProvider = (provider && typeof provider.readMustKeep === "function") ? provider : null;
+  return _defaultMustKeepProvider;
+}
+
+export function getDefaultMustKeepProvider() {
+  return _defaultMustKeepProvider;
+}
+
+export function createMustKeepResolver(provider) {
+  if (!provider || typeof provider.readMustKeep !== "function") {
+    throw new Error("MustKeepProvider must implement readMustKeep(opts)");
+  }
+  return {
+    readMustKeep: (opts = {}) => provider.readMustKeep(opts),
+    readRecentSettledTasks: (opts = {}) => (
+      typeof provider.readRecentSettledTasks === "function"
+        ? provider.readRecentSettledTasks(opts)
+        : { lines: [], text: "" }
+    ),
+    resolveSessionCwd: (sid, opts = {}) => (
+      typeof provider.resolveSessionCwd === "function"
+        ? provider.resolveSessionCwd(sid, opts)
+        : ""
+    ),
+  };
+}
+
 const _cache = new Map();
+const _CACHE_MAX = 512;
+function setMustKeepCache(cacheKey, sig, value) {
+  if (_cache.size >= _CACHE_MAX && !_cache.has(cacheKey)) {
+    const oldest = _cache.keys().next().value;
+    if (oldest !== undefined) _cache.delete(oldest);
+  }
+  _cache.set(cacheKey, { sig, value });
+}
 const _cwdCache = new Map();
 const _archiveWiCache = new Map();
 const ARCHIVE_MAX_FILES = 3;
@@ -42,7 +86,7 @@ function fnIdOf(fn) {
 export function resolveSuperagentDir(overrideDir) {
   if (overrideDir) return String(overrideDir);
   if (process.env.SUPERAGENT_MODE_DIR) return String(process.env.SUPERAGENT_MODE_DIR);
-  return path.join(os.homedir(), ".dsh", "superagent-mode");
+  return path.join(resolveDshHome(), "superagent-mode");
 }
 
 function defaultProjCacheDir(overrideDir) {
@@ -50,7 +94,7 @@ function defaultProjCacheDir(overrideDir) {
   if (process.env.RESIDO_TITLE_DIR || process.env.CL_TITLE_DIR) {
     return String(process.env.RESIDO_TITLE_DIR || process.env.CL_TITLE_DIR);
   }
-  try { return path.join(os.homedir(), ".dsh", "storages", "session_projcache", "sessions"); }
+  try { return path.join(resolveDshHome(), "storages", "session_projcache", "sessions"); }
   catch { return ""; }
 }
 
@@ -136,11 +180,19 @@ export function resolveSessionCwdFromProjCache(sessionId, opts = {}) {
   return cwd;
 }
 
+const GENERIC_USER_CONTAINERS = new Set(["documents", "desktop", "downloads", "projects", "workspaces", "tmp"]);
+
 function isBroadRootDir(p) {
   if (!p || p === "/" || p === path.sep) return true;
   const home = normPath(os.homedir());
   if (home && p === home) return true;
+  if (home && p.startsWith(home + path.sep)) {
+    const rel = p.slice(home.length + 1).split(path.sep).filter(Boolean);
+    if (rel.length === 1 && GENERIC_USER_CONTAINERS.has(rel[0].toLowerCase())) return true;
+  }
   const parts = p.split(path.sep).filter(Boolean);
+  if (parts.length === 1 && GENERIC_USER_CONTAINERS.has(parts[0].toLowerCase())) return true;
+  if (parts.length === 2 && parts[0] === "private" && parts[1] === "tmp") return true;
   return parts.length < 2;
 }
 
@@ -211,8 +263,18 @@ function emptyResult(status, dir, scopeMode, filtered) {
   };
 }
 
-/** 读取当前未结事项（fail-closed 作用域隔离 + 同项目强弱分层 + 链式 cwd 反查 + mtime 缓存，纯只读，fail-soft）。 */
+/**
+ * 读取当前未结事项（fail-closed 作用域隔离 + 同项目强弱分层 + 链式 cwd 反查 + mtime 缓存，纯只读，fail-soft）。
+ * @deprecated Direct DSH superagent-mode file reading inside @resido/core is deprecated; inject a MustKeepProvider via `opts.provider` or `setDefaultMustKeepProvider()`.
+ */
 export function readMustKeep(opts = {}) {
+  const provider = (opts && opts.provider && typeof opts.provider.readMustKeep === "function")
+    ? opts.provider
+    : (!opts || !opts.dir ? _defaultMustKeepProvider : null);
+  if (provider && typeof provider.readMustKeep === "function" && !(opts && opts._skipProvider) && !_mustKeepReentrant) {
+    _mustKeepReentrant = true;
+    try { return provider.readMustKeep(opts); } finally { _mustKeepReentrant = false; }
+  }
   const dir = resolveSuperagentDir(opts.dir);
   const wiPath = path.join(dir, "workitems.json");
   const atPath = path.join(dir, "attention.json");
@@ -285,7 +347,7 @@ export function readMustKeep(opts = {}) {
   };
   if (wi === null && at === null) {
     const val = emptyResult("no-source", dir, scopeMode, filtered);
-    if (!hasExplicitNow) _cache.set(cacheKey, { sig, value: val });
+    if (!hasExplicitNow) setMustKeepCache(cacheKey, sig, val);
     return val;
   }
 
@@ -303,7 +365,7 @@ export function readMustKeep(opts = {}) {
 
   if (filtered.unscopedTotalOpen === 0) {
     const val = emptyResult("no-open-items", dir, scopeMode, filtered);
-    if (!hasExplicitNow) _cache.set(cacheKey, { sig, value: val });
+    if (!hasExplicitNow) setMustKeepCache(cacheKey, sig, val);
     return val;
   }
 
@@ -425,7 +487,7 @@ export function readMustKeep(opts = {}) {
 
   if (ownRows.length === 0 && peerRows.length === 0) {
     const val = emptyResult("out-of-scope", dir, scopeMode, filtered);
-    if (!hasExplicitNow) _cache.set(cacheKey, { sig, value: val });
+    if (!hasExplicitNow) setMustKeepCache(cacheKey, sig, val);
     return val;
   }
 
@@ -475,16 +537,26 @@ export function readMustKeep(opts = {}) {
     filtered,
   };
   if (!hasExplicitNow) {
-    if (_cache.size > 512) _cache.clear();
-    _cache.set(cacheKey, { sig, value: val });
+    setMustKeepCache(cacheKey, sig, val);
   }
   return val;
 }
 
 /** M2：只读抽取最近 windowHours（默认 24h）内本会话已完结的外部工单与已销账关注项摘要，
  *  仅在 LLM 蒸馏前作为只读提示喂入 buildDistillInput，交由蒸馏模型在锁与事务内安全决定是否 retire；
- *  零旁路写库、零 memVersion 扰动、零 Gate 热路径开销。 */
+ *  零旁路写库、零 memVersion 扰动、零 Gate 热路径开销。
+ * @deprecated Direct DSH superagent-mode file reading inside @resido/core is deprecated; inject a MustKeepProvider via `opts.provider` or `setDefaultMustKeepProvider()`.
+ */
 export function readRecentSettledTasks(opts = {}) {
+  const explicitProvider = (opts && opts.provider && typeof opts.provider === "object") ? opts.provider : null;
+  const provider = explicitProvider || (!opts || !opts.dir ? _defaultMustKeepProvider : null);
+  if (provider && !(opts && opts._skipProvider) && !_mustKeepReentrant) {
+    if (typeof provider.readRecentSettledTasks !== "function") {
+      return { lines: [], text: "" };
+    }
+    _mustKeepReentrant = true;
+    try { return provider.readRecentSettledTasks(opts); } finally { _mustKeepReentrant = false; }
+  }
   const dir = resolveSuperagentDir(opts.dir);
   const reqSid = opts && opts.sessionId ? String(opts.sessionId).trim() : "";
   const parentSid = opts && opts.parentSessionId ? String(opts.parentSessionId).trim() : "";
@@ -552,6 +624,9 @@ export default {
   PEER_MUSTKEEP_HEADER,
   resolveSuperagentDir,
   resolveSessionCwdFromProjCache,
+  setDefaultMustKeepProvider,
+  getDefaultMustKeepProvider,
+  createMustKeepResolver,
   readMustKeep,
   readRecentSettledTasks,
   clearMustKeepCache,

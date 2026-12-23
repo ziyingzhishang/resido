@@ -3,6 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { execFile, execFileSync } from "node:child_process";
 import { resolveDataRoot, auditLogPath } from "../core/paths.js";
+import { readConfigSection, writeConfigSection, atomicWriteFileSync } from "@resido/core/config";
 import { ZSTD_MAGIC } from "./zstd_rollback.js";
 
 export const DEFAULT_STORAGE_CONFIG = Object.freeze({
@@ -35,27 +36,21 @@ function normalizeStorageConfig(raw = {}) {
   };
 }
 
-/** 读取零拷贝回滚与存储维护策略：data/storage.json。 */
+const STORAGE_LEGACY_SPECS = Object.freeze([{ file: "storage.json", kind: "json" }]);
+
+/** 读取零拷贝回滚与存储维护策略：经 @resido/core/config 统一读取 settings.json[storage]（兼容 storage.json）。 */
 export function readStorageConfig(bridgeDir) {
-  try {
-    const p = path.join(resolveDataRoot(bridgeDir), "storage.json");
-    const j = JSON.parse(fs.readFileSync(p, "utf8"));
-    return normalizeStorageConfig(j);
-  } catch {
-    return { ...DEFAULT_STORAGE_CONFIG };
-  }
+  const sec = readConfigSection(bridgeDir, "storage", STORAGE_LEGACY_SPECS);
+  return sec.raw && typeof sec.raw === "object"
+    ? normalizeStorageConfig(sec.raw)
+    : { ...DEFAULT_STORAGE_CONFIG };
 }
 
-/** 写入零拷贝回滚与存储维护策略：data/storage.json。 */
+/** 写入零拷贝回滚与存储维护策略：统一写入 settings.json（v0.5.x 兼容镜像 storage.json）。 */
 export function writeStorageConfig(bridgeDir, patch = {}) {
   const cur = readStorageConfig(bridgeDir);
   const next = normalizeStorageConfig({ ...cur, ...(patch && typeof patch === "object" ? patch : {}) });
-  const root = resolveDataRoot(bridgeDir);
-  fs.mkdirSync(root, { recursive: true });
-  const p = path.join(root, "storage.json");
-  const tmp = p + ".tmp." + process.pid;
-  fs.writeFileSync(tmp, JSON.stringify(next, null, 2) + "\n");
-  fs.renameSync(tmp, p);
+  writeConfigSection(bridgeDir, "storage", next, { legacyFile: "storage.json" });
   return next;
 }
 
@@ -104,9 +99,7 @@ export function maybeRotateAuditLog(bridgeDir, opts = {}) {
     } finally {
       fs.closeSync(fd);
     }
-    const tmp = p + ".rotate." + process.pid;
-    fs.writeFileSync(tmp, tailText, "utf8");
-    fs.renameSync(tmp, p);
+    atomicWriteFileSync(p, tailText);
     return { ok: true, rotated: true, beforeBytes: st.size, afterBytes: Buffer.byteLength(tailText, "utf8") };
   } catch (e) {
     return { ok: false, rotated: false, error: String((e && e.message) || e) };

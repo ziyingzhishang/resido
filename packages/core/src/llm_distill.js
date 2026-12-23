@@ -13,6 +13,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { resolveDataRoot, auditLogPath } from "./paths.js";
+import { SETTINGS_BOUNDS, statMtimeNs, readCachedText, readSectionMtimeNs, readConfigSection, writeConfigSection } from "./config.js";
 import { isCheckpointEvent, isRealUserEvent, SUMMARY_OPEN_TAG, SUMMARY_CLOSE_TAG } from "./compact.js";
 import { estimateTokens, extractStreamUsage } from "./tokens.js";
 import { formatEventTextWithMedia } from "./media.js";
@@ -50,12 +51,12 @@ const DISTILL_DELTA_SYSTEM_PROMPT = [
   '  "next_action": "紧接最近进展的唯一明确下一步（≤1句，无变化可省略）"',
   "}",
   "严格六槽分类纪律与硬性要求：",
-  "1. 槽位边界：constraints 仅放不可违反的硬约束/工程红线（严禁把一次性调研事实放进 constraint）；decisions 仅放仍在生效的技术方案/裁定（严禁放临时状态）；verified_state（progress）仅放已验证文件路径/实测指标/客观产物；open_questions（open_issue）仅放未决问题/阻塞项；goal 与 next_action 各最多 1 条；",
+  "1. 槽位边界：constraints 仅放跨轮持久生效的不可违反硬约束/红线（严禁把一次性调研事实或单轮临时阶段指令如「本轮先只做核查/暂不给最终推荐/不凭前文记忆」放进 constraint 或 decision）；decisions 仅放仍在生效的技术方案/裁定（严禁放单轮临时状态）；verified_state（progress）仅放已验证文件路径/实测指标/客观产物；open_questions（open_issue）仅放未决问题/阻塞项；goal 与 next_action 各最多 1 条；",
   "2. 未变化且仍有效的旧记忆直接把编号放入 keep；已解决或过时的普通旧项放入 drop；",
   "3. 若某条旧决策/旧进展（含带 🛡️ 的自动保护项，但不含人工锁定约束）对应的旧里程碑已完结且不再指导后续工作，请写入 retire（提供 id 与简短 reason）退役归档，杜绝僵尸条目；",
   "4. 若新对话推翻或修订了某条已有记忆 M#，必须写入 replace（old:\"M#\" + 新 text），严禁新旧矛盾并存；",
   "5. add 最多 6 条、每条 ≤70 字（极精炼要点，禁止散文）；路径/符号/报错保留英文；含 [图片: ... ref=...] 时提炼关键视觉结论并保留 ref；seqs 仅填新片段真实出现的 1~3 个 [seq=N]；tags 选填 2~3 个简短同义检索词；",
-  "6. 只输出单个 JSON 对象，不要附加解释，不要调用任何工具。",
+  "6. 直接输出单个紧凑 JSON 对象，不做长篇推演或反复验算，不要附加解释，不要调用任何工具。",
 ].join("\n");
 
 const DISTILL_DELTA_USER_DIRECTIVE = [
@@ -71,8 +72,8 @@ const DISTILL_SYSTEM_PROMPT = [
   '  "goal": "当前唯一核心任务目标（1句，≤80字，不可遗漏）",',
   '  "goal_seqs": [12],',
   '  "goal_tags": ["同义检索词", "核心概念"],',
-  '  "constraints": [{"text": "不可违反的硬约束、规范与工程红线（≤6条，严禁混入一次性调研事实或旧吐槽）", "seqs": [12, 15], "tags": ["同义词"]}],',
-  '  "decisions": [{"text": "仍在生效的关键技术方案、取舍与裁定（≤5条，严禁放临时状态）", "seqs": [18], "tags": ["同义词"]}],',
+  '  "constraints": [{"text": "跨轮持久生效的不可违反硬约束、规范与工程红线（≤6条；严禁混入一次性调研事实、旧吐槽或单轮临时指令如「本轮暂不给最终推荐/先只做核查」）", "seqs": [12, 15], "tags": ["同义词"]}],',
+  '  "decisions": [{"text": "仍在生效的关键技术方案、取舍与裁定（≤5条，严禁放单轮临时阶段指令）", "seqs": [18], "tags": ["同义词"]}],',
   '  "verified_state": [{"text": "已验证的文件路径、修改产物、实测指标与客观结论（≤5条）", "seqs": [20, 21], "tags": ["模块名"]}],',
   '  "open_questions": [{"text": "当前待确认事项、未决风险或阻塞点（≤5条）", "seqs": [24], "tags": ["风险点"]}],',
   '  "next_action": "紧接最近进展的唯一明确下一步（1句，≤80字，无则空串）",',
@@ -84,7 +85,7 @@ const DISTILL_SYSTEM_PROMPT = [
   "2. 若输入已有前序工作集或已有记忆，保留仍有效结论并沿用原措辞，剔除已完结里程碑的过期状态；",
   "3. 忽略系统提示、技能目录、成员中断通知等平台噪声；",
   "4. 每条列表项 ≤70 字（最多 ≤100 字）；constraints ≤6 条，decisions/verified_state/open_questions 各 ≤5 条；含 [图片: ... ref=...] 时保留关键视觉结论与 ref 指针；seqs 仅填真实出现的 1~3 个 [seq=N]；tags 选填 2~3 个简短同义检索词；",
-  "5. 只输出 JSON，不要调用任何工具。",
+  "5. 直接输出紧凑 JSON，不做长篇推演或反复验算，不要调用任何工具。",
 ].join("\n");
 
 function clampInt(v, lo, hi, fallback) {
@@ -93,46 +94,63 @@ function clampInt(v, lo, hi, fallback) {
   return Math.max(lo, Math.min(hi, Math.round(n)));
 }
 
-/** 有效开关：data/llm_distill_switch 优先（on/off）> data/llm_distill.json.enabled > config.llmDistill !== false。 */
+const LLM_DISTILL_LEGACY_SPECS = Object.freeze([{ file: "llm_distill.json", kind: "json" }]);
+
+/** 有效开关：在真实存在的来源间按 mtimeNs 取最新（llm_distill_switch / settings.json.llmDistill / llm_distill.json）> config.llmDistill !== false。 */
 export function effectiveLlmDistillSwitch(bridgeDir, config) {
   const root = resolveDataRoot(bridgeDir);
-  try {
-    const v = fs.readFileSync(path.join(root, "llm_distill_switch"), "utf8").trim().toLowerCase();
-    if (v === "off" || v === "0" || v === "false") return false;
-    if (v === "on" || v === "1" || v === "true") return true;
-  } catch { /* 无开关文件 */ }
-  try {
-    const j = JSON.parse(fs.readFileSync(path.join(root, "llm_distill.json"), "utf8"));
-    if (j && typeof j.enabled === "boolean") return j.enabled;
-  } catch { /* 无配置文件 */ }
+  const swPath = path.join(root, "llm_distill_switch");
+  const jsonPath = path.join(root, "llm_distill.json");
+  const swMtime = statMtimeNs(swPath);
+  const jsonMtime = statMtimeNs(jsonPath);
+  const secMtime = readSectionMtimeNs(bridgeDir, "llmDistill");
+
+  const candidates = [];
+  if (swMtime > 0n) {
+    const raw = readCachedText(swPath);
+    if (raw != null) {
+      const v = raw.trim().toLowerCase();
+      if (v === "off" || v === "0" || v === "false") candidates.push({ mtime: swMtime, prio: 3, val: false });
+      else if (v === "on" || v === "1" || v === "true") candidates.push({ mtime: swMtime, prio: 3, val: true });
+    }
+  }
+  if (secMtime > 0n || jsonMtime > 0n) {
+    const sec = readConfigSection(bridgeDir, "llmDistill", LLM_DISTILL_LEGACY_SPECS);
+    if (sec.raw && typeof sec.raw === "object" && typeof sec.raw.enabled === "boolean") {
+      const ns = sec.source === "llm_distill.json" ? jsonMtime : secMtime;
+      candidates.push({ mtime: ns, prio: sec.fromLegacy ? 1 : 2, val: sec.raw.enabled });
+    }
+  }
+  if (candidates.length > 0) {
+    candidates.sort((a, b) => (a.mtime !== b.mtime ? (b.mtime > a.mtime ? 1 : -1) : b.prio - a.prio));
+    return candidates[0].val;
+  }
   return !config || config.llmDistill !== false;
 }
 
-/** 读取 LLM 蒸馏配置（带安全默认值与边界钳制）。 */
+/** 读取 LLM 蒸馏配置（经 @resido/core/config 统一读取，带安全默认值与边界钳制）。 */
 export function readLlmDistillConfig(bridgeDir, config) {
-  const root = resolveDataRoot(bridgeDir);
-  let raw = {};
-  try {
-    raw = JSON.parse(fs.readFileSync(path.join(root, "llm_distill.json"), "utf8")) || {};
-  } catch { /* 默认 */ }
+  const sec = readConfigSection(bridgeDir, "llmDistill", LLM_DISTILL_LEGACY_SPECS);
+  const raw = (sec.raw && typeof sec.raw === "object") ? sec.raw : {};
+  const B = SETTINGS_BOUNDS;
   const mode = raw.mode === "custom" ? "custom" : "inherit";
   return {
     enabled: effectiveLlmDistillSwitch(bridgeDir, config),
     mode,
     provider: String(raw.provider || "").trim().slice(0, 120),
     model: String(raw.model || "").trim().slice(0, 160),
-    timeoutMs: clampInt(raw.timeoutMs, 5000, 120000, DEFAULT_CFG.timeoutMs),
-    maxTokens: clampInt(raw.maxTokens, 400, 4096, DEFAULT_CFG.maxTokens),
+    timeoutMs: clampInt(raw.timeoutMs, B.llmTimeout[0] * 1000, B.llmTimeout[1] * 1000, DEFAULT_CFG.timeoutMs),
+    maxTokens: clampInt(raw.maxTokens, B.llmMaxTok[0], B.llmMaxTok[1], DEFAULT_CFG.maxTokens),
     maxInputChars: clampInt(raw.maxInputChars, 4000, 60000, DEFAULT_CFG.maxInputChars),
     officialMode: raw.officialMode === "preserve-official" ? "preserve-official" : DEFAULT_CFG.officialMode,
   };
 }
 
-/** 写入 LLM 蒸馏配置（同步 llm_distill.json 与 llm_distill_switch，并留审计）。 */
+/** 写入 LLM 蒸馏配置（统一写入 settings.json，v0.5.x 兼容镜像 llm_distill.json / llm_distill_switch，并留审计）。 */
 export function writeLlmDistillConfig(bridgeDir, patch) {
-  const root = resolveDataRoot(bridgeDir);
   const cur = readLlmDistillConfig(bridgeDir);
   const p = patch && typeof patch === "object" ? patch : {};
+  const B = SETTINGS_BOUNDS;
   const mode = p.mode === "custom" ? "custom" : (p.mode === "inherit" ? "inherit" : cur.mode);
   const provider = p.provider !== undefined ? String(p.provider || "").trim().slice(0, 120) : cur.provider;
   const model = p.model !== undefined ? String(p.model || "").trim().slice(0, 160) : cur.model;
@@ -147,16 +165,21 @@ export function writeLlmDistillConfig(bridgeDir, patch) {
     mode,
     provider,
     model,
-    timeoutMs: p.timeoutMs !== undefined ? clampInt(p.timeoutMs, 5000, 120000, cur.timeoutMs) : cur.timeoutMs,
-    maxTokens: p.maxTokens !== undefined ? clampInt(p.maxTokens, 400, 4096, cur.maxTokens) : cur.maxTokens,
+    timeoutMs: p.timeoutMs !== undefined ? clampInt(p.timeoutMs, B.llmTimeout[0] * 1000, B.llmTimeout[1] * 1000, cur.timeoutMs) : cur.timeoutMs,
+    maxTokens: p.maxTokens !== undefined ? clampInt(p.maxTokens, B.llmMaxTok[0], B.llmMaxTok[1], cur.maxTokens) : cur.maxTokens,
     maxInputChars: p.maxInputChars !== undefined
       ? clampInt(p.maxInputChars, 4000, 60000, cur.maxInputChars) : cur.maxInputChars,
     officialMode,
     updatedAt: new Date().toISOString(),
   };
-  fs.mkdirSync(root, { recursive: true });
-  fs.writeFileSync(path.join(root, "llm_distill.json"), JSON.stringify(next, null, 2) + "\n");
-  fs.writeFileSync(path.join(root, "llm_distill_switch"), (next.enabled ? "on" : "off") + "\n");
+  writeConfigSection(bridgeDir, "llmDistill", next, {
+    legacyFile: "llm_distill.json",
+    extraLegacyMirrors: [{
+      file: "llm_distill_switch",
+      kind: "text",
+      text: (next.enabled ? "on" : "off") + "\n",
+    }],
+  });
   try {
     fs.appendFileSync(auditLogPath(bridgeDir),
       JSON.stringify({
@@ -1059,7 +1082,14 @@ export function selectDistillControls(controls, modelInfo, defaultMaxTokens = DE
     : [];
   if (rawEfforts.length > 0) {
     if (rawEfforts.includes("off")) {
-      return { ...base, maxTokens: baseMax, reasoningEffort: "off" };
+      const next = { ...base, maxTokens: baseMax, reasoningEffort: "off" };
+      if (next.thinking && typeof next.thinking === "object") {
+        next.thinking = { ...next.thinking, type: "disabled" };
+      }
+      if (next.reasoning && typeof next.reasoning === "object") {
+        next.reasoning = { ...next.reasoning, enabled: false, effort: "off" };
+      }
+      return next;
     }
     const lowest = rawEfforts.includes("minimal") ? "minimal"
       : (rawEfforts.includes("low") ? "low" : rawEfforts[0]);
@@ -1071,6 +1101,7 @@ export function selectDistillControls(controls, modelInfo, defaultMaxTokens = DE
 /** 消费 ctx.llm.stream 的 text-delta、usage 与 finish 块（零外部依赖；显式拦截 max-tokens 截断并捕获真实 token usage）。 */
 async function readLlmStream(stream) {
   let text = "";
+  let reasoningChars = 0;
   let finished = false;
   let finishReason = null;
   let usage = null;
@@ -1089,6 +1120,13 @@ async function readLlmStream(stream) {
     }
     if (chunk.type === "text-delta" && typeof chunk.text === "string") {
       text += chunk.text;
+    } else if (
+      chunk.type === "reasoning-delta" || chunk.type === "thinking-delta" || chunk.type === "reasoning"
+    ) {
+      const rTxt = typeof chunk.text === "string"
+        ? chunk.text
+        : (typeof chunk.delta === "string" ? chunk.delta : (typeof chunk.reasoning === "string" ? chunk.reasoning : ""));
+      reasoningChars += rTxt.length;
     } else if (chunk.type === "finish") {
       finished = true;
       finishReason = chunk.reason || null;
@@ -1102,7 +1140,7 @@ async function readLlmStream(stream) {
     }
   }
   if (!finished && !text.trim()) throw new Error("stream-incomplete");
-  return { text, usage };
+  return { text, usage, reasoningChars };
 }
 
 /** 消费通用宿主无关 complete 回调（兼容纯字符串或 { text, usage, provider, model }，带强超时竞态保护）。 */
@@ -1241,6 +1279,7 @@ export async function distillWithLlm(opts) {
     let raw = "";
     let providerUsage = null;
     let appliedEffort = null;
+    let reasoningChars = 0;
     if (completeFn) {
       const res = await invokeCompleteAdapter(completeFn, {
         provider: target.provider,
@@ -1290,6 +1329,7 @@ export async function distillWithLlm(opts) {
       const streamRes = await readLlmStream(stream);
       raw = streamRes.text;
       providerUsage = streamRes.usage;
+      reasoningChars = streamRes.reasoningChars || 0;
     }
     const estIn = estimateTokens(sysPrompt + "\n" + userPrompt);
     const estOut = estimateTokens(raw);
@@ -1319,6 +1359,8 @@ export async function distillWithLlm(opts) {
       : parseDistillJson(raw, sourceSeqs);
     const parsed = enrichParsedSeqs(rawParsed, built.seqEntries);
     const workingSet = renderDistilledWorkingSet(parsed, ck && ck.workingSet, { executionState });
+    const reasoningIgnoredOff = appliedEffort === "off"
+      && (reasoningChars > 0 || (usage.outputTokens > Math.max(1200, estOut * 3)));
     return {
       used: true,
       deltaMode: !!parsed._deltaApplied,
@@ -1330,6 +1372,8 @@ export async function distillWithLlm(opts) {
       model: target.model,
       modelSource: target.source,
       reasoningEffort: appliedEffort,
+      reasoningChars,
+      reasoningIgnoredOff,
       usage,
       ms: Date.now() - t0,
       inChars: input.length,

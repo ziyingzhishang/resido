@@ -184,7 +184,7 @@
       }, [sessionId]);
 
       useEffect(() => {
-        if (!isLive || !sessionId) return;
+        if (!isLive || !sessionId || paused || !docVisible) return;
         let cancelled = false;
         let ac = null;
         const pull = async (initial) => {

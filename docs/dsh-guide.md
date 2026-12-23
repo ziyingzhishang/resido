@@ -1,8 +1,8 @@
 # Using Resido in DeepSeek Harness (DSH) & Publishing to npm
 
-[English](./dsh-guide.md) | [简体中文](./dsh-guide.zh-CN.md) · [Back to README](../README.md)
+**English** | [简体中文](./dsh-guide.zh-CN.md) · [Back to README](../README.md)
 
-This guide explains how **Resido** (`@resido/dsh` / `packages/dsh/`, v0.5.1 / Schema v12, with 5-language i18n) runs inside **DeepSeek Harness (DSH)** via **npm** or local `link:` development mode, and how to configure its switches, workbench UI, and 7 agent tools.
+This guide explains how **Resido** (`@resido/dsh` / `packages/dsh/`, v0.5.2 / Schema v12, with 5-language i18n) runs inside **DeepSeek Harness (DSH)** via **npm** or local `link:` development mode, and how to configure its switches, workbench UI, and 7 agent tools.
 
 ---
 
@@ -122,10 +122,10 @@ Exposed via `@resido/dsh/core` (gated by `plugin_gate` and strict `project_key` 
 - `resido_workset` — Assemble protected `[🔒]`/`[🛡️]` constraints + task-relevant context for subagents.
 - `resido_result` — Merge settled subagent findings back into the parent session's SQLite working memory.
 
-### 10 Local HTTP Endpoints (`/api/resido/v2/*`)
+### 12 Local HTTP Endpoints (`/api/resido/v2/*`)
 
 All routes also expose backward-compatible `/api/contextledger/v2/*` aliases. All `POST` routes enforce a lightweight CSRF/Origin guard (allowing internal IPC, loopback, and Electron origins while rejecting cross-site external web origins):
-- `GET /v2/sessions` · `GET /v2/workspace` · `GET /v2/source` · `GET /v2/timeline` · `GET /v2/cockpit`
+- `GET /v2/sessions` · `GET /v2/workspace` · `GET /v2/source` · `GET /v2/timeline` · `GET /v2/savings` · `GET /v2/cockpit` · `GET /v2/live-pulse`
 - `POST /v2/memories` · `POST /v2/memories/act` · `POST /v2/memories/undo`
 - `POST /v2/actions` (`distill-now` / `apply-memories` / `rollback` / `prune` / `prune-noise` / `prune-snapshots` / `adopt-cold`)
 - `GET|POST /v2/settings`
@@ -134,7 +134,7 @@ All routes also expose backward-compatible `/api/contextledger/v2/*` aliases. Al
 
 ## 5. Development, Deployment & Rollback Rules
 
-- **Frontend edits**: Edit modules under `packages/dsh/src/client/01-constants.js` through `08-workbench.js` (never hand-edit `client.js`), then run `npm run build:client` to regenerate `client.js` with an updated SHA-256 `src-manifest`. Reload the DSH web UI to pick up frontend changes.
+- **Frontend edits**: Edit the 9 modules under `packages/dsh/src/client/01-constants.js` through `08-workbench.js` (incl. `04-session-cockpit.js`; never hand-edit `client.js`), then run `npm run build:client` to regenerate `client.js` with an updated SHA-256 `src-manifest`. Reload the DSH web UI to pick up frontend changes.
 - **Host-side edits (`index.js`, `core/`, `lib/`)**: Always **restart DeepSeek Harness** after modifying host-side code so new routes and schema migrations load cleanly.
 - **Instant A/B disable**: Toggle the plugin off on DSH's Plugins page—`plugin_gate` flips to `off` immediately with zero active hooks or tool mutations.
 - **Clean uninstall**: Remove the package entry from `~/.dsh/profiles/desktop/package.json` (and optional preset `cordis.patch.yml`), run `pnpm install --prefer-offline`, and restart DSH. Your SQLite database under `~/.dsh/resido/data/` (or legacy `~/.dsh/contextledger/data/`) remains intact unless manually deleted.

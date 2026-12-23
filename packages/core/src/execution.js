@@ -21,6 +21,27 @@ import { extractEventContent } from "./media.js";
 export const EXECUTION_STATE_HEADER = "〔当前执行计划〕";
 export const EXECUTION_ALL_DONE_TAG = "[all-completed]";
 export const DEFAULT_EXECUTION_STATE_MAX_TOKENS = 600;
+export const RESIDO_EXEC_META_PREFIX = "<!-- resido:exec ";
+export const RESIDO_EXEC_META_SUFFIX = " -->";
+
+export function formatExecutionMetaComment(meta) {
+  if (!meta || typeof meta !== "object") return "";
+  return `${RESIDO_EXEC_META_PREFIX}${JSON.stringify(meta)}${RESIDO_EXEC_META_SUFFIX}`;
+}
+
+export function parseExecutionMetaComment(text) {
+  const s = String(text || "");
+  const start = s.indexOf(RESIDO_EXEC_META_PREFIX);
+  if (start < 0) return null;
+  const end = s.indexOf(RESIDO_EXEC_META_SUFFIX, start + RESIDO_EXEC_META_PREFIX.length);
+  if (end < 0) return null;
+  try {
+    const parsed = JSON.parse(s.slice(start + RESIDO_EXEC_META_PREFIX.length, end).trim());
+    return (parsed && typeof parsed === "object") ? parsed : null;
+  } catch {
+    return null;
+  }
+}
 
 /**
  * Normalized tool-name matcher for structured agent planning / todo / step-tracking tools.
@@ -339,7 +360,22 @@ export function parseExecutionStateFromCheckpointText(text) {
     sectionLines.push(lines[i]);
   }
   const blockText = sectionLines.join("\n");
-  if (blockText.includes(EXECUTION_ALL_DONE_TAG)) {
+  const headerMetaLine = sectionLines.length > 1 ? sectionLines[1].trim() : "";
+  const structMeta = headerMetaLine.startsWith(RESIDO_EXEC_META_PREFIX)
+    ? parseExecutionMetaComment(headerMetaLine)
+    : null;
+  if (structMeta && structMeta.all === 1) {
+    return {
+      kind: "checkpoint",
+      toolName: String(structMeta.src || "checkpoint"),
+      planKey: "default",
+      allCompletedReceipt: true,
+      items: [],
+      completedSummaryCount: 0,
+      totalHint: 0,
+    };
+  }
+  if (!structMeta && blockText.includes(EXECUTION_ALL_DONE_TAG)) {
     return {
       kind: "checkpoint",
       toolName: "checkpoint",
@@ -351,17 +387,17 @@ export function parseExecutionStateFromCheckpointText(text) {
     };
   }
 
-  let completedSummaryCount = 0;
-  let totalHint = 0;
-  let inProgressHint = 0;
-  let blockedHint = 0;
-  let pendingHint = 0;
-  let foldedRemainingHint = 0;
-  let sourceToolName = "checkpoint";
+  let completedSummaryCount = structMeta ? Math.max(0, Number(structMeta.done) || 0) : 0;
+  let totalHint = structMeta ? Math.max(0, Number(structMeta.total) || 0) : 0;
+  let inProgressHint = structMeta ? Math.max(0, Number(structMeta.ip) || 0) : 0;
+  let blockedHint = structMeta ? Math.max(0, Number(structMeta.blk) || 0) : 0;
+  let pendingHint = structMeta ? Math.max(0, Number(structMeta.pend) || 0) : 0;
+  let foldedRemainingHint = structMeta ? Math.max(0, Number(structMeta.folded) || 0) : 0;
+  let sourceToolName = (structMeta && structMeta.src) ? String(structMeta.src) : "checkpoint";
   const items = [];
   for (let i = 1; i < sectionLines.length; i++) {
     const ln = sectionLines[i].trim();
-    if (!ln) continue;
+    if (!ln || ln.startsWith(RESIDO_EXEC_META_PREFIX)) continue;
     const progMatch = ln.match(/已完成\s*(\d+)\s*\/\s*(\d+)/);
     if (progMatch) {
       completedSummaryCount = Math.max(completedSummaryCount, Number(progMatch[1]) || 0);
@@ -853,7 +889,8 @@ export function formatExecutionStateSection(state, opts = {}) {
   const counts = state.counts || countExecutionItems(state.items || []);
 
   if (state.allCompleted || counts.remaining === 0) {
-    return `${EXECUTION_STATE_HEADER}\n  - [已完成] ${EXECUTION_ALL_DONE_TAG} 全部 ${counts.total} 项任务已完成（下一轮折叠自动归档）`;
+    const doneMeta = formatExecutionMetaComment({ v: 1, all: 1, done: counts.completed, total: counts.total, ip: 0, blk: 0, pend: 0, folded: 0, src: (state.source && state.source.toolName) || "plan" });
+    return `${EXECUTION_STATE_HEADER}\n${doneMeta}\n  - [已完成] ${EXECUTION_ALL_DONE_TAG} 全部 ${counts.total} 项任务已完成（下一轮折叠自动归档）`;
   }
 
   const srcTool = (state.source && state.source.toolName) ? state.source.toolName : "plan";
@@ -873,7 +910,8 @@ export function formatExecutionStateSection(state, opts = {}) {
     ...pending.map((it) => ({ it, tag: statusTag("pending") })),
   ];
 
-  // Reserve a small tail cushion for overflow notice if needed
+  // Reserve room for both overflow notice and structured `<!-- resido:exec -->` anchor
+  const metaReserve = 48;
   const overflowNoticeReserve = 24;
   let omitted = 0;
 
@@ -882,7 +920,9 @@ export function formatExecutionStateSection(state, opts = {}) {
     const line = `  - [${tag}] ${it.title}`;
     const candidate = lines.concat(line).join("\n");
     const hasMore = i < ordered.length - 1;
-    const limit = hasMore ? Math.max(60, maxTokens - overflowNoticeReserve) : maxTokens;
+    const limit = hasMore
+      ? Math.max(60, maxTokens - overflowNoticeReserve - metaReserve)
+      : Math.max(60, maxTokens - metaReserve);
     if (estimateTokens(candidate) <= limit) {
       lines.push(line);
     } else if (lines.length === 2) {
@@ -899,9 +939,24 @@ export function formatExecutionStateSection(state, opts = {}) {
 
   if (omitted > 0) {
     const note = `  - …（另有 ${omitted} 项未完成任务已按 ${maxTokens} tok 预算折叠）`;
-    if (estimateTokens(lines.concat(note).join("\n")) <= maxTokens) {
+    if (estimateTokens(lines.concat(note).join("\n")) <= Math.max(60, maxTokens - metaReserve)) {
       lines.push(note);
     }
+  }
+
+  const metaLine = formatExecutionMetaComment({
+    v: 1,
+    all: 0,
+    done: counts.completed,
+    total: counts.total,
+    ip: counts.inProgress,
+    blk: counts.blocked,
+    pend: counts.pending,
+    folded: omitted,
+    src: srcTool,
+  });
+  if (estimateTokens(lines.join("\n") + "\n" + metaLine) <= maxTokens || lines.length <= 2) {
+    lines.splice(1, 0, metaLine);
   }
 
   return lines.join("\n");
@@ -939,6 +994,10 @@ export default {
   EXECUTION_STATE_HEADER,
   EXECUTION_ALL_DONE_TAG,
   DEFAULT_EXECUTION_STATE_MAX_TOKENS,
+  RESIDO_EXEC_META_PREFIX,
+  RESIDO_EXEC_META_SUFFIX,
+  formatExecutionMetaComment,
+  parseExecutionMetaComment,
   isExecutionToolName,
   normalizeTaskStatus,
   normalizeExecutionItems,

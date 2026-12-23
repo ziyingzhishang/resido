@@ -24,3 +24,25 @@
 ### 4. 构建与验证门禁
 - 改动 `packages/dsh/src/client/` 后，必须运行 `node packages/dsh/scripts/build-client.mjs` 同步重建 `packages/dsh/client.js`，并同步维护全部 5 套语言包（`zh-CN / en / zh-HK / zh-TW / ja`）。
 - 每次提交前必须通过 `node scripts/check-all.mjs` 与 `node scripts/run-tests.mjs`（全量测试套件 100% 通过）。
+
+### 5. 统一配置注册表与旧独立配置文件废弃路线（Unified Config & Sunset）
+- 所有 L1 策略配置读写必须经过 `@resido/core/config`（统一 `settings.json`，`schemaVersion: 1`）与 `SETTINGS_BOUNDS`；禁止业务模块直接 `fs.writeFileSync` 散落写入策略 JSON（由 `scripts/check-all.mjs` G1 门禁自动拦截）。
+- **旧独立配置文件 3 阶段废弃与移除时间表**（涉及 11 个策略文件：`trigger.json`、`cadence.json`、`pruner.json`、`recall.json`、`llm_distill.json`、`storage.json`、`observe.json`、`sessions.json`、`gate_switch`、`distill_switch`、`llm_distill_switch`；运行态文件 `plugin_gate`、`distill_status.json`、`.auto-prune.json` 不并入 `settings.json`）：
+  1. **Phase 1（v0.5.x，当前）**：双读兼容桥（`环境变量 > mtime 更新的旧独立文件 > settings.json > 旧独立文件 > DEFAULT_*_CONFIG`）；写入时默认先原子镜像旧文件（可通过 `RESIDO_LEGACY_CONFIG_MIRROR=0` 关闭），最后原子提交 `settings.json` 保证其时间戳最新。
+  2. **Phase 2（v0.6.0，≥90 天废弃期）**：默认切换 `RESIDO_LEGACY_CONFIG_MIRROR=0`（只写 `settings.json`）；当 `detectLegacyConfigFiles()` 非空时，在 `resido-mcp inspect` 与 DSH 设置页展示非阻塞废弃提示，并提供 `migrateLegacyConfigs(bridgeDir, { archive: true })` 一键将旧文件归档至 `<dataRoot>/.legacy-config-backup/`。
+  3. **Phase 3（v1.0.0，完全废弃移除）**：启动时执行最后一次自动迁移与归档后，彻底移除 11 个旧独立策略文件的读取兼容层。
+
+### 6. 热路径与事件循环卫生（Hot-Path Hygiene）
+- 禁止在热路径（`agent/pre-step`、高频 `session/event`、`live-pulse`）同步执行 `SELECT * FROM checkpoints`、调用重量级 `getLatestCheckpoint`/`listCheckpoints`（`v2_pulse.js` 须使用 `Meta`/`Summary` 投影）、或同步 `wal_checkpoint(TRUNCATE)`（由 `scripts/check-all.mjs` G3 门禁自动静态拦截）。
+- 高频缓存应使用 `@resido/core/config` 导出的 `boundMap` / `boundSet` / `statSig`，避免无上限 `Map`/`Set` 与无防抖全量 SNR 重扫（通过代码走查与 `smoke_v82` 回归保障）；SQLite 维护统一走 `setImmediate` 延迟触发 + 非阻塞 `walCheckpoint("PASSIVE")`。
+
+### 7. KV 缓存改写门控与联动冷却（KV-Mutation Gate）
+- 任何会改写活跃会话 `surface` 前缀的操作（跨轮换页、单轮 `sub-turn`、轮内 `pruner`、`imageOffload`）在热缓存低水位态必须经过 `evaluateKvMutationRoi` 核算或明确的高水位穿透条件；换页与轮内瘦身必须共享联动冷却窗，避免刚换页即二次劈砍前缀。
+
+### 8. 分层边界与结构化协议锚点（Layering & Structured Anchors）
+- `@resido/core/src/*` 禁止导入 `packages/dsh`，亦不得在受冻结白名单（`paths.js`、`mustkeep.js`、`compact.js`）之外新增 DSH 宿主耦合标识（`superagent-mode`、`mnemon-run-`、`session_projcache`、`.dsh`；由 `scripts/check-all.mjs` G6 门禁拦截）。
+- 跨模块协议锚点优先使用结构化字段（`source.residoMeta`、`<!-- resido:meta {...} -->`、`<!-- resido:exec {...} -->`），中文标点正则仅保留为向后兼容降级路径。
+
+### 9. 复杂度棘轮、前端静态卫生与诚实基准（Ratchet & Honest Benchmarks）
+- 新建生产源码文件不得超过 `800` 行；存量超大文件行数、裸空 `catch {}` 数量与前端 `packages/dsh/src/client/*.js` 硬编码中文字符串行数受 `.check-ratchet.json` 只降不升棘轮锁死（由 `scripts/check-all.mjs` G7 门禁强制校验）。
+- 基准评测禁止使用 1～2 句硬编码稻草人摘要：`eval/longmem_bench.mjs` 必须双报 `oracle-meta` 与 `zero-meta`；`eval/public_bench.mjs` 必须显式计入 `resido_*` 工具 Schema Token 税并真实按 LCP 计费。

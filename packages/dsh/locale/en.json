@@ -1,7 +1,7 @@
 {
   "meta": {
     "title": "Resido",
-    "description": "Long-session attention-budget context governance engine and observability workbench: SNR-driven paging, LLM structured delta distillation, intra-turn tool pruning, 6-criteria real-time gate, and Push auto-recall.",
+    "description": "Keep your AI on task in long sessions: a DeepSeek Harness context plugin that clears irrelevant noise and keeps goals, hard constraints, and unfinished plans in view — with a 4-view, 5-language workbench and 7 SQLite agent tools.",
     "detail": "README.md"
   }
 }

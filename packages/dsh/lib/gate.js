@@ -9,6 +9,8 @@ import path from "node:path";
 import { estimateTokens, defaultSessionFile } from "./distill.js";
 import { sessionGateCheck, gateState } from "../core/tools.js";
 import { resolveDataRoot, auditLogPath } from "../core/paths.js";
+import { atomicWriteFileSync, readConfigSection } from "@resido/core/config";
+import { maybeRotateAuditLog } from "./distill_storage.js";
 import { openStore } from "./store.js";
 import { readMustKeep } from "./mustkeep.js";
 import { isInternalSystemSession } from "./compact.js";
@@ -354,13 +356,16 @@ export function createGate(opts) {
   };
   let lastStatusWriteAt = 0;
   let lastStatusVerdict = null;
-  let rulesCache = { v: null, ts: 0 };
+  let rulesCache = { v: null, ts: -Infinity };
   const stats = { checks: 0, optimal: 0, suboptimal: 0, timeouts: 0, sumMs: 0, samples: [] };
   const pendingOptimalBySid = new Map();      // sid → { count, sumMs, since, turn, step, criteria, readings }
   let lastGateCheck = null;
-  let switchCache = { v: "act", ts: 0 };
+  let switchCache = { v: "act", ts: -Infinity };
+  const invalidateCache = () => {
+    switchCache = { v: "act", ts: -Infinity };
+    rulesCache = { v: null, ts: -Infinity };
+  };
   const lastActBySid = new Map();             // 按会话隔离的 G2 执行臂基线（防多会话互相限流/跨会话比 delta）
-  const lastDupSkipBySid = new Map();         // 按会话记录纯 duplicate 触发后返回 no-foldable/min-interval 的 (seqA:seqB) 冷却
   let lastActGlobal = { at: 0, checks: 0, wsTok: null };   // 仅用于 getState() 向后兼容展示
   const getLastAct = (sid) => {
     const key = String(sid || "unknown");
@@ -376,10 +381,14 @@ export function createGate(opts) {
     return rec;
   };
 
+  let _auditWriteCount = 0;
   function audit(entry) {
     try {
-      (auditFn || ((e) => fs.appendFileSync(auditLogPath(bridgeDir),
-        JSON.stringify({ ts: new Date().toISOString(), ...e }) + "\n")))({ action: "gate-check", ...entry });
+      (auditFn || ((e) => {
+        fs.appendFileSync(auditLogPath(bridgeDir), JSON.stringify({ ts: new Date().toISOString(), ...e }) + "\n");
+        _auditWriteCount += 1;
+        if (_auditWriteCount >= 50) { _auditWriteCount = 0; maybeRotateAuditLog(bridgeDir); }
+      }))({ action: "gate-check", ...entry });
     } catch { /* 审计失败不影响放行 */ }
   }
 
@@ -388,20 +397,22 @@ export function createGate(opts) {
       const p = path.join(resolveDataRoot(bridgeDir), "distill_status.json");
       let cur = {};
       try { cur = JSON.parse(fs.readFileSync(p, "utf8")); } catch { /* 首次 */ }
-      fs.mkdirSync(path.dirname(p), { recursive: true });
-      fs.writeFileSync(p, JSON.stringify({ ...cur, ...patch, updatedAt: new Date().toISOString() }, null, 1));
+      atomicWriteFileSync(p, JSON.stringify({ ...cur, ...patch, updatedAt: new Date().toISOString() }, null, 1));
     } catch { /* 状态失败不影响放行 */ }
   }
 
-  /** 守门开关三档（data/gate_switch，文件优先）：off=全旁路零开销 / check=G1 只判定 /
-   * act=判定+执行臂（缺省 act，用户已批 G2）。 */
+  const GATE_LEGACY_SPECS = Object.freeze([{ file: "gate_switch", kind: "text" }]);
+
+  /** 守门开关三档（经 @resido/core/config 读取 settings.json[gateMode]，兼容 gate_switch，较新 mtime 优先）：
+   * off=全旁路零开销 / check=G1 只判定 / act=判定+执行臂（缺省 act，用户已批 G2）。 */
   function gateMode() {
     const t = now();
     if (t - switchCache.ts < 1000) return switchCache.v;
     let v = "act";
     try {
-      const raw = fs.readFileSync(path.join(resolveDataRoot(bridgeDir), "gate_switch"), "utf8").trim();
-      v = raw === "off" ? "off" : (raw === "check" ? "check" : "act");
+      const sec = readConfigSection(bridgeDir, "gateMode", GATE_LEGACY_SPECS);
+      const raw = typeof sec.raw === "string" ? sec.raw.trim() : "";
+      if (raw === "off" || raw === "check" || raw === "act") v = raw;
     } catch { /* 无文件=act（缺省） */ }
     switchCache = { v, ts: t };
     return v;
@@ -534,7 +545,7 @@ export function createGate(opts) {
     }
     if (now() > deadline) timedOut = true;
 
-    // ②预算带：读最新 checkpoint.afterTokens（未换页=软跳过）
+    // ②预算带：读最新工作集 checkpoint.afterTokens（同口径严格为工作集自身 Token 数，未换页=软跳过）
     if (!timedOut) {
       const wsTok = (v2LatestCk && Number(v2LatestCk.afterTokens) > 0)
         ? Number(v2LatestCk.afterTokens)
@@ -542,9 +553,17 @@ export function createGate(opts) {
       if (wsTok === null) {
         skips.push("budget:no-checkpoint-yet");
       } else {
-        const highCap = Math.max(rg.high, WORKSET_GATE_HIGH_CAP);
+        // Tier 0（受保护记忆 + mustKeep）豁免工作集软帽；动态抬高 Gate 判据②硬上限避免 >4000 tok 触发无法收敛的蒸馏死循环
+        const protectedParts = [];
+        for (const m of v2Locked) { if (m && m.content) protectedParts.push(m.content); }
+        if (v2Mk && Array.isArray(v2Mk.lines)) {
+          for (const ln of v2Mk.lines) { if (ln) protectedParts.push(String(ln)); }
+        }
+        const protectedFloorTok = protectedParts.length ? estimateTokens(protectedParts.join("\n")) : 0;
+        const highCap = Math.max(rg.high, WORKSET_GATE_HIGH_CAP, protectedFloorTok > 0 ? protectedFloorTok + 1500 : 0);
         readings.wsTok = wsTok;
         readings.effectiveLow = 100;
+        if (protectedFloorTok > 0) readings.protectedFloorTok = protectedFloorTok;
         if (wsTok > highCap) { criteria.budget = false; reasons.push("budget-high:" + wsTok + ">" + highCap); }
         else if (wsTok < 100) { criteria.budget = false; reasons.push("budget-low:" + wsTok + "<100"); }
       }
@@ -570,7 +589,7 @@ export function createGate(opts) {
         const effectiveExit = Math.min(rg.exit, 0.20);
         if (focusScore < effectiveExit) {
           criteria.focus = false;
-          reasons.push("focus-mismatch:" + focusScore.toFixed(2) + "<" + effectiveExit);
+          reasons.push("focus-mismatch:" + focusScore.toFixed(3) + "<" + effectiveExit);
         }
       }
     } else skips.push("focus:timeout");
@@ -692,6 +711,7 @@ export function createGate(opts) {
       getV2Store().recordGateEvent({
         sessionId: sid, turn: b.turn ?? null, step: b.step ?? null, verdict: "optimal_agg",
         count: cnt, reasons: [], criteria: b.criteria || {}, readings: b.readings || {}, checkMs: avg,
+        createdAt: b.lastAt || b.since || undefined,
       });
     } catch { /* fail-soft */ }
     return cnt;
@@ -744,11 +764,19 @@ export function createGate(opts) {
       const sidKey = String(r.sid || "unknown");
       let b = pendingOptimalBySid.get(sidKey);
       if (!b) {
-        b = { count: 0, sumMs: 0, since: tNow, turn: r.turn, step: r.step, criteria: r.criteria, readings: r.readings };
+        if (pendingOptimalBySid.size >= 256) {
+          const oldestSid = pendingOptimalBySid.keys().next().value;
+          if (oldestSid !== undefined) {
+            flushOptimalBucket(oldestSid, pendingOptimalBySid.get(oldestSid));
+            pendingOptimalBySid.delete(oldestSid);
+          }
+        }
+        b = { count: 0, sumMs: 0, since: tNow, lastAt: tNow, turn: r.turn, step: r.step, criteria: r.criteria, readings: r.readings };
         pendingOptimalBySid.set(sidKey, b);
       }
       b.count += 1;
       b.sumMs += r.checkMs;
+      b.lastAt = tNow;
       b.turn = r.turn;
       b.step = r.step;
       b.criteria = r.criteria;
@@ -794,17 +822,16 @@ export function createGate(opts) {
     if (rs.length > 0 && rs.every((x) => String(x).startsWith("budget-low:"))) {
       return gateSkip("budget-low-no-compact");
     }
-    // 纯 duplicate 同对节点冷却：同一 (seqA:seqB) 已返回 no-foldable/min-interval 时不再每步空转写 skipped 检查点
-    const isPureDuplicate = rs.length > 0 && rs.every((x) => String(x).startsWith("duplicate:"));
-    const dupPairKey = (r.readings && r.readings.duplicatePair) ? String(r.readings.duplicatePair) : null;
-    if (isPureDuplicate && dupPairKey) {
-      const prevDup = lastDupSkipBySid.get(sid);
-      if (prevDup && prevDup.pairKey === dupPairKey) {
-        const cooldownMs = prevDup.reason === "no-foldable" ? 10 * 60 * 1000 : 60 * 1000;
-        if ((t0 - prevDup.at) < cooldownMs) {
-          return gateSkip("duplicate-pair-cooldown", { pairKey: dupPairKey, prevReason: prevDup.reason });
-        }
-      }
+    // 软形态指标（纯 duplicate / 纯 focus-mismatch / 两者或 budget-low 组合）仅作可观测记录，绝不绕过 snr.js/KV-ROI 门控强行触发全量换页：
+    //   - 重复工具输出与大体积噪声由 snr.js（duplicateNoiseTokens + 弹性窗 + KV-ROI）与 pruner.js 统一治理；
+    //   - 话题切换引起的 focus-mismatch 无法靠压缩历史修复；
+    //   - G2 执行臂专注硬语义/越界故障（constitution-missing / mustkeep-missing / recent-missing / budget-high）。
+    const isObserveOnlySoft = rs.length > 0 && rs.every((x) => {
+      const s = String(x);
+      return s.startsWith("duplicate:") || s.startsWith("focus-mismatch:") || s.startsWith("budget-low:");
+    });
+    if (isObserveOnlySoft) {
+      return gateSkip("observe-only-soft-criteria");
     }
     const lastAct = getLastAct(sid);
     if (t0 - lastAct.at < rateMinMs) return gateSkip("rate",
@@ -814,6 +841,10 @@ export function createGate(opts) {
     const wsTok = r.readings && r.readings.wsTok;
     // WI-181 + Phase 1：未结事项或受保护宪法约束丢失均为语义级硬缺失，delta 守卫必须放行
     const criticalLost = !!(r.criteria && (r.criteria.mustKeep === false || r.criteria.constitution === false));
+    // 未换页早期（尚无 checkpoint 且真实用户轮数 <= keepRecentTurns）物理无可折叠区间，跳过空转防写 skipped:no-foldable 垃圾行
+    if (!criticalLost && wsTok == null && r.readings && Number(r.readings.realUserCount || 0) <= rules().keep) {
+      return gateSkip("early-session-unfoldable");
+    }
     if (!criticalLost && lastAct.wsTok && wsTok) {
       const delta = Math.abs(wsTok - lastAct.wsTok) / Math.max(1, lastAct.wsTok);
       if (delta < deltaMin) return gateSkip("delta", { delta, threshold: deltaMin });
@@ -849,18 +880,9 @@ export function createGate(opts) {
       lastAct.checks = lastAct.sessionChecks;
       lastAct.wsTok = wsTok;
       lastActGlobal = { ...lastAct };
-      lastDupSkipBySid.delete(sid);
       return res;
     }
     const failReason = (res && res.reason) || "act-failed";
-    if (isPureDuplicate && dupPairKey
-        && (failReason === "no-foldable" || failReason === "min-interval" || failReason === "refresh-in-progress")) {
-      if (lastDupSkipBySid.size >= 256) {
-        const oldest = lastDupSkipBySid.keys().next().value;
-        if (oldest !== undefined) lastDupSkipBySid.delete(oldest);
-      }
-      lastDupSkipBySid.set(sid, { pairKey: dupPairKey, reason: failReason, at: now() });
-    }
     return gateSkip(failReason);
   }
 
@@ -874,8 +896,10 @@ export function createGate(opts) {
       if (!sid || isInternalSystemSession(session)) return next();
       if (gateStateFn(bridgeDir) !== "on") return next();   // plugin_gate 闸
       const sp = sessionFileFn(sid);
-      const g = sp && sessionGateFn(bridgeDir, sp);
-      if (!g || !g.allowed) return next();                  // 白名单闸：外=零检查
+      if (sp) {
+        const g = sessionGateFn(bridgeDir, sp);
+        if (!g || !g.allowed) return next();                // 白名单闸：外=零检查（与 distill/pruner 同口径：sp 不可达时不静默杀死守门）
+      }
       const r = runChecks(payload);
       record(r);
       if (mode === "act" && r.verdict === "suboptimal") {
@@ -886,7 +910,7 @@ export function createGate(opts) {
   }
 
   return {
-    middleware, runChecks, record, flush, gateEnabled, gateMode, attemptAct,
+    middleware, runChecks, record, flush, gateEnabled, gateMode, invalidateCache, attemptAct,
     getState: () => ({ stats: { ...stats, samples: undefined }, lastGateCheck,
                        mode: gateMode(), lastAct: { ...lastActGlobal } }),
   };

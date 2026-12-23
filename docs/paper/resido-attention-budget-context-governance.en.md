@@ -714,15 +714,15 @@ Building a zero-PII public 8-trace exact Longest-Common-Prefix (LCP) KV-Cache do
 | Arm / Ablation | Net Prompt Tok (Δ) | KV Hit | DeepSeek-V3 $ (Δ) | Claude Sonnet 4 $ (Δ) | GPT-4.1 $ (Δ) | Wall Hits | LP-FTR | PCR | CSR | Recall@4 | Re-read Miss |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
 | `raw-full` *(ungoverned)* | 9,753.4k *(base)* | 87.4% | $0.955 *(base)* | $7.529 *(base)* | $6.915 *(base)* | 30 | 0.0% | 100.0% | 100.0% | 100.0% | 0/4 |
-| `official-50%-wall` | 8,715.8k *(-10.6%)* | 81.1% | $0.999 *(+4.5%)* | $9.075 *(+20.5%)* | $7.266 *(+5.1%)* | 17 | 0.0% | 100.0% | 62.5% | 20.0% | 0/4 |
-| `cadence-6` | 7,704.0k *(-21.0%)* | 82.5% | $0.862 *(-9.8%)* | $7.665 *(+1.8%)* | $6.264 *(-9.4%)* | 21 | 30.0% | 100.0% | 12.5% | 20.0% | 0/4 |
-| `resido-v0.6-legacy` | 5,293.0k *(-45.7%)* | 41.0% | $1.078 *(+12.8%)* | $13.230 *(+75.7%)* | $7.941 *(+14.8%)* | 10 | 21.1% | 78.9% | 100.0% | 100.0% | 1/4 |
-| **`resido-v0.5` *(Full)*** | **5,077.2k (-47.9%)** | **65.1%** | **$0.769 (-19.5%)** | **$8.386 (+11.4%)** | **$5.633 (-18.5%)** | **13** | **14.3%** | **100.0%** | **100.0%** | **100.0%** | **0/4** |
-| `w/o Tier 0.5` | 5,076.4k *(-48.0%)* | 65.1% | — | $8.385 | — | 13 | 14.3% | **78.9%** | 100.0% | 100.0% | 0/4 |
-| `w/o Semantic Pruner (FIFO)` | 4,489.0k *(-54.0%)* | 51.7% | — | $9.451 | — | 10 | 15.4% | 100.0% | 100.0% | 100.0% | **1/4** |
-| `w/o Elastic SNR & KV Gate` | 5,457.8k *(-44.0%)* | 42.6% | — | **$13.342** | — | 11 | 21.1% | 100.0% | 100.0% | 100.0% | 1/4 |
-| `w/o Pruner & Image Offload` | 6,583.1k *(-32.5%)* | 73.6% | — | $8.832 | — | 13 | 6.7% | 100.0% | 100.0% | 100.0% | 0/4 |
-| `w/o FTS5 Push Recall` | 5,077.2k *(-47.9%)* | 65.1% | — | $8.386 | — | 13 | 14.3% | 100.0% | 100.0% | **20.0%** | 0/4 |
+| `official-50%-wall` | 8,716.1k *(-10.6%)* | 81.1% | $0.999 *(+4.6%)* | $9.076 *(+20.5%)* | $7.267 *(+5.1%)* | 17 | 0.0% | 100.0% | 70.8% | 20.0% | 0/4 |
+| `cadence-6` | 7,704.3k *(-21.0%)* | 82.5% | $0.862 *(-9.8%)* | $7.665 *(+1.8%)* | $6.264 *(-9.4%)* | 21 | 30.0% | 100.0% | 83.3% | 20.0% | 0/4 |
+| `resido-v0.6-legacy` | 5,726.2k *(-41.3%)* | 47.0% | $1.097 *(+14.8%)* | $13.171 *(+74.9%)* | $8.076 *(+16.8%)* | 17 | 21.1% | 78.9% | 100.0% | 100.0% | 1/4 |
+| **`resido-v0.5` *(Full)*** | **5,434.3k (-44.3%)** | **67.8%** | **$0.788 (-17.5%)** | **$8.400 (+11.6%)** | **$5.766 (-16.6%)** | **13** | **0.0%** | **100.0%** | **100.0%** | **100.0%** | **0/4** |
+| `w/o Tier 0.5` | 5,433.1k *(-44.3%)* | 67.8% | — | $8.399 | — | 13 | 0.0% | **78.9%** | 100.0% | 100.0% | 0/4 |
+| `w/o Semantic Pruner (FIFO)` | 4,611.8k *(-52.7%)* | 49.5% | — | $10.014 | — | 10 | 8.3% | 100.0% | 100.0% | 100.0% | **1/4** |
+| `w/o Elastic SNR & KV Gate` | 5,862.1k *(-39.9%)* | 47.5% | — | **$13.377** | — | 17 | 21.1% | 100.0% | 100.0% | 100.0% | 1/4 |
+| `w/o Pruner & Image Offload` | 6,413.1k *(-34.2%)* | 73.9% | — | $8.541 | — | 13 | 7.1% | 100.0% | 100.0% | 100.0% | 0/4 |
+| `w/o FTS5 Push Recall` | 5,434.3k *(-44.3%)* | 67.8% | — | $8.400 | — | 13 | 0.0% | 100.0% | 100.0% | **20.0%** | 0/4 |
 
 **Table 10-B: LongMemEval-Compatible 60-Question Memory Suite (`--offline-oracle`; reproduce via `npm run bench:longmem`)**
 
@@ -730,8 +730,9 @@ Building a zero-PII public 8-trace exact Longest-Common-Prefix (LCP) KV-Cache do
 |---|---:|---:|---:|---:|---:|
 | `full-context` | 100.0% | 100.0% *(15/15)* | 75.0% | 4,825 | 289.5k *(base)* |
 | `sliding-window` *(last 4 turns)* | 0.0% | 0.0% *(0/15)* | 0.0% | 1,268 | 76.1k *(-73.7%)* |
-| `naive-summary` | 0.0% | 0.0% *(0/15)* | 0.0% | 106 | 6.4k *(-97.8%)* |
-| **`resido-v0.5`** | **100.0%** | **0.0% (0/15)** | **100.0%** | **118** | **7.1k (-97.5%)** |
+| `naive-summary` | 26.7% | 100.0% *(15/15)* | 1.7% | 90 | 5.4k *(-98.1%)* |
+| **`resido-v0.5` (`oracle-meta`)** | **100.0%** | **0.0% (0/15)** | **100.0%** | **126** | **7.6k (-97.4%)** |
+| `resido-v0.5` (`zero-meta`) | 55.0% | 0.0% *(0/15)* | 55.0% | 82 | 4.9k *(-98.3%)* |
 
 ![Figure 4. Multi-Stage Empirical Results](./figures/fig4-empirical-benchmarks.en.svg)
 
@@ -741,7 +742,7 @@ Building a zero-PII public 8-trace exact Longest-Common-Prefix (LCP) KV-Cache do
 
 1. **Cross-Family & Ultra-Long Horizons**: Live E2E benchmarks are currently verified on `deepseek-v4-flash` (3-stage continuous distillation + 14-question QA). While 3-stage rolling summaries still reach `9/10`, extending blind coding evaluations to 10–30 stages across Claude, GPT, and open-weight long-context families remains future work.
 2. **Proportional Complexity Thresholds**: At hundreds of memory entries per workspace, Delta v2 + Tier-0 auto-protection already attains **`DR = 0.0%`**, demonstrating that heavyweight graph RWR/Leiden and offline LLM dreaming are unnecessary bottlenecks on small-to-medium local stores and should remain scale-gated until multi-thousand-entry cross-project stores demand them.
-3. **Extreme Cache Write/Read Ratios & Live Cross-Family LongMemEval**: While v0.8's unified KV prefix gate yields strong net dollar savings on DeepSeek-V3 (`-19.5%`) and GPT-4.1 (`-18.5%`) and beats every governed baseline on Claude Sonnet 4 (`$8.386` vs. `$9.075` official 50%-wall and `$13.230` v0.6-legacy), it still carries a `+11.4%` rebuild premium relative to an idealized wall-ignoring, never-expiring `raw-full` baseline (`$7.529`, 30 wall hits) under 12.5× cache write/read pricing—reflecting a fundamental lower bound on mid-session prefix mutation over short horizons. Likewise, Table 10-B reports deterministic `--offline-oracle` context-assembly fidelity; running `--live` generative grading over the full 500-question LongMemEval-S [36] across Claude, GPT, and open-weight families remains next-stage work.
+3. **Extreme Cache Write/Read Ratios & Live Cross-Family LongMemEval**: While v0.8's unified KV prefix gate yields strong net dollar savings on DeepSeek-V3 (`-17.5%`) and GPT-4.1 (`-16.6%`) and beats every governed baseline on Claude Sonnet 4 (`$8.400` vs. `$9.076` official 50%-wall and `$13.171` v0.6-legacy), it still carries a `+11.6%` rebuild premium relative to an idealized wall-ignoring, never-expiring `raw-full` baseline (`$7.529`, 30 wall hits) under 12.5× cache write/read pricing—reflecting a fundamental lower bound on mid-session prefix mutation over short horizons. Likewise, Table 10-B reports deterministic `--offline-oracle` context-assembly fidelity (both `oracle-meta` upper bound and `zero-meta` regex floor); running `--live` generative grading over the full 500-question LongMemEval-S [36] across Claude, GPT, and open-weight families remains next-stage work.
 4. **Intentionally Deferred Sub-Components**: Nearly all mechanisms from §8.8–§8.9 (Tier 0.5, semantic waterline pruning, 200k-anchored elastic SNR, cross-turn dynamic `tailTokenBudget`, unified KV prefix-rebuild gating, and Schema v12 closed-loop `snr_after` / `re_read_misses`) are now shipped and validated in Resido v0.5.0 (`36/36` CI suites); only three high-complexity extensions remain intentionally deferred pending scale bottlenecks: AST/symbol anchor liveness ($W_{\mathrm{live}}$), `Tier 0-Ledger` enforcement inside `gate.js`, and Eq. (17) $\mathrm{SNR}_w$ (zero incremental gain in calibration).
 
 ---

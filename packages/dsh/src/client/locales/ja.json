@@ -1209,5 +1209,12 @@
   "wm2.injectBudgetWarn": "上限間近",
   "wm2.injectBudgetCrit": "低優先剪定中",
   "wm2.injectBudgetDropped": "{n} 件折畳",
-  "wm2.injectBudgetTip": "ページング後に会話先頭へ注入される精錬記憶の容量（現在 ~{used} tok、カーネル保護上限 {max} tok / {pct}%）。上限超過時は未ロックの低優先項目のみ折りたたみ、ロック済み・コアガードレールは保持されます。内訳：{dist}"
+  "wm2.injectBudgetTip": "ページング後に会話先頭へ注入される精錬記憶の容量（現在 ~{used} tok、カーネル保護上限 {max} tok / {pct}%）。上限超過時は未ロックの低優先項目のみ折りたたみ、ロック済み・コアガードレールは保持されます。内訳：{dist}",
+  "ck2.quadSafeZone": "安全ゾーン",
+  "ck2.quadLowSnr": "低 SNR · 要ページ切替",
+  "ck2.quadWall50": "50% 壁",
+  "ck2.quadStateLive": "● 稼働中",
+  "ck2.quadStateSnap": "◐ スナップショット",
+  "ck2.quadTipHint": "クリックで概要表示 · ダブルクリックでセッション詳細",
+  "ck2.quadFooterCap": "{pct}% 上限 · 50% 壁"
 }

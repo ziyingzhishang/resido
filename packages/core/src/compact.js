@@ -36,6 +36,27 @@ export const SUMMARY_CLOSE_TAG = "</compacted-summary>";
 /** 摘要器标识：Resido 规则/结构化蒸馏，走 compaction/summary "unmarked / other summarizer" 分支。 */
 export const DISTILL_PROVIDER = "resido";
 export const LEGACY_DISTILL_PROVIDER = "contextledger";
+export const RESIDO_META_PREFIX = "<!-- resido:meta ";
+export const RESIDO_META_SUFFIX = " -->";
+
+export function formatResidoMetaComment(meta) {
+  const payload = meta && typeof meta === "object" ? meta : { v: 1, provider: DISTILL_PROVIDER };
+  return `${RESIDO_META_PREFIX}${JSON.stringify(payload)}${RESIDO_META_SUFFIX}`;
+}
+
+export function parseResidoMetaComment(text) {
+  const s = String(text || "");
+  const start = s.indexOf(RESIDO_META_PREFIX);
+  if (start < 0) return null;
+  const end = s.indexOf(RESIDO_META_SUFFIX, start + RESIDO_META_PREFIX.length);
+  if (end < 0) return null;
+  try {
+    const parsed = JSON.parse(s.slice(start + RESIDO_META_PREFIX.length, end).trim());
+    return (parsed && typeof parsed === "object") ? parsed : null;
+  } catch {
+    return null;
+  }
+}
 
 export function makeCompactionId() {
   return "resido-" + crypto.randomUUID();
@@ -106,11 +127,15 @@ export function isCheckpointEvent(ev) {
     && ev.data.source.kind === "compact-checkpoint");
 }
 
-/** 区分 Resido 自产 checkpoint 与宿主官方 compaction-basic checkpoint（永久兼容历史 cl-/contextledger 标记）。 */
+/** 区分 Resido 自产 checkpoint 与宿主官方 compaction-basic checkpoint（优先结构化锚点，向后兼容中文标记）。 */
 export function isResidoCheckpointEvent(ev) {
   if (!isCheckpointEvent(ev)) return false;
   const d = ev.data || {};
   const src = d.source || {};
+  if (src.residoMeta && typeof src.residoMeta === "object") {
+    const p = String(src.residoMeta.provider || "");
+    if (!p || p === DISTILL_PROVIDER || p === LEGACY_DISTILL_PROVIDER) return true;
+  }
   const cid = String(src.compactionId || "");
   if (cid.startsWith("resido-") || cid.startsWith("cl-")
       || src.provider === DISTILL_PROVIDER || src.provider === LEGACY_DISTILL_PROVIDER) {
@@ -118,6 +143,10 @@ export function isResidoCheckpointEvent(ev) {
   }
   const c = d.content ?? (d.message && d.message.content) ?? d.text ?? "";
   const txt = Array.isArray(c) ? c.map((b) => (b && b.text) || "").join("\n") : String(c || "");
+  const meta = parseResidoMetaComment(txt);
+  if (meta && (!meta.provider || meta.provider === DISTILL_PROVIDER || meta.provider === LEGACY_DISTILL_PROVIDER)) {
+    return true;
+  }
   return txt.includes("Resido") || txt.includes("ContextLedger") || txt.includes("〔人工锁定·永不丢失〕")
     || (txt.includes("〔当前目标〕") && txt.includes("〔生效约束〕"));
 }
@@ -523,12 +552,20 @@ export function buildSummaryBlocks(workingSet) {
 }
 
 /** checkpoint user/message 全形状（role/id/source/content）；id 可注入以便单测稳定。
- * v11.6：source 增 focusId（调用方传入，可空=null）——只扩展不改语义。 */
-export function buildCheckpointMessage(compactionId, workingSet, msgId, focusId = null) {
+ * v11.6：source 增 focusId（调用方传入，可空=null）——只扩展不改语义。
+ * Wave D：source 增 residoMeta（结构化协议锚点）。 */
+export function buildCheckpointMessage(compactionId, workingSet, msgId, focusId = null, residoMeta = null) {
   return {
     role: "user",
     id: msgId || crypto.randomUUID(),
-    source: { kind: "compact-checkpoint", compactionId, focusId: focusId ?? null },
+    source: {
+      kind: "compact-checkpoint",
+      compactionId,
+      focusId: focusId ?? null,
+      residoMeta: (residoMeta && typeof residoMeta === "object")
+        ? residoMeta
+        : { v: 1, provider: DISTILL_PROVIDER },
+    },
     content: buildCheckpointContent(workingSet),
   };
 }
@@ -547,7 +584,7 @@ export function applyContextRefresh(session, opts) {
   const {
     compactionId, workingSet, shadow, shadowedTokenCount,
     provider = DISTILL_PROVIDER, model = "resido-distill-v2", turn, msgId,
-    focusId = null,
+    focusId = null, residoMeta = null,
   } = opts || {};
   if (!session || typeof session.append !== "function") {
     return { ok: false, error: "session.append 不可用" };
@@ -561,6 +598,9 @@ export function applyContextRefresh(session, opts) {
   let startEvent;
   try {
     startEvent = session.append("compaction/start", { compactionId, turn: ownerTurn });
+    // 注意：shadow.startSeq / shadow.endSeq 为 surface.nodes 的「表面顺序起止锚点」而非数值单调区间；
+    // 二次及以上换页时，首个节点常为上次原地替换追加的新 checkpoint（其 seq 数值可能大于末尾历史节点），
+    // DSH 宿主按 nodes.indexOf(startSeq)..nodes.indexOf(endSeq) 定位，绝不可按数值大小重排。
     const summaryEvent = session.append("compaction/summary", {
       compactionId,
       summary: buildSummaryBlocks(workingSet),
@@ -569,7 +609,13 @@ export function applyContextRefresh(session, opts) {
       shadowedTokenCount: shadowedTokenCount | 0,
       provider, model,
     });
-    const checkpointMsg = buildCheckpointMessage(compactionId, workingSet, msgId, focusId);
+    const checkpointMsg = buildCheckpointMessage(
+      compactionId,
+      workingSet,
+      msgId,
+      focusId,
+      residoMeta && typeof residoMeta === "object" ? { v: 1, provider, ...residoMeta } : { v: 1, provider },
+    );
     session.append("user/message", checkpointMsg, {
       surfaceOp: { op: "replace", startSeq: shadow.startSeq, endSeq: shadow.endSeq },
       sourceEventSeqs: [startEvent.seq, summaryEvent.seq, ...shadow.shadowedSeqs],

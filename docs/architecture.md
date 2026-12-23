@@ -10,8 +10,13 @@ This document maps the 3-package monorepo, data flows, SQLite Schema v12 layout,
 
 ![Resido v0.6 / v0.3 Production Runtime, Zero-Copy Rollback & Three-Package Topology](./paper/figures/fig3-v2-runtime-delta-rollback.en.svg)
 
-- **Hard boundary 1**: `@resido/core` has zero host-specific code and zero third-party runtime dependencies.
+- **Hard boundary 1**: `@resido/core` has zero host-specific code and zero third-party runtime dependencies (DSH `superagent-mode` decoupled via `MustKeepProvider`, enforced by `scripts/check-all.mjs` G6).
 - **Hard boundary 2**: `eval/` imports `@resido/core` read-only for benchmarking and is never imported by production packages.
+- **Wave D Modular Split & Unified Config Registry (`@resido/core/config`)**:
+  - Unified `settings.json` (`schemaVersion: 1`) + `SETTINGS_BOUNDS` SSOT + `statSig`/`atomicWriteFileSync`/`boundMap`/`boundSet` hot-path primitives.
+  - 3 former god files split acyclically: `store.js` → `store_memories.js` / `store_memories_ops.js` / `store_events.js`; `v2_api.js` → `v2_api_sessions.js` / `v2_api_memories.js` / `v2_api_settings.js` / `v2_api_cockpit.js`; `distill.js` → `distill_rewrite.js` / `distill_pipeline.js` / `distill_predistill.js` / `distill_adopt.js`.
+  - DSH adapter isolated in `packages/dsh/lib/dsh_mustkeep_provider.js`; structured protocol anchors (`source.residoMeta`, `<!-- resido:meta ... -->`, `<!-- resido:exec ... -->`) added in `compact.js` & `execution.js`.
+- **Legacy Flat Config 3-Phase Sunset**: Phase 1 (`v0.5.x`, current) dual-read bridge (newer legacy `mtimeNs` wins; `RESIDO_LEGACY_CONFIG_MIRROR=0` disables mirror writes) → Phase 2 (`v0.6.0`, ≥90-day deprecation window) default `RESIDO_LEGACY_CONFIG_MIRROR=0`, non-blocking deprecation warning in `inspect`/UI + `migrateLegacyConfigs({ archive: true })` → Phase 3 (`v1.0.0`) final startup auto-migration to `.legacy-config-backup/` and full removal of the 11 legacy policy readers (`plugin_gate`, `distill_status.json`, `.auto-prune.json` stay separate runtime files).
 - See also the [Three-Plane Attention-Budget Architecture](./paper/figures/fig1-attention-budget-architecture.en.svg) and [Foldable-Span SNR Trigger Diagram](./paper/figures/fig2-snr-trigger-coldstart.en.svg).
 
 ---
@@ -52,12 +57,13 @@ Single-file SQLite (`WAL` + `FTS5` + `PRAGMA auto_vacuum = INCREMENTAL` on new D
 
 ## 4. DSH Frontend Architecture (`packages/dsh/src/client/`)
 
-Never edit `packages/dsh/client.js` directly. It is deterministically assembled by `packages/dsh/scripts/build-client.mjs` from 8 source modules + 5 locale dictionaries (`zh-CN`, `en`, `zh-HK`, `zh-TW`, `ja`):
+Never edit `packages/dsh/client.js` directly. It is deterministically assembled by `packages/dsh/scripts/build-client.mjs` from 9 source modules + 5 locale dictionaries (`zh-CN`, `en`, `zh-HK`, `zh-TW`, `ja`, 1,218 keys/locale):
 
 - `01-constants.js` — i18n runtime, host locale sync, storage keys (`resido-*` with `cl-v2-*` fallback)
 - `02-styles.js` — Singleton host-token CSS (`--dsw-alias-*`, `--dsh-frame-top-clearance`, Container Queries)
 - `03-utils.js` — `apiJson` with `AbortController`, formatters, `PaginationBar`
 - `04-cockpit.js` — Global Cockpit (KPIs, KV-ROI, live SNR quadrant, multi-granularity trend buckets, session drawer)
+- `04-session-cockpit.js` — Single-Session Cockpit cards, split-track pulse chart, and live health pills
 - `05-workspace.js` — Session Workspace (health bar, 6-criteria strip, WYSIWYG memory curation, Diff, source viewer)
 - `06-timeline.js` — Operations Timeline (same-ms composite cursor pagination, noise filter, one-click rollback)
 - `07-settings.js` — Policy editor, distillation model selector, cold-session discovery & import
@@ -67,7 +73,7 @@ Never edit `packages/dsh/client.js` directly. It is deterministically assembled 
 
 ## 5. Regression Test Suite Index (snapshot; see `scripts/run-tests.mjs`)
 
-All suites run via `npm test` (`scripts/run-tests.mjs`). This table is a snapshot from the v67 era; the current suite list (42 suites at 0.5.1) is the output of that runner.
+All suites run via `npm test` (`scripts/run-tests.mjs`). This table summarizes groups; currently **45 suites** run (including `core/smoke_arch_invariants.mjs` and `dsh/smoke_v82_efficiency_and_hardening.mjs`).
 
 | Group | Suites | Coverage |
 |---|---|---|

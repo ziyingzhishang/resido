@@ -1,7 +1,7 @@
 {
   "meta": {
     "title": "Resido",
-    "description": "长会话上下文治理引擎与可视化工作台：基于信噪比的智能换页、LLM 结构化增量蒸馏、轮内大工具瘦身、6 判据实时守门与 Push 自动召回。",
+    "description": "长会话不跑偏：DeepSeek Harness 上下文插件，自动清理无关噪声，把目标、硬约束和未完成计划留在 AI 眼前；附四视图五语言工作台与 7 个纯 SQLite Agent 工具。",
     "detail": "README.zh-CN.md"
   }
 }

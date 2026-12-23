@@ -14,6 +14,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { resolveDataRoot } from "./paths.js";
+import { SETTINGS_BOUNDS, readConfigSection, writeConfigSection } from "./config.js";
 import { selectShadowSpan, selectSubTurnShadowSpan, isCheckpointEvent, isContextLedgerCheckpointEvent, isRealUserEvent } from "./compact.js";
 import { estimateTokens, computeKvRebuildCoef, evaluateKvMutationRoi } from "./tokens.js";
 import { inspectEventMedia } from "./media.js";
@@ -102,68 +103,46 @@ function fingerprintText(txt) {
   return `${bucket}:${head}|${tail}`;
 }
 
-const _triggerCfgCache = new Map();
-function statSig(p) {
-  try {
-    const st = fs.statSync(p, { bigint: true });
-    return `${st.mtimeNs}:${st.size}:${st.ino}`;
-  } catch {
-    return "missing";
-  }
-}
+const TRIGGER_LEGACY_SPECS = Object.freeze([
+  { file: "trigger.json", kind: "json" },
+  { file: "cadence.json", kind: "json" },
+]);
 
 /**
- * 读取触发策略配置：优先 data/trigger.json；若无则兼容读取 data/cadence.json。
+ * 读取触发策略配置：经 @resido/core/config 统一读取 settings.json[trigger]（兼容 trigger.json / cadence.json，较新 mtime 优先）。
  * - v2 生产默认（defaultMode="snr"）：若仅存在旧 cadence.json 且未显式声明 mode="turns"，自动升格为 mode="snr"（沿用其 enabled）；
  * - v1 兼容路径（defaultMode="turns"）：若存在旧 cadence.json 且无 trigger.json，沿用旧 turns 语义，确保回归测试 100% 兼容。
  */
 export function readTriggerConfig(bridgeDir, opts = {}) {
   const defaultMode = opts && opts.defaultMode === "turns" ? "turns" : "snr";
-  const root = resolveDataRoot(bridgeDir);
-  const trigPath = path.join(root, "trigger.json");
-  const cadPath = path.join(root, "cadence.json");
-  const cacheKey = `${root}|${defaultMode}`;
-  const sig = `${statSig(trigPath)}|${statSig(cadPath)}`;
-  const hit = _triggerCfgCache.get(cacheKey);
-  if (hit && hit.sig === sig) return { ...hit.val };
-
-  let raw = null;
-  let source = "default";
-  try {
-    raw = JSON.parse(fs.readFileSync(trigPath, "utf8"));
-    source = "trigger.json";
-  } catch {
-    try {
-      raw = JSON.parse(fs.readFileSync(cadPath, "utf8"));
-      source = "cadence.json";
-    } catch {
-      raw = null;
-    }
-  }
-  const j = (raw && typeof raw === "object") ? raw : {};
+  const sec = readConfigSection(bridgeDir, "trigger", TRIGGER_LEGACY_SPECS);
+  const raw = (sec.raw && typeof sec.raw === "object") ? sec.raw : null;
+  const source = sec.source;
+  const j = raw || {};
   let mode = defaultMode;
   if (j.mode === "snr" || j.mode === "turns") {
     mode = j.mode;
   } else if (source === "cadence.json" && defaultMode === "turns") {
     mode = "turns";
   }
+  const B = SETTINGS_BOUNDS;
   const val = {
     source,
     enabled: j.enabled !== false,
     mode,
-    turns: Math.round(clampNum(j.turns, DEFAULT_SNR_CONFIG.turns, 1, 50)),
-    snrThreshold: clampNum(j.snrThreshold, DEFAULT_SNR_CONFIG.snrThreshold, 0.05, 0.90),
-    minNoiseTokens: Math.round(clampNum(j.minNoiseTokens, DEFAULT_SNR_CONFIG.minNoiseTokens, 500, 100000)),
-    coldStartNoiseTokens: Math.round(clampNum(j.coldStartNoiseTokens, DEFAULT_SNR_CONFIG.coldStartNoiseTokens, 500, 100000)),
+    turns: Math.round(clampNum(j.turns, DEFAULT_SNR_CONFIG.turns, B.cadTurns[0], B.cadTurns[1])),
+    snrThreshold: clampNum(j.snrThreshold, DEFAULT_SNR_CONFIG.snrThreshold, B.snrPct[0] / 100, B.snrPct[1] / 100),
+    minNoiseTokens: Math.round(clampNum(j.minNoiseTokens, DEFAULT_SNR_CONFIG.minNoiseTokens, B.minNoise[0], B.minNoise[1])),
+    coldStartNoiseTokens: Math.round(clampNum(j.coldStartNoiseTokens, DEFAULT_SNR_CONFIG.coldStartNoiseTokens, B.coldNoise[0], B.coldNoise[1])),
     coldStartFoldTokens: Math.round(clampNum(j.coldStartFoldTokens, DEFAULT_SNR_CONFIG.coldStartFoldTokens, 1000, 150000)),
-    maxFoldTokens: Math.round(clampNum(j.maxFoldTokens, DEFAULT_SNR_CONFIG.maxFoldTokens, 2000, 200000)),
-    pressureRatioCeiling: clampNum(j.pressureRatioCeiling, DEFAULT_SNR_CONFIG.pressureRatioCeiling, 0.15, 0.85),
+    maxFoldTokens: Math.round(clampNum(j.maxFoldTokens, DEFAULT_SNR_CONFIG.maxFoldTokens, B.maxFold[0], B.maxFold[1])),
+    pressureRatioCeiling: clampNum(j.pressureRatioCeiling, DEFAULT_SNR_CONFIG.pressureRatioCeiling, B.capPct[0] / 100, B.capPct[1] / 100),
     minDeltaNoiseTokens: Math.round(clampNum(j.minDeltaNoiseTokens, DEFAULT_SNR_CONFIG.minDeltaNoiseTokens, 500, 100000)),
     minDeltaFoldTokens: Math.round(clampNum(j.minDeltaFoldTokens, DEFAULT_SNR_CONFIG.minDeltaFoldTokens, 1000, 150000)),
-    minIntervalSec: Math.round(clampNum(j.minIntervalSec, DEFAULT_SNR_CONFIG.minIntervalSec, 0, 3600)),
-    earlyTurnStormNoiseTokens: Math.round(clampNum(j.earlyTurnStormNoiseTokens, DEFAULT_SNR_CONFIG.earlyTurnStormNoiseTokens, 3000, 150000)),
-    keepRecentTurns: Math.round(clampNum(j.keepRecentTurns, DEFAULT_SNR_CONFIG.keepRecentTurns, 1, 6)),
-    tailTokenBudget: Math.round(clampNum(j.tailTokenBudget, DEFAULT_SNR_CONFIG.tailTokenBudget, 0, 150000)),
+    minIntervalSec: Math.round(clampNum(j.minIntervalSec, DEFAULT_SNR_CONFIG.minIntervalSec, B.minGapSec[0], B.minGapSec[1])),
+    earlyTurnStormNoiseTokens: Math.round(clampNum(j.earlyTurnStormNoiseTokens, DEFAULT_SNR_CONFIG.earlyTurnStormNoiseTokens, B.stormNoise[0], B.stormNoise[1])),
+    keepRecentTurns: Math.round(clampNum(j.keepRecentTurns, DEFAULT_SNR_CONFIG.keepRecentTurns, B.keepRecentTurns[0], B.keepRecentTurns[1])),
+    tailTokenBudget: Math.round(clampNum(j.tailTokenBudget, DEFAULT_SNR_CONFIG.tailTokenBudget, B.tailTokenBudget[0], B.tailTokenBudget[1])),
     preDistillEnabled: j.preDistillEnabled !== false,
     subTurnEnabled: j.subTurnEnabled !== false,
     subTurnMinStep: Math.round(clampNum(j.subTurnMinStep, DEFAULT_SNR_CONFIG.subTurnMinStep, 4, 60)),
@@ -173,7 +152,7 @@ export function readTriggerConfig(bridgeDir, opts = {}) {
     subTurnCooldownSec: Math.round(clampNum(j.subTurnCooldownSec, DEFAULT_SNR_CONFIG.subTurnCooldownSec, 0, 600)),
     subTurnEarlyStep: Math.round(clampNum(j.subTurnEarlyStep, DEFAULT_SNR_CONFIG.subTurnEarlyStep, 3, 20)),
     subTurnEarlySpanTokens: Math.round(clampNum(j.subTurnEarlySpanTokens, DEFAULT_SNR_CONFIG.subTurnEarlySpanTokens, 10000, 150000)),
-    maxShadowImages: Math.round(clampNum(j.maxShadowImages, DEFAULT_SNR_CONFIG.maxShadowImages, 1, 32)),
+    maxShadowImages: Math.round(clampNum(j.maxShadowImages, DEFAULT_SNR_CONFIG.maxShadowImages, B.maxShadowImages[0], B.maxShadowImages[1])),
     protectUserTurnImages: j.protectUserTurnImages !== false,
     elasticWindowEnabled: j.elasticWindowEnabled !== false,
     elasticAnchorWindow: Math.round(clampNum(j.elasticAnchorWindow, DEFAULT_SNR_CONFIG.elasticAnchorWindow, 64000, 500000)),
@@ -183,31 +162,30 @@ export function readTriggerConfig(bridgeDir, opts = {}) {
     kvPrefixMinTokens: Math.round(clampNum(j.kvPrefixMinTokens, DEFAULT_SNR_CONFIG.kvPrefixMinTokens, 8000, 200000)),
     kvBreakEvenMaxTurns: clampNum(j.kvBreakEvenMaxTurns, DEFAULT_SNR_CONFIG.kvBreakEvenMaxTurns, 1, 20),
   };
-  if (_triggerCfgCache.size >= 64) _triggerCfgCache.clear();
-  _triggerCfgCache.set(cacheKey, { sig, val });
-  return { ...val };
+  return val;
 }
 
-/** 持久化触发策略到 data/trigger.json（并同步 enabled/turns 到 data/cadence.json 以维持兼容读口径）。 */
+/** 持久化触发策略到统一 settings.json（v0.5.x 兼容镜像 trigger.json / cadence.json）。 */
 export function writeTriggerConfig(bridgeDir, patch) {
   const cur = readTriggerConfig(bridgeDir, { defaultMode: "snr" });
   const p = (patch && typeof patch === "object") ? patch : {};
+  const B = SETTINGS_BOUNDS;
   const next = {
     enabled: p.enabled !== undefined ? !!p.enabled : cur.enabled,
     mode: (p.mode === "turns" || p.mode === "snr") ? p.mode : cur.mode,
-    turns: Math.round(clampNum(p.turns !== undefined ? p.turns : cur.turns, cur.turns, 1, 50)),
-    snrThreshold: clampNum(p.snrThreshold !== undefined ? p.snrThreshold : cur.snrThreshold, cur.snrThreshold, 0.05, 0.90),
-    minNoiseTokens: Math.round(clampNum(p.minNoiseTokens !== undefined ? p.minNoiseTokens : cur.minNoiseTokens, cur.minNoiseTokens, 500, 100000)),
-    coldStartNoiseTokens: Math.round(clampNum(p.coldStartNoiseTokens !== undefined ? p.coldStartNoiseTokens : cur.coldStartNoiseTokens, cur.coldStartNoiseTokens, 500, 100000)),
+    turns: Math.round(clampNum(p.turns !== undefined ? p.turns : cur.turns, cur.turns, B.cadTurns[0], B.cadTurns[1])),
+    snrThreshold: clampNum(p.snrThreshold !== undefined ? p.snrThreshold : cur.snrThreshold, cur.snrThreshold, B.snrPct[0] / 100, B.snrPct[1] / 100),
+    minNoiseTokens: Math.round(clampNum(p.minNoiseTokens !== undefined ? p.minNoiseTokens : cur.minNoiseTokens, cur.minNoiseTokens, B.minNoise[0], B.minNoise[1])),
+    coldStartNoiseTokens: Math.round(clampNum(p.coldStartNoiseTokens !== undefined ? p.coldStartNoiseTokens : cur.coldStartNoiseTokens, cur.coldStartNoiseTokens, B.coldNoise[0], B.coldNoise[1])),
     coldStartFoldTokens: Math.round(clampNum(p.coldStartFoldTokens !== undefined ? p.coldStartFoldTokens : cur.coldStartFoldTokens, cur.coldStartFoldTokens, 1000, 150000)),
-    maxFoldTokens: Math.round(clampNum(p.maxFoldTokens !== undefined ? p.maxFoldTokens : cur.maxFoldTokens, cur.maxFoldTokens, 2000, 200000)),
-    pressureRatioCeiling: clampNum(p.pressureRatioCeiling !== undefined ? p.pressureRatioCeiling : cur.pressureRatioCeiling, cur.pressureRatioCeiling, 0.15, 0.85),
+    maxFoldTokens: Math.round(clampNum(p.maxFoldTokens !== undefined ? p.maxFoldTokens : cur.maxFoldTokens, cur.maxFoldTokens, B.maxFold[0], B.maxFold[1])),
+    pressureRatioCeiling: clampNum(p.pressureRatioCeiling !== undefined ? p.pressureRatioCeiling : cur.pressureRatioCeiling, cur.pressureRatioCeiling, B.capPct[0] / 100, B.capPct[1] / 100),
     minDeltaNoiseTokens: Math.round(clampNum(p.minDeltaNoiseTokens !== undefined ? p.minDeltaNoiseTokens : cur.minDeltaNoiseTokens, cur.minDeltaNoiseTokens, 500, 100000)),
     minDeltaFoldTokens: Math.round(clampNum(p.minDeltaFoldTokens !== undefined ? p.minDeltaFoldTokens : cur.minDeltaFoldTokens, cur.minDeltaFoldTokens, 1000, 150000)),
-    minIntervalSec: Math.round(clampNum(p.minIntervalSec !== undefined ? p.minIntervalSec : cur.minIntervalSec, cur.minIntervalSec, 0, 3600)),
-    earlyTurnStormNoiseTokens: Math.round(clampNum(p.earlyTurnStormNoiseTokens !== undefined ? p.earlyTurnStormNoiseTokens : cur.earlyTurnStormNoiseTokens, cur.earlyTurnStormNoiseTokens, 3000, 150000)),
-    keepRecentTurns: Math.round(clampNum(p.keepRecentTurns !== undefined ? p.keepRecentTurns : cur.keepRecentTurns, cur.keepRecentTurns, 1, 6)),
-    tailTokenBudget: Math.round(clampNum(p.tailTokenBudget !== undefined ? p.tailTokenBudget : cur.tailTokenBudget, cur.tailTokenBudget, 0, 150000)),
+    minIntervalSec: Math.round(clampNum(p.minIntervalSec !== undefined ? p.minIntervalSec : cur.minIntervalSec, cur.minIntervalSec, B.minGapSec[0], B.minGapSec[1])),
+    earlyTurnStormNoiseTokens: Math.round(clampNum(p.earlyTurnStormNoiseTokens !== undefined ? p.earlyTurnStormNoiseTokens : cur.earlyTurnStormNoiseTokens, cur.earlyTurnStormNoiseTokens, B.stormNoise[0], B.stormNoise[1])),
+    keepRecentTurns: Math.round(clampNum(p.keepRecentTurns !== undefined ? p.keepRecentTurns : cur.keepRecentTurns, cur.keepRecentTurns, B.keepRecentTurns[0], B.keepRecentTurns[1])),
+    tailTokenBudget: Math.round(clampNum(p.tailTokenBudget !== undefined ? p.tailTokenBudget : cur.tailTokenBudget, cur.tailTokenBudget, B.tailTokenBudget[0], B.tailTokenBudget[1])),
     preDistillEnabled: p.preDistillEnabled !== undefined ? !!p.preDistillEnabled : cur.preDistillEnabled,
     subTurnEnabled: p.subTurnEnabled !== undefined ? !!p.subTurnEnabled : cur.subTurnEnabled,
     subTurnMinStep: Math.round(clampNum(p.subTurnMinStep !== undefined ? p.subTurnMinStep : cur.subTurnMinStep, cur.subTurnMinStep, 4, 60)),
@@ -217,7 +195,7 @@ export function writeTriggerConfig(bridgeDir, patch) {
     subTurnCooldownSec: Math.round(clampNum(p.subTurnCooldownSec !== undefined ? p.subTurnCooldownSec : cur.subTurnCooldownSec, cur.subTurnCooldownSec, 0, 600)),
     subTurnEarlyStep: Math.round(clampNum(p.subTurnEarlyStep !== undefined ? p.subTurnEarlyStep : cur.subTurnEarlyStep, cur.subTurnEarlyStep, 3, 20)),
     subTurnEarlySpanTokens: Math.round(clampNum(p.subTurnEarlySpanTokens !== undefined ? p.subTurnEarlySpanTokens : cur.subTurnEarlySpanTokens, cur.subTurnEarlySpanTokens, 10000, 150000)),
-    maxShadowImages: Math.round(clampNum(p.maxShadowImages !== undefined ? p.maxShadowImages : cur.maxShadowImages, cur.maxShadowImages, 1, 32)),
+    maxShadowImages: Math.round(clampNum(p.maxShadowImages !== undefined ? p.maxShadowImages : cur.maxShadowImages, cur.maxShadowImages, B.maxShadowImages[0], B.maxShadowImages[1])),
     protectUserTurnImages: p.protectUserTurnImages !== undefined ? !!p.protectUserTurnImages : cur.protectUserTurnImages,
     elasticWindowEnabled: p.elasticWindowEnabled !== undefined ? !!p.elasticWindowEnabled : cur.elasticWindowEnabled,
     elasticAnchorWindow: Math.round(clampNum(p.elasticAnchorWindow !== undefined ? p.elasticAnchorWindow : cur.elasticAnchorWindow, cur.elasticAnchorWindow, 64000, 500000)),
@@ -227,22 +205,22 @@ export function writeTriggerConfig(bridgeDir, patch) {
     kvPrefixMinTokens: Math.round(clampNum(p.kvPrefixMinTokens !== undefined ? p.kvPrefixMinTokens : cur.kvPrefixMinTokens, cur.kvPrefixMinTokens, 8000, 200000)),
     kvBreakEvenMaxTurns: clampNum(p.kvBreakEvenMaxTurns !== undefined ? p.kvBreakEvenMaxTurns : cur.kvBreakEvenMaxTurns, cur.kvBreakEvenMaxTurns, 1, 20),
   };
-  const root = resolveDataRoot(bridgeDir);
-  fs.mkdirSync(root, { recursive: true });
-  const trigPath = path.join(root, "trigger.json");
-  const cadPath = path.join(root, "cadence.json");
-  fs.writeFileSync(trigPath, JSON.stringify(next, null, 2) + "\n");
-  // 同步写 cadence.json，保证旧监控读口一致
-  fs.writeFileSync(cadPath, JSON.stringify({
-    enabled: next.enabled,
-    mode: next.mode,
-    turns: next.turns,
-  }, null, 2) + "\n");
-  const out = { source: "trigger.json", ...next };
-  const sig = `${statSig(trigPath)}|${statSig(cadPath)}`;
-  _triggerCfgCache.set(`${root}|snr`, { sig, val: out });
-  _triggerCfgCache.set(`${root}|turns`, { sig, val: out });
-  return { ...out };
+  const extraLegacyMirrors = [{
+    file: "cadence.json",
+    value: { enabled: next.enabled, mode: next.mode, turns: next.turns },
+  }];
+  if (p.enabled !== undefined) {
+    extraLegacyMirrors.push({
+      file: "distill_switch",
+      kind: "text",
+      text: (next.enabled ? "on" : "off") + "\n",
+    });
+  }
+  writeConfigSection(bridgeDir, "trigger", next, {
+    legacyFile: "trigger.json",
+    extraLegacyMirrors,
+  });
+  return { source: "settings.json", ...next };
 }
 
 /** 对给定的可折叠区间 shadowedSeqs 逐节点做确定性信号/噪声拆解（O(N)，零 LLM）。 */
@@ -568,6 +546,32 @@ export function classifyContextHealthBand({
 }
 
 /**
+ * Resolve effective prompt-cache hit ratio from `measureSurfaceUsage()` output,
+ * preserving `recentPeakCacheHitRatio` across transient cache misses.
+ */
+export function resolveEffectiveCacheHitRatio(usageSnap) {
+  if (!usageSnap || !usageSnap.found) return null;
+  if (usageSnap.recentPeakCacheHitRatio !== null && usageSnap.cacheHitRatio !== null) {
+    return Math.max(usageSnap.cacheHitRatio, usageSnap.recentPeakCacheHitRatio);
+  }
+  return usageSnap.cacheHitRatio ?? usageSnap.recentPeakCacheHitRatio ?? null;
+}
+
+/**
+ * Exclude untouched static system+tools prefix (~15k-45k tok) from KV suffix invalidation penalty
+ * while preserving synthetic unit tests where `pressureTokens` >> stub event sizes.
+ */
+function estimateInvalidatedTailTokens(arr, shadow, eventAt, prefixTok, totalFoldTokens) {
+  const rawSuffixTok = Math.max(0, prefixTok - totalFoldTokens);
+  if (!shadow || !Number.isInteger(shadow.endIdx) || !Array.isArray(arr) || shadow.endIdx + 1 >= arr.length) return rawSuffixTok;
+  const tailSeqs = arr.slice(shadow.endIdx + 1);
+  if (!tailSeqs.length) return 0;
+  const measuredTailTok = Math.max(0, Number(measureSpanSnr(tailSeqs, eventAt)?.totalFoldTokens) || 0);
+  const residualPrefixTok = rawSuffixTok - measuredTailTok;
+  return (residualPrefixTok >= 0 && residualPrefixTok <= 45000 && measuredTailTok > 0) ? measuredTailTok : rawSuffixTok;
+}
+
+/**
  * 评估一个活会话当前是否应由 SNR + 冷启 + 容量兜底机制触发主动换页。
  * 纯读取、无副作用，同时供 distill.js（在线判定）与 v2_api.js（工作台实时遥测）复用。
  */
@@ -653,16 +657,12 @@ export function evaluateSnrTrigger(opts) {
     }
   }
 
-  const explicitHit = (cacheHitRatio !== null && cacheHitRatio !== undefined && Number.isFinite(Number(cacheHitRatio)))
+    const explicitHit = (cacheHitRatio !== null && cacheHitRatio !== undefined && Number.isFinite(Number(cacheHitRatio)))
     ? Math.min(1, Math.max(0, Number(cacheHitRatio)))
     : null;
   const detectedUsage = explicitHit === null ? measureSurfaceUsage(arr, eventAt) : null;
   // 若最近 6 步内曾观测到高缓存命中（说明当前模型已开启 Prompt Caching），不因单步刚追加大日志或刚换页后的瞬时低读率误判为“无缓存”
-  const detectedHit = detectedUsage && detectedUsage.found
-    ? (detectedUsage.recentPeakCacheHitRatio !== null && detectedUsage.cacheHitRatio !== null
-        ? Math.max(detectedUsage.cacheHitRatio, detectedUsage.recentPeakCacheHitRatio)
-        : (detectedUsage.cacheHitRatio ?? detectedUsage.recentPeakCacheHitRatio))
-    : null;
+  const detectedHit = resolveEffectiveCacheHitRatio(detectedUsage);
   const effectiveCacheHitRatio = explicitHit !== null ? explicitHit : detectedHit;
 
   const base = {
@@ -765,20 +765,30 @@ export function evaluateSnrTrigger(opts) {
     const prefixTok = Number(pressureTokens) || 0;
     const minPrefix = Math.max(8000, Number(cfg.kvPrefixMinTokens) || DEFAULT_SNR_CONFIG.kvPrefixMinTokens);
     const maxBreakEven = Math.max(1, Number(cfg.kvBreakEvenMaxTurns) || DEFAULT_SNR_CONFIG.kvBreakEvenMaxTurns);
-    // 冷启热缓存护栏：显式观测到热缓存（>= 50%）且处于低水位（r < 25%）时，保护热缓存不被小噪声击穿（大窗按 elasticScale 放宽绝对穿透帽）
+    // 超大窗低水位热缓存护栏：已实测热缓存（>= 50%）且处于低水位（r < 25%）时，按窗口比例抬高硬穿透门槛（默认 20% 窗口），
+    // 防止 1M 窗口仅 15% 占用（如读十几份文档产生 70k 工具噪声）直接击穿 KV 回本门控导致血亏冷重建。
+    const isWarmLowLargeWindow = isLargeWindow
+      && effectiveCacheHitRatio !== null && effectiveCacheHitRatio >= 0.50
+      && pressureRatio !== null && pressureRatio < 0.25;
+    const windowScaledNoiseBypass = isWarmLowLargeWindow
+      ? Math.round(Number(contextWindow) * 0.20)
+      : 0;
+    // 冷启热缓存护栏：显式观测到热缓存（>= 50%）且处于低水位（r < 25%）时，保护热缓存不被小/中噪声击穿
     if (allowColdStart && coldStart) {
       const isWarmCold = effectiveCacheHitRatio !== null && effectiveCacheHitRatio >= 0.50;
       if (!isWarmCold) return null;
       const hardBypassCold = Math.max(
         effectiveThresholds.minNoiseTokens * 2,
-        Math.round(effectiveThresholds.deadzoneNoiseCapTokens * elasticScale)
+        Math.round(effectiveThresholds.deadzoneNoiseCapTokens * elasticScale),
+        windowScaledNoiseBypass,
       );
       if (metrics.noiseTokens >= hardBypassCold) return null;
       if (pressureRatio !== null && pressureRatio < 0.25) {
         const cpEstCold = Math.min(2000, Math.max(400, Math.round(metrics.signalTokens * 0.6)));
         const distillEstCold = Math.min(16000, Math.round(metrics.totalFoldTokens * 0.65)) + cpEstCold * 3;
+        const retainedTailCold = estimateInvalidatedTailTokens(arr, shadow, eventAt, prefixTok, metrics.totalFoldTokens);
         const roiCold = evaluateKvMutationRoi({
-          invalidatedSuffixTokens: Math.max(0, prefixTok - metrics.totalFoldTokens) + cpEstCold,
+          invalidatedSuffixTokens: retainedTailCold + cpEstCold,
           savedTokens: Math.max(1, metrics.totalFoldTokens - cpEstCold),
           distillCostTokens: distillEstCold,
           cacheHitRatio: effectiveCacheHitRatio,
@@ -797,12 +807,13 @@ export function evaluateSnrTrigger(opts) {
     if (pressureRatio !== null && pressureRatio >= 0.55) return null;
     const hardNoiseBypass = Math.max(
       effectiveThresholds.minNoiseTokens * 2,
-      Math.round(effectiveThresholds.deadzoneNoiseCapTokens * elasticScale)
+      Math.round(effectiveThresholds.deadzoneNoiseCapTokens * elasticScale),
+      windowScaledNoiseBypass,
     );
     if (metrics.noiseTokens >= hardNoiseBypass) return null;
 
     const cpEst = Math.min(2000, Math.max(400, Math.round(metrics.signalTokens * 0.6)));
-    const retainedTailTok = Math.max(0, prefixTok - metrics.totalFoldTokens);
+    const retainedTailTok = estimateInvalidatedTailTokens(arr, shadow, eventAt, prefixTok, metrics.totalFoldTokens);
     const perTurnSavings = Math.max(1, metrics.totalFoldTokens - cpEst);
     // 仅在实测到热缓存（>= 50%）时把蒸馏开销一并计入回本步数；无实测 cacheHitRatio 时保持旧口径零回归
     const distillCostTokens = (effectiveCacheHitRatio !== null && effectiveCacheHitRatio >= 0.50)
@@ -913,11 +924,15 @@ export function evaluateSnrTrigger(opts) {
 
   // 臂 3（高信噪比容量兜底）：纯高质量长对话或窗口占用逼近官方 50% 压缩线
   if (metrics.newFoldTokens >= effectiveThresholds.maxFoldTokens || hitCeilingCap) {
-    // v0.5：若未逼近容量红线（!hitCeilingCap）、处于热缓存低水位（r < 25%）且未达 2x 巨量折叠体量，走 KV 回本门控避免大窗低水位误折
+    // v0.5：若未逼近容量红线（!hitCeilingCap）、处于热缓存低水位（r < 25%）且未达大窗/2x 巨量折叠体量，走 KV 回本门控避免大窗低水位误折
+    const warmVolBypassCap = Math.max(
+      effectiveThresholds.maxFoldTokens * 2,
+      isLargeWindow ? Math.round(Number(contextWindow) * 0.22) : 0,
+    );
     if (!hitCeilingCap
       && effectiveCacheHitRatio !== null && effectiveCacheHitRatio >= 0.50
       && pressureRatio !== null && pressureRatio < 0.25
-      && metrics.newFoldTokens < effectiveThresholds.maxFoldTokens * 2) {
+      && metrics.newFoldTokens < warmVolBypassCap) {
       const kvCeil = evalKvDeferral();
       if (kvCeil && kvCeil.defer !== false) {
         return {
@@ -958,6 +973,7 @@ export function evaluateSubTurnTrigger(opts) {
     config = DEFAULT_SNR_CONFIG,
     contextWindow = null,
     pressureTokens = null,
+    cacheHitRatio = null,
     lastSubTurnAt = 0,
     preserveSeqs = null,
     now = Date.now(),
@@ -990,15 +1006,62 @@ export function evaluateSubTurnTrigger(opts) {
   const pressureRatio = (Number(contextWindow) > 0 && Number(pressureTokens) > 0)
     ? (Number(pressureTokens) / Number(contextWindow)) : null;
   const hitCeiling = pressureRatio !== null && pressureRatio >= cfg.pressureRatioCeiling;
+  let effectiveCacheHitRatio = (cacheHitRatio !== null && cacheHitRatio !== undefined && Number.isFinite(Number(cacheHitRatio)))
+    ? Math.max(0, Math.min(1, Number(cacheHitRatio)))
+    : null;
+  if (effectiveCacheHitRatio === null && arr.length > 0 && typeof eventAt === "function") {
+    effectiveCacheHitRatio = resolveEffectiveCacheHitRatio(measureSurfaceUsage(arr, eventAt));
+  }
   const basisTag = `subturn:step=${curStep},foldSteps=${shadow.foldedSteps},snr=${metrics.snr.toFixed(2)},noise=${metrics.noiseTokens},fold=${metrics.newFoldTokens}`
     + (elasticScale > 1 ? `,scale=${elasticScale}x` : "")
     + (pressureRatio !== null ? `,cap=${Math.round(pressureRatio * 100)}%` : "");
+
+  // Wave A：热缓存低水位 sub-turn KV-ROI 保护（仅实测 cacheHitRatio >= 0.50 且未逼近压力天花板时介入）
+  const maybeDeferSubTurnKv = () => {
+    if (hitCeiling || cfg.kvRoiGateEnabled === false) return null;
+    if (effectiveCacheHitRatio === null || effectiveCacheHitRatio < 0.50) return null;
+    const isLargeWindow = elasticScale > 1 && Number(contextWindow) > 0;
+    const lowLargeWin = isLargeWindow
+      && pressureRatio !== null && pressureRatio < 0.28
+      && metrics.noiseTokens < Math.round(Number(contextWindow) * 0.20);
+    const lowNormalWin = pressureRatio !== null && pressureRatio < 0.25
+      && metrics.noiseTokens < Math.round(cfg.subTurnNoiseTokens * elasticScale * 2);
+    if (!lowLargeWin && !lowNormalWin) return null;
+    const retainedTailTok = estimateInvalidatedTailTokens(arr, shadow, eventAt, Number(pressureTokens) || 0, metrics.totalFoldTokens);
+    const cpEst = Math.min(2000, Math.max(400, Math.round(metrics.signalTokens * 0.6)));
+    const distillCostTokens = Math.min(16000, Math.round(metrics.totalFoldTokens * 0.65)) + cpEst * 3;
+    const roi = evaluateKvMutationRoi({
+      invalidatedSuffixTokens: retainedTailTok + cpEst,
+      savedTokens: Math.max(1, metrics.totalFoldTokens - cpEst),
+      distillCostTokens,
+      cacheHitRatio: effectiveCacheHitRatio,
+      isPrune: false,
+    });
+    const maxH = Math.max(1, Number(cfg.kvBreakEvenMaxTurns) || DEFAULT_SNR_CONFIG.kvBreakEvenMaxTurns);
+    if (roi.breakEvenSteps > maxH) {
+      return {
+        shouldTrigger: false,
+        triggerSource: null,
+        kvDeferred: true,
+        kvBreakEvenSteps: roi.breakEvenSteps,
+        triggerBasis: `kv-defer-subturn(H=${roi.breakEvenSteps}):` + basisTag,
+        reason: "subturn-kv-roi-deferred",
+        shadow: null,
+        metrics,
+        pressureRatio,
+        elasticScale,
+      };
+    }
+    return null;
+  };
 
   if (isEarlyProbe) {
     const effEarlySpan = Math.round((Number(cfg.subTurnEarlySpanTokens) || DEFAULT_SNR_CONFIG.subTurnEarlySpanTokens) * elasticScale);
     const largeWinLowPressure = elasticScale > 1 && pressureRatio !== null && pressureRatio < 0.22;
     const earlyStormHit = metrics.newFoldTokens >= effEarlySpan && !largeWinLowPressure;
     if (earlyStormHit || hitCeiling) {
+      const deferred = maybeDeferSubTurnKv();
+      if (deferred) return deferred;
       return {
         shouldTrigger: true,
         triggerSource: "sub-turn",
@@ -1027,6 +1090,8 @@ export function evaluateSubTurnTrigger(opts) {
   const noiseHit = metrics.snr < Math.max(cfg.snrThreshold, 0.45) && metrics.noiseTokens >= effSubNoise;
   const volumeHit = metrics.newFoldTokens >= effSubHardFold;
   if (noiseHit || volumeHit || hitCeiling) {
+    const deferred = maybeDeferSubTurnKv();
+    if (deferred) return deferred;
     return {
       shouldTrigger: true,
       triggerSource: "sub-turn",
@@ -1062,6 +1127,7 @@ export default {
   measureSpanSnr,
   extractEventUsage,
   measureSurfaceUsage,
+  resolveEffectiveCacheHitRatio,
   classifyContextHealthBand,
   evaluateSnrTrigger,
   evaluateSubTurnTrigger,

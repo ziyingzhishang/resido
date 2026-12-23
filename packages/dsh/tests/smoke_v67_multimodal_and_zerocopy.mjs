@@ -655,8 +655,8 @@ try {
       `foldable-zone duplicate tool/result still detected with pairKey=${rOld.readings.duplicatePair}`);
     const act1 = await gate.attemptAct({ agent: { session: oldDupSess } }, rOld);
     const act2 = await gate.attemptAct({ agent: { session: oldDupSess } }, rOld);
-    ok(act1.reason === "no-foldable" && act2.reason === "duplicate-pair-cooldown" && repairCalls === 1,
-      `duplicate-pair cooldown blocked repeated no-foldable repair loop (repairCalls=${repairCalls}, act2=${act2.reason})`);
+    ok(act1.reason === "observe-only-soft-criteria" && act2.reason === "observe-only-soft-criteria" && repairCalls === 0,
+      `pure duplicate is observe-only in G2 and never bypasses SNR/KV-ROI to trigger full compaction (repairCalls=${repairCalls}, act1=${act1.reason})`);
 
     // Host tokenMeter pressureTokens=0 (LLM network failure) must fall back to shadowPriceTokens while preserving contextWindow
     const zeroSnap = collectSnapshot(

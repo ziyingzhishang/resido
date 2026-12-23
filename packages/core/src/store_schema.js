@@ -247,6 +247,15 @@ export function applyStoreMigrations({ db, getMeta, setMeta, parseJsonSafe, look
     if (!ckCols12.has("re_read_targets_json")) db.exec("ALTER TABLE checkpoints ADD COLUMN re_read_targets_json TEXT");
     setMeta("schema_version", "12");
   }
+  // 幂等补齐 checkpoints.retained_tail_tokens（换页后未折叠保留尾窗 Token 数，用于精确核算 KV 重建折损与真实表面锯齿）
+  const ckColsTail = new Set(db.prepare("PRAGMA table_info(checkpoints)").all().map((c) => c.name));
+  if (!ckColsTail.has("retained_tail_tokens")) {
+    db.exec("ALTER TABLE checkpoints ADD COLUMN retained_tail_tokens INTEGER NOT NULL DEFAULT 0");
+  }
+  // 幂等补齐 checkpoints.observed_steps（删除 gate_events 前固化观测步数，防止清理噪声自毁多轮 ROI 真源）
+  if (!ckColsTail.has("observed_steps")) {
+    db.exec("ALTER TABLE checkpoints ADD COLUMN observed_steps INTEGER NOT NULL DEFAULT 0");
+  }
   // 幂等补齐性能复合索引（不升 Schema 版本，兼容所有存量库并消除回滚/撤销/清理全表扫描）
   db.exec("CREATE INDEX IF NOT EXISTS idx_memories_checkpoint ON memories(checkpoint_id)");
   db.exec("CREATE INDEX IF NOT EXISTS idx_curation_session_id ON curation_log(session_id, id DESC)");

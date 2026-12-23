@@ -1,0 +1,141 @@
+/**
+ * v2_api_settings.js — Unified /settings GET/POST route.
+ * Consumes SETTINGS_BOUNDS & config bridge directly from @resido/core/config.
+ */
+import fs from "node:fs";
+import { resolveDataRoot } from "../core/paths.js";
+import { SETTINGS_BOUNDS, writeConfigSection, detectLegacyConfigFiles } from "@resido/core/config";
+import { gateState, observeMode } from "../core/tools.js";
+import { effectiveV2Switch } from "./store.js";
+import { DEFAULT_LLM_DISTILL_CONFIG, readLlmDistillConfig, writeLlmDistillConfig, listAvailableModels } from "./llm_distill.js";
+import {
+  DEFAULT_STORAGE_CONFIG,
+  readCadenceConfig,
+  readStorageConfig,
+  writeStorageConfig,
+  inspectSnapshotsUsage,
+} from "./distill.js";
+import { DEFAULT_SNR_CONFIG, readTriggerConfig, writeTriggerConfig } from "./snr.js";
+import { DEFAULT_RECALL_CONFIG, readRecallConfig, writeRecallConfig } from "./recall.js";
+import { DEFAULT_PRUNER_CONFIG, readPrunerConfig, writePrunerConfig } from "./pruner.js";
+
+export function registerV2SettingsRoutes(deps) {
+  const {
+    ctx, reg, json, bridgeDir, config, store, cockpitCache, gateRef,
+    readSessionsAllowFile, writeSessionsAllowFile, readGateModeFile,
+  } = deps;
+
+  // 9. GET/POST /api/contextledger/v2/settings — 统一策略与模型配置
+  reg({
+    path: "/api/resido/v2/settings",
+    methods: ["GET", "HEAD", "POST"],
+    requestBody: "buffered",
+    fetch: async (request) => {
+      try {
+        const m = (request && request.method) || "GET";
+        const root = resolveDataRoot(bridgeDir);
+        const llm = ctx && (ctx.llm ?? (typeof ctx.get === "function" && ctx.get("llm")));
+        if (m === "GET" || m === "HEAD") {
+          const avail = await listAvailableModels(llm);
+          return json({
+            ok: true,
+            pluginGate: gateState(bridgeDir),
+            engineV2: effectiveV2Switch(bridgeDir, config),
+            gateMode: readGateModeFile(bridgeDir),
+            trigger: readTriggerConfig(bridgeDir, { defaultMode: "snr" }),
+            recall: readRecallConfig(bridgeDir),
+            pruner: readPrunerConfig(bridgeDir),
+            storage: readStorageConfig(bridgeDir),
+            snapshotsSummary: inspectSnapshotsUsage(bridgeDir),
+            cadence: readCadenceConfig(bridgeDir),
+            llmDistill: readLlmDistillConfig(bridgeDir, config),
+            // 单一真源元数据：后端下发全部默认值与合法钳制边界，消灭前端双写漂移
+            defaults: {
+              gateMode: "act",
+              observeMode: "global",
+              trigger: DEFAULT_SNR_CONFIG,
+              recall: DEFAULT_RECALL_CONFIG,
+              pruner: DEFAULT_PRUNER_CONFIG,
+              storage: DEFAULT_STORAGE_CONFIG,
+              llmDistill: DEFAULT_LLM_DISTILL_CONFIG,
+            },
+            bounds: SETTINGS_BOUNDS,
+            models: avail.models || [],
+            llmAvailable: !!(llm && (typeof llm.stream === "function" || typeof llm.prepareCall === "function")),
+            observeMode: observeMode(bridgeDir),
+            sessionRules: readSessionsAllowFile(bridgeDir),
+            legacyConfigFiles: detectLegacyConfigFiles(bridgeDir),
+            dbStats: store.stats(),
+          });
+        }
+        const body = await request.json();
+        fs.mkdirSync(root, { recursive: true });
+        if (body.gateMode === "off" || body.gateMode === "check" || body.gateMode === "act") {
+          writeConfigSection(bridgeDir, "gateMode", body.gateMode, {
+            legacyFile: "gate_switch",
+            legacyKind: "text",
+            legacyText: body.gateMode + "\n",
+          });
+        }
+        // Phase 2：v2 SQLite 为唯一生产引擎，不再允许在线写 engine_v2_switch 制造半 v1/半 v2 脑裂
+        if (body.trigger && typeof body.trigger === "object") {
+          writeTriggerConfig(bridgeDir, body.trigger);
+        } else if (body.cadence && typeof body.cadence === "object") {
+          const cur = readCadenceConfig(bridgeDir);
+          const B = SETTINGS_BOUNDS.cadTurns;
+          const next = {
+            enabled: body.cadence.enabled !== undefined ? !!body.cadence.enabled : cur.enabled,
+            turns: Number.isInteger(Number(body.cadence.turns)) && Number(body.cadence.turns) >= B[0] && Number(body.cadence.turns) <= B[1]
+              ? Number(body.cadence.turns) : cur.turns,
+          };
+          writeTriggerConfig(bridgeDir, next);
+        }
+        if (body.recall && typeof body.recall === "object") {
+          writeRecallConfig(bridgeDir, body.recall);
+        }
+        if (body.pruner && typeof body.pruner === "object") {
+          writePrunerConfig(bridgeDir, body.pruner);
+        }
+        if (body.storage && typeof body.storage === "object") {
+          writeStorageConfig(bridgeDir, body.storage);
+        }
+        if (body.llmDistill && typeof body.llmDistill === "object") {
+          writeLlmDistillConfig(bridgeDir, body.llmDistill);
+        }
+        if (body.observeMode === "global" || body.observeMode === "allowlist") {
+          writeConfigSection(bridgeDir, "observe", { mode: body.observeMode }, { legacyFile: "observe.json" });
+        }
+        if (body.sessionToggle && body.sessionToggle.id) {
+          const cur = readSessionsAllowFile(bridgeDir);
+          const id = String(body.sessionToggle.id).trim();
+          const act = String(body.sessionToggle.action || "");
+          if (id && id !== "__proto__" && id !== "constructor" && id !== "prototype") {
+            if (act === "on" || act === "off") cur.sessions[id] = act;
+            else if (act === "clear") delete cur.sessions[id];
+            writeSessionsAllowFile(bridgeDir, cur);
+          }
+        }
+        cockpitCache.clear();
+        const g = typeof gateRef === "function" ? gateRef() : null;
+        if (g && typeof g.invalidateCache === "function") g.invalidateCache();
+        return json({
+          ok: true,
+          engineV2: effectiveV2Switch(bridgeDir, config),
+          gateMode: readGateModeFile(bridgeDir),
+          trigger: readTriggerConfig(bridgeDir, { defaultMode: "snr" }),
+          recall: readRecallConfig(bridgeDir),
+          pruner: readPrunerConfig(bridgeDir),
+          storage: readStorageConfig(bridgeDir),
+          snapshotsSummary: inspectSnapshotsUsage(bridgeDir),
+          cadence: readCadenceConfig(bridgeDir),
+          llmDistill: readLlmDistillConfig(bridgeDir, config),
+          observeMode: observeMode(bridgeDir),
+          sessionRules: readSessionsAllowFile(bridgeDir),
+        });
+      } catch (e) {
+        return json({ ok: false, error: String((e && e.message) || e) }, 400);
+      }
+    },
+  });
+
+}

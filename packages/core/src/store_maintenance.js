@@ -1,12 +1,34 @@
 /** store_maintenance.js — Bounded SQLite retention, WAL truncation, and incremental vacuum helpers. */
 import fs from "node:fs";
 
-export function createStoreMaintenance({ db, dbPath, inTx, retentionConfig }) {
+export function isPruneCheckpoint(triggerSource, distillMode) {
+  return triggerSource === "intra-turn-prune"
+    || distillMode === "tool-prune"
+    || distillMode === "image-offload";
+}
+
+export function isReadOnlyAdopt(distillMode) {
+  return distillMode === "adopt-readonly";
+}
+
+export function getTableColumns(db, tableName) {
+  const safe = String(tableName || "").replace(/[^a-zA-Z0-9_]/g, "");
+  if (!safe) return new Set();
+  try {
+    const rows = db.prepare(`PRAGMA table_info(${safe});`).all();
+    return new Set(rows.map((r) => String(r && r.name || "")).filter(Boolean));
+  } catch {
+    return new Set();
+  }
+}
+
+export function createStoreMaintenance({ db, dbPath, inTx, retentionConfig, isClosed = () => false, onMutate = null }) {
   const DEFAULT_RETENTION_CONFIG = retentionConfig;
 
   let _writeCounter = 0;
   let _logEventCounter = 0;
   let _lastMaintainAt = Date.now();
+  let _maintainPending = false;
   const AUTO_MAINTAIN_WRITES = 150;
   const AUTO_MAINTAIN_LOG_EVENTS = 500;
   const AUTO_MAINTAIN_MS = 30 * 60 * 1000;
@@ -22,6 +44,7 @@ export function createStoreMaintenance({ db, dbPath, inTx, retentionConfig }) {
 
   /** 主动压缩 WAL 到主库文件（防止长驻进程下 ledger.db-wal 持续膨胀至主库数十倍）。 */
   function walCheckpoint(mode = "TRUNCATE") {
+    if (isClosed()) return { ok: false, skipped: "closed" };
     if (dbPath === ":memory:") return { ok: true, skipped: "memory" };
     const safeMode = ["PASSIVE", "FULL", "RESTART", "TRUNCATE"].includes(String(mode).toUpperCase())
       ? String(mode).toUpperCase() : "TRUNCATE";
@@ -33,8 +56,9 @@ export function createStoreMaintenance({ db, dbPath, inTx, retentionConfig }) {
     }
   }
 
-  /** 周期性自动维护（每 150 次写入或每 30 分钟执行一次保留期清理 + WAL 截断，fail-soft）。 */
+  /** 周期性自动维护：热路径（force=false）延后至 setImmediate 并用非阻塞 PASSIVE，绝不卡死主事件循环 5s。 */
   function maybeAutoMaintain(force = false) {
+    if (isClosed()) return { ran: false };
     _writeCounter += 1;
     const now = Date.now();
     if (!force && _writeCounter < AUTO_MAINTAIN_WRITES && (now - _lastMaintainAt) < AUTO_MAINTAIN_MS) {
@@ -42,13 +66,29 @@ export function createStoreMaintenance({ db, dbPath, inTx, retentionConfig }) {
     }
     _writeCounter = 0;
     _lastMaintainAt = now;
-    try {
-      pruneRetention();
-      const wal = walCheckpoint("TRUNCATE");
-      return { ran: true, wal };
-    } catch {
-      return { ran: false };
+    if (force) {
+      try {
+        pruneRetention();
+        const wal = walCheckpoint("TRUNCATE");
+        if (typeof onMutate === "function") onMutate();
+        return { ran: true, wal };
+      } catch {
+        return { ran: false };
+      }
     }
+    if (_maintainPending) return { ran: false, scheduled: true };
+    _maintainPending = true;
+    const timer = setImmediate(() => {
+      _maintainPending = false;
+      if (isClosed()) return;
+      try {
+        pruneRetention();
+        walCheckpoint("PASSIVE");
+        if (typeof onMutate === "function") onMutate();
+      } catch { /* fail-soft */ }
+    });
+    timer.unref?.();
+    return { ran: false, scheduled: true };
   }
 
   /** 预览两类安全清理的可回收条数（只读，绝不触碰活跃记忆、有效换页基线或撤销链）。 */
@@ -74,13 +114,83 @@ export function createStoreMaintenance({ db, dbPath, inTx, retentionConfig }) {
     };
   }
 
+  /**
+   * Exact additive accounting before deleting a concrete list of `gate_events` rows:
+   * increments `checkpoints.observed_steps` ONLY by the step counts of the rows actually being deleted.
+   * Skips immediately when 0 rows match the delete predicate (avoids N+1 scans).
+   */
+  function addDeletedGateStepsToCheckpoints(rowsToDelete, nowMs = Date.now()) {
+    if (!Array.isArray(rowsToDelete) || rowsToDelete.length === 0) return 0;
+    const MIN_MS = 60 * 1000;
+    const bySession = new Map();
+    for (const r of rowsToDelete) {
+      const sid = r && r.session_id ? String(r.session_id) : "";
+      if (!sid) continue;
+      let arr = bySession.get(sid);
+      if (!arr) { arr = []; bySession.set(sid, arr); }
+      arr.push({ ts: Number(r.created_at) || 0, count: Math.max(1, Number(r.count) || 1) });
+    }
+    if (!bySession.size) return 0;
+
+    const selCk = db.prepare(
+      `SELECT id, trigger_source, distill_mode, created_at
+       FROM checkpoints WHERE session_id = ? AND status = 'applied'
+       ORDER BY created_at ASC, rowid ASC`
+    );
+    const addCk = db.prepare(
+      "UPDATE checkpoints SET observed_steps = COALESCE(observed_steps, 0) + ? WHERE id = ?"
+    );
+    let updated = 0;
+    for (const [sid, ticks] of bySession.entries()) {
+      const cks = selCk.all(sid);
+      if (!cks.length) continue;
+      ticks.sort((a, b) => a.ts - b.ts);
+      const pageTsList = [];
+      for (const c of cks) {
+        if (!isPruneCheckpoint(c.trigger_source, c.distill_mode) && !isReadOnlyAdopt(c.distill_mode)) {
+          pageTsList.push(Number(c.created_at) || 0);
+        }
+      }
+      let pagePtr = 0;
+      for (const c of cks) {
+        if (isReadOnlyAdopt(c.distill_mode)) continue;
+        const ts = Number(c.created_at) || 0;
+        const isPrune = isPruneCheckpoint(c.trigger_source, c.distill_mode);
+        while (pagePtr < pageTsList.length && pageTsList[pagePtr] <= ts) pagePtr += 1;
+        const nextPageTs = pagePtr < pageTsList.length ? pageTsList[pagePtr] : nowMs;
+        const endTs = isPrune ? Math.min(nextPageTs, ts + 30 * MIN_MS) : nextPageTs;
+        if (endTs <= ts) continue;
+        let lo = 0, hi = ticks.length;
+        while (lo < hi) {
+          const mid = (lo + hi) >> 1;
+          if (ticks[mid].ts <= ts) lo = mid + 1;
+          else hi = mid;
+        }
+        let sum = 0;
+        for (let i = lo; i < ticks.length && ticks[i].ts <= endTs; i++) sum += ticks[i].count;
+        if (sum > 0) {
+          addCk.run(sum, c.id);
+          updated += 1;
+        }
+      }
+    }
+    return updated;
+  }
+
   /** 安全清理冗余观测噪声（删守门正常心跳、3 天前旧版超时记录与换页纯跳过记录，绝不动活跃记忆/有效换页快照/撤销链）。 */
   function pruneNoiseLogs() {
-    const cutoff3d = Date.now() - DEFAULT_RETENTION_CONFIG.skippedCheckpointMaxAgeDays * 24 * 3600 * 1000;
+    const nowMs = Date.now();
+    const cutoff3d = nowMs - DEFAULT_RETENTION_CONFIG.skippedCheckpointMaxAgeDays * 24 * 3600 * 1000;
     let deletedGate = 0;
     let deletedLegacyTimeout = 0;
     let deletedSkippedCk = 0;
     inTx(() => {
+      const toDelete = db.prepare(
+        "SELECT session_id, count, created_at FROM gate_events WHERE verdict IN ('optimal', 'optimal_agg') OR (verdict = 'timeout' AND created_at < ?)"
+      ).all(cutoff3d);
+      if (toDelete.length > 0) {
+        addDeletedGateStepsToCheckpoints(toDelete, nowMs);
+      }
       const r1 = db.prepare("DELETE FROM gate_events WHERE verdict IN ('optimal', 'optimal_agg')").run();
       const rTo = db.prepare("DELETE FROM gate_events WHERE verdict = 'timeout' AND created_at < ?").run(cutoff3d);
       const r2 = db.prepare("DELETE FROM checkpoints WHERE status = 'skipped'").run();
@@ -88,6 +198,7 @@ export function createStoreMaintenance({ db, dbPath, inTx, retentionConfig }) {
       deletedGate = (Number(r1 && r1.changes) || 0) + deletedLegacyTimeout;
       deletedSkippedCk = Number(r2 && r2.changes) || 0;
     });
+    if (typeof onMutate === "function") onMutate();
     return { deletedGate, deletedLegacyTimeout, deletedSkippedCk, totalDeleted: deletedGate + deletedSkippedCk };
   }
 
@@ -131,6 +242,12 @@ export function createStoreMaintenance({ db, dbPath, inTx, retentionConfig }) {
     };
 
     inTx(() => {
+      const toDeleteGate = db.prepare(
+        "SELECT session_id, count, created_at FROM gate_events WHERE created_at < ? OR id NOT IN (SELECT id FROM gate_events ORDER BY id DESC LIMIT ?)"
+      ).all(cutoffGate, gateMaxRows);
+      if (toDeleteGate.length > 0) {
+        addDeletedGateStepsToCheckpoints(toDeleteGate, now);
+      }
       db.prepare("DELETE FROM gate_events WHERE created_at < ?").run(cutoffGate);
       db.prepare("DELETE FROM gate_events WHERE id NOT IN (SELECT id FROM gate_events ORDER BY id DESC LIMIT ?)").run(gateMaxRows);
       db.prepare("DELETE FROM recall_events WHERE created_at < ?").run(cutoffRecall);
@@ -241,6 +358,7 @@ export function createStoreMaintenance({ db, dbPath, inTx, retentionConfig }) {
         }
       } catch { /* ignore */ }
     }
+    if (typeof onMutate === "function") onMutate();
     return summary;
   }
 
@@ -261,6 +379,7 @@ export function createStoreMaintenance({ db, dbPath, inTx, retentionConfig }) {
       const avAfter = Number(db.prepare("PRAGMA auto_vacuum;").get()?.auto_vacuum || 0);
       let afterBytes = 0;
       try { afterBytes = fs.statSync(dbPath).size; } catch { /* ignore */ }
+      if (typeof onMutate === "function") onMutate();
       return { ok: true, beforeBytes, afterBytes, reclaimedBytes: Math.max(0, beforeBytes - afterBytes), autoVacuum: avAfter, wal };
     } catch (e) {
       return { ok: false, beforeBytes, error: String((e && e.message) || e).slice(0, 160) };

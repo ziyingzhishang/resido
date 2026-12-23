@@ -11,6 +11,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import readline from "node:readline";
+import { resolveDshHome } from "../core/paths.js";
 import { isRealUserEvent, isCheckpointEvent, isInternalSystemSession, SUMMARY_OPEN_TAG, SUMMARY_CLOSE_TAG } from "./compact.js";
 import { distillWithLlm } from "./llm_distill.js";
 import { looksLikeHardConstraint, memorySimilarity } from "./store.js";
@@ -27,7 +28,7 @@ export function defaultSessionsRoot() {
   if (process.env.RESIDO_SESSIONS_ROOT || process.env.CL_SESSIONS_ROOT) {
     return process.env.RESIDO_SESSIONS_ROOT || process.env.CL_SESSIONS_ROOT;
   }
-  return path.join(os.homedir(), ".dsh", "sessions");
+  return path.join(resolveDshHome(), "sessions");
 }
 
 function eventPlainText(ev) {
@@ -47,13 +48,18 @@ export function discoverColdSessions(opts = {}) {
     sessionsRoot = defaultSessionsRoot(),
     store = null,
     liveSessionIds = [],
+    knownSessionIds = null,
     readSessionTitle = () => "",
     limit = 20,
   } = opts || {};
 
   if (!sessionsRoot || !fs.existsSync(sessionsRoot)) return [];
   const knownIds = new Set((Array.isArray(liveSessionIds) ? liveSessionIds : []).map(String));
-  if (store && typeof store.listSessionSummaries === "function") {
+  if (knownSessionIds) {
+    for (const id of knownSessionIds) {
+      if (id) knownIds.add(String(id));
+    }
+  } else if (store && typeof store.listSessionSummaries === "function") {
     try {
       for (const s of store.listSessionSummaries()) {
         if (s && s.sessionId) knownIds.add(String(s.sessionId));
@@ -83,12 +89,17 @@ export function discoverColdSessions(opts = {}) {
         filePath: fp,
         sizeKb: Math.max(1, Math.round(st.size / 1024)),
         mtimeMs: Math.round(st.mtimeMs),
-        title: readSessionTitle(sid) || "",
+        title: "",
       });
     }
   }
   found.sort((a, b) => b.mtimeMs - a.mtimeMs);
-  return found.slice(0, Math.max(1, Math.min(100, Number(limit) || 20)));
+  const top = found.slice(0, Math.max(1, Math.min(100, Number(limit) || 20)));
+  // 仅对排序截取后的最终展示项读取标题（消除 >512 会话下 0% 命中缓存颠簸）
+  for (const item of top) {
+    item.title = readSessionTitle(item.sessionId) || "";
+  }
+  return top;
 }
 
 /** 创建冷会话行级解析累加器（供同步与异步流式读取共用，零重复代码）。 */

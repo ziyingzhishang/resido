@@ -1,9 +1,13 @@
 #!/usr/bin/env node
 /**
- * Repository-wide verification:
+ * Repository-wide verification & anti-regression gates:
  * 1. JS/MJS syntax check across all packages, eval, and scripts
  * 2. packages/dsh/client.js deterministic bundle verification
  * 3. Markdown internal relative-link validation across repository docs
+ * 4. G1: Ban raw fs.writeFileSync to policy JSONs outside @resido/core/config
+ * 5. G3: Ban SELECT * FROM checkpoints in analytics/pulse paths & hot-path wal_checkpoint(TRUNCATE)
+ * 6. G6: Ban @resido/core/src/* importing packages/dsh or adding DSH coupling keywords
+ * 7. G7: Ratchet ceilings (.check-ratchet.json) for file lines, empty catches & client hardcoded CJK
  */
 import fs from "node:fs";
 import path from "node:path";
@@ -117,6 +121,142 @@ function checkMarkdownLinks(mdFiles) {
   return { broken, checkedLinks };
 }
 
+function checkArchitectureAndRatchet() {
+  const issues = [];
+  const ratchetPath = path.join(ROOT, ".check-ratchet.json");
+  const ratchet = fs.existsSync(ratchetPath)
+    ? JSON.parse(fs.readFileSync(ratchetPath, "utf8"))
+    : { maxNewFileLines: 800, maxEmptyCatches: 999, fileLineCeilings: {}, clientHardcodedCjkLines: {}, coreDshCouplingAllowlist: [] };
+
+  const prodFiles = ["packages/core/src", "packages/dsh", "packages/mcp"]
+    .flatMap((rel) => collectFiles(path.join(ROOT, rel)))
+    .filter((f) => {
+      const rel = path.relative(ROOT, f).replace(/\\/g, "/");
+      return rel !== "packages/dsh/client.js" && !rel.includes("/tests/") && !rel.includes("/scripts/");
+    })
+    .sort();
+
+  const LEGACY_POLICY_NAMES = [
+    "trigger\\.json", "cadence\\.json", "pruner\\.json", "recall\\.json",
+    "llm_distill\\.json", "storage\\.json", "observe\\.json", "sessions\\.json",
+    "settings\\.json", "gate_switch", "distill_switch", "llm_distill_switch",
+  ];
+  const POLICY_TARGET_RE = new RegExp(`["'\`](?:${LEGACY_POLICY_NAMES.join("|")})["'\`]`);
+  const WRITE_CALL_START_RE = /\b(?:atomicWriteFileSync|writeFileSync|writeFile)\s*\(/g;
+  const VAR_POLICY_DECL_RE = new RegExp(`\\b(?:const|let|var)\\s+([A-Za-z_$][\\w$]*)\\s*=[^;\\n]{0,200}(?:${LEGACY_POLICY_NAMES.join("|")})`, "g");
+  const HOT_PATH_SELECT_STAR_FILES = new Set([
+    "packages/core/src/store_analytics.js",
+    "packages/dsh/lib/v2_api_cockpit.js",
+    "packages/dsh/lib/v2_pulse.js",
+  ]);
+  const DSH_COUPLING_RE = /\b(superagent-mode|mnemon-run-|session_projcache)\b|packages\/dsh|@resido\/dsh|\.\.\/dsh\//;
+  const DSH_ALLOW = new Set(ratchet.coreDshCouplingAllowlist || []);
+  const EMPTY_CATCH_RE = /\bcatch\s*(?:\([^)]*\))?\s*\{\s*(?:\/\*[^*]*\*\/\s*)?\}/g;
+  const MAX_NEW_LINES = Number(ratchet.maxNewFileLines) || 800;
+  const lineCeilings = ratchet.fileLineCeilings || {};
+  const cjkCeilings = ratchet.clientHardcodedCjkLines || {};
+
+  function stripComments(src) {
+    return src.replace(/\/\*[\s\S]*?\*\//g, (m) => m.replace(/[^\n]/g, " "))
+      .replace(/(^|[^:\\])\/\/.*$/gm, "$1");
+  }
+
+  let totalEmptyCatches = 0;
+
+  for (const abs of prodFiles) {
+    const rel = path.relative(ROOT, abs).replace(/\\/g, "/");
+    const txt = fs.readFileSync(abs, "utf8");
+    const cleanTxt = stripComments(txt);
+    const lines = txt.split(/\r?\n/);
+
+    // G1: Direct raw writes to policy files (incl. multi-line calls & same-file variable-bound paths)
+    if (rel !== "packages/core/src/config.js") {
+      const boundVars = new Set();
+      VAR_POLICY_DECL_RE.lastIndex = 0;
+      let dm;
+      while ((dm = VAR_POLICY_DECL_RE.exec(cleanTxt)) !== null) {
+        if (dm[1]) boundVars.add(dm[1]);
+      }
+      WRITE_CALL_START_RE.lastIndex = 0;
+      let wm;
+      while ((wm = WRITE_CALL_START_RE.exec(cleanTxt)) !== null) {
+        const snippet = cleanTxt.slice(wm.index, wm.index + 260);
+        const firstArg = snippet.slice(snippet.indexOf("(") + 1).split(",")[0] || "";
+        const hitsLiteral = POLICY_TARGET_RE.test(firstArg);
+        let hitsVar = false;
+        if (!hitsLiteral && boundVars.size > 0) {
+          for (const v of boundVars) {
+            if (new RegExp(`\\b${v}\\b`).test(firstArg)) { hitsVar = true; break; }
+          }
+        }
+        if (hitsLiteral || hitsVar) {
+          const lineNo = cleanTxt.slice(0, wm.index).split(/\r?\n/).length;
+          issues.push(`[G1 config-write] ${rel}:${lineNo} writes policy file directly; use @resido/core/config writeConfigSection()`);
+        }
+      }
+    }
+
+    // G3: Hot-path SELECT * FROM checkpoints, heavy checkpoint helpers in v2_pulse.js, and wal_checkpoint(TRUNCATE)
+    if (HOT_PATH_SELECT_STAR_FILES.has(rel) && /SELECT\s+\*\s+FROM\s+checkpoints\b/i.test(cleanTxt)) {
+      issues.push(`[G3 hot-path] ${rel} contains SELECT * FROM checkpoints; use explicit lightweight column projection`);
+    }
+    if (rel === "packages/dsh/lib/v2_pulse.js") {
+      if (/\bstore(?:Ref)?\.(?:getLatestCheckpoint|listCheckpoints)\s*\(/.test(cleanTxt)) {
+        issues.push(`[G3 hot-path] ${rel} calls heavy store.getLatestCheckpoint()/listCheckpoints(); use Meta/Summary projection`);
+      }
+    }
+    if (rel !== "packages/core/src/store_maintenance.js" && /wal_checkpoint\s*\(\s*["'`]?\s*TRUNCATE\s*["'`]?\s*\)/i.test(cleanTxt)) {
+      issues.push(`[G3 hot-path] ${rel} calls wal_checkpoint(TRUNCATE) outside store_maintenance.js`);
+    }
+
+    // G6: Layering guard for @resido/core/src/*
+    if (rel.startsWith("packages/core/src/") && !DSH_ALLOW.has(rel)) {
+      const cleanLines = cleanTxt.split(/\r?\n/);
+      for (let i = 0; i < cleanLines.length; i++) {
+        const ln = cleanLines[i];
+        if (DSH_COUPLING_RE.test(ln) || /["'`]\.dsh["'`]/.test(ln) || /\/\.dsh(?:\/|["'`])/.test(ln)) {
+          issues.push(`[G6 layering] ${rel}:${i + 1} introduces DSH-specific coupling inside @resido/core/src/*`);
+        }
+      }
+    }
+
+    // G7a: File line ceiling ratchet
+    const lineCount = lines.length;
+    const allowedLines = Object.prototype.hasOwnProperty.call(lineCeilings, rel)
+      ? Number(lineCeilings[rel])
+      : MAX_NEW_LINES;
+    if (lineCount > allowedLines) {
+      issues.push(`[G7 line-ratchet] ${rel} has ${lineCount} lines (ceiling ${allowedLines})`);
+    }
+
+    // G7b: Empty catch count accumulator
+    const em = txt.match(EMPTY_CATCH_RE);
+    if (em) totalEmptyCatches += em.length;
+
+    // G7c: Hardcoded CJK strings in client UI source files (preserve http(s):// URLs)
+    if (rel.startsWith("packages/dsh/src/client/") && rel.endsWith(".js")) {
+      let cjkCount = 0;
+      for (const ln of lines) {
+        if (/^\s*(\/\/|\*|\/\*)/.test(ln)) continue;
+        const stripped = ln.replace(/(^|[^:\\])\/\/.*$/, "$1").replace(/\/\*.*?\*\//g, "");
+        if (/["'`][^"'`\n]*[\u4e00-\u9fff][^"'`\n]*["'`]/.test(stripped)) cjkCount += 1;
+      }
+      const allowedCjk = Object.prototype.hasOwnProperty.call(cjkCeilings, rel)
+        ? Number(cjkCeilings[rel])
+        : 0;
+      if (cjkCount > allowedCjk) {
+        issues.push(`[G7 client-i18n] ${rel} has ${cjkCount} hardcoded CJK string lines (ceiling ${allowedCjk})`);
+      }
+    }
+  }
+
+  if (totalEmptyCatches > Number(ratchet.maxEmptyCatches ?? 9999)) {
+    issues.push(`[G7 empty-catch] total prod bare empty catches ${totalEmptyCatches} exceeds ceiling ${ratchet.maxEmptyCatches}`);
+  }
+
+  return { issues, prodCount: prodFiles.length, totalEmptyCatches };
+}
+
 const files = SCAN_ROOTS.flatMap((rel) => collectFiles(path.join(ROOT, rel))).sort();
 let failures = 0;
 
@@ -143,9 +283,15 @@ for (const b of broken) {
   console.error(`[check] broken markdown link: ${b.file}:${b.line} -> ${b.target}`);
 }
 
+const arch = checkArchitectureAndRatchet();
+for (const issue of arch.issues) {
+  failures += 1;
+  console.error(`[check] ${issue}`);
+}
+
 if (failures === 0) {
   console.log(
-    `[check] OK: ${files.length} JS/MJS files syntax-checked + client.js verified + ${checkedLinks} links across ${mdFiles.length} Markdown files valid.`
+    `[check] OK: ${files.length} JS/MJS files syntax-checked + client.js verified + ${checkedLinks} links across ${mdFiles.length} Markdown files valid + G1/G3/G6/G7 passed (${arch.prodCount} prod files, ${arch.totalEmptyCatches} empty catches).`
   );
   process.exit(0);
 } else {

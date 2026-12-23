@@ -1,6 +1,6 @@
 {
   "name": "@resido/core",
-  "version": "0.5.1",
+  "version": "0.5.2",
   "description": "Resido core runtime: deterministic working-set memory and context governance for long-running AI agents (pure Node 24 + built-in node:sqlite WAL/FTS5).",
   "type": "module",
   "license": "MIT",
@@ -28,6 +28,10 @@
     "./paths": {
       "types": "./types/paths.d.ts",
       "default": "./src/paths.js"
+    },
+    "./config": {
+      "types": "./types/config.d.ts",
+      "default": "./src/config.js"
     },
     "./tokens": {
       "types": "./types/tokens.d.ts",

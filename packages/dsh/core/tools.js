@@ -9,13 +9,11 @@ import { readMustKeep, resolveSessionCwdFromProjCache } from "../lib/mustkeep.js
 import { renderWorkingSet } from "../lib/workset.js";
 import { readColdSessionDigestAsync, adoptColdSessionFile, defaultSessionsRoot } from "../lib/cold_sessions.js";
 import { resolveDataRoot, defaultBridgeDir } from "./paths.js";
+import { readCachedText, readConfigSection } from "@resido/core/config";
 
 export function gateState(bridgeDir) {
-  try {
-    return fs.readFileSync(path.join(resolveDataRoot(bridgeDir), "plugin_gate"), "utf8").trim();
-  } catch {
-    return "off";
-  }
+  const raw = readCachedText(path.join(resolveDataRoot(bridgeDir), "plugin_gate"));
+  return raw != null ? raw.trim() : "off";
 }
 
 /** 契约 §1：sessionId = 会话文件的父目录名（纯字符串运算，不要求文件存在）。 */
@@ -50,21 +48,21 @@ export function matchSessionEntry(sessions, sessionPath) {
   return { sessionId: id, matched: "none", value: null };
 }
 
-/** 观测模式：data/observe.json 的 mode；缺失/坏值=global（全局观测缺省）。 */
+const OBSERVE_LEGACY_SPECS = Object.freeze([{ file: "observe.json", kind: "json" }]);
+const SESSIONS_LEGACY_SPECS = Object.freeze([{ file: "sessions.json", kind: "json" }]);
+
+/** 观测模式：经 @resido/core/config 读取 settings.json[observe]（兼容 observe.json）；缺失/坏值=global（全局观测缺省）。 */
 export function observeMode(bridgeDir) {
-  try {
-    const raw = JSON.parse(fs.readFileSync(path.join(resolveDataRoot(bridgeDir), "observe.json"), "utf8"));
-    if (raw && raw.mode === "allowlist") return "allowlist";
-  } catch { /* 无文件 = 缺省 */ }
+  const sec = readConfigSection(bridgeDir, "observe", OBSERVE_LEGACY_SPECS);
+  const raw = sec.raw && typeof sec.raw === "object" ? sec.raw : null;
+  if (raw && raw.mode === "allowlist") return "allowlist";
   return "global";
 }
 
-/** 会话级闸门预检：读 ROOT/data/sessions.json 名单 + observe.json 模式。 */
+/** 会话级闸门预检：经 @resido/core/config 读取 settings.json[sessions]（兼容 sessions.json）名单 + observe 模式。 */
 export function sessionGateCheck(bridgeDir, sessionPath) {
-  let raw = {};
-  try {
-    raw = JSON.parse(fs.readFileSync(path.join(resolveDataRoot(bridgeDir), "sessions.json"), "utf8"));
-  } catch { /* 无白名单文件 = 空白名单（allowlist 模式下 fail-closed） */ }
+  const sec = readConfigSection(bridgeDir, "sessions", SESSIONS_LEGACY_SPECS);
+  const raw = (sec.raw && typeof sec.raw === "object") ? sec.raw : {};
   const sessions = (raw && typeof raw.sessions === "object") ? raw.sessions : {};
   const def = raw && raw.default === "on" ? "on" : "off";
   const mode = observeMode(bridgeDir);
@@ -97,19 +95,21 @@ function toolGate(bridgeDir, sessionPath) {
   return null;
 }
 
-const _registeredToolSvcs = new WeakSet();
+const _registeredToolSvcs = new WeakMap();
 
 export function registerTools(ctx, config) {
   if (!ctx || !ctx.tools || typeof ctx.tools.register !== "function") {
     return () => {};
   }
-  if (_registeredToolSvcs.has(ctx.tools)) {
-    return () => {};
+  const prevReg = _registeredToolSvcs.get(ctx.tools);
+  if (prevReg && typeof prevReg.dispose === "function") {
+    prevReg.dispose();
   }
-  _registeredToolSvcs.add(ctx.tools);
+  const regToken = Symbol("resido-tools");
 
   const bridgeDir = (config && config.bridgeDir) || defaultBridgeDir();
-  const getStore = () => openStore(bridgeDir);
+  const injectedStore = (config && config.store) || null;
+  const getStore = () => injectedStore || openStore(bridgeDir);
   const canonicalPath = (p) => {
     const abs = path.resolve(String(p || ""));
     try { return fs.realpathSync(abs); } catch {}
@@ -130,7 +130,7 @@ export function registerTools(ctx, config) {
   const tools = {
     resido_status: {
       name: "resido_status",
-      description: "Resido 状态：插件开关、SQLite 单库概况、未结必保留与守门统计。",
+      description: "Resido 状态与 SQLite/守门概况。",
       parameters: { type: "object", additionalProperties: false, properties: {} },
       output: {
         schema: { type: "object", properties: { text: { type: "string" } } },
@@ -153,10 +153,10 @@ export function registerTools(ctx, config) {
     },
     resido_report: {
       name: "resido_report",
-      description: "真实会话治理报告：治理前后 token、节省率、常驻工作集构成、换页与守门统计（纯 SQLite 只读计算，不落盘）。",
+      description: "会话治理报告：Token 节省率、工作集构成与换页统计。",
       parameters: {
         type: "object", additionalProperties: false, required: ["session"],
-        properties: { session: { type: "string", description: "会话文件路径（session.v4.jsonl.zstd）或会话 ID" } },
+        properties: { session: { type: "string", description: "会话 ID 或文件路径" } },
       },
       output: {
         schema: { type: "object", properties: { text: { type: "string" } } },
@@ -214,12 +214,12 @@ export function registerTools(ctx, config) {
     },
     resido_recall: {
       name: "resido_recall",
-      description: "按线索从治理后的结构化记忆中亚毫秒召回（SQLite FTS5 + 中文子串双通道，只读）。",
+      description: "按线索检索结构化记忆（FTS5 + 中文子串）。",
       parameters: {
         type: "object", additionalProperties: false, required: ["session", "cue"],
         properties: {
-          session: { type: "string", description: "会话文件路径或会话 ID" },
-          cue: { type: "string", description: "线索（问题/关键词）" },
+          session: { type: "string", description: "会话 ID 或路径" },
+          cue: { type: "string", description: "检索线索" },
         },
       },
       output: {
@@ -248,11 +248,11 @@ export function registerTools(ctx, config) {
     },
     resido_live: {
       name: "resido_live",
-      description: "读取当前会话的结构化最小工作集（必保留区 + 人工锁定 + 6 语义槽位，直读 SQLite）。",
+      description: "读取会话最小工作集（必保留 + 锁定 + 6 槽）。",
       parameters: {
         type: "object", additionalProperties: false,
         properties: {
-          session: { type: "string", description: "会话文件路径或会话 ID；省略则展示全局+最近活跃会话" },
+          session: { type: "string", description: "会话 ID/路径（可省略）" },
         },
       },
       output: {
@@ -282,13 +282,13 @@ export function registerTools(ctx, config) {
     },
     resido_ingest: {
       name: "resido_ingest",
-      description: "只读分析或导入历史冷会话的高价值约束与决策至 SQLite（默认 dry-run 预览，apply=true 时落库；全程只读会话源文件）。",
+      description: "只读预览或导入历史冷会话约束至 SQLite。",
       parameters: {
         type: "object", additionalProperties: false, required: ["session"],
         properties: {
-          session: { type: "string", description: "会话文件路径（session.v4.jsonl.zstd 或 .jsonl）" },
-          apply: { type: "boolean", description: "是否落盘写入 SQLite（默认 false=dry-run）" },
-          promoteProject: { type: "boolean", description: "是否提升为 project 跨会话共享域（默认 false=session 域）" },
+          session: { type: "string", description: "冷会话文件路径" },
+          apply: { type: "boolean", description: "落库开关（默认 dry-run）" },
+          promoteProject: { type: "boolean", description: "提升为 project 域" },
         },
       },
       output: {
@@ -330,15 +330,15 @@ export function registerTools(ctx, config) {
     },
     resido_workset: {
       name: "resido_workset",
-      description: "子代理任务工作集：人工锁定约束必含 + 按线索 FTS5 召回（≤budget tok），spawn 时注入委托边界。",
+      description: "生成子代理精简工作集（锁定约束 + 线索召回）。",
       parameters: {
         type: "object", additionalProperties: false, required: ["task"],
         properties: {
-          task: { type: "string", description: "任务线索（cue）" },
-          budget: { type: "number", description: "线索召回预算 token（默认 300；锁定约束必含不占此预算）" },
-          agent: { type: "string", description: "你的 agent 名（如 lead / worker-a），用于身份归集" },
-          session: { type: "string", description: "可选：父会话文件路径或会话 ID（用于严格项目/会话隔离）" },
-          cwd: { type: "string", description: "可选：工作区目录路径（用于严格 project_key 隔离）" },
+          task: { type: "string", description: "任务线索" },
+          budget: { type: "number", description: "召回预算 tok（默认 300）" },
+          agent: { type: "string", description: "agent 名" },
+          session: { type: "string", description: "父会话 ID/路径" },
+          cwd: { type: "string", description: "工作区路径" },
         },
       },
       output: {
@@ -384,14 +384,14 @@ export function registerTools(ctx, config) {
     },
     resido_result: {
       name: "resido_result",
-      description: "子代理结论回流：将结论性结果写入 SQLite 工作记忆，供主代理与后续换页直接继承。",
+      description: "回流子代理结论至 SQLite 工作记忆。",
       parameters: {
         type: "object", additionalProperties: false, required: ["result"],
         properties: {
-          result: { type: "string", description: "子代理结论性结果" },
-          agent: { type: "string", description: "你的 agent 名（如 lead / worker-a），用于身份归集" },
-          session: { type: "string", description: "可选：目标父会话 ID 或文件路径（推荐显式传入，避免多会话并发串写）" },
-          cwd: { type: "string", description: "可选：工作区目录路径（用于 project_key 绑定）" },
+          result: { type: "string", description: "结论内容" },
+          agent: { type: "string", description: "agent 名" },
+          session: { type: "string", description: "目标父会话 ID/路径" },
+          cwd: { type: "string", description: "工作区路径" },
         },
       },
       output: {
@@ -423,9 +423,18 @@ export function registerTools(ctx, config) {
     },
   };
 
-  const disposers = Object.values(tools).map((t) => ctx.tools.register(t));
-  return () => {
+  const toolProfile = (config && config.toolProfile === "core") ? "core" : "full";
+  const CORE_TOOL_NAMES = ["resido_status", "resido_recall", "resido_live"];
+  const selectedTools = toolProfile === "core"
+    ? CORE_TOOL_NAMES.map((n) => tools[n]).filter(Boolean)
+    : Object.values(tools);
+  const disposers = selectedTools.map((t) => ctx.tools.register(t));
+  const dispose = () => {
+    const cur = _registeredToolSvcs.get(ctx.tools);
+    if (!cur || cur.token !== regToken) return;
     _registeredToolSvcs.delete(ctx.tools);
     disposers.forEach((d) => { try { d(); } catch {} });
   };
+  _registeredToolSvcs.set(ctx.tools, { token: regToken, dispose });
+  return dispose;
 }

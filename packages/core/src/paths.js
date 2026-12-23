@@ -15,15 +15,25 @@ import { fileURLToPath } from "node:url";
 
 const _HERE = path.dirname(fileURLToPath(import.meta.url));
 
+/** 解析当前 DSH 宿主根目录：优先尊重 $DSH_HOME 隔离目录，未设置时回落 ~/.dsh。 */
+export function resolveDshHome(env = process.env, homeDir = os.homedir()) {
+  const fromEnv = env && env.DSH_HOME && String(env.DSH_HOME).trim();
+  if (fromEnv) return path.resolve(fromEnv);
+  const home = String(homeDir ?? "").trim() || os.homedir();
+  return path.join(home, ".dsh");
+}
+
 /** 默认用户数据根（DB 文件优先 + 宿主无关优先 + DSH 存量 100% 零迁移兼容）：
- *   1. DB 文件优先：~/.resido/data/resido.db → ~/.dsh/resido/data/resido.db → ~/.dsh/contextledger/data/ledger.db（防止空目录遮蔽存量旧库）
- *   2. 目录次之：~/.resido/data → ~/.dsh/resido/data → ~/.dsh/contextledger/data → ~/.dsh（落 ~/.dsh/resido/data）
+ *   1. DB 文件优先：~/.resido/data/resido.db → <DSH_HOME>/resido/data/resido.db → <DSH_HOME>/contextledger/data/ledger.db（防止空目录遮蔽存量旧库）
+ *   2. 目录次之：~/.resido/data → <DSH_HOME>/resido/data → <DSH_HOME>/contextledger/data → <DSH_HOME>（落 <DSH_HOME>/resido/data）
  *   3. 全新非 DSH 环境：~/.resido/data（绝不凭空创建 ~/.dsh）
  */
-export function defaultDataRoot(homeDir = os.homedir()) {
+export function defaultDataRoot(homeDir = os.homedir(), env = process.env) {
   const home = String(homeDir ?? "").trim() || os.homedir();
   const standaloneRoot = path.join(home, ".resido", "data");
-  const dshDir = path.join(home, ".dsh");
+  const dshDir = (homeDir !== os.homedir())
+    ? path.join(home, ".dsh")
+    : resolveDshHome(env, home);
   const dshResidoRoot = path.join(dshDir, "resido", "data");
   const dshLegacyRoot = path.join(dshDir, "contextledger", "data");
   try {
@@ -56,25 +66,48 @@ function canonical(p) {
   return path.join(canonical(parent), path.basename(p));
 }
 
-/** 解析数据根（绝对路径）。 */
+const _dataRootCache = new Map();
+const DATA_ROOT_CACHE_TTL_MS = 2000;
+const DATA_ROOT_CACHE_MAX = 64;
+
+/** 解析数据根（绝对路径，带 2s 有界缓存避免热路径每次触发几十次 existsSync/realpathSync）。 */
 export function resolveDataRoot(bridgeDir, env = process.env) {
   const fromEnv = env && (env.RESIDO_DATA || env.CL_DATA);
-  if (fromEnv) return canonical(path.resolve(String(fromEnv)));
-  if (bridgeDir) {
-    try {
-      const ptr = path.join(bridgeDir, ".data-root");
-      if (fs.existsSync(ptr)) {
-        const raw = fs.readFileSync(ptr, "utf8").trim();
-        if (raw) return canonical(path.resolve(path.isAbsolute(raw) ? raw : path.join(bridgeDir, raw)));
-      }
-    } catch { /* 指针不可读 → 回落 */ }
-    try {
-      if (fs.existsSync(bridgeDir)) {
-        return canonical(path.join(bridgeDir, "data"));
-      }
-    } catch { /* ignore */ }
+  const dshEnv = env && env.DSH_HOME ? String(env.DSH_HOME) : "";
+  const cacheKey = `${bridgeDir || ""}\0${fromEnv || ""}\0${dshEnv}`;
+  const nowMs = Date.now();
+  const cached = _dataRootCache.get(cacheKey);
+  if (cached && (nowMs - cached.ts) < DATA_ROOT_CACHE_TTL_MS) {
+    return cached.val;
   }
-  return canonical(defaultDataRoot());
+  let resolved;
+  if (fromEnv) {
+    resolved = canonical(path.resolve(String(fromEnv)));
+  } else {
+    if (bridgeDir) {
+      try {
+        const ptr = path.join(bridgeDir, ".data-root");
+        if (fs.existsSync(ptr)) {
+          const raw = fs.readFileSync(ptr, "utf8").trim();
+          if (raw) resolved = canonical(path.resolve(path.isAbsolute(raw) ? raw : path.join(bridgeDir, raw)));
+        }
+      } catch { /* 指针不可读 → 回落 */ }
+      if (!resolved) {
+        try {
+          if (fs.existsSync(bridgeDir)) {
+            resolved = canonical(path.join(bridgeDir, "data"));
+          }
+        } catch { /* ignore */ }
+      }
+    }
+    if (!resolved) resolved = canonical(defaultDataRoot(os.homedir(), env));
+  }
+  if (_dataRootCache.size >= DATA_ROOT_CACHE_MAX && !_dataRootCache.has(cacheKey)) {
+    const oldest = _dataRootCache.keys().next().value;
+    if (oldest !== undefined) _dataRootCache.delete(oldest);
+  }
+  _dataRootCache.set(cacheKey, { ts: nowMs, val: resolved });
+  return resolved;
 }
 
 /** 数据根下的路径拼接：dataPath(bridgeDir, "watch", "x.json")。 */

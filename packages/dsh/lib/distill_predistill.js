@@ -1,0 +1,451 @@
+/**
+ * distill_predistill.js — Cross-turn & sub-turn background pre-distillation helpers.
+ * Split from distill.js (Wave D) with zero circular imports.
+ */
+import { selectSubTurnShadowSpan, isInternalSystemSession, eventDelta } from "./compact.js";
+import { boundMap } from "@resido/core/config";
+import { distillWithLlm } from "./llm_distill.js";
+import { readRecentSettledTasks } from "./mustkeep.js";
+import { reduceExecutionState } from "./execution.js";
+import { readTriggerConfig, evaluateSnrTrigger, evaluateSubTurnTrigger, measureSpanSnr, computeWindowElasticScale } from "./snr.js";
+
+export function createPreDistiller(deps) {
+  const {
+    bridgeDir, config, gateStateFn, sessionGateFn, sessionFileFn, pressureFn,
+    llm, llmDistillFn, isV2Mode, getV2Store, isDistillSwitchExplicitlyOff,
+    isInComp, activeSessions, inflight, preDistillCache, preDistillInflight,
+    subTurnPreCache, subTurnPreInflight, lastSubTurnAtBySid,
+    PRE_DISTILL_TTL_MS, SUBTURN_PRE_TTL_MS,
+    sessionIdOf, collectSnapshot, isExecutionPlanProtectEnabled, readToolClassOverrides,
+    writeStatus, getRefreshPipeline, log,
+  } = deps;
+
+  function spanMatchesPre(rec, shadow, curMemVersion = null) {
+    if (!(rec && shadow && Array.isArray(shadow.shadowedSeqs)
+      && rec.startSeq === shadow.startSeq
+      && rec.endSeq === shadow.endSeq
+      && rec.seqCount === shadow.shadowedSeqs.length)) return false;
+    if (curMemVersion != null && rec.memVersion != null && rec.memVersion !== curMemVersion) return false;
+    return true;
+  }
+  /** v0.5 Iter 1：检验 sub-turn 预蒸馏前缀缓存是否仍是当前 targetShadow 的合法平衡前缀（零信息丢失、零破配对）。 */
+  function matchSubTurnPre(rec, targetShadow, eventAt, curMemVersion = null, targetNoiseTokens = 0) {
+    if (!rec || !targetShadow || !targetShadow.subTurn || !Array.isArray(targetShadow.shadowedSeqs)) return null;
+    if (rec.startSeq !== targetShadow.startSeq) return null;
+    if (curMemVersion != null && rec.memVersion != null && rec.memVersion !== curMemVersion) return null;
+    if (rec.createdAt && (Date.now() - rec.createdAt) >= SUBTURN_PRE_TTL_MS) return null;
+    const endPos = targetShadow.shadowedSeqs.indexOf(rec.endSeq);
+    if (endPos < 1) return null;
+    const snappedSeqs = targetShadow.shadowedSeqs.slice(0, endPos + 1);
+    // 严格核验切口 tool-call 配对余额 === 0（防止 pruner 替换节点后引入悬挂调用）
+    let bal = 0;
+    for (const sq of snappedSeqs) bal += eventDelta(eventAt(sq));
+    if (bal !== 0) return null;
+    // 覆盖率底线：至少覆盖当前可折叠区 50% 节点或 55% 噪声，避免复用过小陈旧前缀
+    const seqRatio = snappedSeqs.length / Math.max(1, targetShadow.shadowedSeqs.length);
+    const noiseRatio = (targetNoiseTokens > 0 && rec.noiseTokens > 0) ? (rec.noiseTokens / targetNoiseTokens) : 0;
+    if (seqRatio < 0.5 && noiseRatio < 0.55) return null;
+    return {
+      shadow: {
+        ...targetShadow,
+        startSeq: snappedSeqs[0],
+        endSeq: snappedSeqs[snappedSeqs.length - 1],
+        shadowedSeqs: snappedSeqs,
+        endIdx: Number.isInteger(targetShadow.startIdx) ? (targetShadow.startIdx + snappedSeqs.length - 1) : targetShadow.endIdx,
+      },
+      dr: rec.dr || null,
+    };
+  }
+
+  async function maybePreDistill(session) {
+    try {
+      if (!session || !isV2Mode()) return { started: false, reason: "not-v2" };
+      const sid = sessionIdOf(session);
+      if (!sid) return { started: false, reason: "no-sid" };
+      if (gateStateFn(bridgeDir) !== "on") return { started: false, reason: "gate-off" };
+      if (isDistillSwitchExplicitlyOff(bridgeDir)) return { started: false, reason: "distill-switch-off" };
+      if (activeSessions.has(sid) || isInComp(sid)) return { started: false, reason: "busy" };
+      const trigCfg = readTriggerConfig(bridgeDir, { defaultMode: "snr" });
+      if (!trigCfg.enabled || trigCfg.mode !== "snr" || !trigCfg.preDistillEnabled) {
+        return { started: false, reason: "predistill-disabled" };
+      }
+      const sp = sessionFileFn(sid);
+      if (sp) {
+        const g = sessionGateFn(bridgeDir, sp);
+        if (!g || !g.allowed) return { started: false, reason: "whitelist-miss" };
+      }
+      let nodes = [];
+      try { nodes = Array.from((session.surface && session.surface.nodes) || []); } catch { nodes = []; }
+      const eventAt = (seq) => { try { return session.eventAt(seq); } catch { return undefined; } };
+      // 关键几何对齐：当前轮刚结束时的 keepRecentTurns-1 恰好等于下轮真人输入到达后的 keepRecentTurns！
+      const lookaheadKeep = Math.max(1, (trigCfg.keepRecentTurns || 2) - 1);
+      const snap0 = collectSnapshot(session, { seq: null, data: {} }, {}, pressureFn);
+      let hasPriorCheckpoint = false;
+      try { hasPriorCheckpoint = !!getV2Store().getLatestCheckpoint(sid, "applied"); } catch { /* ignore */ }
+      const ev = evaluateSnrTrigger({
+        nodes,
+        eventAt,
+        hasPriorCheckpoint,
+        lastCheckpointAt: 0,
+        pressureTokens: snap0.pressure && snap0.pressure.pressureTokens,
+        contextWindow: snap0.pressure && snap0.pressure.contextWindow,
+        cacheHitRatio: snap0.pressure && snap0.pressure.cacheHitRatio,
+        config: { ...trigCfg, keepRecentTurns: lookaheadKeep, minIntervalSec: 0 },
+      });
+      let shadow = (ev.shouldTrigger && ev.shadow && !ev.shadow.skipped) ? ev.shadow : null;
+      // Iter 8 冷启第 1 轮早轮风暴预热：接入 elasticScale 与热缓存低水位门控，避免 1M 窗低水位白烧预蒸馏 LLM
+      if (!shadow && ev.realTurns === 1 && nodes.length >= 2) {
+        const preCw = Number(snap0.pressure && snap0.pressure.contextWindow) || 0;
+        const preTok = Number(snap0.pressure && snap0.pressure.pressureTokens) || 0;
+        const preRatio = (preCw > 0 && preTok > 0) ? (preTok / preCw) : null;
+        const preHit = snap0.pressure ? snap0.pressure.cacheHitRatio : null;
+        const warmLowSkip = preHit !== null && Number.isFinite(Number(preHit)) && Number(preHit) >= 0.50
+          && preRatio !== null && preRatio < 0.25;
+        if (!warmLowSkip) {
+          const preScale = computeWindowElasticScale(preCw, trigCfg);
+          const effEarlyStorm = Math.round(trigCfg.earlyTurnStormNoiseTokens * preScale);
+          const isConv = (t) => t === "user/message" || t === "assistant/message" || t === "tool/result";
+          let sIdx = -1;
+          let bal = 0;
+          let lastBalancedIdx = -1;
+          for (let i = 0; i < nodes.length; i++) {
+            const e = eventAt(nodes[i]);
+            if (sIdx < 0 && e && isConv(e.type)) sIdx = i;
+            bal += eventDelta(e);
+            if (sIdx >= 0 && bal === 0) lastBalancedIdx = i;
+          }
+          if (sIdx >= 0 && lastBalancedIdx >= sIdx) {
+            const seqs = nodes.slice(sIdx, lastBalancedIdx + 1);
+            const m1 = measureSpanSnr(seqs, eventAt);
+            if (m1.noiseTokens >= effEarlyStorm) {
+              shadow = {
+                startSeq: seqs[0],
+                endSeq: seqs[seqs.length - 1],
+                shadowedSeqs: seqs,
+                startIdx: sIdx,
+                endIdx: lastBalancedIdx,
+                preservedCount: 0,
+                preservedSeqs: [],
+              };
+            }
+          }
+        }
+      }
+      if (!shadow) {
+        writeStatus(bridgeDir, {
+          lastPreDistill: {
+            at: new Date().toISOString(),
+            session: sid,
+            status: "skip",
+            reason: ev.reason || "not-needed",
+          },
+        });
+        return { started: false, reason: ev.reason || "not-needed" };
+      }
+      const v2Store = getV2Store();
+      const preCwd = (session && session.header && session.header.cwd) || (session && session.cwd) || undefined;
+      const preMemVersion = typeof v2Store.getMemoryVersion === "function"
+        ? v2Store.getMemoryVersion(sid, { projectKey: preCwd })
+        : null;
+      const curCached = preDistillCache.get(sid);
+      if (curCached && spanMatchesPre(curCached, shadow, preMemVersion) && (Date.now() - curCached.createdAt) < PRE_DISTILL_TTL_MS) {
+        return { started: false, reason: "already-cached" };
+      }
+      const curInflight = preDistillInflight.get(sid);
+      if (curInflight && spanMatchesPre(curInflight, shadow, preMemVersion)) {
+        return { started: false, reason: "already-inflight" };
+      }
+      const prevMems = v2Store.listMemories({ sessionId: sid, projectKey: preCwd, status: "active", includeShared: true, limit: 200 });
+      const lockedMems = prevMems.filter((m) => m.userLocked);
+      const unlockedMems = prevMems.filter((m) => !m.userLocked);
+      const runLlmDistill = llmDistillFn || distillWithLlm;
+      const promise = (async () => {
+        try {
+          const preParentSid = (session && session.header && (session.header.parentSession || session.header.parentSessionId)) || undefined;
+          let settledTasksText = "";
+          try {
+            settledTasksText = readRecentSettledTasks({ sessionId: sid, parentSessionId: preParentSid }).text || "";
+          } catch { /* fail-soft */ }
+          const preDeriveMsg = (session && typeof session.deriveEventMessage === "function")
+            ? (e) => session.deriveEventMessage(e) : null;
+          const preExecState = !isExecutionPlanProtectEnabled(bridgeDir, config)
+            ? null
+            : reduceExecutionState(nodes, eventAt, { shadowedSeqs: shadow.shadowedSeqs, deriveMessage: preDeriveMsg, toolClassOverrides: readToolClassOverrides(bridgeDir) });
+          const preCheckpointExecState = (preExecState && preExecState.shouldRender && !preExecState.inTail) ? preExecState : null;
+          const dr = await runLlmDistill({
+            llm, session, shadow, eventAt, ck: null, bridgeDir, config, deadline: null,
+            existingMemories: unlockedMems, lockedMemories: lockedMems, settledTasksText,
+            executionState: preCheckpointExecState,
+          });
+          if (dr && dr.used && (dr.parsed || dr.workingSet)) {
+            boundMap(preDistillCache, sid, {
+              startSeq: shadow.startSeq,
+              endSeq: shadow.endSeq,
+              seqCount: shadow.shadowedSeqs.length,
+              memVersion: preMemVersion,
+              dr,
+              createdAt: Date.now(),
+            }, 128);
+            writeStatus(bridgeDir, {
+              lastPreDistill: {
+                at: new Date().toISOString(),
+                session: sid,
+                status: "ready",
+                ms: dr.ms || 0,
+                span: [shadow.startSeq, shadow.endSeq],
+              },
+            });
+            log(`pre-distill ready: sid=${sid.slice(0, 12)} span=[${shadow.startSeq}..${shadow.endSeq}] (${dr.ms || 0}ms)`);
+            return { ok: true, cached: true };
+          }
+          writeStatus(bridgeDir, {
+            lastPreDistill: {
+              at: new Date().toISOString(),
+              session: sid,
+              status: "skip",
+              reason: (dr && dr.reason) || "llm-unused",
+            },
+          });
+          return { ok: false, reason: (dr && dr.reason) || "llm-unused" };
+        } catch (e) {
+          return { ok: false, reason: "exception", error: String((e && e.message) || e).slice(0, 120) };
+        } finally {
+          const cur = preDistillInflight.get(sid);
+          if (cur && cur.promise === promise) preDistillInflight.delete(sid);
+        }
+      })();
+      preDistillInflight.set(sid, {
+        startSeq: shadow.startSeq,
+        endSeq: shadow.endSeq,
+        seqCount: shadow.shadowedSeqs.length,
+        memVersion: preMemVersion,
+        promise,
+      });
+      inflight.add(promise);
+      promise.finally(() => inflight.delete(promise));
+      return { started: true, startSeq: shadow.startSeq, endSeq: shadow.endSeq, promise };
+    } catch {
+      return { started: false, reason: "error" };
+    }
+  }
+
+  /** v0.5 Iter 1：超长单轮 sub-turn 后台精确前缀预蒸馏（不加 activeSessions 锁、零阻塞工具执行与 pruner）。 */
+  function maybeSubTurnPreDistill(session, opts = {}) {
+    try {
+      if (!session || !isV2Mode()) return { started: false, reason: "not-v2" };
+      if (isInternalSystemSession(session)) return { started: false, reason: "internal-system-session" };
+      const sid = sessionIdOf(session);
+      if (!sid) return { started: false, reason: "no-sid" };
+      if (gateStateFn(bridgeDir) !== "on") return { started: false, reason: "gate-off" };
+      if (isDistillSwitchExplicitlyOff(bridgeDir)) return { started: false, reason: "distill-switch-off" };
+      if (activeSessions.has(sid) || isInComp(sid)) return { started: false, reason: "busy" };
+      const trigCfg = opts.trigCfg || readTriggerConfig(bridgeDir, { defaultMode: "snr" });
+      if (!trigCfg.enabled || !trigCfg.subTurnEnabled || !trigCfg.preDistillEnabled) {
+        return { started: false, reason: "predistill-disabled" };
+      }
+      const step = Number(opts && opts.step);
+      const earlyStep = Math.max(3, Math.min(trigCfg.subTurnMinStep, Number(trigCfg.subTurnEarlyStep) || 6));
+      if (!Number.isFinite(step) || step < earlyStep) return { started: false, reason: "below-min-step" };
+      const lastSubAt = lastSubTurnAtBySid.get(sid) || 0;
+      if (trigCfg.subTurnCooldownSec > 0 && lastSubAt > 0 && ((Date.now() - lastSubAt) / 1000) < trigCfg.subTurnCooldownSec) {
+        return { started: false, reason: "subturn-cooldown" };
+      }
+      const sp = sessionFileFn(sid);
+      if (sp) {
+        const g = sessionGateFn(bridgeDir, sp);
+        if (!g || !g.allowed) return { started: false, reason: "whitelist-miss" };
+      }
+      let nodes = opts.nodes;
+      if (!Array.isArray(nodes)) {
+        try { nodes = Array.from((session.surface && session.surface.nodes) || []); } catch { nodes = []; }
+      }
+      const eventAt = opts.eventAt || ((seq) => { try { return session.eventAt(seq); } catch { return undefined; } });
+      const snap0 = opts.snap0 || collectSnapshot(session, { seq: null, data: {} }, {}, pressureFn);
+      const retainSteps = Math.max(4, Math.min(6, Number(trigCfg.subTurnRetainSteps) || 6));
+      const preShadow = selectSubTurnShadowSpan(nodes, eventAt, {
+        retainTailSteps: retainSteps,
+        minFoldSteps: 4,
+        protectUserTurnImages: trigCfg.protectUserTurnImages !== false,
+      });
+      if (!preShadow || !Array.isArray(preShadow.shadowedSeqs) || preShadow.shadowedSeqs.length < 2) {
+        return { started: false, reason: "no-subturn-span" };
+      }
+      const preMetrics = measureSpanSnr(preShadow.shadowedSeqs, eventAt);
+      const elasticScale = computeWindowElasticScale(snap0.pressure && snap0.pressure.contextWindow, trigCfg);
+      const preNoiseMin = Math.round(trigCfg.subTurnNoiseTokens * elasticScale * 0.68);
+      const preVolMin = Math.round(trigCfg.subTurnHardFoldTokens * elasticScale * 0.72);
+      const noiseWarm = preMetrics.snr < Math.max(trigCfg.snrThreshold, 0.45) && preMetrics.noiseTokens >= preNoiseMin;
+      const volWarm = preMetrics.newFoldTokens >= preVolMin;
+      if (!noiseWarm && !volWarm) {
+        return { started: false, reason: "below-preheat-threshold", noiseTokens: preMetrics.noiseTokens, preNoiseMin };
+      }
+
+      const v2Store = getV2Store();
+      const preCwd = (session && session.header && session.header.cwd) || (session && session.cwd) || undefined;
+      const preMemVersion = typeof v2Store.getMemoryVersion === "function"
+        ? v2Store.getMemoryVersion(sid, { projectKey: preCwd })
+        : null;
+      const curCached = subTurnPreCache.get(sid);
+      if (curCached && curCached.startSeq === preShadow.startSeq
+          && (preMemVersion == null || curCached.memVersion == null || curCached.memVersion === preMemVersion)
+          && (Date.now() - curCached.createdAt) < SUBTURN_PRE_TTL_MS) {
+        return { started: false, reason: "already-cached" };
+      }
+      const curInflight = subTurnPreInflight.get(sid);
+      if (curInflight && curInflight.startSeq === preShadow.startSeq
+          && (preMemVersion == null || curInflight.memVersion == null || curInflight.memVersion === preMemVersion)) {
+        return { started: false, reason: "already-inflight" };
+      }
+
+      const prevMems = v2Store.listMemories({ sessionId: sid, projectKey: preCwd, status: "active", includeShared: true, limit: 200 });
+      const lockedMems = prevMems.filter((m) => m.userLocked);
+      const unlockedMems = prevMems.filter((m) => !m.userLocked);
+      const runLlmDistill = llmDistillFn || distillWithLlm;
+      const promise = (async () => {
+        try {
+          const preParentSid = (session && session.header && (session.header.parentSession || session.header.parentSessionId)) || undefined;
+          let settledTasksText = "";
+          try {
+            settledTasksText = readRecentSettledTasks({ sessionId: sid, parentSessionId: preParentSid }).text || "";
+          } catch { /* fail-soft */ }
+          const preDeriveMsg = (session && typeof session.deriveEventMessage === "function")
+            ? (e) => session.deriveEventMessage(e) : null;
+          const preExecState = !isExecutionPlanProtectEnabled(bridgeDir, config)
+            ? null
+            : reduceExecutionState(nodes, eventAt, { shadowedSeqs: preShadow.shadowedSeqs, deriveMessage: preDeriveMsg, toolClassOverrides: readToolClassOverrides(bridgeDir) });
+          const preCheckpointExecState = (preExecState && preExecState.shouldRender && !preExecState.inTail) ? preExecState : null;
+          const dr = await runLlmDistill({
+            llm, session, shadow: preShadow, eventAt, ck: null, bridgeDir, config, deadline: null,
+            existingMemories: unlockedMems, lockedMemories: lockedMems, settledTasksText,
+            executionState: preCheckpointExecState,
+            timeoutMsOverride: 35000,
+          });
+          if (dr && dr.used && (dr.parsed || dr.workingSet)) {
+            boundMap(subTurnPreCache, sid, {
+              startSeq: preShadow.startSeq,
+              endSeq: preShadow.endSeq,
+              seqCount: preShadow.shadowedSeqs.length,
+              noiseTokens: preMetrics.noiseTokens,
+              memVersion: preMemVersion,
+              dr,
+              createdAt: Date.now(),
+            }, 128);
+            writeStatus(bridgeDir, {
+              lastPreDistill: {
+                at: new Date().toISOString(),
+                session: sid,
+                kind: "sub-turn",
+                status: "ready",
+                ms: dr.ms || 0,
+                span: [preShadow.startSeq, preShadow.endSeq],
+              },
+            });
+            log(`sub-turn pre-distill ready: sid=${sid.slice(0, 12)} span=[${preShadow.startSeq}..${preShadow.endSeq}] (${dr.ms || 0}ms)`);
+            return { ok: true, cached: true };
+          }
+          return { ok: false, reason: (dr && dr.reason) || "llm-unused" };
+        } catch (e) {
+          return { ok: false, reason: "exception", error: String((e && e.message) || e).slice(0, 120) };
+        } finally {
+          const cur = subTurnPreInflight.get(sid);
+          if (cur && cur.promise === promise) subTurnPreInflight.delete(sid);
+        }
+      })();
+      subTurnPreInflight.set(sid, {
+        startSeq: preShadow.startSeq,
+        endSeq: preShadow.endSeq,
+        seqCount: preShadow.shadowedSeqs.length,
+        noiseTokens: preMetrics.noiseTokens,
+        memVersion: preMemVersion,
+        promise,
+      });
+      inflight.add(promise);
+      promise.finally(() => inflight.delete(promise));
+      return { started: true, startSeq: preShadow.startSeq, endSeq: preShadow.endSeq, noiseTokens: preMetrics.noiseTokens, promise };
+    } catch {
+      return { started: false, reason: "error" };
+    }
+  }
+
+  /** Iter 6 + v0.5 Iter 1：超长单轮分段换页入口（挂在 agent/pre-step，在进入工具循环高步数且噪声越线时触发；未越线但进入预热区时静默触发后台预蒸馏）。
+   *  同步置位 activeSessions 锁（在首个 await 前），保证同步内的 pruner.js 自动避让零碰撞。 */
+  function maybeSubTurnRefresh(session, opts = {}) {
+    try {
+      if (!session || !isV2Mode()) return { triggered: false, reason: "not-v2" };
+      if (isInternalSystemSession(session)) return { triggered: false, reason: "internal-system-session" };
+      const sid = sessionIdOf(session);
+      if (!sid) return { triggered: false, reason: "no-sid" };
+      if (gateStateFn(bridgeDir) !== "on") return { triggered: false, reason: "gate-off" };
+      if (isDistillSwitchExplicitlyOff(bridgeDir)) return { triggered: false, reason: "distill-switch-off" };
+      if (activeSessions.has(sid) || isInComp(sid)) return { triggered: false, reason: "busy" };
+      const trigCfg = readTriggerConfig(bridgeDir, { defaultMode: "snr" });
+      if (!trigCfg.enabled || !trigCfg.subTurnEnabled) return { triggered: false, reason: "subturn-disabled" };
+      const step = Number(opts && opts.step);
+      const earlyStep = Math.max(3, Math.min(trigCfg.subTurnMinStep, Number(trigCfg.subTurnEarlyStep) || 6));
+      if (!Number.isFinite(step) || step < earlyStep) return { triggered: false, reason: "below-min-step" };
+      const sp = sessionFileFn(sid);
+      if (sp) {
+        const g = sessionGateFn(bridgeDir, sp);
+        if (!g || !g.allowed) return { triggered: false, reason: "whitelist-miss" };
+      }
+      let nodes = [];
+      try { nodes = Array.from((session.surface && session.surface.nodes) || []); } catch { nodes = []; }
+      const eventAt = (seq) => { try { return session.eventAt(seq); } catch { return undefined; } };
+      const snap0 = collectSnapshot(session, { seq: null, data: {} }, {}, pressureFn);
+      const ev = evaluateSubTurnTrigger({
+        nodes,
+        eventAt,
+        step,
+        config: trigCfg,
+        contextWindow: snap0.pressure && snap0.pressure.contextWindow,
+        pressureTokens: snap0.pressure && snap0.pressure.pressureTokens,
+        cacheHitRatio: snap0.pressure && snap0.pressure.cacheHitRatio,
+        lastSubTurnAt: lastSubTurnAtBySid.get(sid) || 0,
+      });
+      if (!ev.shouldTrigger || !ev.shadow) {
+        // v0.5 Iter 1：未达正式分段线时（排除 KV 延迟态，避免白跑 35s LLM 预蒸馏），顺手检查是否进入预热区
+        if (trigCfg.preDistillEnabled && (ev.reason === "subturn-healthy" || ev.reason === "below-min-step")) {
+          maybeSubTurnPreDistill(session, { step, nodes, eventAt, trigCfg, snap0 });
+        }
+        return { triggered: false, reason: ev.reason || "subturn-healthy" };
+      }
+      const snap = {
+        triggerSource: "sub-turn",
+        triggerBasis: ev.triggerBasis,
+        pressure: snap0.pressure,
+        snr: ev.metrics,
+        coldStart: false,
+        effectiveKeepTurns: 0,
+      };
+      // 直接启动 refreshPipeline（首个 await 前会同步写入 activeSessions.add(sid)），
+      // 使得紧随其后的 pruner.js 立刻感知到在途蒸馏并避让，彻底消除并发串扰。
+      const p = getRefreshPipeline()(session, snap, ev.triggerBasis, null, null, {
+        subTurnShadow: ev.shadow,
+        bypassMinInterval: true,
+      }).then((r) => {
+        writeStatus(bridgeDir, {
+          lastSubTurn: {
+            at: new Date().toISOString(),
+            session: sid,
+            step,
+            triggerBasis: ev.triggerBasis,
+            decision: r && r.applied ? "applied" : ("skip:" + (r && r.reason)),
+          },
+        });
+        return r;
+      }).catch(() => null);
+      inflight.add(p);
+      p.finally(() => inflight.delete(p));
+      return { triggered: true, reason: ev.reason, triggerBasis: ev.triggerBasis, promise: p };
+    } catch {
+      return { triggered: false, reason: "error" };
+    }
+  }
+
+  /** Iter 8（Day-0 既有会话 Shadow-First 只读建基）：
+   *  首次遇到从未入库 SQLite 的既有长会话（含已被宿主官方 compaction-basic 压缩过的 B 类会话）时，
+   *  轻扫其历史事件流（历次真人 user/message + 历次 compaction/summary + 当前表面关键对话），
+   *  后台只读提炼结构化记忆写入 SQLite（origin='adopted'），绝不立刻强改 session.surface（保 KV Cache、零扰动）。 */
+
+  return { spanMatchesPre, matchSubTurnPre, maybePreDistill, maybeSubTurnPreDistill, maybeSubTurnRefresh };
+}

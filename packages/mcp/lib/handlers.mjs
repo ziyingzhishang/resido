@@ -771,9 +771,11 @@ export function createResidoMcpHandlers(opts = {}) {
     });
     const spanTokens = Number(res.metrics && (res.metrics.totalFoldTokens ?? res.metrics.spanTokens)) || 0;
     const savedEst = Math.max(0, spanTokens - 1200);
-    const kvMutationRoi = spanTokens > 0
+    const kvMutationRoi = (res.hasFoldableSpan === true && spanTokens > 0)
       ? evaluateKvMutationRoi({
-          invalidatedSuffixTokens: Math.max(0, totalTokens - spanTokens),
+          invalidatedSuffixTokens: Number(res.kvDeferral && res.kvDeferral.invalidatedSuffixTokens) >= 0
+            ? Number(res.kvDeferral.invalidatedSuffixTokens)
+            : Math.max(0, totalTokens - spanTokens),
           savedTokens: savedEst,
           distillCostTokens: Math.min(8000, Math.round(spanTokens * 0.25)) + 600,
           cacheHitRatio,
@@ -894,11 +896,10 @@ export function createResidoMcpHandlers(opts = {}) {
 
     const roi = computeKvAwareRoi({
       savedTokens: Math.max(0, beforeTokens - afterTokens),
-      distillInputTokens: Number(args.llm_input_tokens) || 0,
-      distillOutputTokens: Number(args.llm_output_tokens) || 0,
-      distillCachedTokens: Number(args.llm_cached_tokens) || 0,
-      beforeTokens,
       afterTokens,
+      llmInputTokens: Number(args.llm_input_tokens) || 0,
+      llmOutputTokens: Number(args.llm_output_tokens) || 0,
+      cachedInputTokens: Number(args.llm_cached_tokens) || 0,
     });
 
     return {
@@ -954,6 +955,7 @@ export function createResidoMcpHandlers(opts = {}) {
         reReadMissRate: ckKpi.reReadMissRate ?? null,
         prunedItems: Number(ckKpi.prunedItems) || 0,
       },
+      roi: (analytics && analytics.multiTurn) || null,
       latestCheckpoint: latestCk
         ? {
             id: latestCk.id,

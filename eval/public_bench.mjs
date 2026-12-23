@@ -54,6 +54,7 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const DEFAULT_FIXTURE = path.join(__dirname, "fixtures", "public_traces.json");
 const REPORT_DIR = path.join(__dirname, "reports");
 const SYSTEM_PROMPT_TOKENS = 800;
+const RESIDO_TOOL_SCHEMA_TOKENS = 750; // 7 default resido_* tool schemas (~320 tok with toolProfile:"core")
 const AVG_STEP_OUTPUT_TOKENS = 220;
 const VISION_TOKENS_PER_IMAGE = 1600;
 const OFFLOADED_IMAGE_TOKENS = 24;
@@ -168,8 +169,9 @@ function estimateEventTokens(ev) {
 
 /** In-memory DSH-compatible session surface supporting replace/shadow/image-offload semantics. */
 class SimSession {
-  constructor(id) {
+  constructor(id, opts = {}) {
     this.id = id;
+    this.toolSchemaTokens = Math.max(0, Number(opts.toolSchemaTokens) || 0);
     this.events = new Map();
     this.nextSeq = 1;
     this.surface = { nodes: [] };
@@ -245,6 +247,9 @@ class SimSession {
   /** Ordered surface items with exact content hashes for Longest-Common-Prefix KV Cache accounting. */
   snapshotSurface() {
     const items = [{ key: "sys", sig: "sys-v1", tokens: SYSTEM_PROMPT_TOKENS }];
+    if (this.toolSchemaTokens > 0) {
+      items.push({ key: "resido-tools", sig: "resido-tools-v1", tokens: this.toolSchemaTokens });
+    }
     for (const seq of this.surface.nodes) {
       const ev = this.events.get(seq);
       if (!ev) continue;
@@ -258,7 +263,7 @@ class SimSession {
   }
 
   surfaceTokens() {
-    let tok = SYSTEM_PROMPT_TOKENS;
+    let tok = SYSTEM_PROMPT_TOKENS + this.toolSchemaTokens;
     for (const seq of this.surface.nodes) {
       const ev = this.events.get(seq);
       if (ev) tok += estimateEventTokens(ev);
@@ -527,8 +532,53 @@ function getArmConfigs(includeAblation) {
   return [...mainArms, ...ablationArms];
 }
 
+function buildExtractiveSpanSummary(shadowedSeqs, eventAt, maxTokens = 260) {
+  const candidates = [];
+  const seen = new Set();
+  let spanTextTokens = 0;
+  for (let i = 0; i < shadowedSeqs.length; i++) {
+    const ev = eventAt(shadowedSeqs[i]);
+    if (!ev || ev.type === "tool/result") continue;
+    const msg = (ev.data && ev.data.message) || ev.data || {};
+    const raw = typeof msg.content === "string"
+      ? msg.content
+      : (Array.isArray(msg.content) ? msg.content.map((b) => (b && b.type === "text" ? b.text : "")).join(" ") : "");
+    const clean = raw.replace(/<\/?compacted-summary>/gi, "").replace(/\s+/g, " ").trim();
+    if (clean.length < 18) continue;
+    spanTextTokens += estimateTokens(clean);
+    const parts = clean.split(/(?<=[.!?。;])\s+|\n+/).map((s) => s.trim()).filter((s) => s.length >= 16);
+    for (const part of parts) {
+      const snippet = part.slice(0, 180);
+      const key = snippet.toLowerCase();
+      if (seen.has(key)) continue;
+      seen.add(key);
+      let score = ev.type === "user/message" ? 2 : 1;
+      if (/\b(fix|bug|error|fail|constraint|must|todo|plan|migrated|updated)\b/i.test(snippet)) score += 2;
+      if (i < 2 || i >= shadowedSeqs.length - 3) score += 1;
+      candidates.push({ i, role: ev.type === "user/message" ? "user" : "assistant", snippet, score });
+    }
+  }
+  const effMaxTokens = Math.min(maxTokens, Math.min(260, Math.max(80, Math.round(spanTextTokens * 0.25))));
+  candidates.sort((a, b) => (b.score - a.score) || (a.i - b.i));
+  const picked = [];
+  let used = 24;
+  for (const c of candidates) {
+    const line = `- [${c.role}] ${c.snippet}`;
+    const tok = estimateTokens(line) + 1;
+    if (used + tok > effMaxTokens) continue;
+    picked.push({ ...c, line });
+    used += tok;
+    if (used >= effMaxTokens - 10) break;
+  }
+  picked.sort((a, b) => a.i - b.i);
+  if (!picked.length) return "<compacted-summary>\n(No salient conversation lines extracted)\n</compacted-summary>";
+  return `<compacted-summary>\n${picked.map((p) => p.line).join("\n")}\n</compacted-summary>`;
+}
+
 function runTraceWithArm(trace, arm) {
-  const session = new SimSession(`${trace.id}::${arm.id}`);
+  const session = new SimSession(`${trace.id}::${arm.id}`, {
+    toolSchemaTokens: arm.structuredWorkset ? RESIDO_TOOL_SCHEMA_TOKENS : 0,
+  });
   const store = openStore(os.tmpdir(), { dbPath: ":memory:", autoMigrate: false });
   const sid = session.id;
   const ctxWin = Number(trace.contextWindow) || 200000;
@@ -644,8 +694,8 @@ function runTraceWithArm(trace, arm) {
       }
       summaryText = `<compacted-summary>\n${ws}\n</compacted-summary>`;
     } else {
-      // Generic prose summary (official / cadence-6 baseline: no locked Tier 0, no Tier 0.5 execution state)
-      summaryText = `<compacted-summary>\nEarlier turns discussed engineering implementation, debugging logs, and test verification for ${trace.id}. Proceed with remaining work.\n</compacted-summary>`;
+      // Deterministic extractive prose summary (official / cadence-6 baseline: no locked Tier 0, no Tier 0.5 execution state)
+      summaryText = buildExtractiveSpanSummary(shadow.shadowedSeqs, eventAt, 260);
     }
 
     const afterTok = estimateTokens(summaryText);
@@ -767,7 +817,9 @@ function runTraceWithArm(trace, arm) {
       // Intra-turn governance BEFORE model inference step (respecting production minIntervalMs + real KV prefix gate)
       const surfTokPre = session.surfaceTokens();
       const pressurePre = surfTokPre / ctxWin;
-      const pruneCooldownOk = !(DEFAULT_PRUNER_CONFIG.minIntervalMs > 0 && lastPruneAtMs > 0 && (simTimeMs - lastPruneAtMs) < DEFAULT_PRUNER_CONFIG.minIntervalMs);
+      const foldCooldownOk = !(lastCheckpointAtMs > 0 && (simTimeMs - lastCheckpointAtMs) < DEFAULT_PRUNER_CONFIG.minIntervalMs);
+      const pruneCooldownOk = foldCooldownOk
+        && !(DEFAULT_PRUNER_CONFIG.minIntervalMs > 0 && lastPruneAtMs > 0 && (simTimeMs - lastPruneAtMs) < DEFAULT_PRUNER_CONFIG.minIntervalMs);
       let prunedThisStep = false;
       if (pruneCooldownOk && arm.prunerMode === "semantic-waterline" && globalStep >= DEFAULT_PRUNER_CONFIG.minStep) {
         const obsKv = getObservedKvHitRatio();
@@ -813,15 +865,21 @@ function runTraceWithArm(trace, arm) {
 
       // Sub-turn protection check inside heavy multi-step turns
       if ((arm.compactMode === "snr-elastic-kv" || arm.compactMode === "snr-fixed") && si >= 5) {
+        const obsKvSub = getObservedKvHitRatio();
         const subEv = evaluateSubTurnTrigger({
           nodes: Array.from(session.surface.nodes),
           eventAt,
           step: si + 1,
           contextWindow: ctxWin,
           pressureTokens: session.surfaceTokens(),
+          ...(obsKvSub !== null ? { cacheHitRatio: obsKvSub } : {}),
           lastSubTurnAt: lastSubTurnAtMs,
           now: simTimeMs,
-          config: DEFAULT_SNR_CONFIG,
+          config: {
+            ...DEFAULT_SNR_CONFIG,
+            elasticWindowEnabled: arm.kvElastic,
+            kvRoiGateEnabled: arm.kvElastic,
+          },
         });
         if (subEv && subEv.shouldTrigger && subEv.shadow) {
           if (applyWorkingSetFold(subEv.shadow, session.surfaceTokens() / ctxWin)) {
@@ -1071,7 +1129,9 @@ function renderMarkdownReport(fixture, armSummaries) {
     "",
     `> Generated deterministically by \`npm run bench:public\` on \`${fixture.traces.length}\` zero-PII engineering traces (` +
       `\`eval/fixtures/public_traces.json\`). Every metric below is computed directly by Resido's real core & pruner engines ` +
-      `with exact per-step Longest-Common-Prefix KV Cache accounting.`,
+      `with exact per-step Longest-Common-Prefix KV Cache accounting. All Resido arms explicitly include **+${RESIDO_TOOL_SCHEMA_TOKENS} tok/step** ` +
+      `static Tool Schema Tax (7 default \`resido_*\` tools; \`~320 tok\` with \`toolProfile: "core"\`), paid once on cold write and cached thereafter. ` +
+      `\`official-50%-wall\` & \`cadence-6\` use deterministic extractive summaries (450 tok cap) rather than boilerplate text.`,
     "",
     "## 1. Executive Summary — 5-Arm Head-to-Head (8 Traces Combined)",
     "",

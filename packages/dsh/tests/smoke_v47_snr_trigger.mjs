@@ -361,8 +361,9 @@ console.log("6. 端到端 distill.js v2（SNR 自动触发）+ v2_api + client.j
   ok(setJson.ok && setJson.trigger && setJson.trigger.snrThreshold === 0.3 && setJson.trigger.minNoiseTokens === 4500,
      `/v2/settings 支持读写 SNR + 冷启触发策略并持久化到 trigger.json`);
   const reloaded = readTriggerConfig(tmpDir, { defaultMode: "snr" });
-  ok(reloaded.source === "trigger.json" && reloaded.coldStartNoiseTokens === 3000,
-     `trigger.json 重载一致（coldStartNoiseTokens=${reloaded.coldStartNoiseTokens}）`);
+  const mirrorExists = fs.existsSync(path.join(tmpDir, "data", "trigger.json"));
+  ok(reloaded.source === "settings.json" && mirrorExists && reloaded.coldStartNoiseTokens === 3000,
+     `统一配置 settings.json (+ trigger.json 镜像) 重载一致（source=${reloaded.source}, coldStartNoiseTokens=${reloaded.coldStartNoiseTokens}）`);
 
   // 验证 client.js 在沙箱中无语法错误且导出注册正常
   const clientCode = fs.readFileSync(path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../client.js"), "utf8");

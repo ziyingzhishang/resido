@@ -24,8 +24,10 @@
 
 | 子路径 | 核心职责 |
 |---|---|
+| `@resido/core/config` | 统一 `settings.json`（`schemaVersion: 1`）配置注册表、`SETTINGS_BOUNDS` 27 项边界唯一真源、旧独立配置文件兼容桥与迁移（`detectLegacyConfigFiles` / `migrateLegacyConfigs`），以及热路径原语（`statSig` / `atomicWriteFileSync` / `readCachedJson` / `boundMap` / `boundSet`）。 |
 | `@resido/core/store` | 单库 SQLite WAL + FTS5 存储引擎（`Schema v12`）：7 语义槽位、`project_key` 项目隔离、Tier-0a/0b 保护、Delta v2 `supersedes_id` 演化链、逻辑回滚锚点（`pre_fold_seq` / `rollback_kind`）、换页前可逆快照（`memories_snapshot_json`）与自动密钥脱敏（`[REDACTED]`）。 |
 | `@resido/core/media` | 跨 LLM 多模态图片归一化器：统一兼容 DSH（`attachment`）、Anthropic（`source`）、OpenAI（`image_url` / `input_image`）与 MCP（`mimeType`/`data`）四类图片块，支持 `offloaded` 幂等识别、512×512 瓦片视觉 Token 估算、溯源占位符与轮内工具截图批量卸载筛选。 |
+| `@resido/core/execution` | Tier 0.5 执行状态归约与有界渲染器（`≤600 tok`）：识别多宿主规划工具（`todo_write`、`TodoWrite`、`update_plan`、`update_steps`、`task_write`）并提供保守清单兜底、跨折叠延续与全完成 1 周期自动退役。 |
 | `@resido/core/snr` | 零 LLM（`<1 ms`）可折叠区间 SNR 探针（计入 `mediaNoiseTokens` 与 `maxShadowImages=4` 活跃图片上限）与三臂触发器（`snr-degraded` / `snr-coldstart` / `capacity-ceiling`），覆盖三类冷启治理。 |
 | `@resido/core/workset` | 确定性注意力预算工作集渲染器（`≤ maxTokens`），支持 Tier-0 预算豁免与槽位优先级排序。 |
 | `@resido/core/recall` | 三通道 Push 自动召回引擎（`direct` / `focus-augmented` / `tool-discovery`）：FTS5 + 中文 2-gram + 语义 `tags`，自动隐藏已替代旧规并应用引用反馈加权。 |
@@ -114,7 +116,6 @@ store.close();
 
 ## 迭代路线图
 
-- **TypeScript 类型声明（`.d.ts`）**：在不引入构建负担的前提下，为全部子路径导出生成完整的 `.d.ts` 声明。
 - **可插拔存储适配层**：保持 `node:sqlite` 为零依赖默认后端，同时允许云端多节点 Agent 接入自定义存储实现。
 - **跨模型家族标定预设**：针对 Claude、GPT、DeepSeek 与开源长上下文模型提供经过实测标定的 SNR 与 KV-ROI 预设参数。
 - **按规模按需开启的轻量图扩散**：在单工作区记忆规模达到数千条以上时按阈值启用社区摘要与图扩散。

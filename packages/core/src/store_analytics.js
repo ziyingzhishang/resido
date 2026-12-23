@@ -4,6 +4,7 @@ import {
   computeMultiTurnEventRoi,
   summarizeMultiTurnSavings,
 } from "./tokens.js";
+import { isPruneCheckpoint, isReadOnlyAdopt, getTableColumns } from "./store_maintenance.js";
 
 export function percentileSorted(arr, p) {
   if (!arr || !arr.length) return 0;
@@ -173,12 +174,24 @@ export function createStoreAnalytics({
       return o;
     };
 
-    // 1) checkpoints 聚合（严禁 SELECT working_set / diff_json）
+    // 1) checkpoints 聚合（严禁 SELECT working_set / diff_json；兼容 pre-Wave-A 只读库）
+    const ckCols = getTableColumns(db, "checkpoints");
+    const colOr = (name, fallbackSql) => (ckCols.size === 0 || ckCols.has(name)) ? name : `${fallbackSql} AS ${name}`;
     const ckRowsAll = db.prepare(
       `SELECT session_id, trigger_source, trigger_basis, distill_mode, model, status, skip_reason,
-              shadowed_count, before_tokens, after_tokens, duration_ms, snr_before, snr_after,
-              pressure_ratio_before, re_read_misses,
-              llm_input_tokens, llm_output_tokens, llm_cached_tokens, usage_source, created_at
+              shadowed_count, before_tokens, after_tokens,
+              ${colOr("retained_tail_tokens", "0")},
+              ${ckCols.size === 0 || ckCols.has("observed_steps") ? "COALESCE(observed_steps, 0)" : "0"} AS observed_steps,
+              duration_ms,
+              ${colOr("snr_before", "NULL")},
+              ${colOr("snr_after", "NULL")},
+              ${colOr("pressure_ratio_before", "NULL")},
+              ${colOr("re_read_misses", "0")},
+              ${colOr("llm_input_tokens", "0")},
+              ${colOr("llm_output_tokens", "0")},
+              ${colOr("llm_cached_tokens", "0")},
+              ${colOr("usage_source", "NULL")},
+              created_at
        FROM checkpoints WHERE created_at >= ? ORDER BY created_at ASC`
     ).all(sinceMs);
 
@@ -238,9 +251,11 @@ export function createStoreAnalytics({
     const sessGateTicks = new Map();
 
     for (const r of ckRowsAll) {
-      const isPrune = r.trigger_source === "intra-turn-prune" || r.distill_mode === "tool-prune";
+      const isPrune = isPruneCheckpoint(r.trigger_source, r.distill_mode);
+      const isAdoptReadOnly = isReadOnlyAdopt(r.distill_mode);
       const before = Number(r.before_tokens) || 0;
       const after = Number(r.after_tokens) || 0;
+      const retainedTail = Math.max(0, Number(r.retained_tail_tokens) || 0);
       const saved = Math.max(0, before - after);
       const dur = Number(r.duration_ms) || 0;
       const ts = Number(r.created_at) || 0;
@@ -251,7 +266,7 @@ export function createStoreAnalytics({
       const dmStr = String(r.distill_mode || "");
       let rowIn = recIn;
       let rowOut = recOut;
-      if (r.status === "applied" && !isPrune && dmStr.startsWith("llm") && recIn === 0 && recOut === 0) {
+      if (r.status === "applied" && !isPrune && !isAdoptReadOnly && dmStr.startsWith("llm") && recIn === 0 && recOut === 0) {
         // 仅对 Schema v9 之前的历史无 usage 记录使用保守兜底估算（保持 7500 / 10000 / 12000 历史口径连续性）
         rowIn = dmStr === "llm-delta" ? 7000 : (dmStr === "llm-predistill" ? 9000 : 10800);
         rowOut = dmStr === "llm-delta" ? 500 : (dmStr === "llm-predistill" ? 1000 : 1200);
@@ -262,7 +277,7 @@ export function createStoreAnalytics({
         so.lastActivityAt = Math.max(so.lastActivityAt, ts);
         if (r.model) so.lastModel = r.model;
         if (r.status === "applied") {
-          so.lastCheckpointAt = Math.max(so.lastCheckpointAt, ts);
+          if (!isAdoptReadOnly) so.lastCheckpointAt = Math.max(so.lastCheckpointAt, ts);
           so.beforeTokens += before;
           so.afterTokens += after;
           if (isPrune) {
@@ -270,7 +285,7 @@ export function createStoreAnalytics({
             so.prunePasses += 1;
             so.prunedItems += Math.max(0, Number(r.shadowed_count) || 0);
             so.reReadMisses += Math.max(0, Number(r.re_read_misses) || 0);
-          } else {
+          } else if (!isAdoptReadOnly) {
             so.savedPageTokens += saved;
             so.appliedPages += 1;
           }
@@ -278,14 +293,17 @@ export function createStoreAnalytics({
           if (!so.byTrigger[tkS]) so.byTrigger[tkS] = { count: 0, savedTokens: 0 };
           so.byTrigger[tkS].count += 1;
           so.byTrigger[tkS].savedTokens += saved;
-          let arr = sessAppliedEvents.get(r.session_id);
-          if (!arr) { arr = []; sessAppliedEvents.set(r.session_id, arr); }
-          arr.push({
-            ts,
-            before,
-            after,
-            saved,
-            isPrune,
+          if (!isAdoptReadOnly) {
+            let arr = sessAppliedEvents.get(r.session_id);
+            if (!arr) { arr = []; sessAppliedEvents.set(r.session_id, arr); }
+            arr.push({
+              ts,
+              before,
+              after,
+              retainedTail,
+              persistedObservedSteps: Math.max(0, Number(r.observed_steps) || 0),
+              saved,
+              isPrune,
             rowIn,
             rowOut,
             recCached,
@@ -300,7 +318,8 @@ export function createStoreAnalytics({
             pressureRatioBefore: (r.pressure_ratio_before != null && Number.isFinite(Number(r.pressure_ratio_before)))
               ? Number(r.pressure_ratio_before)
               : null,
-          });
+            });
+          }
         } else if (r.status === "rolled_back") {
           so.rolledBack += 1;
         } else if (r.status === "skipped") {
@@ -325,7 +344,7 @@ export function createStoreAnalytics({
           const pSnrAfter = (r.snr_after != null && Number.isFinite(Number(r.snr_after))) ? Number(r.snr_after) : null;
           if (pSnrAfter != null) snrAfterVals.push(pSnrAfter);
           if (pSnrBefore != null && pSnrAfter != null) snrDeltaVals.push(pSnrAfter - pSnrBefore);
-        } else {
+        } else if (!isAdoptReadOnly) {
           kpiCk.savedPageTokens += saved;
           kpiCk.appliedPages += 1;
           if (dmStr === "llm-delta") kpiCk.deltaPages += 1;
@@ -359,6 +378,7 @@ export function createStoreAnalytics({
         const roi = computeKvAwareRoi({
           savedTokens: saved,
           afterTokens: after,
+          retainedTailTokens: retainedTail,
           llmInputTokens: rowIn,
           llmOutputTokens: rowOut,
           cachedInputTokens: recCached,
@@ -547,12 +567,14 @@ export function createStoreAnalytics({
         while (pagePtr < pageTsList.length && pageTsList[pagePtr] <= ev.ts) pagePtr += 1;
         const nextPageTs = pagePtr < pageTsList.length ? pageTsList[pagePtr] : now;
         const endTs = ev.isPrune ? Math.min(nextPageTs, ev.ts + 30 * MIN_MS) : nextPageTs;
-        const observedSteps = sumGateStepsInWindow(ticks, ev.ts, endTs);
+        const observedSteps = Math.max(0, Number(ev.persistedObservedSteps) || 0)
+          + sumGateStepsInWindow(ticks, ev.ts, endTs);
         const agedFallback = observedSteps === 0 && (now - ev.ts) > DEFAULT_RETENTION_CONFIG.gateLogMaxAgeDays * DAY_MS;
 
         const mt = computeMultiTurnEventRoi({
           savedTokens: ev.saved,
           afterTokens: ev.after,
+          retainedTailTokens: ev.retainedTail,
           llmInputTokens: ev.rowIn,
           llmOutputTokens: ev.rowOut,
           cachedInputTokens: ev.recCached,
@@ -588,8 +610,10 @@ export function createStoreAnalytics({
         }
         if (sawPts) {
           const pBefore = ev.pressureRatioBefore != null ? ev.pressureRatioBefore : null;
-          const pAfter = (pBefore != null && ev.before > 0)
-            ? Number(Math.max(0, pBefore * (ev.after / ev.before)).toFixed(4))
+          const surfBefore = ev.before + (ev.retainedTail || 0);
+          const surfAfter = ev.after + (ev.retainedTail || 0);
+          const pAfter = (pBefore != null && surfBefore > 0)
+            ? Number(Math.max(0, pBefore * (surfAfter / surfBefore)).toFixed(4))
             : null;
           sawPts.push({
             ts: ev.ts,
@@ -690,10 +714,13 @@ export function createStoreAnalytics({
     recallFunnel.avgMs = recallFunnel.checks > 0 ? Math.round((recMsSum / recallFunnel.checks) * 100) / 100 : 0;
 
     // 4) memories 活跃槽位 & 作用域构成（含 user_locked 与 auto_protected 真实保护口径 + 每会话槽位归因）
+    const memCols = getTableColumns(db, "memories");
+    const hasAutoProt = memCols.size === 0 || memCols.has("auto_protected");
+    const autoProtSumExpr = hasAutoProt ? "SUM(CASE WHEN user_locked = 0 AND auto_protected = 1 THEN 1 ELSE 0 END)" : "0";
     for (const r of db.prepare(
       `SELECT session_id, slot, COUNT(*) AS cnt,
               SUM(user_locked) AS locked_cnt,
-              SUM(CASE WHEN user_locked = 0 AND auto_protected = 1 THEN 1 ELSE 0 END) AS auto_prot_cnt,
+              ${autoProtSumExpr} AS auto_prot_cnt,
               MAX(updated_at) AS last_at
        FROM memories WHERE status = 'active' GROUP BY session_id, slot`
     ).all()) {
@@ -718,11 +745,18 @@ export function createStoreAnalytics({
       const sfMem = sharedScopeFilter("", sidPk);
       memWhere = `WHERE status = 'active' AND (session_id = ? OR ${sfMem.sql})`;
       memParams = [sid, ...sfMem.params];
+    } else if (opts.projectKey) {
+      const pk = normalizeProjectKey(opts.projectKey);
+      if (pk) {
+        const sfMem = sharedScopeFilter("", pk);
+        memWhere = `WHERE status = 'active' AND ${sfMem.sql}`;
+        memParams = [...sfMem.params];
+      }
     }
     const slotRows = db.prepare(
       `SELECT slot,
               SUM(CASE WHEN user_locked = 1 THEN 1 ELSE 0 END) AS locked_n,
-              SUM(CASE WHEN user_locked = 0 AND auto_protected = 1 THEN 1 ELSE 0 END) AS auto_prot_n,
+              ${autoProtSumExpr} AS auto_prot_n,
               SUM(CASE WHEN user_locked = 0 AND origin = 'llm' THEN 1 ELSE 0 END) AS llm_n,
               SUM(CASE WHEN user_locked = 0 AND origin != 'llm' THEN 1 ELSE 0 END) AS other_n
        FROM memories ${memWhere} GROUP BY slot`

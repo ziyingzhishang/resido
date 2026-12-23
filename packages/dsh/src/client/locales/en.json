@@ -1209,5 +1209,12 @@
   "wm2.injectBudgetWarn": "Near Guard",
   "wm2.injectBudgetCrit": "Trimming",
   "wm2.injectBudgetDropped": "{n} folded",
-  "wm2.injectBudgetTip": "Distilled memory injected at prompt top after paging (~{used} tok; core guardrail {max} tok / {pct}%). Over cap, only unlocked low-priority notes fold; locked & core guardrails never drop. Breakdown: {dist}"
+  "wm2.injectBudgetTip": "Distilled memory injected at prompt top after paging (~{used} tok; core guardrail {max} tok / {pct}%). Over cap, only unlocked low-priority notes fold; locked & core guardrails never drop. Breakdown: {dist}",
+  "ck2.quadSafeZone": "Healthy Zone",
+  "ck2.quadLowSnr": "Low SNR · Due for Fold",
+  "ck2.quadWall50": "50% Wall",
+  "ck2.quadStateLive": "● Live",
+  "ck2.quadStateSnap": "◐ Snapshot",
+  "ck2.quadTipHint": "Click for quick peek · Double-click for session cockpit",
+  "ck2.quadFooterCap": "{pct}% Cap · 50% Wall"
 }

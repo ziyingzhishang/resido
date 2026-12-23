@@ -56,7 +56,11 @@ export function inspectLiveSession(session, pressureFn) {
   let pressureBasis = usageSnap.found && usageSnap.totalTokens > 0
     ? "session-usage"
     : (nodes.length > 0 ? "surface-est" : "empty");
-  const cacheHitRatio = usageSnap.found ? usageSnap.cacheHitRatio : null;
+  const cacheHitRatio = usageSnap.found
+    ? ((usageSnap.recentPeakCacheHitRatio !== null && usageSnap.cacheHitRatio !== null)
+        ? Math.max(usageSnap.cacheHitRatio, usageSnap.recentPeakCacheHitRatio)
+        : (usageSnap.cacheHitRatio ?? usageSnap.recentPeakCacheHitRatio))
+    : null;
   const cacheReadTokens = usageSnap.found ? usageSnap.cacheReadTokens : null;
   let contextWindow = resolveContextWindow(session, pressureFn).contextWindow;
   let provider = null, model = null;
@@ -129,8 +133,8 @@ export function captureSessionSnapshot(session, opts = {}) {
   const cfg = trigCfg || (bridgeDir ? readTriggerConfig(bridgeDir, { defaultMode: "snr" }) : {});
   let snrEval = null;
   try {
-    const latestCk = store && typeof store.getLatestCheckpoint === "function"
-      ? store.getLatestCheckpoint(info.sessionId, "applied") : null;
+    const latestCk = store && typeof store.getLatestCheckpointMeta === "function"
+      ? store.getLatestCheckpointMeta(info.sessionId, "applied") : null;
     const nodes = Array.from((session.surface && session.surface.nodes) || []);
     const eventAt = (seq) => { try { return session.eventAt(seq); } catch { return undefined; } };
     snrEval = evaluateSnrTrigger({
@@ -203,6 +207,8 @@ export function createLivePulseCollector(opts = {}) {
   let seeded = false;
   let lastCumSaved = 0;
   let lastActiveMeta = { activeCount: 0, maxPressure: 0, avgPressure: 0 };
+  let lastSampleAt = 0;
+  let pulseSeq = 0;
   let timer = null;
 
   /** 轻量提取活会话真实 SNR 与噪声 Token（仅在压力变动/事件落点时评估，fail-soft 回退 SQLite 快照或前序读数）。 */
@@ -214,8 +220,8 @@ export function createLivePulseCollector(opts = {}) {
         ? Array.from(session.surface.nodes) : null;
       if (nodes && nodes.length > 0 && typeof session.eventAt === "function") {
         const cfg = bridgeDir ? readTriggerConfig(bridgeDir, { defaultMode: "snr" }) : {};
-        const latestCk = storeRef && typeof storeRef.getLatestCheckpoint === "function" && info && info.sessionId
-          ? storeRef.getLatestCheckpoint(info.sessionId, "applied") : null;
+        const latestCk = storeRef && info && info.sessionId && typeof storeRef.getLatestCheckpointMeta === "function"
+          ? storeRef.getLatestCheckpointMeta(info.sessionId, "applied") : null;
         const eventAt = (seq) => { try { return session.eventAt(seq); } catch { return undefined; } };
         const snrEval = evaluateSnrTrigger({
           nodes,
@@ -285,6 +291,7 @@ export function createLivePulseCollector(opts = {}) {
       }
     }
     lastCumSaved = Math.max(lastCumSaved, norm.cumSaved);
+    pulseSeq += 1;
     lastActiveMeta = {
       activeCount: norm.activeCount,
       maxPressure: norm.maxPressure,
@@ -331,15 +338,21 @@ export function createLivePulseCollector(opts = {}) {
         buf.splice(0, buf.length - PULSE_SESSION_MAX);
       }
     }
+    pulseSeq += 1;
   };
 
   const sampleLiveSessions = (ctx, extra = {}) => {
+    const now = Number(extra.now) || Date.now();
+    const minInterval = Number(extra.minIntervalMs) || 0;
+    if (minInterval > 0 && lastSampleAt > 0 && (now - lastSampleAt) < minInterval) {
+      return lastActiveMeta.activeCount || 0;
+    }
     const live = liveSessionsList(ctx).filter((s) => isMainLiveSession(s));
+    lastSampleAt = now;
     if (!live.length) {
       lastActiveMeta = { activeCount: 0, maxPressure: 0, avgPressure: 0 };
       return 0;
     }
-    const now = Number(extra.now) || Date.now();
     let maxP = 0;
     let sumP = 0;
     let cnt = 0;
@@ -420,7 +433,10 @@ export function createLivePulseCollector(opts = {}) {
         const cw = Number(info.contextWindow) > 0 ? Number(info.contextWindow) : DEFAULT_CONTEXT_WINDOW;
         const prevBuf = sessionMap.get(sid);
         const prevS = prevBuf && prevBuf.length ? prevBuf[prevBuf.length - 1] : null;
-        const sig = evalLiveSignal(session, info, prevS);
+        // 节流保护：普通 step 事件（snapHint=null）复用前序 SNR/噪声，避免每步重复全表面 O(N) 扫描
+        const sig = (evKind === "step" && prevS)
+          ? { snr: prevS.snr ?? null, noiseTokens: prevS.noiseTokens ?? null }
+          : evalLiveSignal(session, info, prevS);
         return {
           pressureTokens: info.pressureTokens,
           contextWindow: cw,
@@ -483,18 +499,23 @@ export function createLivePulseCollector(opts = {}) {
       // 从近 8H checkpoints（含换页前/后压力回落锯齿）与持久化快照回填真实压力波形
       const pressureEvents = [];
       const sessSeedCheckpoints = [];
-      if (typeof store.listCheckpoints === "function") {
-        for (const c of store.listCheckpoints({ sinceMs: winStart, limit: 120 })) {
+      if (typeof store.listRecentCheckpointSummaries === "function") {
+        for (const c of store.listRecentCheckpointSummaries({ sinceMs: winStart, limit: 120 })) {
           const ts = Number(c && c.createdAt) || 0;
           if (!ts || ts < winStart) continue;
+          const dm = String((c && c.distillMode) || "");
+          if (dm === "adopt-readonly") continue;
           const pr = Number(c && c.pressureRatioBefore);
           const beforeT = Number(c && c.beforeTokens) || 0;
           const afterT = Number(c && c.afterTokens) || 0;
-          const isPrune = String((c && c.distillMode) || "").includes("prune");
+          const retainedTail = Math.max(0, Number(c && c.retainedTailTokens) || 0);
+          const isPrune = dm === "tool-prune" || dm === "image-offload" || c.triggerSource === "intra-turn-prune";
           const savedRaw = Math.max(0, beforeT - afterT);
           if (Number.isFinite(pr) && pr > 0) {
             pressureEvents.push({ ts: Math.max(winStart, ts - 1000), p: pr, kind: "before", savedRaw: 0, isPrune: false });
-            const estCw = beforeT > 0 ? Math.max(1000, Math.round(beforeT / pr)) : DEFAULT_CONTEXT_WINDOW;
+            const surfBefore = beforeT + retainedTail;
+            const surfAfter = afterT + retainedTail;
+            const estCw = surfBefore > 0 ? Math.max(1000, Math.round(surfBefore / pr)) : DEFAULT_CONTEXT_WINDOW;
             const snrBefore = c.snrBefore != null && Number.isFinite(Number(c.snrBefore)) ? Number(c.snrBefore) : null;
             if (c.sessionId) {
               sessSeedCheckpoints.push({
@@ -503,14 +524,14 @@ export function createLivePulseCollector(opts = {}) {
                 pressure: pr,
                 snr: snrBefore,
                 noiseTokens: null,
-                tokens: beforeT,
+                tokens: surfBefore,
                 maxTokens: estCw,
                 event: isPrune ? "prune_before" : "page_before",
                 deltaTokens: 0,
               });
             }
-            if (c.status === "applied" && beforeT > 0 && afterT >= 0 && afterT <= beforeT) {
-              const pAfter = Math.max(0.01, Number((pr * (afterT / beforeT)).toFixed(4)));
+            if (c.status === "applied" && surfBefore > 0 && surfAfter >= 0 && surfAfter <= surfBefore) {
+              const pAfter = Math.max(0.01, Number((pr * (surfAfter / surfBefore)).toFixed(4)));
               pressureEvents.push({ ts, p: pAfter, kind: "after", savedRaw, isPrune });
               if (c.sessionId) {
                 sessSeedCheckpoints.push({
@@ -519,7 +540,7 @@ export function createLivePulseCollector(opts = {}) {
                   pressure: pAfter,
                   snr: null,
                   noiseTokens: null,
-                  tokens: afterT,
+                  tokens: surfAfter,
                   maxTokens: estCw,
                   event: isPrune ? "prune_after" : "page_after",
                   deltaTokens: savedRaw,
@@ -685,6 +706,7 @@ export function createLivePulseCollector(opts = {}) {
     seedFromStore,
     startTimer,
     query,
+    getPulseSeq: () => pulseSeq,
     dispose,
     _meta: { bridgeDir },
   };

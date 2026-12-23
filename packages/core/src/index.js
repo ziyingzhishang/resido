@@ -3,6 +3,7 @@
  * Pure Node.js >= 24 + built-in node:sqlite (Schema v12, WAL + FTS5), zero external runtime dependencies.
  */
 export * from "./paths.js";
+export * from "./config.js";
 export * from "./tokens.js";
 export * from "./media.js";
 export * from "./execution.js";

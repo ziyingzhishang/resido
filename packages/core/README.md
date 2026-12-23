@@ -24,8 +24,10 @@ Every subsystem is exported both from `@resido/core` and as a focused subpath im
 
 | Subpath | Responsibility |
 |---|---|
+| `@resido/core/config` | Unified `settings.json` (`schemaVersion: 1`) registry, `SETTINGS_BOUNDS` SSOT (27 bounds), legacy flat-file bridge & migration (`detectLegacyConfigFiles`, `migrateLegacyConfigs`), and hot-path primitives (`statSig`, `atomicWriteFileSync`, `readCachedJson`, `boundMap`, `boundSet`). |
 | `@resido/core/store` | Single-file SQLite WAL + FTS5 engine (`Schema v12`): typed slots (`goal`, `constraint`, `decision`, `progress`, `open_issue`, `next_step`, `note`), `project_key` workspace isolation, Tier-0a (`user_locked`) & Tier-0b (`auto_protected`), Delta v2 `supersedes_id` lineage, logical rollback anchors (`pre_fold_seq`, `rollback_kind`), reversible pre-fold snapshots (`memories_snapshot_json`), secret redaction (`[REDACTED]`). |
 | `@resido/core/media` | Cross-LLM multimodal image normalizer supporting DSH (`attachment`), Anthropic (`source`), OpenAI (`image_url` / `input_image`), and MCP (`mimeType`/`data`) blocks with `offloaded` idempotency, 512×512 tile vision-token estimation, provenance placeholders, and batched tool-screenshot offload selection. |
+| `@resido/core/execution` | Tier 0.5 execution-control state reducer & bounded renderer (`≤600 tok`): recognizes structured planning tools (`todo_write`, `TodoWrite`, `update_plan`, `update_steps`, `task_write`) with conservative checklist fallback, transitive multi-fold continuity, and 1-cycle auto-retirement after completion. |
 | `@resido/core/snr` | Zero-LLM (`<1 ms`) Foldable-Span SNR probe (including `mediaNoiseTokens` & `maxShadowImages=4` cap) and 3-arm cold-start trigger (`snr-degraded`, `snr-coldstart`, `capacity-ceiling`) with 3 cold-start regimes. |
 | `@resido/core/workset` | Deterministic attention-budgeted working-set renderer (`≤ maxTokens`) with Tier-0 budget exemption and slot priority ordering. |
 | `@resido/core/recall` | 3-channel Push auto-recall engine (`direct`, `focus-augmented`, `tool-discovery`): hybrid FTS5 + CJK 2-gram + semantic `tags`, superseded-rule hiding, and Bayesian citation-feedback weighting. |
@@ -114,7 +116,6 @@ store.close();
 
 ## Roadmap
 
-- **TypeScript declarations (`.d.ts`)**: Ship first-class JSDoc-generated `.d.ts` definitions for all subpath exports while keeping zero build overhead.
 - **Pluggable storage adapters**: Keep `node:sqlite` as the zero-dep default while allowing custom persistence backends for multi-node cloud agents.
 - **Cross-family calibration presets**: Expose empirically tuned SNR / KV-ROI presets for Claude, GPT, DeepSeek, and open-weight long-context models.
 - **Scale-gated graph diffusion**: Optional lightweight memory graph clustering only activated above thousands of active workspace entries.

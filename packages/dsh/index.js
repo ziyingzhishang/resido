@@ -9,9 +9,8 @@
  *   6. /api/resido/v2/*（兼容 /api/contextledger/v2/* 别名，10 条纯 SQLite + ctx.sessions 内存 HTTP 路由）。
  */
 import fs from "node:fs";
-import os from "node:os";
 import path from "node:path";
-import { resolveDataRoot, defaultBridgeDir, auditLogPath } from "./core/paths.js";
+import { resolveDataRoot, defaultBridgeDir, auditLogPath, resolveDshHome } from "./core/paths.js";
 import { createDistiller, writeStatus, effectiveSwitch } from "./lib/distill.js";
 import { createGate } from "./lib/gate.js";
 import { effectiveV2Switch, openStore } from "./lib/store.js";
@@ -19,7 +18,8 @@ import { registerV2Routes, captureSessionSnapshot, createLivePulseCollector } fr
 import { createPushRecall } from "./lib/recall.js";
 import { createIntraTurnPruner } from "./lib/pruner.js";
 import { createSubagentGovernor } from "./lib/subagent.js";
-import { resolveSessionCwdFromProjCache } from "./lib/mustkeep.js";
+import { resolveSessionCwdFromProjCache, setDefaultMustKeepProvider, getDefaultMustKeepProvider } from "./lib/mustkeep.js";
+import { createDshMustKeepProvider } from "./lib/dsh_mustkeep_provider.js";
 import { createLiveMemorySync } from "./lib/live_sync.js";
 import { isCheckpointEvent } from "./lib/compact.js";
 import { registerTools } from "./core/tools.js";
@@ -33,7 +33,7 @@ function titleDir() {
   if (process.env.RESIDO_TITLE_DIR || process.env.CL_TITLE_DIR) {
     return process.env.RESIDO_TITLE_DIR || process.env.CL_TITLE_DIR;
   }
-  try { return path.join(os.homedir(), ".dsh", "storages", "session_projcache", "sessions"); }
+  try { return path.join(resolveDshHome(), "storages", "session_projcache", "sessions"); }
   catch { return ""; }
 }
 function readSessionTitle(sid) {
@@ -64,7 +64,10 @@ function readSessionTitle(sid) {
   } catch { return ""; }
 }
 
+let _activeApplyToken = 0;
+
 export function apply(ctx, config) {
+  const myApplyToken = ++_activeApplyToken;
   const bridgeDir = config?.bridgeDir ?? defaultBridgeDir();
 
   const setPluginGate = (state) => {
@@ -117,6 +120,15 @@ export function apply(ctx, config) {
     return resolveSessionCwdFromProjCache(clean) || "";
   };
 
+  // Wave D: Register DSH MustKeepProvider into @resido/core/mustkeep
+  const dshMustKeepProvider = createDshMustKeepProvider({ resolveSessionCwd });
+  setDefaultMustKeepProvider(dshMustKeepProvider);
+  effects.push(() => {
+    if (getDefaultMustKeepProvider() === dshMustKeepProvider) {
+      setDefaultMustKeepProvider(null);
+    }
+  });
+
   // ---- 1. 换页与结构化蒸馏引擎（SNR + 冷启感知 + B 路官方增强）----
   try {
     let tokenMeterReachable = false;
@@ -142,6 +154,7 @@ export function apply(ctx, config) {
       llm: llmSvc,
       store: v2Enabled ? sharedStore : null,
       resolveSessionCwd,
+      beforeFoldFlushFn: () => { try { gateRef?.flush?.(); } catch {} },
       log: (m) => ctx.logger?.info?.("resido: " + m),
     });
     distillerRef = distiller;
@@ -200,6 +213,8 @@ export function apply(ctx, config) {
       const intraPruner = createIntraTurnPruner({
         bridgeDir,
         store: sharedStore,
+        pressureFn: sharedPressureFn,
+        getLastFoldAtFn: (sid) => (distillerRef && typeof distillerRef.getLastFoldAt === "function" ? distillerRef.getLastFoldAt(sid) : 0),
         isDistillActiveFn: (sid) => !!(distillerRef && distillerRef.isSessionDistilling(sid)),
         log: (m) => ctx.logger?.info?.("resido: " + m),
       });
@@ -349,13 +364,14 @@ export function apply(ctx, config) {
     }
   }
 
-  // ---- 6. 零配置自动注册 7 个 resido_* Agent 工具（fail-soft：根包即用，同时兼容旧 preset 手动挂载 ./core）----
+  // ---- 6. 零配置自动注册 7 个 resido_* Agent 工具（共享 sharedStore 消除双 SQLite 连接）----
   try {
+    const toolCfg = sharedStore ? { ...(config || {}), store: sharedStore } : (config || {});
     const mountTools = (scope) => {
       try {
-        const dTools = registerTools(scope, config || {});
+        const dTools = registerTools(scope, toolCfg);
         if (typeof dTools === "function") effects.push(dTools);
-        ctx.logger?.info?.("resido: 已自动注册 7 个 resido_* Agent 工具");
+        ctx.logger?.info?.("resido: 已自动注册 resido_* Agent 工具");
       } catch (e) {
         ctx.logger?.warn?.("resido: Agent 工具注册失败（不影响主治理）: %s", e);
       }
@@ -368,9 +384,9 @@ export function apply(ctx, config) {
       mountTools({ ...ctx, tools: directTools });
     } else if (typeof ctx.inject === "function") {
       const dInj = ctx.inject(["tools"], (scope) => {
-        const dTools = registerTools(scope, config || {});
+        const dTools = registerTools(scope, toolCfg);
         if (typeof dTools === "function") effects.push(dTools);
-        ctx.logger?.info?.("resido: 已通过 ctx.inject 自动注册 7 个 resido_* Agent 工具");
+        ctx.logger?.info?.("resido: 已通过 ctx.inject 自动注册 resido_* Agent 工具");
         return dTools;
       });
       if (typeof dInj === "function") effects.push(dInj);
@@ -381,7 +397,7 @@ export function apply(ctx, config) {
 
   return () => {
     try { gateRef?.flush?.(); } catch {}
-    setPluginGate("off");
+    if (myApplyToken === _activeApplyToken) setPluginGate("off");
     for (const d of effects) { try { d(); } catch {} }
     const closeStore = () => {
       try { sharedStore?.walCheckpoint?.("PASSIVE"); } catch {}

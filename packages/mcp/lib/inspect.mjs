@@ -102,7 +102,39 @@ export function collectInspectSnapshot(opts = {}) {
       };
     });
 
-    const invariants = enrichedMemories.filter((m) => m.userLocked || m.autoProtected);
+    const enrichedById = new Map(enrichedMemories.map((m) => [m.id, m]));
+    const invariants = store.listMemories({
+      ...(sessionId ? { sessionId } : {}),
+      ...(projectKey ? { projectKey } : {}),
+      includeShared: true,
+      status: "active",
+      limit: Math.max(limit, 200),
+    }).filter((m) => m.userLocked || m.autoProtected).map((m) => {
+      const existing = enrichedById.get(m.id);
+      if (existing) return existing;
+      let supersededPreview = null;
+      if (m.supersedesId) {
+        const prev = store.getMemory(m.supersedesId);
+        if (prev) supersededPreview = String(prev.content || "").slice(0, 120);
+      }
+      return {
+        id: m.id,
+        sessionId: m.sessionId,
+        scope: m.scope,
+        projectKey: m.projectKey,
+        slot: m.slot,
+        content: m.content,
+        tags: m.tags || [],
+        userLocked: !!m.userLocked,
+        autoProtected: !!m.autoProtected,
+        survivalCount: Number(m.survivalCount) || 1,
+        supersedesId: m.supersedesId || null,
+        supersededPreview,
+        recallHits: Number(m.recallHits) || 0,
+        recallCites: Number(m.recallCites) || 0,
+        updatedAt: m.updatedAt,
+      };
+    });
     const conflicts = typeof store.listProjectConflicts === "function"
       ? store.listProjectConflicts({
           projectKey: projectKey || undefined,
@@ -163,9 +195,9 @@ export function collectInspectSnapshot(opts = {}) {
         dbBytes: dbStats.dbBytes,
         autoVacuum: dbStats.autoVacuum,
         freelistCount: dbStats.freelistCount,
-        memoriesActive: dbStats.memoriesActive,
-        memoriesLocked: dbStats.memoriesLocked,
-        memoriesAutoProtected: dbStats.memoriesAutoProtected,
+        memoriesActive: dbStats.activeMemories,
+        memoriesLocked: dbStats.lockedMemories,
+        memoriesAutoProtected: dbStats.autoProtectedMemories,
         checkpoints: dbStats.checkpoints,
         recallEvents: dbStats.recallEvents,
       },
@@ -176,7 +208,7 @@ export function collectInspectSnapshot(opts = {}) {
         savedPageTokens: Number(ck.savedPageTokens) || 0,
         savedPruneTokens: Number(ck.savedPruneTokens) || 0,
         snrBeforeAvg: analytics && analytics.snrBeforeStats ? analytics.snrBeforeStats.avg : null,
-        snrAfterAvg: analytics && analytics.snrAfterStats ? analytics.snrAfterStats.avgAfter : null,
+        snrAfterAvg: analytics && analytics.snrAfterStats ? analytics.snrAfterStats.avg : null,
         snrDeltaAvg: analytics && analytics.snrAfterStats ? analytics.snrAfterStats.avgDelta : null,
         reReadMisses: Number(ck.reReadMisses) || 0,
         reReadMissRate: ck.reReadMissRate ?? null,
@@ -455,7 +487,7 @@ export function startInspectWebServer(opts = {}) {
   const host = "127.0.0.1";
   const port = Number.isInteger(Number(opts.port)) && Number(opts.port) >= 0 ? Number(opts.port) : 0;
   const dbPath = String(opts.dbPath || process.env.RESIDO_DB || DEFAULT_DB_PATH);
-  const rawProject = opts.projectKey || process.env.RESIDO_PROJECT || "";
+  const rawProject = opts.projectKey !== undefined ? opts.projectKey : (process.env.RESIDO_PROJECT || "");
   const scopeProjectKey = rawProject ? normalizeProjectKey(rawProject) : null;
   const scopeSessionId = String(opts.sessionId || process.env.RESIDO_SESSION || "").trim();
 

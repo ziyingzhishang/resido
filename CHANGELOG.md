@@ -8,6 +8,18 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ---
 
+## [0.5.2] - 2026-12-22
+
+### Changed
+- **Documentation, locale metadata, and demo-asset polish (no runtime changes)**:
+  - Aligned all 5 DSH plugin card descriptions (`packages/dsh/locale/{en,zh,zh-HK,zh-TW,ja}.json`) with the v0.5 user-facing positioning.
+  - Replaced the mixed-language demo cover with matched Chinese (`resido-0.5.1-demo-cover.png`) and English (`resido-0.5.1-demo-cover.en.png`) 1920×1080 covers using apples-to-apples window-usage headline numbers (`83.2K → 6.75K`, with `43 nodes · 83,171 → 339 tok` and `−8.26K not yet paid back` shown clearly); redacted internal model identifiers from the three public demo stills (`01-before-fold.png`, `02-after-fold.png`, `03-work-memory.png`).
+  - Fixed stale counts and omissions across `README.md`, `README.zh-CN.md`, `packages/core/README*.md`, `packages/dsh/README.md`, `docs/dsh-guide*.md`, `docs/architecture*.md`, and `packages/core/types/index.d.ts` (added missing `@resido/core/execution` subpath, removed already-shipped `.d.ts` from the `@resido/core` roadmap, unified `/api/resido/v2/*` route count to 12, frontend source count to 9, locale key count to 1,211, and test suite breakdown to 3 core + 38 DSH + 1 MCP = 42), and marked `*.mp4 binary` in `.gitattributes`.
+  - Bumped package versions and release smoke assertions to `0.5.2`; runtime code, API, Schema v12, and behavior remain identical to `0.5.0`.
+- **Root README restructure**: trimmed `README.md` / `README.zh-CN.md` to a first-screen layout (positioning → install → reproducible guardrail metrics → demo → MCP / Claude Code → links); moved design notes to `docs/design*.md` and all benchmarks (with A/B/C evidence labels; private-trace replays marked as not publicly reproducible) to `docs/benchmarks*.md`.
+
+---
+
 ## [0.5.1] - 2026-12-22
 
 ### Added

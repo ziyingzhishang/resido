@@ -1,5 +1,5 @@
 /**
- * TypeScript declarations for @resido/core (v0.5.0).
+ * TypeScript declarations for @resido/core (v0.5.2).
  * Pure Node.js >= 24 + built-in node:sqlite (Schema v12, WAL + FTS5), zero external runtime dependencies.
  */
 
@@ -253,6 +253,41 @@ export function distillWithLlm(opts: {
   provider?: string;
   model?: string;
 }): Promise<Record<string, unknown>>;
+
+// config.js (Wave D unified settings registry & bounds SSOT)
+export {
+  SETTINGS_FILE,
+  SETTINGS_SCHEMA_VERSION,
+  LEGACY_POLICY_FILES,
+  SETTINGS_BOUNDS,
+  boundMap,
+  boundSet,
+  statSig,
+  statMtimeNs,
+  atomicWriteFileSync,
+  readCachedText,
+  readCachedJson,
+  clearConfigCaches,
+  settingsFilePath,
+  shouldMirrorLegacyConfig,
+  readUnifiedSettings,
+  readSectionMtimeNs,
+  writeUnifiedSettings,
+  readConfigSection,
+  writeConfigSection,
+  detectLegacyConfigFiles,
+  migrateLegacyConfigs,
+} from "./config.js";
+
+// mustkeep.js (host-agnostic provider inversion)
+export interface MustKeepProvider {
+  readMustKeep(opts?: Record<string, unknown>): Record<string, unknown>;
+  readRecentSettledTasks?(opts?: Record<string, unknown>): { lines: string[]; text: string };
+  resolveSessionCwd?(sessionId: string, opts?: Record<string, unknown>): string;
+}
+export function setDefaultMustKeepProvider(provider: MustKeepProvider | null): MustKeepProvider | null;
+export function getDefaultMustKeepProvider(): MustKeepProvider | null;
+export function createMustKeepResolver(provider: MustKeepProvider): Required<MustKeepProvider>;
 
 // execution.js, compact.js, media.js, paths.js
 export function reduceExecutionState(nodes: number[], eventAt: (seq: number) => unknown, opts?: Record<string, unknown>): Record<string, unknown>;
