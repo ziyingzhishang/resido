@@ -279,8 +279,9 @@ store.updateMemory(m1.id, { content: "严禁绕过沙箱与生产写保护" });
   ok(injectedProps.clOpenSessionLedger(sidCold, "workspace") === true,
      "clOpenSessionLedger 可直达目标会话顶栏「记忆账本」视图");
   const prefAfter = JSON.parse(lsStore.get(`dsh.conversation.${sidCold}`));
-  ok(prefAfter.view === "contextledger-session" && prefAfter.draft && prefAfter.draft.text === "keep-my-draft",
-     "切换顶栏视图偏好时严格保留用户未发送草稿（draft 零丢失）");
+  ok(prefAfter.view === "chat" && prefAfter.draft && prefAfter.draft.text === "keep-my-draft"
+     && openedRightTabs.some((x) => x.sid === sidCold && x.kind === "contextledger"),
+     "切换视图时不改写宿主私有 dsh.conversation.*（草稿零丢失且经官方服务打开右侧分栏）");
   ok(typeof injectedProps.clOpenSessionSidebar === "function" && injectedProps.clOpenSessionSidebar(sidCold) === true
      && openedRightTabs.some((x) => x.sid === sidCold && x.kind === "contextledger"),
      "clOpenSessionSidebar 可一键打开右侧分栏「记忆账本」同屏对照");

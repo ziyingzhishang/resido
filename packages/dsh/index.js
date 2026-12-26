@@ -24,6 +24,8 @@ import { createDshSessionContextPort } from "./lib/dsh_session_context.js";
 import { registerDshLiveMemoryContext } from "./lib/dsh_system_context.js";
 import { createOverflowRecovery } from "./lib/dsh_overflow_recovery.js";
 import { registerResidoCommands } from "./lib/dsh_commands.js";
+import { registerResidoSessionProjection } from "./lib/dsh_session_projection.js";
+import { createDshHostStatePort } from "./lib/dsh_host_state.js";
 import { createLiveMemorySync } from "./lib/live_sync.js";
 import { isCheckpointEvent, registerDshInternalSessionMatcher } from "./lib/compact.js";
 import { createDshTokenMeterPort, createCompatPressureFn } from "./lib/dsh_token_meter.js";
@@ -95,11 +97,19 @@ export function apply(ctx, config) {
   const myApplyToken = ++_activeApplyToken;
   const bridgeDir = config?.bridgeDir ?? defaultBridgeDir();
 
+  const effects = [];
+  const hostStatePort = createDshHostStatePort({
+    ctx,
+    bridgeDir,
+    log: (m) => ctx.logger?.info?.("resido: " + m),
+  });
+  effects.push(() => {
+    try { hostStatePort.close(); } catch (_err) { void _err; }
+  });
+
   const setPluginGate = (state) => {
     try {
-      const dataDir = path.join(resolveDataRoot(bridgeDir));
-      fs.mkdirSync(dataDir, { recursive: true });
-      fs.writeFileSync(path.join(dataDir, "plugin_gate"), state + "\n");
+      hostStatePort.set("plugin_gate", state);
       const auditFile = auditLogPath(bridgeDir);
       fs.mkdirSync(path.dirname(auditFile), { recursive: true });
       fs.appendFileSync(auditFile,
@@ -111,7 +121,13 @@ export function apply(ctx, config) {
   setPluginGate("on");
   ctx.logger?.info?.("resido: 插件开关=开启（v2 纯净引擎，治理总闸 on）");
 
-  const effects = [];
+  const sessionProjection = registerResidoSessionProjection(ctx, {
+    log: (m) => ctx.logger?.info?.("resido: " + m),
+  });
+  effects.push(() => {
+    try { sessionProjection.dispose(); } catch (_err) { void _err; }
+  });
+
   const disposeMatcher = registerDshInternalSessionMatcher();
   effects.push(() => {
     if (myApplyToken === _activeApplyToken) {
@@ -396,6 +412,7 @@ export function apply(ctx, config) {
         readSessionTitle,
         resolveSessionCwd,
         sessionContextPort,
+        sessionProjection,
         liveSyncChannel,
         sessionQuery: sessionQuerySvc,
         pulseCollector,

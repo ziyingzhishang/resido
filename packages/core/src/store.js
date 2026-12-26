@@ -437,6 +437,24 @@ export function openStore(bridgeDir, opts = {}) {
   return api;
 }
 
+/** Wrap a store instance into the explicit `MemoryStorePort` surface (zero behavior change). */
+export function createMemoryStorePort(store) {
+  if (!store || typeof store !== "object") {
+    throw new TypeError("createMemoryStorePort requires a valid store instance");
+  }
+  return Object.freeze({
+    listMemories: (...a) => store.listMemories(...a),
+    createMemory: (...a) => store.createMemory(...a),
+    updateMemory: (...a) => store.updateMemory(...a),
+    getMemory: (...a) => store.getMemory(...a),
+    searchMemories: (...a) => store.searchMemories(...a),
+    listCheckpoints: (...a) => store.listCheckpoints(...a),
+    recordCheckpoint: (...a) => store.recordCheckpoint(...a),
+    stats: (...a) => store.stats(...a),
+    close: () => store.close(),
+  });
+}
+
 export function closeAllStores() {
   for (const s of [..._stores.values()]) s.close();
   _stores.clear();
@@ -445,6 +463,7 @@ export function closeAllStores() {
 export default {
   effectiveV2Switch,
   openStore,
+  createMemoryStorePort,
   closeAllStores,
   normalizeTags,
   normalizeProjectKey,

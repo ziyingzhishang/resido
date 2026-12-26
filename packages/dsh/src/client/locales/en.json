@@ -23,6 +23,8 @@
   "nav.expandFullTip": "Switch to the full-width Context Governance view in the session top bar",
   "nav.openCockpit": "↗ Global Cockpit",
   "nav.openCockpitTip": "Open Context Governance Global Cockpit",
+  "nav.headerActionLabel": "Context Governance",
+  "nav.headerActionTip": "Open Resido Context Governance in the right sidebar",
   "nav.noSessionBound": "No session context bound yet.",
   "nav.errHostNavNotReady": "Host navigation service is not ready. Please restart DeepSeek Harness and retry.",
   "nav.errOpenSession": "Unable to open session {sid} (may be archived, deleted, or host uiWorkspace not ready)",

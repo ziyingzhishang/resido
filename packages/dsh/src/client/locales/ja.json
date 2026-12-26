@@ -23,6 +23,8 @@
   "nav.expandFullTip": "セッション上部のワイド画面「コンテキスト管理」ビューへ切り替え",
   "nav.openCockpit": "↗ 全体コックピット",
   "nav.openCockpitTip": "コンテキスト管理全体コックピットを開く",
+  "nav.headerActionLabel": "コンテキスト管理",
+  "nav.headerActionTip": "右サイドバーで Resido コンテキスト管理を開く",
   "nav.noSessionBound": "セッションコンテキストがまだ紐づいていません。",
   "nav.errHostNavNotReady": "ホストのナビゲーション機能が未準備です。DeepSeek Harness を再起動してお試しください。",
   "nav.errOpenSession": "セッション {sid} を開けません（アーカイブ済み・削除済み、またはホスト未準備の可能性）",

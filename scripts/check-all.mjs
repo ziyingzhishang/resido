@@ -311,6 +311,56 @@ function checkArchitectureAndRatchet() {
       issues.push("[G8 dsh-tools] packages/dsh/core/tools.js must define presentCall and presentResult");
     }
   }
+  // Wave 3 G8 checks: projections, host state port, client hack ban, and 5-locale parity
+  const projPath = path.join(ROOT, "packages", "dsh", "lib", "dsh_session_projection.js");
+  const hostStatePath = path.join(ROOT, "packages", "dsh", "lib", "dsh_host_state.js");
+  if (!fs.existsSync(projPath) || !fs.existsSync(hostStatePath)) {
+    issues.push("[G8 wave3-adapters] missing lib/dsh_session_projection.js or lib/dsh_host_state.js");
+  } else if (fs.existsSync(dshIndexPath)) {
+    const idxRaw = stripComments(fs.readFileSync(dshIndexPath, "utf8"));
+    if (!idxRaw.includes("dsh_session_projection.js")) {
+      issues.push("[G8 wave3-adapters] packages/dsh/index.js must import lib/dsh_session_projection.js");
+    }
+    if (!idxRaw.includes("dsh_host_state.js")) {
+      issues.push("[G8 wave3-adapters] packages/dsh/index.js must import lib/dsh_host_state.js");
+    }
+  }
+  const clientSrcDir = path.join(ROOT, "packages", "dsh", "src", "client");
+  if (fs.existsSync(clientSrcDir)) {
+    for (const f of fs.readdirSync(clientSrcDir).filter((n) => n.endsWith(".js")).sort()) {
+      const cSrc = stripComments(fs.readFileSync(path.join(clientSrcDir, f), "utf8"));
+      if (cSrc.includes("dsh.conversation.")) {
+        issues.push(`[G8 client-isolation] packages/dsh/src/client/${f} must not touch private localStorage key dsh.conversation.`);
+      }
+      if (cSrc.includes("activateConvTabInDom")) {
+        issues.push(`[G8 client-isolation] packages/dsh/src/client/${f} must not contain activateConvTabInDom DOM click hack`);
+      }
+    }
+  }
+  const localesDir = path.join(clientSrcDir, "locales");
+  const localeFiles = ["zh-CN.json", "en.json", "zh-HK.json", "zh-TW.json", "ja.json"];
+  if (fs.existsSync(localesDir)) {
+    let refKeys = null;
+    for (const lf of localeFiles) {
+      const lp = path.join(localesDir, lf);
+      if (!fs.existsSync(lp)) {
+        issues.push(`[G8 i18n-parity] missing locale file ${lf}`);
+        continue;
+      }
+      const keys = Object.keys(JSON.parse(fs.readFileSync(lp, "utf8"))).sort();
+      if (refKeys === null) {
+        refKeys = keys;
+      } else {
+        const refSet = new Set(refKeys);
+        const curSet = new Set(keys);
+        const missing = refKeys.filter((k) => !curSet.has(k));
+        const extra = keys.filter((k) => !refSet.has(k));
+        if (missing.length || extra.length) {
+          issues.push(`[G8 i18n-parity] ${lf} key mismatch (missing=${missing.join(",") || "none"}, extra=${extra.join(",") || "none"})`);
+        }
+      }
+    }
+  }
 
   return { issues, prodCount: prodFiles.length, totalEmptyCatches };
 }

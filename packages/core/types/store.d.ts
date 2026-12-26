@@ -7,6 +7,7 @@ export {
   DEFAULT_RETENTION_CONFIG,
   resolveDefaultDbPath,
   openStore,
+  createMemoryStorePort,
   closeAllStores,
   redactSecrets,
   normalizeProjectKey,

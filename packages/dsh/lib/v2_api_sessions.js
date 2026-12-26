@@ -19,7 +19,7 @@ export function registerV2SessionRoutes(deps) {
     ctx, reg, json, eventText, bridgeDir, config, store, gateRef, pressureFn,
     readSessionTitle, mustKeepFn, hostInstructionsFn, resolveCwdForSid,
     sessionsRoot, queryHostSessions, getSessionQuery = () => null,
-    sessionContextPort = null, liveSyncChannel = "pre-step", readGateModeFile,
+    sessionContextPort = null, sessionProjection = null, liveSyncChannel = "pre-step", readGateModeFile,
   } = deps;
 
   // 1. GET /api/contextledger/v2/sessions
@@ -316,12 +316,23 @@ export function registerV2SessionRoutes(deps) {
             : m;
         });
 
+        let projection = null;
+        if (liveSess && sessionProjection && typeof sessionProjection.stateOf === "function") {
+          try {
+            projection = sessionProjection.stateOf(liveSess);
+          } catch (_err) {
+            void _err;
+            projection = null;
+          }
+        }
+
         return json({
           ok: true,
           sessionId: sid,
           title: sid ? (readSessionTitle(sid) || "") : "",
           live: !!liveInfo,
           liveInfo,
+          projection,
           snr,
           recallSummary,
           recentRecalls,

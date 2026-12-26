@@ -63,6 +63,49 @@ function readGateModeFile(bridgeDir) {
   return "act";
 }
 
+export const V2_ROUTE_MANIFEST = Object.freeze([
+  Object.freeze({ path: "/api/resido/v2/sessions", legacyPath: "/api/contextledger/v2/sessions", methods: Object.freeze(["GET", "HEAD"]) }),
+  Object.freeze({ path: "/api/resido/v2/workspace", legacyPath: "/api/contextledger/v2/workspace", methods: Object.freeze(["GET", "HEAD"]) }),
+  Object.freeze({ path: "/api/resido/v2/source", legacyPath: "/api/contextledger/v2/source", methods: Object.freeze(["GET", "HEAD"]) }),
+  Object.freeze({ path: "/api/resido/v2/timeline", legacyPath: "/api/contextledger/v2/timeline", methods: Object.freeze(["GET", "HEAD"]) }),
+  Object.freeze({ path: "/api/resido/v2/savings", legacyPath: "/api/contextledger/v2/savings", methods: Object.freeze(["GET", "HEAD"]) }),
+  Object.freeze({ path: "/api/resido/v2/cockpit", legacyPath: "/api/contextledger/v2/cockpit", methods: Object.freeze(["GET", "HEAD"]) }),
+  Object.freeze({ path: "/api/resido/v2/live-pulse", legacyPath: "/api/contextledger/v2/live-pulse", methods: Object.freeze(["GET", "HEAD"]) }),
+  Object.freeze({ path: "/api/resido/v2/settings", legacyPath: "/api/contextledger/v2/settings", methods: Object.freeze(["GET", "POST"]) }),
+  Object.freeze({ path: "/api/resido/v2/memories", legacyPath: "/api/contextledger/v2/memories", methods: Object.freeze(["POST"]) }),
+  Object.freeze({ path: "/api/resido/v2/memories/act", legacyPath: "/api/contextledger/v2/memories/act", methods: Object.freeze(["POST"]) }),
+  Object.freeze({ path: "/api/resido/v2/memories/undo", legacyPath: "/api/contextledger/v2/memories/undo", methods: Object.freeze(["POST"]) }),
+  Object.freeze({ path: "/api/resido/v2/actions", legacyPath: "/api/contextledger/v2/actions", methods: Object.freeze(["POST"]) }),
+]);
+
+function withDeprecationHeaders(resOrPromise, canonicalPath) {
+  const apply = (res) => {
+    if (!res || typeof res !== "object") return res;
+    try {
+      if (res.headers && typeof res.headers.set === "function") {
+        res.headers.set("Deprecation", "true");
+        res.headers.set("X-Resido-Canonical-Path", canonicalPath);
+        return res;
+      }
+      const nextHeaders = new Headers(res.headers || undefined);
+      nextHeaders.set("Deprecation", "true");
+      nextHeaders.set("X-Resido-Canonical-Path", canonicalPath);
+      return new Response(res.body, {
+        status: res.status || 200,
+        statusText: res.statusText || "",
+        headers: nextHeaders,
+      });
+    } catch (_err) {
+      void _err;
+      return res;
+    }
+  };
+  if (resOrPromise && typeof resOrPromise.then === "function") {
+    return resOrPromise.then(apply);
+  }
+  return apply(resOrPromise);
+}
+
 export function registerV2Routes(ctx, opts) {
   const {
     bridgeDir,
@@ -77,6 +120,7 @@ export function registerV2Routes(ctx, opts) {
     hostInstructionsFn = readHostInstructions,
     resolveSessionCwd = null,
     sessionContextPort = null,
+    sessionProjection = null,
     liveSyncChannel = "pre-step",
     sessionsRoot = undefined,
     sessionQuery = null,
@@ -190,11 +234,16 @@ export function registerV2Routes(ctx, opts) {
   };
   const reg = (spec) => {
     registerOne(spec);
-    // 兼容历史 /api/contextledger/v2/* 路由别名（零破坏过渡）
+    // 兼容历史 /api/contextledger/v2/* 路由别名（附标准 Deprecation 与 X-Resido-Canonical-Path 响应头，零破坏过渡）
     if (spec && typeof spec.path === "string" && spec.path.startsWith("/api/resido/v2/")) {
+      const canonicalPath = spec.path;
+      const origFetch = spec.fetch;
       registerOne({
         ...spec,
-        path: spec.path.replace(/^\/api\/resido\/v2\//, "/api/contextledger/v2/"),
+        path: canonicalPath.replace(/^\/api\/resido\/v2\//, "/api/contextledger/v2/"),
+        fetch: typeof origFetch === "function"
+          ? (request, ...rest) => withDeprecationHeaders(origFetch(request, ...rest), canonicalPath)
+          : origFetch,
       });
     }
   };
@@ -204,7 +253,7 @@ export function registerV2Routes(ctx, opts) {
     ctx, reg, json, eventText, bridgeDir, config, store, gateRef, pressureFn,
     readSessionTitle, mustKeepFn, hostInstructionsFn, resolveCwdForSid,
     sessionsRoot, queryHostSessions, getSessionQuery, sessionContextPort,
-    liveSyncChannel, readGateModeFile,
+    sessionProjection, liveSyncChannel, readGateModeFile,
   });
   registerV2MemoryRoutes({
     ctx, reg, json, bridgeDir, config, store, distillerRef, resolveCwdForSid,
@@ -227,4 +276,4 @@ export function registerV2Routes(ctx, opts) {
   };
 }
 
-export default { registerV2Routes, createLivePulseCollector };
+export default { registerV2Routes, createLivePulseCollector, V2_ROUTE_MANIFEST };

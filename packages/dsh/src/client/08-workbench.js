@@ -74,7 +74,7 @@
               title: t("nav.pinSidebarTip"),
               onClick: () => {
                 openSidebar(sid);
-                if (openConvView) { try { openConvView("chat"); } catch {} }
+                if (openConvView) { try { openConvView("chat"); } catch (_err) { void _err; } }
               },
             }, t("nav.pinSidebar")) : null,
             mode === "sidebar" && openFullView ? h("button", {
@@ -126,7 +126,7 @@
           if (ev && ev.key === "Escape") requestClose();
         };
         window.addEventListener("keydown", onKey);
-        return () => { try { window.removeEventListener("keydown", onKey); } catch {} };
+        return () => { try { window.removeEventListener("keydown", onKey); } catch (_err) { void _err; } };
       }, [open, requestClose]);
 
       if (!open) return null;
@@ -189,7 +189,7 @@
       const setAsideOpen = useCallback((next) => {
         setAsideOpenState((prev) => {
           const val = typeof next === "function" ? next(prev) : !!next;
-          try { if (typeof localStorage !== "undefined") localStorage.setItem(CL_ASIDE_OPEN_KEY, val ? "1" : "0"); } catch {}
+          try { if (typeof localStorage !== "undefined") localStorage.setItem(CL_ASIDE_OPEN_KEY, val ? "1" : "0"); } catch (_err) { void _err; }
           return val;
         });
       }, []);
@@ -422,52 +422,27 @@
     const CONV_VIEW_ID = "contextledger-session";
     const SIDEBAR_TAB_ID = "@resido/dsh/sidebar";
     const SIDEBAR_TAB_KIND = "contextledger";
-    const CHAT_TAB_LABELS = ["对话", "對話", "Chat", "チャット"];
-    function getAllLedgerTabLabels() {
-      const set = new Set([t("nav.memoryLedger")]);
-      const dicts = typeof CL_LOCALES === "object" && CL_LOCALES ? CL_LOCALES : {};
-      for (const d of Object.values(dicts)) {
-        if (d && d["nav.memoryLedger"]) set.add(d["nav.memoryLedger"]);
-      }
-      return [...set];
-    }
 
-    function writeSessionViewPref(sid, viewId) {
-      if (!sid || typeof localStorage === "undefined") return;
-      try {
-        const key = "dsh.conversation." + sid;
-        let obj = {};
-        const raw = localStorage.getItem(key);
-        if (raw) {
-          const parsed = JSON.parse(raw);
-          if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) obj = parsed;
-        }
-        obj.view = viewId;
-        localStorage.setItem(key, JSON.stringify(obj));
-      } catch { /* ignore */ }
-    }
-
-    function activateConvTabInDom(targetLabels, triesLeft = 8) {
-      if (typeof document === "undefined" || triesLeft <= 0) return;
-      const targets = Array.isArray(targetLabels) ? targetLabels : [targetLabels];
-      const run = () => {
-        try {
-          const btns = document.querySelectorAll("button");
-          for (const b of btns) {
-            const txt = String(b.textContent || "").trim();
-            if (targets.includes(txt) && b.offsetParent !== null) {
-              if (b.getAttribute("aria-selected") !== "true") b.click();
-              return;
-            }
-          }
-        } catch { /* ignore */ }
-        if (triesLeft > 1) {
-          if (typeof requestAnimationFrame === "function") requestAnimationFrame(() => activateConvTabInDom(targets, triesLeft - 1));
-          else setTimeout(() => activateConvTabInDom(targets, triesLeft - 1), 30);
-        }
-      };
-      if (typeof requestAnimationFrame === "function") requestAnimationFrame(run);
-      else setTimeout(run, 16);
+    function ConversationHeaderAction(props) {
+      useI18n();
+      const fromHook = typeof (props && props.useSession) === "function"
+        ? props.useSession((s) => (s && (s.id || s.sessionId)) || "")
+        : "";
+      const sid = String((props && (props.clSessionId || props.sessionId)) || fromHook || "").trim();
+      const openSidebar = props && typeof props.clOpenSidebar === "function" ? props.clOpenSidebar : null;
+      const openCockpit = props && typeof props.clOpenCockpit === "function" ? props.clOpenCockpit : null;
+      const tip = t("nav.headerActionTip");
+      return h("button", {
+        type: "button",
+        className: "clv2-btn sm",
+        title: tip,
+        "aria-label": tip,
+        style: { display: "inline-flex", alignItems: "center", gap: 4 },
+        onClick: () => {
+          if (openSidebar && sid) openSidebar(sid);
+          else if (openCockpit) openCockpit();
+        },
+      }, h(WorkbenchIcon, { size: 14 }), t("nav.headerActionLabel"));
     }
 
     const PLUGIN_DEF = {
@@ -478,62 +453,43 @@
         try {
           const dLoc = attachHostLocale(ctx);
           if (typeof dLoc === "function") cleanups.push(dLoc);
-        } catch { /* ignore */ }
+        } catch (_err) { void _err; }
         const getSvc = (name) => {
           try { return ctx[name] ?? (typeof ctx.get === "function" ? ctx.get(name) : null); }
-          catch { return null; }
+          catch (_err) { void _err; return null; }
         };
         const backToConversation = (() => {
           const layout = getSvc("layout");
           if (!layout || typeof layout.selectPanel !== "function") return null;
-          return () => { try { layout.selectPanel(null); } catch {} };
+          return () => { try { layout.selectPanel(null); } catch (_err) { void _err; } };
         })();
         const openGlobalCockpit = () => {
           try {
             const layout = getSvc("layout");
             if (layout && typeof layout.selectPanel === "function") {
-              try { if (typeof localStorage !== "undefined") localStorage.setItem("resido-tab", "cockpit"); } catch {}
+              try { if (typeof localStorage !== "undefined") localStorage.setItem("resido-tab", "cockpit"); } catch (_err) { void _err; }
               layout.selectPanel("contextledger-console");
               return true;
             }
-          } catch { /* ignore */ }
+          } catch (_err) { void _err; }
           return false;
         };
         const openSessionInHost = (sid) => {
           if (!sid) return false;
           try {
-            writeSessionViewPref(sid, "chat");
             const w = getSvc("uiWorkspace");
             if (w && typeof w.openSession === "function") {
               w.openSession(sid);
               if (backToConversation) backToConversation();
-              activateConvTabInDom(CHAT_TAB_LABELS, 6);
+              const convSvc = getSvc("uiConversation");
+              if (convSvc && typeof convSvc.setView === "function") {
+                try { convSvc.setView(sid, "chat"); } catch (_err) { void _err; }
+              }
               return true;
             }
-          } catch { /* ignore */ }
+          } catch (_err) { void _err; }
           return false;
         };
-        const openSessionLedgerInHost = (sid, subTab = "workspace") => {
-          if (!sid) return false;
-          try {
-            _pendingSubTabBySid.set(sid, subTab === "timeline" ? "timeline" : "workspace");
-            writeSessionViewPref(sid, CONV_VIEW_ID);
-            const w = getSvc("uiWorkspace");
-            if (w && typeof w.openSession === "function") {
-              w.openSession(sid);
-              if (backToConversation) backToConversation();
-              activateConvTabInDom(getAllLedgerTabLabels(), 8);
-              try {
-                if (typeof window !== "undefined" && typeof CustomEvent === "function") {
-                  window.dispatchEvent(new CustomEvent("cl:session-nav", { detail: { sessionId: sid, subTab } }));
-                }
-              } catch { /* ignore */ }
-              return true;
-            }
-          } catch { /* ignore */ }
-          return false;
-        };
-
         let sidebarRightSvc = getSvc("sidebarRight");
         let sidebarRegistered = false;
         const openSidebarInHost = (sid) => {
@@ -546,12 +502,36 @@
               try {
                 if (typeof sr.openTabIn === "function") sr.openTabIn(sid, SIDEBAR_TAB_KIND);
                 else if (typeof sr.openTab === "function") sr.openTab(SIDEBAR_TAB_KIND);
-              } catch { /* ignore */ }
+              } catch (_err) { void _err; }
             };
             if (typeof requestAnimationFrame === "function") requestAnimationFrame(runOpen);
             else runOpen();
             return true;
-          } catch { return false; }
+          } catch (_err) { void _err; return false; }
+        };
+        const openSessionLedgerInHost = (sid, subTab = "workspace") => {
+          if (!sid) return false;
+          try {
+            _pendingSubTabBySid.set(sid, subTab === "timeline" ? "timeline" : "workspace");
+            const w = getSvc("uiWorkspace");
+            if (w && typeof w.openSession === "function") {
+              w.openSession(sid);
+              if (backToConversation) backToConversation();
+              const convSvc = getSvc("uiConversation");
+              if (convSvc && typeof convSvc.setView === "function") {
+                try { convSvc.setView(sid, CONV_VIEW_ID); } catch (_err) { void _err; }
+              } else if (sidebarRightSvc || getSvc("sidebarRight")) {
+                openSidebarInHost(sid);
+              }
+              try {
+                if (typeof window !== "undefined" && typeof CustomEvent === "function") {
+                  window.dispatchEvent(new CustomEvent("cl:session-nav", { detail: { sessionId: sid, subTab } }));
+                }
+              } catch (_err) { void _err; }
+              return true;
+            }
+          } catch (_err) { void _err; }
+          return false;
         };
 
         const reg = (slot, spec, comp) => {
@@ -561,7 +541,7 @@
               if (typeof d2 === "function") cleanups.push(d2);
             });
             if (typeof d === "function") cleanups.push(d);
-          } catch (e) { try { console.error("[cl] slot register failed:", e); } catch {} }
+          } catch (e) { try { console.error("[cl] slot register failed:", e); } catch (_err) { void _err; } }
         };
 
         const tryRegisterSidebarRight = (sr, srTabs) => {
@@ -584,7 +564,7 @@
               }],
             });
             if (typeof dTab === "function") cleanups.push(dTab);
-          } catch (e) { try { console.error("[cl] sidebarRightTabs register failed:", e); } catch {} }
+          } catch (e) { try { console.error("[cl] sidebarRightTabs register failed:", e); } catch (_err) { void _err; } }
           reg("sidebar.right.pane.tab", {
             name: "sidebar.right.pane.tab",
             key: SIDEBAR_TAB_ID,
@@ -635,6 +615,18 @@
             clOpenCockpit: openGlobalCockpit,
           }),
         }, SessionLedgerView);
+
+        // 3. 会话头部操作栏快捷入口（官方 conversation.session.header.actions 槽位）
+        reg("conversation.session.header.actions", {
+          name: "conversation.session.header.actions",
+          id: "resido-ledger-action",
+          order: 85,
+          inject: (sessionId) => ({
+            clSessionId: sessionId,
+            clOpenSidebar: (sidebarRightSvc || getSvc("sidebarRight")) ? openSidebarInHost : null,
+            clOpenCockpit: openGlobalCockpit,
+          }),
+        }, ConversationHeaderAction);
 
         let disposed = false;
         const disposeAll = () => {
