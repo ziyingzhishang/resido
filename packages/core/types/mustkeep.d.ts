@@ -10,3 +10,4 @@ export function getDefaultMustKeepProvider(): MustKeepProvider | null;
 export function createMustKeepResolver(provider: MustKeepProvider): Required<MustKeepProvider>;
 export function readMustKeep(opts?: Record<string, unknown>): Record<string, unknown>;
 export function readRecentSettledTasks(opts?: Record<string, unknown>): { lines: string[]; text: string };
+export function clearMustKeepCache(): void;

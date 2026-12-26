@@ -21,10 +21,59 @@ import { createSubagentGovernor } from "./lib/subagent.js";
 import { resolveSessionCwdFromProjCache, setDefaultMustKeepProvider, getDefaultMustKeepProvider } from "./lib/mustkeep.js";
 import { createDshMustKeepProvider } from "./lib/dsh_mustkeep_provider.js";
 import { createLiveMemorySync } from "./lib/live_sync.js";
-import { isCheckpointEvent } from "./lib/compact.js";
+import { isCheckpointEvent, registerDshInternalSessionMatcher } from "./lib/compact.js";
+import { createDshTokenMeterPort, createCompatPressureFn } from "./lib/dsh_token_meter.js";
 import { registerTools } from "./core/tools.js";
 
-export const inject = ["connection", "sessions", "agents", "sessionProjections", "llm", "sessionQuery"];
+export const name = "resido";
+export const inject = ["connection", "sessions"];
+
+const VALID_TOOL_PROFILES = new Set(["full", "core"]);
+
+/** Zero-dependency Standard Schema v1 validator for DSH plugin configuration. */
+export const Config = Object.freeze({
+  "~standard": Object.freeze({
+    version: 1,
+    vendor: "resido",
+    validate(input) {
+      if (input === undefined || input === null) {
+        return { value: { distillCheckpoint: true, toolProfile: "full", llmDistill: true, executionPlanProtect: true } };
+      }
+      if (typeof input !== "object" || Array.isArray(input)) {
+        return { issues: [{ message: "Config must be a plain object" }] };
+      }
+      const issues = [];
+      const out = { ...input };
+      if (input.bridgeDir !== undefined && (typeof input.bridgeDir !== "string" || !input.bridgeDir.trim())) {
+        issues.push({ path: ["bridgeDir"], message: "bridgeDir must be a non-empty string" });
+      }
+      if (input.sessionsRoot !== undefined && (typeof input.sessionsRoot !== "string" || !input.sessionsRoot.trim())) {
+        issues.push({ path: ["sessionsRoot"], message: "sessionsRoot must be a non-empty string" });
+      }
+      if (input.distillCheckpoint === undefined) {
+        out.distillCheckpoint = true;
+      } else if (typeof input.distillCheckpoint !== "boolean") {
+        issues.push({ path: ["distillCheckpoint"], message: "distillCheckpoint must be a boolean" });
+      }
+      if (input.toolProfile === undefined) {
+        out.toolProfile = "full";
+      } else if (typeof input.toolProfile !== "string" || !VALID_TOOL_PROFILES.has(input.toolProfile)) {
+        issues.push({ path: ["toolProfile"], message: "toolProfile must be 'full' or 'core'" });
+      }
+      if (input.llmDistill === undefined) {
+        out.llmDistill = true;
+      } else if (typeof input.llmDistill !== "boolean") {
+        issues.push({ path: ["llmDistill"], message: "llmDistill must be a boolean" });
+      }
+      if (input.executionPlanProtect === undefined) {
+        out.executionPlanProtect = true;
+      } else if (typeof input.executionPlanProtect !== "boolean") {
+        issues.push({ path: ["executionPlanProtect"], message: "executionPlanProtect must be a boolean" });
+      }
+      return issues.length ? { issues } : { value: out };
+    },
+  }),
+});
 
 /** 会话标题（只读）：取 DSH 宿主投影缓存 record.rows.title.val（mtime+size 记忆缓存，fail-soft）。 */
 const _titleCache = new Map();
@@ -87,10 +136,17 @@ export function apply(ctx, config) {
   ctx.logger?.info?.("resido: 插件开关=开启（v2 纯净引擎，治理总闸 on）");
 
   const effects = [];
+  const disposeMatcher = registerDshInternalSessionMatcher();
+  effects.push(() => {
+    if (myApplyToken === _activeApplyToken) {
+      try { disposeMatcher(); } catch (_err) { void _err; }
+    }
+  });
   let distillerRef = null;
   let gateRef = null;
   let sharedStore = null;
   let sharedPressureFn = null;
+  let sharedTokenMeterPort = null;
   const v2Enabled = effectiveV2Switch(bridgeDir, config || {});
 
   try {
@@ -132,24 +188,27 @@ export function apply(ctx, config) {
   // ---- 1. 换页与结构化蒸馏引擎（SNR + 冷启感知 + B 路官方增强）----
   try {
     let tokenMeterReachable = false;
-    let pressureFn = null;
+    let tokenMeterSvc = null;
     try {
-      const tm = ctx.tokenMeter ?? (ctx.get && ctx.get("tokenMeter"));
-      if (tm && typeof tm.contextPressure === "function") {
-        tokenMeterReachable = true;
-        pressureFn = (session) => tm.contextPressure(session);
-      }
-    } catch { /* tokenMeter 不可用 → 容量口径降级 requestContext */ }
+      tokenMeterSvc = ctx.tokenMeter ?? (ctx.get && ctx.get("tokenMeter")) ?? null;
+    } catch (_err) {
+      void _err;
+    }
+    const dshTokenMeter = createDshTokenMeterPort({ tokenMeter: tokenMeterSvc });
+    tokenMeterReachable = dshTokenMeter.isAvailable();
+    const pressureFn = tokenMeterReachable ? createCompatPressureFn(dshTokenMeter) : null;
+    sharedTokenMeterPort = dshTokenMeter;
     sharedPressureFn = pressureFn;
 
     const llmSvc = (() => {
       try { return ctx.llm ?? (ctx.get && ctx.get("llm")) ?? null; }
-      catch { return null; }
+      catch (_err) { void _err; return null; }
     })();
 
     const distiller = createDistiller({
       bridgeDir,
       config: config || {},
+      tokenMeterPort: dshTokenMeter,
       pressureFn,
       llm: llmSvc,
       store: v2Enabled ? sharedStore : null,
@@ -213,6 +272,7 @@ export function apply(ctx, config) {
       const intraPruner = createIntraTurnPruner({
         bridgeDir,
         store: sharedStore,
+        tokenMeterPort: sharedTokenMeterPort,
         pressureFn: sharedPressureFn,
         getLastFoldAtFn: (sid) => (distillerRef && typeof distillerRef.getLastFoldAt === "function" ? distillerRef.getLastFoldAt(sid) : 0),
         isDistillActiveFn: (sid) => !!(distillerRef && distillerRef.isSessionDistilling(sid)),
@@ -312,9 +372,9 @@ export function apply(ctx, config) {
         try { return ctx.sessionQuery ?? (ctx.get && ctx.get("sessionQuery")) ?? null; }
         catch { return null; }
       })();
-      const pulseCollector = createLivePulseCollector({ bridgeDir, pressureFn: sharedPressureFn, store: sharedStore });
+      const pulseCollector = createLivePulseCollector({ bridgeDir, tokenMeterPort: sharedTokenMeterPort, pressureFn: sharedPressureFn, store: sharedStore });
       pulseCollector.startTimer(ctx, 3000);
-      effects.push(() => { try { pulseCollector.dispose(); } catch {} });
+      effects.push(() => { try { pulseCollector.dispose(); } catch (_err) { void _err; } });
 
       const disposeV2 = registerV2Routes(ctx, {
         bridgeDir,
@@ -322,6 +382,7 @@ export function apply(ctx, config) {
         store: sharedStore,
         distillerRef: () => distillerRef,
         gateRef: () => gateRef,
+        tokenMeterPort: sharedTokenMeterPort,
         pressureFn: sharedPressureFn,
         readSessionTitle,
         resolveSessionCwd,
@@ -351,7 +412,7 @@ export function apply(ctx, config) {
                 if (oldest !== undefined) lastSnapAt.delete(oldest);
               }
               lastSnapAt.set(sid, nowMs);
-              const cap = captureSessionSnapshot(session, { store: sharedStore, bridgeDir, pressureFn: sharedPressureFn });
+              const cap = captureSessionSnapshot(session, { store: sharedStore, bridgeDir, tokenMeterPort: sharedTokenMeterPort, pressureFn: sharedPressureFn });
               snapHint = cap && cap.snap;
             }
             pulseCollector.recordEvent(session, event, snapHint);
@@ -395,13 +456,17 @@ export function apply(ctx, config) {
     ctx.logger?.warn?.("resido: Agent 工具自动挂载跳过: %s", e);
   }
 
-  return () => {
-    try { gateRef?.flush?.(); } catch {}
+  let disposed = false;
+  const disposeAll = () => {
+    if (disposed) return;
+    disposed = true;
+    try { gateRef?.flush?.(); } catch (_err) { void _err; }
     if (myApplyToken === _activeApplyToken) setPluginGate("off");
-    for (const d of effects) { try { d(); } catch {} }
+    for (const d of effects) { try { d(); } catch (_err) { void _err; } }
+    effects.length = 0;
     const closeStore = () => {
-      try { sharedStore?.walCheckpoint?.("PASSIVE"); } catch {}
-      try { sharedStore?.close?.(); } catch {}
+      try { sharedStore?.walCheckpoint?.("PASSIVE"); } catch (_err) { void _err; }
+      try { sharedStore?.close?.(); } catch (_err) { void _err; }
     };
     if (distillerRef && typeof distillerRef.drain === "function"
         && typeof distillerRef.hasInflight === "function" && distillerRef.hasInflight()) {
@@ -421,4 +486,8 @@ export function apply(ctx, config) {
     }
     ctx.logger?.info?.("resido: 插件开关=关闭（治理总闸 off）");
   };
+  if (typeof ctx.effect === "function") {
+    ctx.effect(() => disposeAll, "resido:lifecycle");
+  }
+  return disposeAll;
 }

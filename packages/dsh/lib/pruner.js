@@ -30,6 +30,7 @@ import { isInternalSystemSession } from "./compact.js";
 import { KV_WARM_HIT_THRESHOLD, evaluateKvMutationRoi, estimateTokens } from "./tokens.js";
 import { measureSpanSnr, measureSurfaceUsage, DEFAULT_CONTEXT_WINDOW } from "./snr.js";
 import { selectOffloadableToolImagesFromEvents } from "./media.js";
+import { createCompatPressureFn } from "./dsh_token_meter.js";
 
 export {
   CL_PRUNE_MARKER_PREFIX,
@@ -125,10 +126,14 @@ export function pruneConsumedToolResults(session, cfg = DEFAULT_PRUNER_CONFIG) {
       nextData = { ...(ev.data || {}), content: pruned.content };
     }
     try {
+      const officialTok = (c.tokenMeterPort && typeof c.tokenMeterPort.estimateEvent === "function")
+        ? c.tokenMeterPort.estimateEvent(ev, session)
+        : (typeof c.estimateEventFn === "function" ? c.estimateEventFn(ev, session) : null);
+      const shadowTok = (Number.isFinite(officialTok) && officialTok > 0) ? Math.round(officialTok) : pruned.origTok;
       session.append("compaction/prune", {
         shadowedRange: { start: seq, end: seq },
         shadowedSeqs: [seq],
-        shadowedTokenCount: pruned.origTok,
+        shadowedTokenCount: shadowTok,
       });
       session.append("tool/result", nextData, {
         surfaceOp: { op: "replace", startSeq: seq, endSeq: seq },
@@ -257,12 +262,14 @@ export function createIntraTurnPruner(opts) {
     gateStateFn = gateState,
     sessionGateFn = sessionGateCheck,
     sessionFileFn = defaultSessionFile,
-    pressureFn = null,
+    tokenMeterPort = null,
+    pressureFn: _rawPressureFn = null,
     getLastFoldAtFn = null,
     isDistillActiveFn = null,
     now = () => Date.now(),
     log = () => {},
   } = opts || {};
+  const pressureFn = _rawPressureFn || (tokenMeterPort?.isAvailable?.() ? createCompatPressureFn(tokenMeterPort) : null);
 
   const lastPruneAtBySid = new Map();
   const lastImgOffloadAtBySid = new Map();
@@ -364,6 +371,7 @@ export function createIntraTurnPruner(opts) {
         const pruneCfg = {
           ...cfg,
           measureSnr: true,
+          ...(tokenMeterPort ? { tokenMeterPort } : {}),
           ...(exemptPaths && exemptPaths.size > 0 ? { exemptPaths } : {}),
           ...(liveCacheHitRatio !== null ? { cacheHitRatio: liveCacheHitRatio } : {}),
           ...(livePressureRatio !== null ? { pressureRatio: livePressureRatio } : {}),

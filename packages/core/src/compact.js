@@ -1,28 +1,10 @@
-/** ContextLedger v11 · 上下文真刷新（MemGPT 式换页）。
- * 设计（用户裁定）：校准结果不再拼进用户消息，而是**直接刷新右会话的上下文本体**——
- * 用 DSH 原生 compaction 协议把右会话"较旧历史"折叠成一个 ContextLedger 工作集 checkpoint，
- * 旧历史在会话表面（surface）被 checkpoint 阴影替换，下一轮只携带[工作集+最近回合]。
+/**
+ * Resido core compact — host-agnostic compaction interval selection, tool-call pairing
+ * invariants, and checkpoint framing helpers (zero external dependencies).
  *
- * 官方契约逐字复刻（app.asar 源码 dsh-compaction-basic/region.ts `commitCompactionBody`）：
- *   session.append('compaction/start', {compactionId, turn})
- *   session.append('compaction/summary', {compactionId, summary, shadowedRange, shadowedSeqs,
- *                                         shadowedTokenCount, provider, model})   // "unmarked / other summarizer" 分支
- *   session.append('user/message', checkpointMsg,
- *     { surfaceOp:{op:'replace', startSeq, endSeq}, sourceEventSeqs:[start, summary, ...shadowedSeqs] })
- *   session.append('compaction/end', {compactionId, turn})
- * turn 归属不变量（2026-11-19 修复，SessionFormatError: "compaction/start does not match the open turn"）：
- *   turn 必须**严格等于当前打开的 turn**（仅无 turn 打开时为 null），且 start/end 携带同一 owner——
- *   校验器 `@deepseek-ai/dsh-session-format-v3-to-v4` 的 Relationships.compact() 逐字要求。
- *   本模块通过 deriveOpenTurn(session) 自动推导，调用方不再手填（opts.turn 仅作无法推导时的回退）。
- * 关键依据：
- *   - SurfaceOp 注释："Used by compaction; any surface-replacing producer may use it."（ContextLedger 可合法做替换）
- *   - compaction/summary 类型："unmarked template, remote, or other summarizer"（非 LLM 蒸馏器是合法摘要来源）
- *   - checkpoint 消息 source = compactCheckpointSource(compactionId) = {kind:'compact-checkpoint', compactionId}
- *     帧（CHECKPOINT_PREAMBLE + <compacted-summary>…</compacted-summary>）与原生折叠逐字一致。
- *
- * 纯函数（eventDelta / selectShadowSpan / buildCheckpoint*）可单测；
- * applyContextRefresh 为唯一写入点，且 session.append 契约校验失败=整体抛错、不改 log（事务性），
- * 失败时补记 compaction/end{error} 释放折叠锁，绝不留悬空锁。 */
+ * Host-specific write transactions (e.g., DSH `session.append` 4-event commit and
+ * `deriveOpenTurn`) live in the respective host adapter package (`@resido/dsh/lib/compact.js`).
+ */
 import crypto from "node:crypto";
 import { estimateTokens } from "./tokens.js";
 import { inspectEventMedia, eventHasActiveImage, formatEventTextWithMedia } from "./media.js";
@@ -60,54 +42,6 @@ export function parseResidoMetaComment(text) {
 
 export function makeCompactionId() {
   return "resido-" + crypto.randomUUID();
-}
-
-/** v12 turn 归属修复（2026-11-19）：从会话事件流推导"当前打开的 turn"。
- * 校验器不变量：compaction/start.turn 必须严格等于打开中的 turn（无 turn 打开才允许 null），
- * 且 compaction/end 必须携带与 start 相同的 owner（否则抛 "compaction/end changes its owner turn"）。
- * 扫描方式：v4 事件 seq 从 0 稠密，先指数探测+二分定位末条 lastSeq（O(log N)），
- * 再从 lastSeq 向下倒扫，命中首条 turn/start 或 turn/end 即返回——数学上与 0→N 正扫完全等价，
- * 避免长会话（数万事件）每次换页在主线程全量线性扫描。
- * @param session 活 Session（需 eventAt(seq)；stub 无此方法 → 返回 undefined=无法判定，由调用方回退 opts.turn）
- * @returns number|null|undefined  打开中的 turn 号 / 无 / 无法判定
- */
-export function deriveOpenTurn(session) {
-  if (!session || typeof session.eventAt !== "function") return undefined;
-  const MAX_SEQ = 500000;
-  const safeAt = (seq) => {
-    try { return session.eventAt(seq); } catch { return undefined; }
-  };
-  let lo = -1;
-  // v2 O(1) 快速路径：真实 DSH Session 暴露 session.seq（末条偏移），无需二分探测
-  if (Number.isInteger(session.seq) && session.seq > 0 && safeAt(session.seq - 1)) {
-    lo = session.seq - 1;
-  } else {
-    if (!safeAt(0)) return null;
-    lo = 0;
-    let hi = 1;
-    while (hi < MAX_SEQ && safeAt(hi)) {
-      lo = hi;
-      hi = Math.min(MAX_SEQ, hi * 2);
-    }
-    if (hi === MAX_SEQ && safeAt(hi)) {
-      lo = MAX_SEQ;
-    } else {
-      while (lo + 1 < hi) {
-        const mid = (lo + hi) >> 1;
-        if (safeAt(mid)) lo = mid;
-        else hi = mid;
-      }
-    }
-  }
-  for (let seq = lo; seq >= 0; seq--) {
-    const ev = safeAt(seq);
-    if (!ev) continue;
-    if (ev.type === "turn/end") return null;
-    if (ev.type === "turn/start") {
-      return ev.data && ev.data.turn !== null && ev.data.turn !== undefined ? ev.data.turn : null;
-    }
-  }
-  return null;
 }
 
 /** 单事件的 in-progress tool-call 余额变化（复刻 @deepseek-ai/dsh-compaction/tool-pairing 的 eventDelta）。 */
@@ -172,14 +106,37 @@ export function isRealUserEvent(ev) {
   return !INJECTED_USER_MARKS.some((m) => txt.includes(m));
 }
 
-const INTERNAL_SESSION_PREFIXES = ["mnemon-run-", "mnemon-", "system-", "internal-", "compaction-"];
-const INTERNAL_ORIGINS = new Set(["internal", "system", "mnemon", "background"]);
+const INTERNAL_SESSION_PREFIXES = ["system-", "internal-", "compaction-"];
+const INTERNAL_ORIGINS = new Set(["internal", "system", "background"]);
+const _internalSessionMatchers = new Set();
 
-/** 判定是否为 DSH 内部后台系统会话（如 Mnemon 后台记忆整理任务 `mnemon-run-v1-*`）。
- *  此类会话非用户交互工作流，必须被 ContextLedger 全链路跳过，防止污染状态文件/SQLite/快照。
- *  注意：明确放行普通主会话与 `origin === "subagent"` 的用户委托子代理。 */
+/**
+ * Register a host-specific internal/background session matcher.
+ * Returns a disposer that removes the matcher cleanly.
+ */
+export function registerInternalSessionMatcher(fn) {
+  if (typeof fn !== "function") {
+    throw new TypeError("registerInternalSessionMatcher expects a function");
+  }
+  _internalSessionMatchers.add(fn);
+  return () => {
+    _internalSessionMatchers.delete(fn);
+  };
+}
+
+/**
+ * Detect internal/background system sessions that must be skipped by context governance.
+ * Matches generic prefixes/origins plus any host-registered matchers via `registerInternalSessionMatcher`.
+ */
 export function isInternalSystemSession(sessionOrId) {
   if (!sessionOrId) return false;
+  for (const matcher of _internalSessionMatchers) {
+    try {
+      if (matcher(sessionOrId)) return true;
+    } catch (_err) {
+      void _err;
+    }
+  }
   if (typeof sessionOrId === "string") {
     const s = sessionOrId.trim().toLowerCase();
     return INTERNAL_SESSION_PREFIXES.some((p) => s.startsWith(p));
@@ -568,68 +525,4 @@ export function buildCheckpointMessage(compactionId, workingSet, msgId, focusId 
     },
     content: buildCheckpointContent(workingSet),
   };
-}
-
-/**
- * 唯一写入点：按原生 compaction 协议把工作集 checkpoint 阴影替换旧历史（刷新右会话上下文）。
- * session.append 契约校验失败=整体抛错、不改 log；失败补记 compaction/end{error} 释放锁。
- * v11.6：opts.focusId（可空）随 checkpoint 携带；ok 结果增 compactionId（只扩展不改语义）。
- * v12（2026-11-19 turn 归属修复）：turn 自动推导=当前打开的 turn（deriveOpenTurn），
- *   start/end/error-end 三处写入同一 owner；opts.turn 仅在无法推导（stub 无 eventAt）时回退使用。
- * @param session 活 Session（ctx.sessions.get(id) / agent.session）
- * @param opts {compactionId, workingSet, shadow, shadowedTokenCount, provider, model, turn?, msgId, focusId}
- * @returns {ok, compactionId, startSeq, summarySeq, endSeq} 或 {ok:false, error}
- */
-export function applyContextRefresh(session, opts) {
-  const {
-    compactionId, workingSet, shadow, shadowedTokenCount,
-    provider = DISTILL_PROVIDER, model = "resido-distill-v2", turn, msgId,
-    focusId = null, residoMeta = null,
-  } = opts || {};
-  if (!session || typeof session.append !== "function") {
-    return { ok: false, error: "session.append 不可用" };
-  }
-  if (!shadow || !Array.isArray(shadow.shadowedSeqs) || shadow.shadowedSeqs.length === 0) {
-    return { ok: false, error: "shadow 区间为空" };
-  }
-  // turn 归属：推导优先（校验器不变量），无法推导才回退 opts.turn（旧行为兼容）
-  const derived = deriveOpenTurn(session);
-  const ownerTurn = derived !== undefined ? derived : (turn ?? null);
-  let startEvent;
-  try {
-    startEvent = session.append("compaction/start", { compactionId, turn: ownerTurn });
-    // 注意：shadow.startSeq / shadow.endSeq 为 surface.nodes 的「表面顺序起止锚点」而非数值单调区间；
-    // 二次及以上换页时，首个节点常为上次原地替换追加的新 checkpoint（其 seq 数值可能大于末尾历史节点），
-    // DSH 宿主按 nodes.indexOf(startSeq)..nodes.indexOf(endSeq) 定位，绝不可按数值大小重排。
-    const summaryEvent = session.append("compaction/summary", {
-      compactionId,
-      summary: buildSummaryBlocks(workingSet),
-      shadowedRange: { start: shadow.startSeq, end: shadow.endSeq },
-      shadowedSeqs: [...shadow.shadowedSeqs],
-      shadowedTokenCount: shadowedTokenCount | 0,
-      provider, model,
-    });
-    const checkpointMsg = buildCheckpointMessage(
-      compactionId,
-      workingSet,
-      msgId,
-      focusId,
-      residoMeta && typeof residoMeta === "object" ? { v: 1, provider, ...residoMeta } : { v: 1, provider },
-    );
-    session.append("user/message", checkpointMsg, {
-      surfaceOp: { op: "replace", startSeq: shadow.startSeq, endSeq: shadow.endSeq },
-      sourceEventSeqs: [startEvent.seq, summaryEvent.seq, ...shadow.shadowedSeqs],
-    });
-    const endEvent = session.append("compaction/end", { compactionId, turn: ownerTurn });
-    return { ok: true, compactionId, startSeq: startEvent.seq, summarySeq: summaryEvent.seq, endSeq: endEvent.seq };
-  } catch (e) {
-    const msg = String((e && e.message) || e).slice(0, 200);
-    // 释放折叠锁（若 start 已入档）：补记 compaction/end{error}，不留悬空锁
-    try {
-      if (startEvent && typeof startEvent.seq === "number") {
-        session.append("compaction/end", { compactionId, turn: ownerTurn, error: msg });
-      }
-    } catch { /* 锁释放失败已在 error 中，忽略二次抛错 */ }
-    return { ok: false, error: msg };
-  }
 }

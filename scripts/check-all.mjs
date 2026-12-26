@@ -254,6 +254,40 @@ function checkArchitectureAndRatchet() {
     issues.push(`[G7 empty-catch] total prod bare empty catches ${totalEmptyCatches} exceeds ceiling ${ratchet.maxEmptyCatches}`);
   }
 
+  // G8: Wave 1 DSH compliance & Core purity gate
+  const allowlist = Array.isArray(ratchet.coreDshCouplingAllowlist) ? ratchet.coreDshCouplingAllowlist : [];
+  if (allowlist.length > 0) {
+    issues.push(`[G8 core-purity] coreDshCouplingAllowlist must remain empty (got ${allowlist.length}: ${allowlist.join(", ")})`);
+  }
+  const dshPkgPath = path.join(ROOT, "packages", "dsh", "package.json");
+  const dshMarketPath = path.join(ROOT, "dsh-market.json");
+  const dshIndexPath = path.join(ROOT, "packages", "dsh", "index.js");
+  if (fs.existsSync(dshPkgPath)) {
+    const dshPkg = JSON.parse(fs.readFileSync(dshPkgPath, "utf8"));
+    if (dshPkg?.dsh?.client?.immediately === true) {
+      issues.push("[G8 dsh-manifest] packages/dsh/package.json must not set dsh.client.immediately=true");
+    }
+    if (fs.existsSync(dshMarketPath)) {
+      const market = JSON.parse(fs.readFileSync(dshMarketPath, "utf8"));
+      const marketTopVer = market?.plugins?.[0]?.versions?.[0]?.version;
+      if (marketTopVer !== dshPkg.version) {
+        issues.push(`[G8 market-sync] dsh-market.json top version (${marketTopVer}) != packages/dsh/package.json (${dshPkg.version})`);
+      }
+    }
+  }
+  if (fs.existsSync(dshIndexPath)) {
+    const idxSrc = stripComments(fs.readFileSync(dshIndexPath, "utf8"));
+    if (!/\bexport\s+const\s+name\s*=/.test(idxSrc)) {
+      issues.push("[G8 dsh-exports] packages/dsh/index.js must export const name");
+    }
+    if (!/\bexport\s+const\s+Config\s*=/.test(idxSrc)) {
+      issues.push("[G8 dsh-exports] packages/dsh/index.js must export const Config");
+    }
+    if (!/\bctx\.effect\s*\(/.test(idxSrc)) {
+      issues.push("[G8 dsh-lifecycle] packages/dsh/index.js must register cleanup via ctx.effect()");
+    }
+  }
+
   return { issues, prodCount: prodFiles.length, totalEmptyCatches };
 }
 
@@ -291,7 +325,7 @@ for (const issue of arch.issues) {
 
 if (failures === 0) {
   console.log(
-    `[check] OK: ${files.length} JS/MJS files syntax-checked + client.js verified + ${checkedLinks} links across ${mdFiles.length} Markdown files valid + G1/G3/G6/G7 passed (${arch.prodCount} prod files, ${arch.totalEmptyCatches} empty catches).`
+    `[check] OK: ${files.length} JS/MJS files syntax-checked + client.js verified + ${checkedLinks} links across ${mdFiles.length} Markdown files valid + G1/G3/G6/G7/G8 passed (${arch.prodCount} prod files, ${arch.totalEmptyCatches} empty catches).`
   );
   process.exit(0);
 } else {

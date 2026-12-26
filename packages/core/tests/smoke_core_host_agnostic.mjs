@@ -12,7 +12,7 @@ import path from "node:path";
 import { normalizeTranscriptMessages } from "../src/transcript.js";
 import { selectShadowSpan } from "../src/compact.js";
 import { distillWithLlm } from "../src/llm_distill.js";
-import { defaultDataRoot } from "../src/paths.js";
+import { defaultDataRoot, registerDataRootProbe, clearDataRootCache } from "../src/paths.js";
 import { openStore } from "../src/store.js";
 
 let passed = 0;
@@ -127,47 +127,70 @@ console.log("\n[1] Host-agnostic distillWithLlm({ complete }) — zero DSH / zer
     "config:null stays fail-soft and explicit provider/model overrides session.requestHeader()");
 }
 
-console.log("\n[2] Host-agnostic defaultDataRoot() 4-tier resolution (zero ~/.dsh pollution + zero migration)");
+console.log("\n[2] Host-agnostic defaultDataRoot() + registerDataRootProbe()");
 {
   const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), "resido-paths-3c-"));
   try {
-    // 2a) Clean non-DSH host -> ~/.resido/data
+    // 2a) Clean non-DSH host -> ~/.resido/data (core has zero hardcoded .dsh probing)
     const hClean = path.join(tmpRoot, "clean");
     fs.mkdirSync(hClean, { recursive: true });
     ok(defaultDataRoot(hClean) === path.join(hClean, ".resido", "data"),
       "clean non-DSH host defaults to ~/.resido/data (no ~/.dsh created)");
 
-    // 2b) Fresh DSH host (~/.dsh exists) -> ~/.dsh/resido/data
-    const hDsh = path.join(tmpRoot, "dsh-fresh");
-    fs.mkdirSync(path.join(hDsh, ".dsh"), { recursive: true });
-    ok(defaultDataRoot(hDsh) === path.join(hDsh, ".dsh", "resido", "data"),
-      "fresh DSH host defaults to ~/.dsh/resido/data for single-DB sharing");
+    // 2b) Even if ~/.dsh exists, bare @resido/core stays host-agnostic until a probe is registered
+    const hHostDir = path.join(tmpRoot, "host-only");
+    fs.mkdirSync(path.join(hHostDir, ".dsh"), { recursive: true });
+    ok(defaultDataRoot(hHostDir) === path.join(hHostDir, ".resido", "data"),
+      "bare @resido/core ignores ~/.dsh when no host probe is registered");
 
-    // 2c) Legacy DSH host (~/.dsh/contextledger/data exists) -> zero-migration preserve
-    const hLegacy = path.join(tmpRoot, "dsh-legacy");
-    fs.mkdirSync(path.join(hLegacy, ".dsh", "contextledger", "data"), { recursive: true });
-    ok(defaultDataRoot(hLegacy) === path.join(hLegacy, ".dsh", "contextledger", "data"),
-      "legacy ~/.dsh/contextledger/data preserved with zero migration");
+    // 2c) With a registered probe, DB-first + dir fallback + fallbackDir semantics work cleanly
+    const disposeProbe = registerDataRootProbe((homeDir) => {
+      const altRoot = path.join(homeDir, ".alt-host");
+      const altResido = path.join(altRoot, "resido", "data");
+      const altLegacy = path.join(altRoot, "legacy", "data");
+      return {
+        cacheKey: `test-alt:${altRoot}`,
+        dbFiles: [
+          { dir: altResido, dbFile: "resido.db" },
+          { dir: altLegacy, dbFile: "ledger.db" },
+        ],
+        dirs: [altResido, altLegacy],
+        fallbackDir: fs.existsSync(altRoot) ? altResido : null,
+      };
+    });
+    try {
+      const hAlt = path.join(tmpRoot, "alt-fresh");
+      fs.mkdirSync(path.join(hAlt, ".alt-host"), { recursive: true });
+      ok(defaultDataRoot(hAlt) === path.join(hAlt, ".alt-host", "resido", "data"),
+        "registered host probe selects fallbackDir for fresh host install");
 
-    // 2d) Existing ~/.resido/data wins even if ~/.dsh is installed later (prevents split-brain)
-    const hBoth = path.join(tmpRoot, "both");
-    fs.mkdirSync(path.join(hBoth, ".resido", "data"), { recursive: true });
-    fs.mkdirSync(path.join(hBoth, ".dsh", "resido", "data"), { recursive: true });
-    ok(defaultDataRoot(hBoth) === path.join(hBoth, ".resido", "data"),
-      "existing ~/.resido/data takes priority even if ~/.dsh also exists");
+      const hLegacy = path.join(tmpRoot, "alt-legacy");
+      fs.mkdirSync(path.join(hLegacy, ".alt-host", "legacy", "data"), { recursive: true });
+      ok(defaultDataRoot(hLegacy) === path.join(hLegacy, ".alt-host", "legacy", "data"),
+        "registered host probe preserves existing legacy directory");
 
-    // 2e) Empty new dirs MUST NOT shadow an existing legacy ~/.dsh/contextledger/data/ledger.db (zero-migration)
-    const hLegacyDb = path.join(tmpRoot, "legacy-db-wins");
-    fs.mkdirSync(path.join(hLegacyDb, ".resido", "data"), { recursive: true });
-    fs.mkdirSync(path.join(hLegacyDb, ".dsh", "resido", "data"), { recursive: true });
-    fs.mkdirSync(path.join(hLegacyDb, ".dsh", "contextledger", "data"), { recursive: true });
-    fs.writeFileSync(path.join(hLegacyDb, ".dsh", "contextledger", "data", "ledger.db"), "");
-    ok(defaultDataRoot(hLegacyDb) === path.join(hLegacyDb, ".dsh", "contextledger", "data"),
-      "existing legacy ledger.db takes priority over empty ~/.resido/data or ~/.dsh/resido/data dirs");
+      const hBoth = path.join(tmpRoot, "both");
+      fs.mkdirSync(path.join(hBoth, ".resido", "data"), { recursive: true });
+      fs.mkdirSync(path.join(hBoth, ".alt-host", "resido", "data"), { recursive: true });
+      ok(defaultDataRoot(hBoth) === path.join(hBoth, ".resido", "data"),
+        "existing ~/.resido/data takes priority over host probe dirs");
 
-    // 2f) Whitespace homeDir falls back cleanly to os.homedir()
-    ok(defaultDataRoot("   ") === defaultDataRoot(os.homedir()),
-      "whitespace-only homeDir trims and falls back to os.homedir()");
+      const hLegacyDb = path.join(tmpRoot, "legacy-db-wins");
+      fs.mkdirSync(path.join(hLegacyDb, ".resido", "data"), { recursive: true });
+      fs.mkdirSync(path.join(hLegacyDb, ".alt-host", "resido", "data"), { recursive: true });
+      fs.mkdirSync(path.join(hLegacyDb, ".alt-host", "legacy", "data"), { recursive: true });
+      fs.writeFileSync(path.join(hLegacyDb, ".alt-host", "legacy", "data", "ledger.db"), "");
+      ok(defaultDataRoot(hLegacyDb) === path.join(hLegacyDb, ".alt-host", "legacy", "data"),
+        "existing legacy DB file takes priority over empty ~/.resido/data dir");
+
+      ok(defaultDataRoot("   ") === defaultDataRoot(os.homedir()),
+        "whitespace-only homeDir trims and falls back to os.homedir()");
+    } finally {
+      disposeProbe();
+      clearDataRootCache();
+    }
+    ok(defaultDataRoot(hHostDir) === path.join(hHostDir, ".resido", "data"),
+      "disposing probe restores pure standalone ~/.resido/data default");
   } finally {
     fs.rmSync(tmpRoot, { recursive: true, force: true });
   }

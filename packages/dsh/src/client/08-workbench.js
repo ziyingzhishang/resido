@@ -471,6 +471,7 @@
     }
 
     const PLUGIN_DEF = {
+      name: "resido-workbench",
       inject: ["slots", "layout", "uiWorkspace"],
       apply(ctx) {
         const cleanups = [];
@@ -635,10 +636,17 @@
           }),
         }, SessionLedgerView);
 
-        return () => {
-          for (const fn of cleanups) { try { fn(); } catch {} }
+        let disposed = false;
+        const disposeAll = () => {
+          if (disposed) return;
+          disposed = true;
+          for (const fn of cleanups) { try { fn(); } catch (_err) { void _err; } }
           cleanups.length = 0;
         };
+        if (typeof ctx.effect === "function") {
+          ctx.effect(() => disposeAll, "resido:workbench");
+        }
+        return disposeAll;
       },
       __i18n: {
         supported: CL_SUPPORTED_LOCALES,

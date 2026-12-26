@@ -1,12 +1,11 @@
-/** core/paths.js — WI-198 ② / Resido 独立仓库与 npm 适配：数据根解析。
+/**
+ * @resido/core/paths — Host-agnostic data-root resolver (zero DSH/Claude coupling).
  *
- * 优先级：
- *   1. $RESIDO_DATA 或 $CL_DATA 环境变量
- *   2. <bridgeDir>/.data-root 指针文件（若 bridgeDir 与指针存在）
- *   3. <bridgeDir>/data（仅当 bridgeDir 目录在磁盘真实存在，兼容单测 tmpDir 与旧工作区）
- *   4. 默认用户数据根：非 DSH 环境落入 ~/.resido/data，既有 DSH 存量库无损沿用 ~/.dsh/resido/data 或 ~/.dsh/contextledger/data
- *
- * 纯只读解析，缺失/损坏一律 fail-soft 回落（绝不阻断插件）。
+ * Priority:
+ *   1. $RESIDO_DATA or $CL_DATA environment variable
+ *   2. <bridgeDir>/.data-root pointer file (when present)
+ *   3. <bridgeDir>/data (only when bridgeDir exists on disk)
+ *   4. Default standalone root: ~/.resido/data (with optional host-registered legacy probes)
  */
 import fs from "node:fs";
 import os from "node:os";
@@ -14,43 +13,86 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 const _HERE = path.dirname(fileURLToPath(import.meta.url));
+const _dataRootProbes = new Set();
+const _dataRootCache = new Map();
+const DATA_ROOT_CACHE_TTL_MS = 2000;
+const DATA_ROOT_CACHE_MAX = 64;
 
-/** 解析当前 DSH 宿主根目录：优先尊重 $DSH_HOME 隔离目录，未设置时回落 ~/.dsh。 */
-export function resolveDshHome(env = process.env, homeDir = os.homedir()) {
-  const fromEnv = env && env.DSH_HOME && String(env.DSH_HOME).trim();
-  if (fromEnv) return path.resolve(fromEnv);
-  const home = String(homeDir ?? "").trim() || os.homedir();
-  return path.join(home, ".dsh");
+/** Clear the bounded resolveDataRoot cache. */
+export function clearDataRootCache() {
+  _dataRootCache.clear();
 }
 
-/** 默认用户数据根（DB 文件优先 + 宿主无关优先 + DSH 存量 100% 零迁移兼容）：
- *   1. DB 文件优先：~/.resido/data/resido.db → <DSH_HOME>/resido/data/resido.db → <DSH_HOME>/contextledger/data/ledger.db（防止空目录遮蔽存量旧库）
- *   2. 目录次之：~/.resido/data → <DSH_HOME>/resido/data → <DSH_HOME>/contextledger/data → <DSH_HOME>（落 <DSH_HOME>/resido/data）
- *   3. 全新非 DSH 环境：~/.resido/data（绝不凭空创建 ~/.dsh）
+/**
+ * Register a host-specific data-root discovery probe.
+ * Probe signature: `(homeDir, env) => ({ dbFiles?: Array<{ dir, dbFile }>, dirs?: string[], fallbackDir?: string | null, cacheKey?: string }) | null`
+ * Returns a disposer function that removes the probe and clears the path cache.
+ */
+export function registerDataRootProbe(probeFn) {
+  if (typeof probeFn !== "function") {
+    throw new TypeError("registerDataRootProbe expects a function");
+  }
+  _dataRootProbes.add(probeFn);
+  _dataRootCache.clear();
+  return () => {
+    _dataRootProbes.delete(probeFn);
+    _dataRootCache.clear();
+  };
+}
+
+/**
+ * Resolve the default user data root (DB-file priority, standalone-first `~/.resido/data`).
+ * Host adapters may register optional probes via `registerDataRootProbe` for zero-migration discovery.
  */
 export function defaultDataRoot(homeDir = os.homedir(), env = process.env) {
   const home = String(homeDir ?? "").trim() || os.homedir();
   const standaloneRoot = path.join(home, ".resido", "data");
-  const dshDir = (homeDir !== os.homedir())
-    ? path.join(home, ".dsh")
-    : resolveDshHome(env, home);
-  const dshResidoRoot = path.join(dshDir, "resido", "data");
-  const dshLegacyRoot = path.join(dshDir, "contextledger", "data");
+  const dbFiles = [];
+  const dirRoots = [];
+  let fallbackDir = null;
+
+  for (const probe of _dataRootProbes) {
+    try {
+      const res = probe(home, env);
+      if (!res || typeof res !== "object") continue;
+      if (Array.isArray(res.dbFiles)) {
+        for (const item of res.dbFiles) {
+          if (item && item.dir && item.dbFile) dbFiles.push(item);
+        }
+      }
+      if (Array.isArray(res.dirs)) {
+        for (const d of res.dirs) {
+          if (d) dirRoots.push(String(d));
+        }
+      }
+      if (!fallbackDir && typeof res.fallbackDir === "string" && res.fallbackDir.trim()) {
+        fallbackDir = res.fallbackDir;
+      }
+    } catch (_err) {
+      void _err;
+    }
+  }
+
   try {
-    // 1) 优先按真实 SQLite 数据库文件存在性判定，避免空目录或仅含配置文件的目录遮蔽存量旧库
+    // 1) Prefer real SQLite database files so empty dirs never shadow existing user data
     if (fs.existsSync(path.join(standaloneRoot, "resido.db"))) return standaloneRoot;
-    if (fs.existsSync(path.join(dshResidoRoot, "resido.db"))) return dshResidoRoot;
-    if (fs.existsSync(path.join(dshLegacyRoot, "ledger.db"))) return dshLegacyRoot;
-    // 2) 均尚无库文件时按既有目录回落
+    for (const item of dbFiles) {
+      if (fs.existsSync(path.join(item.dir, item.dbFile))) return item.dir;
+    }
+    // 2) Fall back to existing directories
     if (fs.existsSync(standaloneRoot)) return standaloneRoot;
-    if (fs.existsSync(dshResidoRoot)) return dshResidoRoot;
-    if (fs.existsSync(dshLegacyRoot)) return dshLegacyRoot;
-    if (fs.existsSync(dshDir)) return dshResidoRoot;
-  } catch { /* ignore */ }
+    for (const d of dirRoots) {
+      if (fs.existsSync(d)) return d;
+    }
+    // 3) Host-provided default for fresh host installs (e.g., ~/.dsh exists)
+    if (fallbackDir) return fallbackDir;
+  } catch (_err) {
+    void _err;
+  }
   return standaloneRoot;
 }
 
-/** 默认 bridgeDir 推导：优先 $RESIDO_BRIDGE_DIR / $CL_BRIDGE_DIR，否则按当前包目录相对定位 contextledger-bridge（零硬编码个人路径）。 */
+/** Default bridgeDir derivation from $RESIDO_BRIDGE_DIR / $CL_BRIDGE_DIR or relative package fallback. */
 export function defaultBridgeDir(env = process.env) {
   if (env && (env.RESIDO_BRIDGE_DIR || env.CL_BRIDGE_DIR)) {
     return path.resolve(String(env.RESIDO_BRIDGE_DIR || env.CL_BRIDGE_DIR));
@@ -58,23 +100,31 @@ export function defaultBridgeDir(env = process.env) {
   return path.resolve(_HERE, "..", "..", "..", "contextledger-bridge");
 }
 
-/** 规范化：真解（含 macOS /var→/private/var），不存在则递归解析最近的存在祖先。 */
 function canonical(p) {
-  try { return fs.realpathSync(p); } catch { /* 目标可能尚未创建 */ }
+  try { return fs.realpathSync(p); } catch (_err) { void _err; }
   const parent = path.dirname(p);
   if (parent === p) return p;
   return path.join(canonical(parent), path.basename(p));
 }
 
-const _dataRootCache = new Map();
-const DATA_ROOT_CACHE_TTL_MS = 2000;
-const DATA_ROOT_CACHE_MAX = 64;
+function buildProbeCacheKey(env) {
+  const parts = [];
+  for (const probe of _dataRootProbes) {
+    try {
+      const res = probe(os.homedir(), env);
+      if (res && typeof res.cacheKey === "string") parts.push(res.cacheKey);
+    } catch (_err) {
+      void _err;
+    }
+  }
+  return parts.join("|");
+}
 
-/** 解析数据根（绝对路径，带 2s 有界缓存避免热路径每次触发几十次 existsSync/realpathSync）。 */
+/** Resolve the absolute data root with a 2s bounded cache to avoid hot-path stat storms. */
 export function resolveDataRoot(bridgeDir, env = process.env) {
   const fromEnv = env && (env.RESIDO_DATA || env.CL_DATA);
-  const dshEnv = env && env.DSH_HOME ? String(env.DSH_HOME) : "";
-  const cacheKey = `${bridgeDir || ""}\0${fromEnv || ""}\0${dshEnv}`;
+  const probeKey = buildProbeCacheKey(env);
+  const cacheKey = `${bridgeDir || ""}\0${fromEnv || ""}\0${probeKey}`;
   const nowMs = Date.now();
   const cached = _dataRootCache.get(cacheKey);
   if (cached && (nowMs - cached.ts) < DATA_ROOT_CACHE_TTL_MS) {
@@ -91,13 +141,17 @@ export function resolveDataRoot(bridgeDir, env = process.env) {
           const raw = fs.readFileSync(ptr, "utf8").trim();
           if (raw) resolved = canonical(path.resolve(path.isAbsolute(raw) ? raw : path.join(bridgeDir, raw)));
         }
-      } catch { /* 指针不可读 → 回落 */ }
+      } catch (_err) {
+        void _err;
+      }
       if (!resolved) {
         try {
           if (fs.existsSync(bridgeDir)) {
             resolved = canonical(path.join(bridgeDir, "data"));
           }
-        } catch { /* ignore */ }
+        } catch (_err) {
+          void _err;
+        }
       }
     }
     if (!resolved) resolved = canonical(defaultDataRoot(os.homedir(), env));
@@ -110,17 +164,19 @@ export function resolveDataRoot(bridgeDir, env = process.env) {
   return resolved;
 }
 
-/** 数据根下的路径拼接：dataPath(bridgeDir, "watch", "x.json")。 */
+/** Join paths under the resolved data root. */
 export function dataPath(bridgeDir, ...parts) {
   return path.join(resolveDataRoot(bridgeDir), ...parts);
 }
 
-/** 审计日志路径：bridgeDir 存在时写 <bridgeDir>/audit.jsonl（兼容单测/旧布局），否则落入数据根 audit.jsonl。 */
+/** Audit log path: <bridgeDir>/audit.jsonl when bridgeDir exists, otherwise <dataRoot>/audit.jsonl. */
 export function auditLogPath(bridgeDir, env = process.env) {
   if (bridgeDir) {
     try {
       if (fs.existsSync(bridgeDir)) return path.join(bridgeDir, "audit.jsonl");
-    } catch { /* ignore */ }
+    } catch (_err) {
+      void _err;
+    }
   }
   return path.join(resolveDataRoot(bridgeDir, env), "audit.jsonl");
 }

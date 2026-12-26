@@ -40,6 +40,7 @@ import { createDistillPipeline } from "./distill_pipeline.js";
 import { createPreDistiller } from "./distill_predistill.js";
 import { createAdoptAndRollback } from "./distill_adopt.js";
 
+import { createCompatPressureFn } from "./dsh_token_meter.js";
 export {
   readTriggerConfig, writeTriggerConfig, evaluateSnrTrigger, evaluateSubTurnTrigger,
   measureSpanSnr, restoreFromTailBackup, DEFAULT_STORAGE_CONFIG, readStorageConfig,
@@ -310,7 +311,7 @@ export function collectSnapshot(session, event, official, pressureFn) {
         contextWindow = tmWindow > 0 ? tmWindow : null;
         if (tmPressure > 0) {
           pressureTokens = tmPressure;
-          basis = "tokenMeter";
+          basis = p.basis === "tokenMeter-measure" ? "tokenMeter-measure" : "tokenMeter";
         } else if (usageSnap.found && usageSnap.totalTokens > 0) {
           pressureTokens = usageSnap.totalTokens;
           basis = "session-usage";
@@ -401,11 +402,7 @@ export function readCadenceConfig(bridgeDir) {
   };
 }
 
-/**
- * 创建 B 路改写器。opts 全部可注入（测试桩），缺省=真实实现。
- * opts: { bridgeDir, config, runClFn, gateStateFn, sessionGateFn, defer,
- *         sessionFileFn, auditFn, log }
- */
+/** 创建 B 路改写器。opts 全部可注入（测试桩），缺省=真实实现。 */
 export function createDistiller(opts) {
   const {
     bridgeDir,
@@ -414,7 +411,8 @@ export function createDistiller(opts) {
     sessionGateFn = sessionGateCheck,
     defer = (fn) => setTimeout(fn, 0),
     sessionFileFn = defaultSessionFile,
-    pressureFn = null,
+    pressureFn: _rawPressureFn = null,
+    tokenMeterPort = null,
     llm = null,                   // DSH ctx.llm，供主动换页与预蒸馏做结构化 LLM 蒸馏
     llmDistillFn = null,          // 测试可注入替身（缺省走 llm_distill.distillWithLlm）
     store = null,                 // v2 SQLite 存储实例（唯一生产引擎，零 Python 子进程）
@@ -424,6 +422,7 @@ export function createDistiller(opts) {
     auditFn = null,
     log = () => {},
   } = opts || {};
+  const pressureFn = _rawPressureFn || (tokenMeterPort?.isAvailable?.() ? createCompatPressureFn(tokenMeterPort) : null);
 
   let _lazyStore = null;
   const isV2Mode = () => true;

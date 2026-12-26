@@ -16,6 +16,7 @@ import {
   PULSE_WINDOW_8H_MS,
   createLivePulseCollector,
 } from "./v2_pulse.js";
+import { createCompatPressureFn } from "./dsh_token_meter.js";
 import { registerV2SessionRoutes } from "./v2_api_sessions.js";
 import { registerV2MemoryRoutes } from "./v2_api_memories.js";
 import { registerV2SettingsRoutes } from "./v2_api_settings.js";
@@ -69,7 +70,8 @@ export function registerV2Routes(ctx, opts) {
     store,
     distillerRef = () => null,
     gateRef = () => null,
-    pressureFn = null,
+    tokenMeterPort = null,
+    pressureFn: _rawPressureFn = null,
     readSessionTitle = () => "",
     mustKeepFn = readMustKeep,
     hostInstructionsFn = readHostInstructions,
@@ -80,8 +82,9 @@ export function registerV2Routes(ctx, opts) {
     enablePulseTimer = true,
   } = opts || {};
 
+  const pressureFn = _rawPressureFn || (tokenMeterPort?.isAvailable?.() ? createCompatPressureFn(tokenMeterPort) : null);
   const ownsPulse = !pulseCollector;
-  const pulse = pulseCollector || createLivePulseCollector({ bridgeDir, pressureFn, store });
+  const pulse = pulseCollector || createLivePulseCollector({ bridgeDir, tokenMeterPort, pressureFn, store });
 
   const resolveCwdForSid = (targetSid) => {
     const clean = String(targetSid || "").trim();

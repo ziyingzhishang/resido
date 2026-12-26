@@ -18,6 +18,7 @@ import {
   looksLikeHardConstraint,
 } from "@resido/core/store";
 import { defaultDataRoot } from "@resido/core/paths";
+import "./legacy_paths.mjs";
 import {
   renderWorkingSet,
   normalizeSlotName,
@@ -61,9 +62,7 @@ export const MCP_VERSION = (() => {
 
 export const DEFAULT_DB_PATH = (() => {
   const legacyMcpDb = path.join(os.homedir(), ".resido", "resido.db");
-  try {
-    if (fs.existsSync(legacyMcpDb)) return legacyMcpDb;
-  } catch { /* ignore */ }
+  try { if (fs.existsSync(legacyMcpDb)) return legacyMcpDb; } catch (_err) { void _err; }
   return resolveDefaultDbPath(defaultDataRoot());
 })();
 

@@ -302,3 +302,4 @@ export function formatEventTextWithMedia(ev: unknown, opts?: Record<string, unkn
 export function defaultDataRoot(homeDir?: string): string;
 export function resolveDataRoot(bridgeDir?: string | null, env?: Record<string, string | undefined>): string;
 export function defaultBridgeDir(env?: Record<string, string | undefined>): string;
+export * from "./ports.d.ts";

@@ -8,6 +8,7 @@ import {
   classifyContextHealthBand,
 } from "./snr.js";
 import { isRealUserEvent, isCheckpointEvent, isInternalSystemSession } from "./compact.js";
+import { createCompatPressureFn } from "./dsh_token_meter.js";
 
 export function liveSessionsList(ctx) {
   try {
@@ -84,7 +85,7 @@ export function inspectLiveSession(session, pressureFn) {
       const p = pressureFn(session) || {};
       if (Number(p.pressureTokens) > 0) {
         pressureTokens = Number(p.pressureTokens);
-        pressureBasis = "tokenMeter";
+        pressureBasis = typeof p.basis === "string" && p.basis ? p.basis : "tokenMeter";
       }
       if (Number(p.contextWindow) > 0) contextWindow = Number(p.contextWindow);
     } catch { /* ignore */ }
@@ -123,7 +124,8 @@ export function isMainLiveSession(session) {
 
 /** 采集单个内存活会话的压力/SNR 快照并 UPSERT 进 SQLite session_snapshots（fail-soft）。 */
 export function captureSessionSnapshot(session, opts = {}) {
-  const { store, bridgeDir, pressureFn = null, trigCfg = null } = opts || {};
+  const { store, bridgeDir, tokenMeterPort = null, pressureFn: _rawPressureFn = null, trigCfg = null } = opts || {};
+  const pressureFn = _rawPressureFn || (tokenMeterPort?.isAvailable?.() ? createCompatPressureFn(tokenMeterPort) : null);
   if (!session || !isMainLiveSession(session)) return null;
   const info = inspectLiveSession(session, pressureFn);
   if (!info || !info.sessionId) return null;
@@ -200,7 +202,7 @@ export const PULSE_WINDOW_8H_MS = 8 * 3600 * 1000;
  */
 export function createLivePulseCollector(opts = {}) {
   const bridgeDir = opts.bridgeDir || "";
-  const pressureFn = opts.pressureFn || null;
+  const pressureFn = opts.pressureFn || (opts.tokenMeterPort?.isAvailable?.() ? createCompatPressureFn(opts.tokenMeterPort) : null);
   let storeRef = opts.store || null;
   const globalPoints = [];
   const sessionMap = new Map();

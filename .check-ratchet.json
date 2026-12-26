@@ -26,9 +26,5 @@
     "packages/dsh/src/client/07-settings.js": 1,
     "packages/dsh/src/client/08-workbench.js": 1
   },
-  "coreDshCouplingAllowlist": [
-    "packages/core/src/paths.js",
-    "packages/core/src/mustkeep.js",
-    "packages/core/src/compact.js"
-  ]
+  "coreDshCouplingAllowlist": []
 }

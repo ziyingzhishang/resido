@@ -1,6 +1,6 @@
 # Resido bundle 层：宿主开关入口（插件页可见/可切换）。
 # 开关语义：插件 enabled → 治理总闸开（写 gate=on）；disabled → dispose → gate=off。
-# core 工具子插件由 @local/superagent-mode 的 preset 挂载（见其 cordis.patch.yml）。
+# resido_* 工具与生命周期 hook 由 @resido/dsh 主入口通过 Cordis effect 自动注册与清理。
 - insert:
     - id: resido
       name: '@resido/dsh'
