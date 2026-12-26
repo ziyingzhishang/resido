@@ -286,6 +286,30 @@ function checkArchitectureAndRatchet() {
     if (!/\bctx\.effect\s*\(/.test(idxSrc)) {
       issues.push("[G8 dsh-lifecycle] packages/dsh/index.js must register cleanup via ctx.effect()");
     }
+    if (idxSrc.includes("session_projcache")) {
+      issues.push("[G8 dsh-session-context] packages/dsh/index.js must not read session_projcache directly (use lib/dsh_session_context.js)");
+    }
+  }
+  const corePkgPath = path.join(ROOT, "packages", "core", "package.json");
+  const coreToolsPath = path.join(ROOT, "packages", "core", "src", "tools.js");
+  if (fs.existsSync(corePkgPath)) {
+    const corePkg = JSON.parse(fs.readFileSync(corePkgPath, "utf8"));
+    if (corePkg?.exports?.["./tools"]?.default !== "./src/tools.js" || !fs.existsSync(coreToolsPath)) {
+      issues.push("[G8 core-tools] @resido/core must export ./tools pointing to existing ./src/tools.js");
+    }
+  }
+  const dshToolsPath = path.join(ROOT, "packages", "dsh", "core", "tools.js");
+  if (fs.existsSync(dshToolsPath)) {
+    const dshToolsSrc = stripComments(fs.readFileSync(dshToolsPath, "utf8"));
+    if (!dshToolsSrc.includes("@resido/core/tools")) {
+      issues.push("[G8 dsh-tools] packages/dsh/core/tools.js must reuse @resido/core/tools");
+    }
+    if (!dshToolsSrc.includes("TOOL_OUTPUT_SCHEMAS")) {
+      issues.push("[G8 dsh-tools] packages/dsh/core/tools.js must use structured TOOL_OUTPUT_SCHEMAS");
+    }
+    if (!dshToolsSrc.includes("presentCall") || !dshToolsSrc.includes("presentResult")) {
+      issues.push("[G8 dsh-tools] packages/dsh/core/tools.js must define presentCall and presentResult");
+    }
   }
 
   return { issues, prodCount: prodFiles.length, totalEmptyCatches };

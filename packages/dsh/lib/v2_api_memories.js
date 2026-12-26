@@ -14,7 +14,7 @@ import { liveSessionsList, getLiveSession } from "./v2_pulse.js";
 export function registerV2MemoryRoutes(deps) {
   const {
     ctx, reg, json, bridgeDir, config, store, distillerRef, resolveCwdForSid,
-    sessionsRoot, cockpitCache,
+    sessionsRoot, getSessionQuery = () => null, cockpitCache,
   } = deps;
 
   async function syncCurationToLiveSessions({ primarySessionId = "", scopes = [], projectKeys = [] } = {}) {
@@ -301,6 +301,27 @@ export function registerV2MemoryRoutes(deps) {
             return path.join(canonicalPath(parent), path.basename(abs));
           };
           const allowedRoot = canonicalPath(allowedRootRaw);
+          const sq = getSessionQuery();
+          let resolvedFile = "";
+          if (!filePath && sid && sq && typeof sq.readSession === "function") {
+            const llm = ctx && (ctx.llm ?? (typeof ctx.get === "function" && ctx.get("llm")));
+            const res = await adoptColdSessionFile({
+              filePath: undefined,
+              sessionId: sid,
+              sessionQuery: sq,
+              store,
+              llm,
+              bridgeDir,
+              config,
+              promoteProject: body && body.promoteProject !== undefined ? !!body.promoteProject : true,
+              dryRun: !!(body && body.dryRun),
+            });
+            cockpitCache.clear();
+            return json({
+              ...res,
+              dbStats: store.stats(),
+            });
+          }
           if (!filePath && sid) {
             const cands = discoverColdSessions({ sessionsRoot, store: null, limit: 200 });
             const hit = cands.find((c) => c.sessionId === sid);
@@ -310,7 +331,7 @@ export function registerV2MemoryRoutes(deps) {
             return json({ ok: false, error: "未找到指定的历史会话文件: " + (sid || "(空)") }, 404);
           }
           // 路径围栏（先于存在性探测执行，且对不存在路径递归规范化祖先软链，杜绝跨目录探测与 macOS /var→/private/var 误判）
-          const resolvedFile = canonicalPath(filePath);
+          resolvedFile = canonicalPath(filePath);
           if (!resolvedFile.startsWith(allowedRoot + path.sep)) {
             return json({ ok: false, error: "会话文件路径越界，拒绝读取" }, 403);
           }
@@ -321,6 +342,7 @@ export function registerV2MemoryRoutes(deps) {
           const res = await adoptColdSessionFile({
             filePath: resolvedFile,
             sessionId: sid || undefined,
+            sessionQuery: sq,
             store,
             llm,
             bridgeDir,

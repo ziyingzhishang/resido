@@ -15,6 +15,7 @@ import { resolveDshHome } from "../core/paths.js";
 import { isRealUserEvent, isCheckpointEvent, isInternalSystemSession, SUMMARY_OPEN_TAG, SUMMARY_CLOSE_TAG } from "./compact.js";
 import { distillWithLlm } from "./llm_distill.js";
 import { looksLikeHardConstraint, memorySimilarity } from "./store.js";
+import { listColdSessionsNative, readSessionEventsNative } from "./dsh_session_context.js";
 
 function findZstdBin() {
   for (const cand of ["/opt/homebrew/bin/zstd", "/usr/local/bin/zstd", "/usr/bin/zstd", "zstd"]) {
@@ -102,8 +103,18 @@ export function discoverColdSessions(opts = {}) {
   return top;
 }
 
-/** 创建冷会话行级解析累加器（供同步与异步流式读取共用，零重复代码）。 */
-function createDigestAccumulator(maxEvents) {
+/** 异步优先经官方 `ctx.sessionQuery` 发现冷会话（零扫盘/零解压），缺失时回退磁盘扫描。 */
+export async function discoverColdSessionsAsync(opts = {}) {
+  const { sessionQuery = null, knownSessionIds = [], limit = 20 } = opts || {};
+  if (sessionQuery && typeof sessionQuery.listSessions === "function") {
+    const native = await listColdSessionsNative({ sessionQuery, knownSessionIds, limit });
+    if (Array.isArray(native)) return native;
+  }
+  return discoverColdSessions(opts);
+}
+
+/** 创建冷会话行级解析累加器（供同步、异步流式与 sessionQuery 事件数组读取共用，零重复代码）。 */
+function createDigestAccumulator(maxEvents, initialCwd = null) {
   const eventMap = new Map();
   const keptSeqs = [];
   const priorSummaries = [];
@@ -112,12 +123,10 @@ function createDigestAccumulator(maxEvents) {
   let totalEvents = 0;
   let realTurns = 0;
   let toolResults = 0;
-  let sessionCwd = null;
+  let sessionCwd = (typeof initialCwd === "string" && initialCwd.trim()) ? initialCwd.trim() : null;
 
-  function pushLine(line) {
-    if (!line || !line.trim()) return true;
-    let ev;
-    try { ev = JSON.parse(line); } catch { return true; }
+  function pushEvent(ev) {
+    if (!ev || typeof ev !== "object") return true;
     totalEvents += 1;
     if (totalEvents > maxEvents) return false;
     if (!sessionCwd) {
@@ -160,6 +169,13 @@ function createDigestAccumulator(maxEvents) {
     return true;
   }
 
+  function pushLine(line) {
+    if (!line || !line.trim()) return true;
+    let ev;
+    try { ev = JSON.parse(line); } catch (_err) { void _err; return true; }
+    return pushEvent(ev);
+  }
+
   function finish() {
     return {
       ok: true,
@@ -175,13 +191,33 @@ function createDigestAccumulator(maxEvents) {
     };
   }
 
-  return { pushLine, finish };
+  return { pushEvent, pushLine, finish };
 }
 
-/** 异步流式只读解压并解析单个冷会话文件（绝不阻塞 DSH Node 主事件循环，无 128MB 整串峰值内存）。 */
+/** 从事件数组直接构建冷会话摘要（供 `ctx.sessionQuery.readSession()` 零 zstd 复用）。 */
+export function buildDigestFromEvents(events, opts = {}) {
+  const maxEvents = Math.max(100, Number(opts.maxEvents) || 40000);
+  const acc = createDigestAccumulator(maxEvents, opts.cwd || null);
+  for (const ev of (Array.isArray(events) ? events : [])) {
+    if (!acc.pushEvent(ev)) break;
+  }
+  return acc.finish();
+}
+
+/** 异步流式只读读取单个冷会话：优先走 `ctx.sessionQuery`（零 zstd 子进程），缺失时回退文件流式解压。 */
 export async function readColdSessionDigestAsync(filePath, opts = {}) {
   const maxEvents = Math.max(100, Number(opts.maxEvents) || 40000);
   const timeoutMs = Math.max(3000, Number(opts.timeoutMs) || 30000);
+  if (opts && opts.sessionQuery && opts.sessionId) {
+    const native = await readSessionEventsNative({
+      sessionQuery: opts.sessionQuery,
+      sessionId: opts.sessionId,
+      maxEvents,
+    });
+    if (native && Array.isArray(native.events)) {
+      return buildDigestFromEvents(native.events, { maxEvents, cwd: native.cwd || null });
+    }
+  }
   if (!filePath || !fs.existsSync(filePath)) {
     throw new Error("冷会话文件不存在: " + filePath);
   }
@@ -316,8 +352,12 @@ export async function adoptColdSessionFile(opts) {
   } = opts || {};
 
   const t0 = Date.now();
-  const sid = String(sessionId || path.basename(path.dirname(path.resolve(String(filePath || "")))));
-  const digest = await readColdSessionDigestAsync(filePath, { maxEvents });
+  const sid = String(sessionId || (filePath ? path.basename(path.dirname(path.resolve(String(filePath)))) : ""));
+  const digest = await readColdSessionDigestAsync(filePath, {
+    maxEvents,
+    sessionQuery: opts.sessionQuery || null,
+    sessionId: sid || undefined,
+  });
   if (!digest.keptSeqs.length && !digest.priorSummaries.length) {
     return { ok: false, sessionId: sid, reason: "empty-cold-session", totalEvents: digest.totalEvents, realTurns: digest.realTurns };
   }
@@ -467,6 +507,8 @@ export async function adoptColdSessionFile(opts) {
 export default {
   defaultSessionsRoot,
   discoverColdSessions,
+  discoverColdSessionsAsync,
+  buildDigestFromEvents,
   readColdSessionDigest,
   readColdSessionDigestAsync,
   adoptColdSessionFile,

@@ -10,7 +10,7 @@
  */
 import fs from "node:fs";
 import path from "node:path";
-import { resolveDataRoot, defaultBridgeDir, auditLogPath, resolveDshHome } from "./core/paths.js";
+import { resolveDataRoot, defaultBridgeDir, auditLogPath } from "./core/paths.js";
 import { createDistiller, writeStatus, effectiveSwitch } from "./lib/distill.js";
 import { createGate } from "./lib/gate.js";
 import { effectiveV2Switch, openStore } from "./lib/store.js";
@@ -18,12 +18,17 @@ import { registerV2Routes, captureSessionSnapshot, createLivePulseCollector } fr
 import { createPushRecall } from "./lib/recall.js";
 import { createIntraTurnPruner } from "./lib/pruner.js";
 import { createSubagentGovernor } from "./lib/subagent.js";
-import { resolveSessionCwdFromProjCache, setDefaultMustKeepProvider, getDefaultMustKeepProvider } from "./lib/mustkeep.js";
+import { setDefaultMustKeepProvider, getDefaultMustKeepProvider } from "./lib/mustkeep.js";
 import { createDshMustKeepProvider } from "./lib/dsh_mustkeep_provider.js";
+import { createDshSessionContextPort } from "./lib/dsh_session_context.js";
+import { registerDshLiveMemoryContext } from "./lib/dsh_system_context.js";
+import { createOverflowRecovery } from "./lib/dsh_overflow_recovery.js";
+import { registerResidoCommands } from "./lib/dsh_commands.js";
 import { createLiveMemorySync } from "./lib/live_sync.js";
 import { isCheckpointEvent, registerDshInternalSessionMatcher } from "./lib/compact.js";
 import { createDshTokenMeterPort, createCompatPressureFn } from "./lib/dsh_token_meter.js";
 import { registerTools } from "./core/tools.js";
+import { readMustKeep } from "./lib/mustkeep.js";
 
 export const name = "resido";
 export const inject = ["connection", "sessions"];
@@ -75,42 +80,13 @@ export const Config = Object.freeze({
   }),
 });
 
-/** 会话标题（只读）：取 DSH 宿主投影缓存 record.rows.title.val（mtime+size 记忆缓存，fail-soft）。 */
-const _titleCache = new Map();
-const TITLE_MAX_BYTES = 1.5 * 1024 * 1024;
-function titleDir() {
-  if (process.env.RESIDO_TITLE_DIR || process.env.CL_TITLE_DIR) {
-    return process.env.RESIDO_TITLE_DIR || process.env.CL_TITLE_DIR;
-  }
-  try { return path.join(resolveDshHome(), "storages", "session_projcache", "sessions"); }
-  catch { return ""; }
-}
-function readSessionTitle(sid) {
-  const dir = titleDir();
-  if (!dir || !sid) return "";
-  const sidStr = String(sid).trim();
-  if (!sidStr || sidStr.includes("/") || sidStr.includes("\\") || sidStr.includes("..") || sidStr.includes("\0")) {
-    return "";
-  }
-  const baseDir = path.resolve(dir);
-  const f = path.resolve(baseDir, sidStr + ".json");
-  if (!f.startsWith(baseDir + path.sep)) return "";
+function getOptionalService(ctx, name) {
   try {
-    const st = fs.statSync(f);
-    if (st.size > TITLE_MAX_BYTES) return "";
-    const hit = _titleCache.get(f);
-    if (hit && hit.mtimeMs === st.mtimeMs && hit.size === st.size) return hit.title;
-    const j = JSON.parse(fs.readFileSync(f, "utf8"));
-    const val = (((j || {}).record || {}).rows || {}).title;
-    const t = String((val && val.val) || "").replace(/\s+/g, " ").trim();
-    const title = t.length > 80 ? t.slice(0, 80) + "…" : t;
-    if (_titleCache.size >= 512 && !_titleCache.has(f)) {
-      const oldest = _titleCache.keys().next().value;
-      if (oldest !== undefined) _titleCache.delete(oldest);
-    }
-    _titleCache.set(f, { mtimeMs: st.mtimeMs, size: st.size, title });
-    return title;
-  } catch { return ""; }
+    return ctx && (ctx[name] ?? (typeof ctx.get === "function" ? ctx.get(name) : null)) || null;
+  } catch (_err) {
+    void _err;
+    return null;
+  }
 }
 
 let _activeApplyToken = 0;
@@ -156,28 +132,31 @@ export function apply(ctx, config) {
     ctx.logger?.warn?.("resido: v2 SQLite store open failed: %s", e);
   }
 
-  /** 链式反查会话真实工作区 cwd（ctx.sessions 内存 → SQLite project_key → 1KB projCache 头部读取）。 */
-  const resolveSessionCwd = (targetSid) => {
-    const clean = String(targetSid || "").trim();
-    if (!clean) return "";
-    try {
-      const svc = ctx.sessions ?? (ctx.get && ctx.get("sessions"));
-      if (svc) {
-        const s = typeof svc.get === "function" ? svc.get(clean)
-          : (typeof svc.find === "function" ? svc.find(clean) : null);
-        const c = (s && s.header && s.header.cwd) || (s && s.cwd) || "";
-        if (c) return String(c);
-      }
-    } catch { /* ignore */ }
-    if (sharedStore && typeof sharedStore.getSessionProjectKey === "function") {
-      const sc = sharedStore.getSessionProjectKey(clean);
-      if (sc) return sc;
-    }
-    return resolveSessionCwdFromProjCache(clean) || "";
-  };
+  const sessionsSvc = getOptionalService(ctx, "sessions");
+  const sessionQuerySvc = getOptionalService(ctx, "sessionQuery");
+  const sessionTitleSvc = getOptionalService(ctx, "sessionTitle");
+  const workingDirectorySvc = getOptionalService(ctx, "workingDirectory");
+  const goalSvc = getOptionalService(ctx, "goal");
+  const planModeSvc = getOptionalService(ctx, "planMode");
 
-  // Wave D: Register DSH MustKeepProvider into @resido/core/mustkeep
-  const dshMustKeepProvider = createDshMustKeepProvider({ resolveSessionCwd });
+  const sessionContextPort = createDshSessionContextPort({
+    sessions: sessionsSvc,
+    sessionQuery: sessionQuerySvc,
+    sessionTitle: sessionTitleSvc,
+    workingDirectory: workingDirectorySvc,
+    store: sharedStore,
+  });
+  const readSessionTitle = (sid) => sessionContextPort.getTitle(sid);
+  const resolveSessionCwd = (targetSid) => sessionContextPort.resolveSessionCwd(targetSid);
+
+  // Wave D + Wave 2: Register DSH MustKeepProvider (Tier 0 ctx.goal / ctx.planMode + superagent-mode)
+  const dshMustKeepProvider = createDshMustKeepProvider({
+    resolveSessionCwd,
+    workingDirectorySvc,
+    goalSvc,
+    planModeSvc,
+    sessionsSvc,
+  });
   setDefaultMustKeepProvider(dshMustKeepProvider);
   effects.push(() => {
     if (getDefaultMustKeepProvider() === dshMustKeepProvider) {
@@ -311,7 +290,8 @@ export function apply(ctx, config) {
     ctx.logger?.warn?.("resido: 守门检查器挂载失败（回退直通）: %s", e);
   }
 
-  // ---- 4. Push 自动召回（Page-In，step===1 + step 2..6 工具发现 + assistant/message 引用闭环）与人工修订即时下发 ----
+  // ---- 4. Push 自动召回（Page-In）与缓存安全动态记忆上下文（systemPrompt.context 主通道，pre-step 兜底）----
+  let liveSyncChannel = "pre-step";
   if (v2Enabled && sharedStore && typeof ctx.on === "function") {
     try {
       const pushRecall = createPushRecall({
@@ -325,21 +305,50 @@ export function apply(ctx, config) {
       const dRecallEvt = ctx.on("session/event",
         (session, event) => pushRecall.onSessionEvent(session, event),
         { global: true });
-      effects.push(() => { try { dRecallPre?.(); } catch {} try { dRecallEvt?.(); } catch {} });
+      effects.push(() => { try { dRecallPre?.(); } catch (_err) { void _err; } try { dRecallEvt?.(); } catch (_err) { void _err; } });
       ctx.logger?.info?.("resido: Push 自动召回已挂载（agent/pre-step + citation-tracker）");
 
-      const liveMemSync = createLiveMemorySync({
+      const sysCtxReg = registerDshLiveMemoryContext(ctx, {
         bridgeDir,
         store: sharedStore,
         log: (m) => ctx.logger?.info?.("resido: " + m),
       });
-      const dLiveSync = ctx.on("agent/pre-step",
-        (payload, next) => liveMemSync.middleware(payload, next),
-        { global: true });
-      effects.push(() => { try { dLiveSync?.(); } catch {} });
-      ctx.logger?.info?.("resido: 人工修订记忆即时下发通道已挂载（agent/pre-step memory-live）");
+      if (sysCtxReg.active) {
+        liveSyncChannel = sysCtxReg.channel;
+        effects.push(sysCtxReg.dispose);
+        ctx.logger?.info?.("resido: 人工修订记忆已挂载官方缓存安全通道（ctx.systemPrompt.context）");
+      } else {
+        const liveMemSync = createLiveMemorySync({
+          bridgeDir,
+          store: sharedStore,
+          log: (m) => ctx.logger?.info?.("resido: " + m),
+        });
+        const dLiveSync = ctx.on("agent/pre-step",
+          (payload, next) => liveMemSync.middleware(payload, next),
+          { global: true });
+        effects.push(() => { try { dLiveSync?.(); } catch (_err) { void _err; } });
+        ctx.logger?.info?.("resido: 人工修订记忆即时下发通道已回退至 agent/pre-step memory-live");
+      }
     } catch (e) {
       ctx.logger?.warn?.("resido: Push 自动召回挂载失败（回退直通）: %s", e);
+    }
+  }
+
+  // ---- 4a. 官方 agent/request-error 上下文溢出与 IMAGE_OFFLOAD_REQUIRED 自愈接缝 ----
+  if (v2Enabled && typeof ctx.on === "function") {
+    try {
+      const overflowRecovery = createOverflowRecovery({
+        bridgeDir,
+        distillerRef: () => distillerRef,
+        log: (m) => ctx.logger?.info?.("resido: " + m),
+      });
+      const dOverflow = ctx.on("agent/request-error",
+        (payload, next) => overflowRecovery.middleware(payload, next),
+        { global: true });
+      effects.push(() => { try { dOverflow?.(); } catch (_err) { void _err; } });
+      ctx.logger?.info?.("resido: 上下文溢出与大图卸载自愈接缝已挂载（agent/request-error）");
+    } catch (e) {
+      ctx.logger?.warn?.("resido: agent/request-error 自愈挂载失败（跳过）: %s", e);
     }
   }
 
@@ -386,6 +395,8 @@ export function apply(ctx, config) {
         pressureFn: sharedPressureFn,
         readSessionTitle,
         resolveSessionCwd,
+        sessionContextPort,
+        liveSyncChannel,
         sessionQuery: sessionQuerySvc,
         pulseCollector,
         enablePulseTimer: false,
@@ -425,9 +436,14 @@ export function apply(ctx, config) {
     }
   }
 
-  // ---- 6. 零配置自动注册 7 个 resido_* Agent 工具（共享 sharedStore 消除双 SQLite 连接）----
+  // ---- 6. 零配置自动注册 7 个 resido_* Agent 工具 + 原生 /resido 命令 ----
   try {
-    const toolCfg = sharedStore ? { ...(config || {}), store: sharedStore } : (config || {});
+    const toolCfg = {
+      ...(config || {}),
+      ...(sharedStore ? { store: sharedStore } : {}),
+      sessionContextPort,
+      sessionQuery: sessionQuerySvc,
+    };
     const mountTools = (scope) => {
       try {
         const dTools = registerTools(scope, toolCfg);
@@ -454,6 +470,21 @@ export function apply(ctx, config) {
     }
   } catch (e) {
     ctx.logger?.warn?.("resido: Agent 工具自动挂载跳过: %s", e);
+  }
+
+  try {
+    const dCmd = registerResidoCommands(ctx, {
+      bridgeDir,
+      store: sharedStore,
+      distillerRef: () => distillerRef,
+      sessionContextPort,
+      readMustKeep,
+      sessionsSvc,
+      log: (m) => ctx.logger?.info?.("resido: " + m),
+    });
+    if (typeof dCmd === "function") effects.push(dCmd);
+  } catch (e) {
+    ctx.logger?.warn?.("resido: /resido 命令注册跳过: %s", e);
   }
 
   let disposed = false;

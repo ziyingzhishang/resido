@@ -10,14 +10,16 @@ import { readHostInstructions } from "./host_instructions.js";
 import { reduceExecutionState, extractExecutionStateFromWorkingSet } from "./execution.js";
 import { readTriggerConfig, evaluateSnrTrigger, classifyContextHealthBand } from "./snr.js";
 import { readPrunerConfig } from "./pruner.js";
-import { discoverColdSessions } from "./cold_sessions.js";
+import { discoverColdSessionsAsync } from "./cold_sessions.js";
+import { readSessionEventsNative } from "./dsh_session_context.js";
 import { liveSessionsList, getLiveSession, inspectLiveSession, isMainLiveSession } from "./v2_pulse.js";
 
 export function registerV2SessionRoutes(deps) {
   const {
     ctx, reg, json, eventText, bridgeDir, config, store, gateRef, pressureFn,
     readSessionTitle, mustKeepFn, hostInstructionsFn, resolveCwdForSid,
-    sessionsRoot, queryHostSessions, readGateModeFile,
+    sessionsRoot, queryHostSessions, getSessionQuery = () => null,
+    sessionContextPort = null, liveSyncChannel = "pre-step", readGateModeFile,
   } = deps;
 
   // 1. GET /api/contextledger/v2/sessions
@@ -113,8 +115,18 @@ export function registerV2SessionRoutes(deps) {
           if (rankOf(a) !== rankOf(b)) return rankOf(b) - rankOf(a);
           return (b.lastActivityAt || 0) - (a.lastActivityAt || 0);
         });
+        if (sessionContextPort && typeof sessionContextPort.primeTitles === "function") {
+          const untitledIds = sessions.filter((s) => !s.title).map((s) => s.sessionId);
+          if (untitledIds.length > 0) {
+            await sessionContextPort.primeTitles(untitledIds);
+            for (const s of sessions) {
+              if (!s.title) s.title = readSessionTitle(s.sessionId) || "";
+            }
+          }
+        }
         const liveIds = sessions.filter((s) => s.live).map((s) => s.sessionId);
-        const coldSessions = discoverColdSessions({
+        const coldSessions = await discoverColdSessionsAsync({
+          sessionQuery: getSessionQuery(),
           sessionsRoot,
           knownSessionIds: [...byId.keys(), ...liveIds],
           readSessionTitle,
@@ -204,17 +216,23 @@ export function registerV2SessionRoutes(deps) {
           latestCurationAt > lastCkAt
           || memories.some((m) => m.userLocked && m.updatedAt > lastCkAt)
         ));
-        let liveSyncStatus = { hasCheckpoint: !!surfaceCp.hasCheckpoint, pendingLiveInjectCount: 0, revokedPending: false };
+        let liveSyncStatus = {
+          hasCheckpoint: !!surfaceCp.hasCheckpoint,
+          channel: liveSyncChannel || "pre-step",
+          pendingLiveInjectCount: 0,
+          revokedPending: false,
+        };
         if (liveSess && sid) {
           try {
             const patchEv = evaluateLiveMemoryPatch({ store, session: liveSess, sessionId: sid });
             liveSyncStatus = {
               hasCheckpoint: !!surfaceCp.hasCheckpoint,
+              channel: liveSyncChannel || "pre-step",
               pendingLiveInjectCount: patchEv.shouldInject ? patchEv.items.length : 0,
               revokedPending: !!(patchEv.shouldInject && patchEv.revoked),
               skipReason: patchEv.skipReason || null,
             };
-          } catch { /* fail-soft */ }
+          } catch (_err) { void _err; /* fail-soft */ }
         }
         let hostInstructions = null;
         try {
@@ -342,12 +360,12 @@ export function registerV2SessionRoutes(deps) {
   });
 
 
-  // 6. GET /api/contextledger/v2/source?sessionId=...&seqs=1,2,3 — 原文溯源（O(1) 内存读取）
+  // 6. GET /api/resido/v2/source?sessionId=...&seqs=1,2,3 — 原文溯源（内存优先，冷会话经 sessionQuery.readEvent）
   reg({
     path: "/api/resido/v2/source",
     methods: ["GET", "HEAD"],
     requestBody: "buffered",
-    fetch: (request) => {
+    fetch: async (request) => {
       try {
         const u = new URL(String((request && request.url) || ""), "http://local");
         const sid = String(u.searchParams.get("sessionId") || "").trim();
@@ -356,25 +374,36 @@ export function registerV2SessionRoutes(deps) {
           ? rawSeqs.split(",").map((x) => Number(x.trim())).filter((x) => Number.isFinite(x)).slice(0, 30)
           : [];
         const sess = getLiveSession(ctx, sid);
-        if (!sess) {
-          return json({ ok: true, live: false, items: [], note: "该会话当前未在内存中打开，打开该会话后即可直接查看原文片段。" });
-        }
-        const items = [];
-        for (const seq of seqs) {
-          let ev;
-          try { ev = sess.eventAt(seq); } catch { ev = null; }
-          if (!ev) continue;
+        const formatEventItem = (seq, ev) => {
           const role = ev.type === "user/message" ? "user"
             : ev.type === "assistant/message" ? "assistant"
             : ev.type === "tool/result" ? "tool" : ev.type;
           const txt = eventText(ev);
-          items.push({
+          return {
             seq,
             role,
             time: ev.time || null,
             text: txt.length > 2000 ? txt.slice(0, 1999) + "…" : txt,
             tokens: estimateWorksetTokens(txt),
-          });
+          };
+        };
+        if (!sess) {
+          const sq = getSessionQuery();
+          if (sq && sid && seqs.length > 0) {
+            const coldEvents = await readSessionEventsNative({ sessionQuery: sq, sessionId: sid, seqs });
+            if (Array.isArray(coldEvents) && coldEvents.length > 0) {
+              const items = coldEvents.map((ev) => formatEventItem(Number(ev.seq ?? 0), ev));
+              return json({ ok: true, live: false, fromSessionQuery: true, items });
+            }
+          }
+          return json({ ok: true, live: false, items: [], note: "该会话当前未在内存中打开，打开该会话后即可直接查看原文片段。" });
+        }
+        const items = [];
+        for (const seq of seqs) {
+          let ev;
+          try { ev = sess.eventAt(seq); } catch (_err) { void _err; ev = null; }
+          if (!ev) continue;
+          items.push(formatEventItem(seq, ev));
         }
         return json({ ok: true, live: true, items });
       } catch (e) {

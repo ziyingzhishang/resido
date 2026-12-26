@@ -546,17 +546,173 @@ export function clearMustKeepCache() {
   _archiveWiCache.clear();
 }
 
-export function createDshMustKeepProvider({ superagentDir, projCacheDir, resolveSessionCwd } = {}) {
+function readWorkingDirectoryFromSvc(wdSvc, session, sessionId) {
+  if (!wdSvc) return "";
+  try {
+    if (typeof wdSvc.get === "function") {
+      if (session) {
+        const v = wdSvc.get(session);
+        if (typeof v === "string" && v.trim()) return v.trim();
+        if (v && typeof v === "object" && typeof v.cwd === "string" && v.cwd.trim()) return v.cwd.trim();
+      }
+      if (sessionId) {
+        const v = wdSvc.get(sessionId);
+        if (typeof v === "string" && v.trim()) return v.trim();
+        if (v && typeof v === "object" && typeof v.cwd === "string" && v.cwd.trim()) return v.cwd.trim();
+      }
+    }
+    if (typeof wdSvc.resolve === "function" && sessionId) {
+      const v = wdSvc.resolve(sessionId);
+      if (typeof v === "string" && v.trim()) return v.trim();
+    }
+    if (typeof wdSvc.cwd === "string" && wdSvc.cwd.trim()) return wdSvc.cwd.trim();
+    if (typeof wdSvc.current === "string" && wdSvc.current.trim()) return wdSvc.current.trim();
+  } catch (_err) {
+    void _err;
+  }
+  return "";
+}
+
+function readNativeGoalAndPlanRows({ goalSvc, planModeSvc, session, sessionId, agent } = {}) {
+  const rows = [];
+  if (goalSvc) {
+    let goal = null;
+    for (const method of ["get", "getState", "current"]) {
+      if (typeof goalSvc[method] !== "function") continue;
+      try {
+        goal = (session && goalSvc[method](session)) || (sessionId && goalSvc[method](sessionId)) || null;
+        if (goal) break;
+      } catch (_err) {
+        void _err;
+      }
+    }
+    if (goal && typeof goal === "object") {
+      const phase = String(goal.phase || goal.status || "active").trim().toLowerCase();
+      const objective = oneLine(goal.objective || goal.title || goal.text || "", 140);
+      const closed = phase === "done" || phase === "completed" || phase === "cancelled" || phase === "canceled";
+      if (objective && !closed) {
+        const blocked = goal.blockedReason ? ` [受阻: ${oneLine(goal.blockedReason, 60)}]` : "";
+        rows.push({
+          kind: "GOAL",
+          id: "goal",
+          state: phase || "active",
+          title: `${objective}${blocked}`,
+          source: "dsh:goal",
+          scope: "own",
+          priority: -2,
+        });
+      }
+    }
+  }
+  if (planModeSvc) {
+    let pm = null;
+    for (const method of ["get", "getState"]) {
+      if (typeof planModeSvc[method] !== "function") continue;
+      try {
+        pm = (agent && planModeSvc[method](agent))
+          || (session && planModeSvc[method](session))
+          || (sessionId && planModeSvc[method](sessionId))
+          || null;
+        if (pm) break;
+      } catch (_err) {
+        void _err;
+      }
+    }
+    if (pm && typeof pm === "object" && (pm.active || pm.pending)) {
+      const state = pm.active ? "active" : "pending";
+      const title = pm.summary
+        ? oneLine(pm.summary, 140)
+        : (pm.active
+          ? "当前处于 Plan Mode（仅规划、未获批前不改代码）"
+          : "存在待审批计划（Plan Mode pending）");
+      rows.push({
+        kind: "PLAN",
+        id: "plan-mode",
+        state,
+        title,
+        source: "dsh:planMode",
+        scope: "own",
+        priority: -1,
+      });
+    }
+  }
+  return rows;
+}
+
+function mergeNativeTier0Rows(base, nativeRows) {
+  if (!Array.isArray(nativeRows) || nativeRows.length === 0) return base;
+  const existingMarkers = new Set((base && Array.isArray(base.markers)) ? base.markers : []);
+  const freshRows = [];
+  const freshLines = [];
+  const freshMarkers = [];
+  for (const r of nativeRows) {
+    const mark = `[${r.id}|${r.state}]`;
+    if (existingMarkers.has(mark)) continue;
+    freshRows.push(r);
+    freshMarkers.push(mark);
+    freshLines.push(`  - ${mark} ${r.title}`);
+  }
+  if (!freshRows.length) return base;
+  const prevItems = (base && Array.isArray(base.items)) ? base.items : [];
+  const prevLines = (base && Array.isArray(base.lines)) ? base.lines : [];
+  const prevMarkers = (base && Array.isArray(base.markers)) ? base.markers : [];
+  const nextItems = [...freshRows, ...prevItems];
+  const nextLines = [...freshLines, ...prevLines];
+  const nextMarkers = [...freshMarkers, ...prevMarkers];
+  const nextTotal = (Number(base && base.total) || 0) + freshRows.length;
+  const nextShown = Math.min(nextTotal, (Number(base && base.shown) || 0) + freshRows.length);
+  return {
+    ...(base || emptyResult("ok", "", "none")),
+    status: "ok",
+    header: (base && base.header) || MUSTKEEP_HEADER,
+    lines: nextLines,
+    markers: nextMarkers,
+    items: nextItems,
+    total: nextTotal,
+    shown: nextShown,
+  };
+}
+
+export function createDshMustKeepProvider({
+  superagentDir,
+  projCacheDir,
+  resolveSessionCwd,
+  workingDirectorySvc = null,
+  goalSvc = null,
+  planModeSvc = null,
+  sessionsSvc = null,
+} = {}) {
   const baseDir = superagentDir || resolveSuperagentDir();
+  const resolveLiveSession = (sessionOrId) => {
+    if (sessionOrId && typeof sessionOrId === "object") return sessionOrId;
+    const sid = String(sessionOrId || "").trim();
+    if (!sid || !sessionsSvc) return null;
+    try {
+      if (typeof sessionsSvc.get === "function") return sessionsSvc.get(sid) || null;
+      if (typeof sessionsSvc.find === "function") return sessionsSvc.find(sid) || null;
+    } catch (_err) {
+      void _err;
+    }
+    return null;
+  };
   return {
     readMustKeep(opts = {}) {
-      return readDshMustKeep({
+      const base = readDshMustKeep({
         ...opts,
         dir: opts.dir || baseDir,
         projCacheDir: opts.projCacheDir || projCacheDir,
         resolveSessionCwd: opts.resolveSessionCwd || resolveSessionCwd,
         _skipProvider: true,
       });
+      const sess = opts.session || resolveLiveSession(opts.sessionId);
+      const nativeRows = readNativeGoalAndPlanRows({
+        goalSvc: opts.goalSvc || goalSvc,
+        planModeSvc: opts.planModeSvc || planModeSvc,
+        session: sess,
+        sessionId: opts.sessionId || (sess && (sess.id || sess.sessionId)) || "",
+        agent: opts.agent || null,
+      });
+      return mergeNativeTier0Rows(base, nativeRows);
     },
     readRecentSettledTasks(opts = {}) {
       return readDshRecentSettledTasks({
@@ -566,6 +722,12 @@ export function createDshMustKeepProvider({ superagentDir, projCacheDir, resolve
       });
     },
     resolveSessionCwd(sessionId, opts = {}) {
+      const wdHit = readWorkingDirectoryFromSvc(
+        opts.workingDirectorySvc || workingDirectorySvc,
+        resolveLiveSession(sessionId),
+        typeof sessionId === "string" ? sessionId : String((sessionId && (sessionId.id || sessionId.sessionId)) || ""),
+      );
+      if (wdHit) return wdHit;
       if (typeof resolveSessionCwd === "function") {
         try {
           const hit = resolveSessionCwd(sessionId);

@@ -1,15 +1,28 @@
-/** core/tools.js — Resido 纯 Node + SQLite Agent 工具集（零 Python 子进程）。
- * 闸门语义：plugin_gate=off 时工具返回"已关闭"；plugin_gate=on 时按 ROOT/data/sessions.json
- * 与 observe.json 预检会话权限，所有读写均严格走 SQLite + project_key 隔离。
+/** core/tools.js — Resido DSH Agent 工具薄适配层（业务内核抽离至 `@resido/core/tools`）。
+ * 闸门语义：plugin_gate=off 时工具返回"已关闭"；plugin_gate=on 时按统一配置注册表预检会话权限。
+ * 全部 7 个工具提供强结构化 output.schema（兼容 PTC 模式）、output.render、presentCall/presentResult 卡片，
+ * 并自动从 `exec.agent.session` 解析当前会话 ID 与工作区 cwd。
  */
 import fs from "node:fs";
 import path from "node:path";
 import { openStore } from "../lib/store.js";
 import { readMustKeep, resolveSessionCwdFromProjCache } from "../lib/mustkeep.js";
 import { renderWorkingSet } from "../lib/workset.js";
-import { readColdSessionDigestAsync, adoptColdSessionFile, defaultSessionsRoot } from "../lib/cold_sessions.js";
+import { readColdSessionDigestAsync, buildDigestFromEvents, adoptColdSessionFile, defaultSessionsRoot } from "../lib/cold_sessions.js";
+import { readSessionEventsNative } from "../lib/dsh_session_context.js";
 import { resolveDataRoot, defaultBridgeDir } from "./paths.js";
 import { readCachedText, readConfigSection } from "@resido/core/config";
+import {
+  CORE_TOOL_NAMES,
+  TOOL_OUTPUT_SCHEMAS,
+  executeStatus,
+  executeReport,
+  executeRecall,
+  executeLive,
+  executeIngest,
+  executeWorkset,
+  executeResult,
+} from "@resido/core/tools";
 
 export function gateState(bridgeDir) {
   const raw = readCachedText(path.join(resolveDataRoot(bridgeDir), "plugin_gate"));
@@ -20,7 +33,8 @@ export function gateState(bridgeDir) {
 export function sessionIdFromPath(sessionPath) {
   try {
     return path.basename(path.dirname(path.resolve(String(sessionPath || ""))));
-  } catch {
+  } catch (_err) {
+    void _err;
     return "";
   }
 }
@@ -86,13 +100,77 @@ export function sessionGateCheck(bridgeDir, sessionPath) {
 /** 治理工具统一前置：总闸（plugin_gate）→ 会话白名单预检（有会话参数时）。 */
 function toolGate(bridgeDir, sessionPath) {
   if (gateState(bridgeDir) !== "on") {
-    return { text: "Resido 插件开关=关闭（A/B 对比的对照侧）" };
+    return { ok: false, text: "Resido 插件开关=关闭（A/B 对比的对照侧）" };
   }
   if (sessionPath) {
     const g = sessionGateCheck(bridgeDir, sessionPath);
-    if (!g.allowed) return { text: g.reason };
+    if (!g.allowed) return { ok: false, text: g.reason };
   }
   return null;
+}
+
+function makeOutputSpec(schema) {
+  return {
+    schema,
+    render: (_args, value) => [{
+      type: "text",
+      text: (value && typeof value.text === "string") ? value.text : JSON.stringify(value ?? {}),
+    }],
+  };
+}
+
+function makeCardPresenters(title, summarizeCall, summarizeResult) {
+  return {
+    presentCall: (args = {}) => ({
+      title,
+      summary: summarizeCall(args || {}),
+    }),
+    presentResult: (args = {}, result = {}) => ({
+      title,
+      status: result && result.ok === false ? "error" : "ok",
+      summary: summarizeResult(args || {}, result || {}),
+    }),
+  };
+}
+
+function resolveExecutionContext(args, exec, deps) {
+  const { store, sessionContextPort } = deps;
+  const rawSession = String((args && args.session) || "").trim();
+  const isPath = rawSession.includes("/") || rawSession.includes("\\");
+  const execSess = (exec && exec.agent && exec.agent.session) || null;
+  const execSid = String(
+    (execSess && (execSess.id || execSess.sessionId))
+    || (exec && exec.sessionId)
+    || "",
+  ).trim();
+  const sid = rawSession ? (isPath ? sessionIdFromPath(rawSession) : rawSession) : execSid;
+  const explicitCwd = String((args && args.cwd) || "").trim();
+  const execCwd = String((execSess && execSess.header && execSess.header.cwd) || (execSess && execSess.cwd) || "").trim();
+  let cwd = explicitCwd || execCwd || "";
+  if (!cwd && sid && sessionContextPort && typeof sessionContextPort.resolveSessionCwd === "function") {
+    try {
+      cwd = String(sessionContextPort.resolveSessionCwd(execSess || sid) || "").trim();
+    } catch (_err) {
+      void _err;
+    }
+  }
+  if (!cwd && sid && store && typeof store.getSessionProjectKey === "function") {
+    try {
+      cwd = String(store.getSessionProjectKey(sid) || "").trim();
+    } catch (_err) {
+      void _err;
+    }
+  }
+  if (!cwd && sid) {
+    cwd = resolveSessionCwdFromProjCache(sid) || "";
+  }
+  return {
+    rawSession,
+    isPath,
+    sessionId: sid,
+    cwd: cwd || null,
+    signal: (exec && exec.signal) || null,
+  };
 }
 
 const _registeredToolSvcs = new WeakMap();
@@ -109,10 +187,20 @@ export function registerTools(ctx, config) {
 
   const bridgeDir = (config && config.bridgeDir) || defaultBridgeDir();
   const injectedStore = (config && config.store) || null;
+  const sessionContextPort = (config && config.sessionContextPort) || null;
+  const getSessionQuery = () => {
+    if (config && config.sessionQuery) return config.sessionQuery;
+    try {
+      return ctx.sessionQuery ?? (typeof ctx.get === "function" ? ctx.get("sessionQuery") : null) ?? null;
+    } catch (_err) {
+      void _err;
+      return null;
+    }
+  };
   const getStore = () => injectedStore || openStore(bridgeDir);
   const canonicalPath = (p) => {
     const abs = path.resolve(String(p || ""));
-    try { return fs.realpathSync(abs); } catch {}
+    try { return fs.realpathSync(abs); } catch (_err) { void _err; }
     const parent = path.dirname(abs);
     if (parent === abs) return abs;
     return path.join(canonicalPath(parent), path.basename(abs));
@@ -131,206 +219,188 @@ export function registerTools(ctx, config) {
     resido_status: {
       name: "resido_status",
       description: "Resido 状态与 SQLite/守门概况。",
+      timeoutMs: 10000,
       parameters: { type: "object", additionalProperties: false, properties: {} },
-      output: {
-        schema: { type: "object", properties: { text: { type: "string" } } },
-        render: (_a, v) => [{ type: "text", text: v?.text ?? "" }],
-      },
-      execute: async () => {
-        const store = getStore();
-        const st = store.stats();
-        const gs = store.getGateSummary();
-        const mk = readMustKeep();
-        const lines = [
-          `[plugin_gate=${gateState(bridgeDir)}] [engine=v2-sqlite]`,
-          `SQLite: ${st.dbPath} (${(st.dbBytes / 1024).toFixed(1)} KB)`,
-          `活跃记忆: ${st.activeMemories} 条（人工锁定 ${st.lockedMemories} 条，自动保护 ${st.autoProtectedMemories} 条）`,
-          `换页记录: ${st.checkpoints} 次 · 守门判定: ${gs.checks} 次（optimal=${gs.optimal}, suboptimal=${gs.suboptimal}, avg=${gs.avgMs}ms）`,
-          `必保留源: ${mk.status}（未结 ${mk.total} 条）`,
-        ];
-        return { text: lines.join("\n") };
-      },
+      output: makeOutputSpec(TOOL_OUTPUT_SCHEMAS.resido_status),
+      ...makeCardPresenters(
+        "Resido 状态",
+        () => "读取治理状态与 SQLite 概况",
+        (_a, r) => `记忆 ${r.activeMemories ?? 0} 条 · 换页 ${r.checkpoints ?? 0} 次 · 闸门 ${r.gate ?? "-"}`,
+      ),
+      execute: async (_a, exec) => executeStatus({
+        store: getStore(),
+        gateState: gateState(bridgeDir),
+        readMustKeep,
+        signal: (exec && exec.signal) || null,
+      }),
     },
     resido_report: {
       name: "resido_report",
       description: "会话治理报告：Token 节省率、工作集构成与换页统计。",
+      timeoutMs: 15000,
       parameters: {
-        type: "object", additionalProperties: false, required: ["session"],
-        properties: { session: { type: "string", description: "会话 ID 或文件路径" } },
+        type: "object", additionalProperties: false,
+        properties: { session: { type: "string", description: "会话 ID 或文件路径（省略时自动取当前会话）" } },
       },
-      output: {
-        schema: { type: "object", properties: { text: { type: "string" } } },
-        render: (_a, v) => [{ type: "text", text: v?.text ?? "" }],
-      },
-      execute: async (a) => {
-        const denied = toolGate(bridgeDir, a.session);
-        if (denied) return denied;
+      output: makeOutputSpec(TOOL_OUTPUT_SCHEMAS.resido_report),
+      ...makeCardPresenters(
+        "Resido 治理报告",
+        (a) => a.session ? `会话 ${a.session}` : "当前会话",
+        (_a, r) => r.ok === false ? (r.text || "失败") : `常驻 ~${r.workingSetTokens ?? 0} tok · 换页 ${r.appliedCheckpoints ?? 0} 次 · 省 ${r.savePct ?? 0}%`,
+      ),
+      execute: async (a = {}, exec) => {
         const store = getStore();
-        const rawSession = String(a.session || "").trim();
-        const isPath = rawSession.includes("/") || rawSession.includes("\\");
-        const sid = isPath ? sessionIdFromPath(rawSession) : rawSession;
-        const sessCwd = (typeof store.getSessionProjectKey === "function" && store.getSessionProjectKey(sid))
-          || resolveSessionCwdFromProjCache(sid)
-          || undefined;
-        const mems = store.listMemories({ sessionId: sid, projectKey: sessCwd, status: "active", includeShared: true, limit: 200 });
-        const ownMems = mems.filter((m) => m.sessionId === sid);
-        const lockedCnt = mems.filter((m) => m.userLocked).length;
-        const autoProtCnt = mems.filter((m) => !m.userLocked && m.autoProtected).length;
-        const bySlot = {};
-        for (const m of mems) bySlot[m.slot] = (bySlot[m.slot] || 0) + 1;
-        const mk = readMustKeep({ sessionId: sid, cwd: sessCwd, store });
-        const ws = renderWorkingSet({ mustKeep: mk, memories: mems });
-        const cks = store.listCheckpoints({ sessionId: sid, limit: 100 });
-        const appliedCks = cks.filter((c) => c.status === "applied");
-        const savedTok = appliedCks.reduce((acc, c) => acc + Math.max(0, (c.beforeTokens || 0) - (c.afterTokens || 0)), 0);
-        const beforeSum = appliedCks.reduce((acc, c) => acc + (c.beforeTokens || 0), 0);
-        const savePct = beforeSum > 0 ? ((savedTok / beforeSum) * 100).toFixed(1) : "0.0";
-        const gs = store.getGateSummary(sid);
-        const rs = store.getRecallSummary(sid);
-        const slotStr = Object.entries(bySlot).map(([k, v]) => `${k}=${v}`).join(", ") || "无";
-        const lines = [
-          `〔Resido 治理报告 · session=${sid || rawSession} · engine=v2-sqlite〕`,
-          `工作集常驻：~${ws.tokens} tok（可用记忆 ${mems.length} 条，本会话 ${ownMems.length} 条；🔒锁定 ${lockedCnt}，🛡️自动保护 ${autoProtCnt}）`,
-          `槽位分布：${slotStr}`,
-          `换页统计：共 ${cks.length} 条记录（实际换页 ${appliedCks.length} 次，累计净省 ${savedTok} tok / ${savePct}%）`,
-        ];
-        if (appliedCks[0]) {
-          const c0 = appliedCks[0];
-          lines.push(`最近换页：${c0.distillMode || "distill"} (${c0.beforeTokens || 0} → ${c0.afterTokens || 0} tok，触发：${c0.triggerSource || "-"})`);
-        }
-        lines.push(`守门判定：${gs.checks} 次（optimal=${gs.optimal}, suboptimal=${gs.suboptimal}, avg=${gs.avgMs}ms）`);
-        lines.push(`自动召回：注入 ${rs.injectedCount || 0} 次，命中条目 ${rs.totalHits || 0} 条`);
-        if (!cks.length && isPath) {
-          const fence = resolveAllowedSessionFile(rawSession);
-          if (fence.ok && fs.existsSync(fence.resolvedFile)) {
-            const dg = await readColdSessionDigestAsync(fence.resolvedFile, { maxEvents: 12000 });
-            if (dg.ok) {
-              lines.push(`磁盘冷会话概况：${dg.totalEvents} 条事件 / ${dg.realTurns} 轮真人对话 / ${dg.toolResults} 条工具返回（尚未入库，可用 resido_ingest 导入）`);
+        const ec = resolveExecutionContext(a, exec, { store, sessionContextPort });
+        const denied = toolGate(bridgeDir, ec.rawSession || ec.sessionId || null);
+        if (denied) return denied;
+        if (!ec.sessionId) return { ok: false, text: "缺少 session 参数且当前无活跃会话" };
+        const sq = getSessionQuery();
+        const readColdDigest = (ec.isPath || sq)
+          ? async () => {
+              if (sq) {
+                const native = await readSessionEventsNative({ sessionQuery: sq, sessionId: ec.sessionId, maxEvents: 12000 });
+                if (native && Array.isArray(native.events)) {
+                  return buildDigestFromEvents(native.events, { maxEvents: 12000, cwd: native.cwd || null });
+                }
+              }
+              if (ec.isPath) {
+                const fence = resolveAllowedSessionFile(ec.rawSession);
+                if (fence.ok && fs.existsSync(fence.resolvedFile)) {
+                  return readColdSessionDigestAsync(fence.resolvedFile, { maxEvents: 12000 });
+                }
+              }
+              return null;
             }
-          }
-        }
-        return { text: lines.join("\n") };
+          : null;
+        return executeReport({
+          store,
+          args: a,
+          sessionId: ec.sessionId,
+          cwd: ec.cwd,
+          readMustKeep,
+          renderWorkingSet,
+          readColdDigest,
+          signal: ec.signal,
+        });
       },
     },
     resido_recall: {
       name: "resido_recall",
       description: "按线索检索结构化记忆（FTS5 + 中文子串）。",
+      timeoutMs: 10000,
       parameters: {
-        type: "object", additionalProperties: false, required: ["session", "cue"],
+        type: "object", additionalProperties: false, required: ["cue"],
         properties: {
-          session: { type: "string", description: "会话 ID 或路径" },
+          session: { type: "string", description: "会话 ID 或路径（省略时自动取当前会话）" },
           cue: { type: "string", description: "检索线索" },
         },
       },
-      output: {
-        schema: { type: "object", properties: { text: { type: "string" } } },
-        render: (_a, v) => [{ type: "text", text: v?.text ?? "" }],
-      },
-      execute: async (a) => {
-        const denied = toolGate(bridgeDir, a.session);
-        if (denied) return denied;
+      output: makeOutputSpec(TOOL_OUTPUT_SCHEMAS.resido_recall),
+      ...makeCardPresenters(
+        "Resido 记忆召回",
+        (a) => `检索「${a.cue || ""}」`,
+        (_a, r) => r.ok === false ? (r.text || "失败") : `命中 ${r.count ?? 0} 条`,
+      ),
+      execute: async (a = {}, exec) => {
         const store = getStore();
-        const rawSession = String(a.session || "").trim();
-        const sid = (rawSession.includes("/") || rawSession.includes("\\")) ? sessionIdFromPath(rawSession) : rawSession;
-        const sessCwd = sid
-          ? ((typeof store.getSessionProjectKey === "function" && store.getSessionProjectKey(sid))
-             || resolveSessionCwdFromProjCache(sid)
-             || undefined)
-          : undefined;
-        const hits = store.searchMemories(a.cue, { sessionId: sid || undefined, projectKey: sessCwd, limit: 15 });
-        if (!hits.length) return { text: `（未在 v2 记忆库中命中「${a.cue}」）` };
-        const lines = hits.map((m, i) =>
-          `${i + 1}. [${m.slot}${m.userLocked ? "|🔒锁定" : ""}|${m.scope}] ${m.content}`
-          + (m.sourceSeqs && m.sourceSeqs.length ? ` (seq:${m.sourceSeqs.slice(-4).join(",")})` : "")
-        );
-        return { text: `〔Resido 召回 · 命中 ${hits.length} 条〕\n` + lines.join("\n") };
+        const ec = resolveExecutionContext(a, exec, { store, sessionContextPort });
+        const denied = toolGate(bridgeDir, ec.rawSession || ec.sessionId || null);
+        if (denied) return denied;
+        return executeRecall({
+          store,
+          args: a,
+          sessionId: ec.sessionId,
+          cwd: ec.cwd,
+          signal: ec.signal,
+        });
       },
     },
     resido_live: {
       name: "resido_live",
       description: "读取会话最小工作集（必保留 + 锁定 + 6 槽）。",
+      timeoutMs: 10000,
       parameters: {
         type: "object", additionalProperties: false,
         properties: {
-          session: { type: "string", description: "会话 ID/路径（可省略）" },
+          session: { type: "string", description: "会话 ID/路径（可省略，自动取当前会话）" },
         },
       },
-      output: {
-        schema: { type: "object", properties: { text: { type: "string" } } },
-        render: (_a, v) => [{ type: "text", text: v?.text ?? "" }],
-      },
-      execute: async (a) => {
-        const denied = toolGate(bridgeDir, a.session);
-        if (denied) return denied;
+      output: makeOutputSpec(TOOL_OUTPUT_SCHEMAS.resido_live),
+      ...makeCardPresenters(
+        "Resido 活工作集",
+        (a) => a.session ? `会话 ${a.session}` : "当前会话",
+        (_a, r) => r.ok === false ? (r.text || "失败") : `~${r.tokens ?? 0} tok · ${r.itemsCount ?? 0} 条记忆`,
+      ),
+      execute: async (a = {}, exec) => {
         const store = getStore();
-        const sid = a.session
-          ? ((String(a.session).includes("/") || String(a.session).includes("\\")) ? sessionIdFromPath(a.session) : String(a.session))
-          : ((store.listSessionSummaries()[0] || {}).sessionId || undefined);
-        const sessCwd = sid
-          ? ((typeof store.getSessionProjectKey === "function" && store.getSessionProjectKey(sid))
-             || resolveSessionCwdFromProjCache(sid)
-             || undefined)
-          : undefined;
-        const mems = store.listMemories({ sessionId: sid, projectKey: sessCwd, status: "active", includeShared: true, limit: 100 });
-        const mk = readMustKeep(sid ? { sessionId: sid, cwd: sessCwd, store } : {});
-        const ws = renderWorkingSet({ mustKeep: mk, memories: mems });
-        return {
-          text: `〔Resido 活工作集 · session=${sid || "global"} · ~${ws.tokens} tok · ${ws.counts.total} 条记忆（锁定 ${ws.counts.locked}）〕\n\n`
-            + (ws.text || "（当前会话尚无结构化记忆）"),
-        };
+        const ec = resolveExecutionContext(a, exec, { store, sessionContextPort });
+        const denied = toolGate(bridgeDir, ec.rawSession || ec.sessionId || null);
+        if (denied) return denied;
+        return executeLive({
+          store,
+          sessionId: ec.sessionId,
+          cwd: ec.cwd,
+          readMustKeep,
+          renderWorkingSet,
+          signal: ec.signal,
+        });
       },
     },
     resido_ingest: {
       name: "resido_ingest",
       description: "只读预览或导入历史冷会话约束至 SQLite。",
+      timeoutMs: 45000,
       parameters: {
         type: "object", additionalProperties: false, required: ["session"],
         properties: {
-          session: { type: "string", description: "冷会话文件路径" },
+          session: { type: "string", description: "冷会话 ID 或文件路径" },
           apply: { type: "boolean", description: "落库开关（默认 dry-run）" },
           promoteProject: { type: "boolean", description: "提升为 project 域" },
         },
       },
-      output: {
-        schema: { type: "object", properties: { text: { type: "string" } } },
-        render: (_a, v) => [{ type: "text", text: v?.text ?? "" }],
-      },
-      execute: async (a) => {
+      output: makeOutputSpec(TOOL_OUTPUT_SCHEMAS.resido_ingest),
+      ...makeCardPresenters(
+        "Resido 冷会话导入",
+        (a) => `${a.apply ? "导入" : "预览"} ${a.session || ""}`,
+        (_a, r) => r.ok === false ? (r.error || r.text || "失败") : (r.dryRun ? `预览候选 ${(r.candidates || []).length} 条` : `已导入 ${r.importedCount ?? 0} 条`),
+      ),
+      execute: async (a = {}, exec) => {
         const denied = toolGate(bridgeDir, a.session);
         if (denied) return denied;
-        const fence = resolveAllowedSessionFile(String(a.session || "").trim());
-        if (!fence.ok) return { text: `〔resido_ingest 失败〕${fence.error}` };
-        const llm = ctx && (ctx.llm ?? (typeof ctx.get === "function" && ctx.get("llm")));
-        const res = await adoptColdSessionFile({
-          filePath: fence.resolvedFile,
-          store: getStore(),
-          llm,
-          bridgeDir,
-          config,
-          promoteProject: !!a.promoteProject,
-          dryRun: !a.apply,
-        });
-        if (!res.ok) return { text: `〔resido_ingest 失败〕${res.error || "未知错误"}` };
-        if (res.dryRun) {
-          const lines = [
-            `〔Resido 冷会话预览 · dry-run · session=${res.sessionId} · mode=${res.mode}〕`,
-            `扫描：${res.totalEvents} 条事件 / ${res.realTurns} 轮真人对话 / ${res.toolResults} 条工具返回 / ${res.priorSummaries} 份历史摘要（${res.durationMs}ms）`,
-            `拟提取高价值记忆 ${res.candidates.length} 条：`,
-            ...res.candidates.slice(0, 12).map((c, i) => `  ${i + 1}. [${c.slot}] ${c.content}`),
-          ];
-          return { text: lines.join("\n") };
+        const rawTarget = String(a.session || "").trim();
+        const isPath = rawTarget.includes("/") || rawTarget.includes("\\");
+        const sq = getSessionQuery();
+        let resolvedFile = "";
+        let targetSid = isPath ? sessionIdFromPath(rawTarget) : rawTarget;
+        if (isPath) {
+          const fence = resolveAllowedSessionFile(rawTarget);
+          if (!fence.ok) return { ok: false, error: fence.error, text: `〔resido_ingest 失败〕${fence.error}` };
+          resolvedFile = fence.resolvedFile;
+        } else if (!sq) {
+          return { ok: false, error: "无 sessionQuery 服务时必须提供冷会话文件路径", text: "〔resido_ingest 失败〕无 sessionQuery 服务时必须提供冷会话文件路径" };
         }
-        const lines = [
-          `〔Resido 冷会话导入完成 · session=${res.sessionId} · mode=${res.mode} · scope=${res.scope}〕`,
-          `新导入 ${res.importedCount} 条，去重跳过 ${res.skippedDup} 条，耗时 ${res.durationMs}ms（原会话文件只读未改）`,
-          ...(res.imported || []).slice(0, 12).map((m, i) => `  ${i + 1}. [${m.slot}${m.autoProtected ? "|🛡️自动保护" : ""}] ${m.content}`),
-        ];
-        return { text: lines.join("\n") };
+        const llm = ctx && (ctx.llm ?? (typeof ctx.get === "function" && ctx.get("llm")));
+        return executeIngest({
+          args: a,
+          signal: (exec && exec.signal) || null,
+          adoptColdSession: ({ promoteProject, dryRun }) => adoptColdSessionFile({
+            filePath: resolvedFile || undefined,
+            sessionId: targetSid || undefined,
+            sessionQuery: sq,
+            store: getStore(),
+            llm,
+            bridgeDir,
+            config,
+            promoteProject,
+            dryRun,
+          }),
+        });
       },
     },
     resido_workset: {
       name: "resido_workset",
       description: "生成子代理精简工作集（锁定约束 + 线索召回）。",
+      timeoutMs: 10000,
       parameters: {
         type: "object", additionalProperties: false, required: ["task"],
         properties: {
@@ -341,50 +411,30 @@ export function registerTools(ctx, config) {
           cwd: { type: "string", description: "工作区路径" },
         },
       },
-      output: {
-        schema: { type: "object", properties: { text: { type: "string" } } },
-        render: (_a, v) => [{ type: "text", text: v?.text ?? "" }],
-      },
-      execute: async (a) => {
-        const denied = toolGate(bridgeDir, a.session || null);
-        if (denied) return denied;
+      output: makeOutputSpec(TOOL_OUTPUT_SCHEMAS.resido_workset),
+      ...makeCardPresenters(
+        "Resido 子代理工作集",
+        (a) => `任务「${String(a.task || "").slice(0, 40)}」`,
+        (_a, r) => r.ok === false ? (r.text || "失败") : `受保护 ${r.protectedCount ?? 0} 条 · 召回 ${r.recalledCount ?? 0} 条`,
+      ),
+      execute: async (a = {}, exec) => {
         const store = getStore();
-        const budget = Math.max(100, Number(a.budget) || 300);
-        const rawSess = String(a.session || "").trim();
-        const sid = rawSess ? ((rawSess.includes("/") || rawSess.includes("\\")) ? sessionIdFromPath(rawSess) : rawSess) : undefined;
-        const projKey = String(a.cwd || "").trim()
-          || (sid && ((typeof store.getSessionProjectKey === "function" && store.getSessionProjectKey(sid)) || resolveSessionCwdFromProjCache(sid)))
-          || undefined;
-        const protectedMems = typeof store.getProtectedMemories === "function"
-          ? store.getProtectedMemories(sid || "", { projectKey: projKey })
-          : store.listMemories({ sessionId: sid, projectKey: projKey, status: "active", lockedOnly: true, limit: 30 });
-        const hits = store.searchMemories(a.task, { sessionId: sid, projectKey: projKey, limit: 20 });
-        const lockedIds = new Set(protectedMems.map((m) => m.id));
-        const lines = [];
-        if (protectedMems.length) {
-          lines.push("〔必须遵守的受保护约束〕");
-          for (const m of protectedMems.slice(0, 30)) {
-            lines.push("  - " + (m.userLocked ? "[🔒] " : "[🛡️] ") + m.content);
-          }
-        }
-        const cueLines = [];
-        let usedTok = 0;
-        for (const h of hits) {
-          if (lockedIds.has(h.id)) continue;
-          const tok = Math.ceil(h.content.length / 2);
-          if (usedTok + tok > budget && cueLines.length > 0) break;
-          cueLines.push(`  - [${h.slot}] ${h.content}`);
-          usedTok += tok;
-        }
-        if (cueLines.length) {
-          lines.push("〔任务相关上下文召回〕", ...cueLines);
-        }
-        return { text: lines.join("\n") || "（暂无相关工作集记忆）" };
+        const ec = resolveExecutionContext(a, exec, { store, sessionContextPort });
+        const denied = toolGate(bridgeDir, ec.rawSession || null);
+        if (denied) return denied;
+        return executeWorkset({
+          store,
+          args: a,
+          sessionId: ec.sessionId,
+          cwd: ec.cwd,
+          signal: ec.signal,
+        });
       },
     },
     resido_result: {
       name: "resido_result",
       description: "回流子代理结论至 SQLite 工作记忆。",
+      timeoutMs: 10000,
       parameters: {
         type: "object", additionalProperties: false, required: ["result"],
         properties: {
@@ -394,37 +444,29 @@ export function registerTools(ctx, config) {
           cwd: { type: "string", description: "工作区路径" },
         },
       },
-      output: {
-        schema: { type: "object", properties: { text: { type: "string" } } },
-        render: (_a, v) => [{ type: "text", text: v?.text ?? "" }],
-      },
-      execute: async (a) => {
-        const denied = toolGate(bridgeDir, a.session || null);
-        if (denied) return denied;
-        const agent = String(a.agent || "").trim() || "unattributed";
+      output: makeOutputSpec(TOOL_OUTPUT_SCHEMAS.resido_result),
+      ...makeCardPresenters(
+        "Resido 结论回流",
+        (a) => `[${a.agent || "unattributed"}] ${String(a.result || "").slice(0, 40)}`,
+        (_a, r) => r.ok === false ? (r.text || "失败") : `已入库 id=${r.id || "-"}`,
+      ),
+      execute: async (a = {}, exec) => {
         const store = getStore();
-        const rawSess = String(a.session || "").trim();
-        const explicitSid = rawSess ? ((rawSess.includes("/") || rawSess.includes("\\")) ? sessionIdFromPath(rawSess) : rawSess) : "";
-        const topSess = explicitSid || (store.listSessionSummaries()[0] || {}).sessionId || "project";
-        const projKey = String(a.cwd || "").trim()
-          || (topSess !== "project" && ((typeof store.getSessionProjectKey === "function" && store.getSessionProjectKey(topSess)) || resolveSessionCwdFromProjCache(topSess)))
-          || undefined;
-        const rec = store.createMemory({
-          sessionId: topSess,
-          scope: topSess === "project" ? "project" : "session",
-          projectKey: projKey,
-          slot: "progress",
-          content: `[${agent}] ${String(a.result || "").trim()}`,
-          origin: "subagent",
-          userLocked: false,
+        const ec = resolveExecutionContext(a, exec, { store, sessionContextPort });
+        const denied = toolGate(bridgeDir, ec.rawSession || null);
+        if (denied) return denied;
+        return executeResult({
+          store,
+          args: a,
+          sessionId: ec.sessionId,
+          cwd: ec.cwd,
+          signal: ec.signal,
         });
-        return { text: `已回流子代理结论至 v2 记忆库（id=${rec.id}, session=${rec.sessionId}, agent=${agent}）` };
       },
     },
   };
 
   const toolProfile = (config && config.toolProfile === "core") ? "core" : "full";
-  const CORE_TOOL_NAMES = ["resido_status", "resido_recall", "resido_live"];
   const selectedTools = toolProfile === "core"
     ? CORE_TOOL_NAMES.map((n) => tools[n]).filter(Boolean)
     : Object.values(tools);
@@ -433,7 +475,7 @@ export function registerTools(ctx, config) {
     const cur = _registeredToolSvcs.get(ctx.tools);
     if (!cur || cur.token !== regToken) return;
     _registeredToolSvcs.delete(ctx.tools);
-    disposers.forEach((d) => { try { d(); } catch {} });
+    disposers.forEach((d) => { try { d(); } catch (_err) { void _err; } });
   };
   _registeredToolSvcs.set(ctx.tools, { token: regToken, dispose });
   return dispose;

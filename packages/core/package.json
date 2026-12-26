@@ -33,6 +33,10 @@
       "types": "./types/ports.d.ts",
       "default": "./src/ports.js"
     },
+    "./tools": {
+      "types": "./types/tools.d.ts",
+      "default": "./src/tools.js"
+    },
     "./config": {
       "types": "./types/config.d.ts",
       "default": "./src/config.js"

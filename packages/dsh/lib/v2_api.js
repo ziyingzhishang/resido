@@ -76,6 +76,8 @@ export function registerV2Routes(ctx, opts) {
     mustKeepFn = readMustKeep,
     hostInstructionsFn = readHostInstructions,
     resolveSessionCwd = null,
+    sessionContextPort = null,
+    liveSyncChannel = "pre-step",
     sessionsRoot = undefined,
     sessionQuery = null,
     pulseCollector = null,
@@ -201,11 +203,12 @@ export function registerV2Routes(ctx, opts) {
   registerV2SessionRoutes({
     ctx, reg, json, eventText, bridgeDir, config, store, gateRef, pressureFn,
     readSessionTitle, mustKeepFn, hostInstructionsFn, resolveCwdForSid,
-    sessionsRoot, queryHostSessions, readGateModeFile,
+    sessionsRoot, queryHostSessions, getSessionQuery, sessionContextPort,
+    liveSyncChannel, readGateModeFile,
   });
   registerV2MemoryRoutes({
     ctx, reg, json, bridgeDir, config, store, distillerRef, resolveCwdForSid,
-    sessionsRoot, cockpitCache,
+    sessionsRoot, getSessionQuery, cockpitCache,
   });
   registerV2SettingsRoutes({
     ctx, reg, json, bridgeDir, config, store, cockpitCache, gateRef,
