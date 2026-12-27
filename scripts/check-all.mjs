@@ -18,6 +18,7 @@ const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const SCAN_ROOTS = [
   "packages/core",
   "packages/mcp",
+  "packages/claude",
   "packages/dsh",
   "eval",
   "scripts",
@@ -209,7 +210,7 @@ function checkArchitectureAndRatchet() {
       issues.push(`[G3 hot-path] ${rel} calls wal_checkpoint(TRUNCATE) outside store_maintenance.js`);
     }
 
-    // G6: Layering guard for @resido/core/src/*
+    // G6: Layering guard for @resido/core/src/* and @resido/claude/*
     if (rel.startsWith("packages/core/src/") && !DSH_ALLOW.has(rel)) {
       const cleanLines = cleanTxt.split(/\r?\n/);
       for (let i = 0; i < cleanLines.length; i++) {
@@ -217,6 +218,14 @@ function checkArchitectureAndRatchet() {
         if (DSH_COUPLING_RE.test(ln) || /["'`]\.dsh["'`]/.test(ln) || /\/\.dsh(?:\/|["'`])/.test(ln)) {
           issues.push(`[G6 layering] ${rel}:${i + 1} introduces DSH-specific coupling inside @resido/core/src/*`);
         }
+        if (/packages\/claude|@resido\/claude/.test(ln)) {
+          issues.push(`[G6 layering] ${rel}:${i + 1} @resido/core/src/* must not import @resido/claude`);
+        }
+      }
+    }
+    if (rel.startsWith("packages/claude/src/") || rel.startsWith("packages/claude/bin/")) {
+      if (/packages\/dsh|@resido\/dsh/.test(cleanTxt)) {
+        issues.push(`[G6 layering] ${rel} must not import @resido/dsh`);
       }
     }
 
@@ -358,6 +367,41 @@ function checkArchitectureAndRatchet() {
         if (missing.length || extra.length) {
           issues.push(`[G8 i18n-parity] ${lf} key mismatch (missing=${missing.join(",") || "none"}, extra=${extra.join(",") || "none"})`);
         }
+      }
+    }
+  }
+
+  // Wave 4 G8 checks: @resido/claude official Claude Code plugin manifest & hooks
+  const claudeDir = path.join(ROOT, "packages", "claude");
+  const claudeRequired = [
+    "package.json",
+    ".claude-plugin/plugin.json",
+    "hooks/hooks.json",
+    ".mcp.json",
+    "skills/resido/SKILL.md",
+    "bin/resido-claude-hook.mjs",
+  ];
+  for (const relFile of claudeRequired) {
+    if (!fs.existsSync(path.join(claudeDir, relFile))) {
+      issues.push(`[G8 claude-manifest] missing packages/claude/${relFile}`);
+    }
+  }
+  const claudePkgPath = path.join(claudeDir, "package.json");
+  const claudePluginPath = path.join(claudeDir, ".claude-plugin", "plugin.json");
+  const claudeHooksPath = path.join(claudeDir, "hooks", "hooks.json");
+  if (fs.existsSync(claudePkgPath) && fs.existsSync(claudePluginPath)) {
+    const claudePkg = JSON.parse(fs.readFileSync(claudePkgPath, "utf8"));
+    const claudePlugin = JSON.parse(fs.readFileSync(claudePluginPath, "utf8"));
+    if (claudePlugin.version !== claudePkg.version) {
+      issues.push(`[G8 claude-manifest] plugin.json version (${claudePlugin.version}) != package.json (${claudePkg.version})`);
+    }
+  }
+  if (fs.existsSync(claudeHooksPath)) {
+    const hooksCfg = JSON.parse(fs.readFileSync(claudeHooksPath, "utf8"));
+    const hookMap = (hooksCfg && hooksCfg.hooks) || {};
+    for (const ev of ["SessionStart", "UserPromptSubmit", "PreCompact", "SubagentStart", "SubagentStop"]) {
+      if (!Array.isArray(hookMap[ev]) || hookMap[ev].length === 0) {
+        issues.push(`[G8 claude-hooks] hooks/hooks.json missing event ${ev}`);
       }
     }
   }

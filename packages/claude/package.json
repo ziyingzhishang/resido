@@ -1,0 +1,61 @@
+{
+  "name": "@resido/claude",
+  "version": "0.5.2",
+  "description": "Resido attention-budget context governance plugin for Claude Code: SessionStart restore, UserPromptSubmit FTS5 recall, transcript-aware PreCompact guardrails, and subagent workset sync.",
+  "type": "module",
+  "license": "MIT",
+  "engines": {
+    "node": ">=24.0.0"
+  },
+  "publishConfig": {
+    "access": "public"
+  },
+  "bin": {
+    "resido-claude-hook": "./bin/resido-claude-hook.mjs"
+  },
+  "exports": {
+    ".": "./src/index.js",
+    "./adapter": "./src/adapter.js",
+    "./hooks": "./src/hooks.js",
+    "./transcript": "./src/transcript.js",
+    "./authority": "./src/authority.js",
+    "./package.json": "./package.json"
+  },
+  "files": [
+    ".claude-plugin/",
+    ".mcp.json",
+    "hooks/",
+    "skills/",
+    "bin/",
+    "src/",
+    "README.md",
+    "README.zh-CN.md"
+  ],
+  "dependencies": {
+    "@resido/core": "workspace:*"
+  },
+  "scripts": {
+    "test": "node tests/smoke_claude_plugin.mjs"
+  },
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/ziyingzhishang/resido.git",
+    "directory": "packages/claude"
+  },
+  "homepage": "https://github.com/ziyingzhishang/resido#readme",
+  "bugs": {
+    "url": "https://github.com/ziyingzhishang/resido/issues"
+  },
+  "keywords": [
+    "claude-code",
+    "claude-plugin",
+    "context-engineering",
+    "attention-budget",
+    "context-governance",
+    "working-set",
+    "sqlite",
+    "fts5",
+    "mcp",
+    "resido"
+  ]
+}
