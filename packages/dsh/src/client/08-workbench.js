@@ -423,28 +423,6 @@
     const SIDEBAR_TAB_ID = "@resido/dsh/sidebar";
     const SIDEBAR_TAB_KIND = "contextledger";
 
-    function ConversationHeaderAction(props) {
-      useI18n();
-      const fromHook = typeof (props && props.useSession) === "function"
-        ? props.useSession((s) => (s && (s.id || s.sessionId)) || "")
-        : "";
-      const sid = String((props && (props.clSessionId || props.sessionId)) || fromHook || "").trim();
-      const openSidebar = props && typeof props.clOpenSidebar === "function" ? props.clOpenSidebar : null;
-      const openCockpit = props && typeof props.clOpenCockpit === "function" ? props.clOpenCockpit : null;
-      const tip = t("nav.headerActionTip");
-      return h("button", {
-        type: "button",
-        className: "clv2-btn sm",
-        title: tip,
-        "aria-label": tip,
-        style: { display: "inline-flex", alignItems: "center", gap: 4 },
-        onClick: () => {
-          if (openSidebar && sid) openSidebar(sid);
-          else if (openCockpit) openCockpit();
-        },
-      }, h(WorkbenchIcon, { size: 14 }), t("nav.headerActionLabel"));
-    }
-
     const PLUGIN_DEF = {
       name: "resido-workbench",
       inject: ["slots", "layout", "uiWorkspace"],
@@ -615,18 +593,6 @@
             clOpenCockpit: openGlobalCockpit,
           }),
         }, SessionLedgerView);
-
-        // 3. 会话头部操作栏快捷入口（官方 conversation.session.header.actions 槽位）
-        reg("conversation.session.header.actions", {
-          name: "conversation.session.header.actions",
-          id: "resido-ledger-action",
-          order: 85,
-          inject: (sessionId) => ({
-            clSessionId: sessionId,
-            clOpenSidebar: (sidebarRightSvc || getSvc("sidebarRight")) ? openSidebarInHost : null,
-            clOpenCockpit: openGlobalCockpit,
-          }),
-        }, ConversationHeaderAction);
 
         let disposed = false;
         const disposeAll = () => {

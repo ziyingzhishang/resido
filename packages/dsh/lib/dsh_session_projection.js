@@ -147,7 +147,7 @@ export function createResidoProjectionDef() {
     wire: {
       viewSchema: schema,
       view: (state) => state,
-      summary: true,
+      summary: false,
     },
   };
 }
@@ -195,21 +195,66 @@ export function registerResidoSessionProjection(ctx, opts = {}) {
 
   let handle = null;
   let active = false;
-  if (projSvc && typeof projSvc.register === "function") {
+  let disposed = false;
+  let injectDispose = null;
+
+  const registerOn = (svc) => {
+    if (disposed || active || !svc || typeof svc.register !== "function") return null;
     try {
-      const reg = projSvc.register(createResidoProjectionDef());
+      const reg = svc.register(createResidoProjectionDef());
       if (reg && typeof reg.then === "function") {
-        reg.then((h) => { handle = h || null; }).catch((_err) => { void _err; });
         active = true;
+        reg.then((h) => {
+          if (disposed) {
+            try {
+              if (typeof h === "function") h();
+              else if (h && typeof h.dispose === "function") {
+                const r = h.dispose();
+                if (r && typeof r.catch === "function") r.catch((_err) => { void _err; });
+              }
+            } catch (_err) { void _err; }
+            return;
+          }
+          handle = h || null;
+        }).catch((_err) => {
+          void _err;
+          active = false;
+        });
       } else {
         handle = reg || null;
         active = true;
       }
       log(`session-projection registered (key=${RESIDO_PROJECTION_KEY}, v${RESIDO_PROJECTION_STATE_VERSION})`);
+      return () => {
+        const cur = handle;
+        handle = null;
+        active = false;
+        try {
+          if (typeof cur === "function") cur();
+          else if (cur && typeof cur.dispose === "function") {
+            const ret = cur.dispose();
+            if (ret && typeof ret.catch === "function") ret.catch((_err) => { void _err; });
+          }
+        } catch (_err) {
+          void _err;
+        }
+      };
     } catch (_err) {
       void _err;
       handle = null;
       active = false;
+      return null;
+    }
+  };
+
+  if (projSvc && typeof projSvc.register === "function") {
+    registerOn(projSvc);
+  } else if (ctx && typeof ctx.inject === "function") {
+    try {
+      injectDispose = ctx.inject(["sessionProjections"], (scope) => registerOn(scope && scope.sessionProjections));
+    } catch (_err) {
+      void _err;
+      injectDispose = null;
     }
   }
 
@@ -225,15 +270,24 @@ export function registerResidoSessionProjection(ctx, opts = {}) {
     return foldSessionFallback(session);
   };
 
-  let disposed = false;
   const dispose = () => {
     if (disposed) return;
     disposed = true;
     try {
-      if (typeof handle === "function") {
-        handle();
-      } else if (handle && typeof handle.dispose === "function") {
-        const ret = handle.dispose();
+      if (typeof injectDispose === "function") injectDispose();
+      else if (injectDispose && typeof injectDispose.dispose === "function") injectDispose.dispose();
+    } catch (_err) {
+      void _err;
+    }
+    injectDispose = null;
+    const cur = handle;
+    handle = null;
+    active = false;
+    try {
+      if (typeof cur === "function") {
+        cur();
+      } else if (cur && typeof cur.dispose === "function") {
+        const ret = cur.dispose();
         if (ret && typeof ret.catch === "function") ret.catch((_err) => { void _err; });
       }
     } catch (_err) {
@@ -242,7 +296,7 @@ export function registerResidoSessionProjection(ctx, opts = {}) {
   };
 
   return {
-    active,
+    get active() { return active; },
     key: RESIDO_PROJECTION_KEY,
     get handle() { return handle; },
     stateOf,

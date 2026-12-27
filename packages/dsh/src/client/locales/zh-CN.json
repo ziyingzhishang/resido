@@ -23,8 +23,6 @@
   "nav.expandFullTip": "切到会话顶部「上下文治理」宽屏双栏工作台",
   "nav.openCockpit": "↗ 全局驾驶舱",
   "nav.openCockpitTip": "打开上下文治理全局驾驶舱",
-  "nav.headerActionLabel": "上下文治理",
-  "nav.headerActionTip": "在右侧分栏打开 Resido 上下文治理工作台",
   "nav.noSessionBound": "尚未绑定会话上下文。",
   "nav.errHostNavNotReady": "宿主导航服务未就绪，请重启 DeepSeek Harness 后重试",
   "nav.errOpenSession": "无法打开会话 {sid}（可能已被归档、删除或宿主 uiWorkspace 未就绪）",

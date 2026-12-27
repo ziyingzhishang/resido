@@ -23,8 +23,6 @@
   "nav.expandFullTip": "切換至工作階段頂部「上下文治理」寬螢幕雙欄工作台",
   "nav.openCockpit": "↗ 全域駕駛艙",
   "nav.openCockpitTip": "開啟上下文治理全域駕駛艙",
-  "nav.headerActionLabel": "上下文治理",
-  "nav.headerActionTip": "在右側分欄開啟 Resido 上下文治理工作台",
   "nav.noSessionBound": "尚未繫結工作階段上下文。",
   "nav.errHostNavNotReady": "主程式導覽服務未就緒，請重新啟動 DeepSeek Harness 後再試",
   "nav.errOpenSession": "無法開啟工作階段 {sid}（可能已封存、刪除或主程式 uiWorkspace 未就緒）",

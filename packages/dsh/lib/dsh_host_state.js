@@ -94,12 +94,20 @@ function readFromUnit(unit, key) {
   try {
     if (typeof unit.get === "function") {
       const v = unit.get(key);
-      if (v && typeof v.then === "function") return undefined;
+      if (v && typeof v.then === "function") {
+        if (typeof v.catch === "function") v.catch((_err) => { void _err; });
+        else v.then(undefined, (_err) => { void _err; });
+        return undefined;
+      }
       return v;
     }
     if (typeof unit.getRecord === "function") {
       const v = unit.getRecord(key);
-      if (v && typeof v.then === "function") return undefined;
+      if (v && typeof v.then === "function") {
+        if (typeof v.catch === "function") v.catch((_err) => { void _err; });
+        else v.then(undefined, (_err) => { void _err; });
+        return undefined;
+      }
       return v;
     }
   } catch (_err) {
@@ -140,10 +148,26 @@ export function createDshHostStatePort({
   const cache = new Map();
   let unit = null;
   let nativeBacked = false;
+  let closed = false;
+  let injectDispose = null;
 
-  if (facility && typeof facility.open === "function") {
+  const closeUnit = () => {
+    const u = unit;
+    unit = null;
+    if (u && typeof u.close === "function") {
+      try {
+        const ret = u.close();
+        if (ret && typeof ret.catch === "function") ret.catch((_err) => { void _err; });
+      } catch (_err) {
+        void _err;
+      }
+    }
+  };
+
+  const attachFacility = (fac) => {
+    if (closed || unit || !fac || typeof fac.open !== "function") return;
     try {
-      const opened = facility.open({
+      const opened = fac.open({
         name: RESIDO_STORAGE_DOMAIN,
         version: RESIDO_STORAGE_DOMAIN_VERSION,
         layout: "single",
@@ -151,6 +175,15 @@ export function createDshHostStatePort({
       if (opened && typeof opened.then === "function") {
         nativeBacked = true;
         opened.then((u) => {
+          if (closed) {
+            if (u && typeof u.close === "function") {
+              try {
+                const ret = u.close();
+                if (ret && typeof ret.catch === "function") ret.catch((_err) => { void _err; });
+              } catch (_err) { void _err; }
+            }
+            return;
+          }
           unit = u || null;
           for (const [k, v] of cache.entries()) {
             writeToUnit(unit, k, v);
@@ -162,6 +195,9 @@ export function createDshHostStatePort({
       } else if (opened && typeof opened === "object") {
         unit = opened;
         nativeBacked = true;
+        for (const [k, v] of cache.entries()) {
+          writeToUnit(unit, k, v);
+        }
       }
       if (nativeBacked) {
         log(`host-state: attached storageDomain=${RESIDO_STORAGE_DOMAIN}`);
@@ -171,9 +207,22 @@ export function createDshHostStatePort({
       unit = null;
       nativeBacked = false;
     }
+  };
+
+  if (facility && typeof facility.open === "function") {
+    attachFacility(facility);
+  } else if (ctx && typeof ctx.inject === "function") {
+    try {
+      injectDispose = ctx.inject(["storageDomain"], (scope) => {
+        attachFacility(scope && scope.storageDomain);
+        return () => { closeUnit(); };
+      });
+    } catch (_err) {
+      void _err;
+      injectDispose = null;
+    }
   }
 
-  let closed = false;
   return Object.freeze({
     isNativeBacked: () => nativeBacked,
     get(key) {
@@ -224,14 +273,14 @@ export function createDshHostStatePort({
     close() {
       if (closed) return;
       closed = true;
-      if (unit && typeof unit.close === "function") {
-        try {
-          const ret = unit.close();
-          if (ret && typeof ret.catch === "function") ret.catch((_err) => { void _err; });
-        } catch (_err) {
-          void _err;
-        }
+      try {
+        if (typeof injectDispose === "function") injectDispose();
+        else if (injectDispose && typeof injectDispose.dispose === "function") injectDispose.dispose();
+      } catch (_err) {
+        void _err;
       }
+      injectDispose = null;
+      closeUnit();
     },
   });
 }

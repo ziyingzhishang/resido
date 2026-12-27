@@ -546,24 +546,37 @@ export function clearMustKeepCache() {
   _archiveWiCache.clear();
 }
 
+function defuseThenable(v) {
+  if (v && typeof v.then === "function") {
+    if (typeof v.catch === "function") v.catch((_err) => { void _err; });
+    else v.then(undefined, (_err) => { void _err; });
+    return true;
+  }
+  return false;
+}
+
 function readWorkingDirectoryFromSvc(wdSvc, session, sessionId) {
   if (!wdSvc) return "";
   try {
     if (typeof wdSvc.get === "function") {
       if (session) {
         const v = wdSvc.get(session);
-        if (typeof v === "string" && v.trim()) return v.trim();
-        if (v && typeof v === "object" && typeof v.cwd === "string" && v.cwd.trim()) return v.cwd.trim();
+        if (!defuseThenable(v)) {
+          if (typeof v === "string" && v.trim()) return v.trim();
+          if (v && typeof v === "object" && typeof v.cwd === "string" && v.cwd.trim()) return v.cwd.trim();
+        }
       }
       if (sessionId) {
         const v = wdSvc.get(sessionId);
-        if (typeof v === "string" && v.trim()) return v.trim();
-        if (v && typeof v === "object" && typeof v.cwd === "string" && v.cwd.trim()) return v.cwd.trim();
+        if (!defuseThenable(v)) {
+          if (typeof v === "string" && v.trim()) return v.trim();
+          if (v && typeof v === "object" && typeof v.cwd === "string" && v.cwd.trim()) return v.cwd.trim();
+        }
       }
     }
     if (typeof wdSvc.resolve === "function" && sessionId) {
       const v = wdSvc.resolve(sessionId);
-      if (typeof v === "string" && v.trim()) return v.trim();
+      if (!defuseThenable(v) && typeof v === "string" && v.trim()) return v.trim();
     }
     if (typeof wdSvc.cwd === "string" && wdSvc.cwd.trim()) return wdSvc.cwd.trim();
     if (typeof wdSvc.current === "string" && wdSvc.current.trim()) return wdSvc.current.trim();
@@ -575,12 +588,17 @@ function readWorkingDirectoryFromSvc(wdSvc, session, sessionId) {
 
 function readNativeGoalAndPlanRows({ goalSvc, planModeSvc, session, sessionId, agent } = {}) {
   const rows = [];
+  const callSync = (svc, method, arg) => {
+    if (!arg) return null;
+    const v = svc[method](arg);
+    return defuseThenable(v) ? null : v;
+  };
   if (goalSvc) {
     let goal = null;
     for (const method of ["get", "getState", "current"]) {
       if (typeof goalSvc[method] !== "function") continue;
       try {
-        goal = (session && goalSvc[method](session)) || (sessionId && goalSvc[method](sessionId)) || null;
+        goal = callSync(goalSvc, method, session) || callSync(goalSvc, method, sessionId) || null;
         if (goal) break;
       } catch (_err) {
         void _err;
@@ -609,9 +627,9 @@ function readNativeGoalAndPlanRows({ goalSvc, planModeSvc, session, sessionId, a
     for (const method of ["get", "getState"]) {
       if (typeof planModeSvc[method] !== "function") continue;
       try {
-        pm = (agent && planModeSvc[method](agent))
-          || (session && planModeSvc[method](session))
-          || (sessionId && planModeSvc[method](sessionId))
+        pm = callSync(planModeSvc, method, agent)
+          || callSync(planModeSvc, method, session)
+          || callSync(planModeSvc, method, sessionId)
           || null;
         if (pm) break;
       } catch (_err) {
@@ -678,18 +696,24 @@ export function createDshMustKeepProvider({
   projCacheDir,
   resolveSessionCwd,
   workingDirectorySvc = null,
+  getWorkingDirectorySvc = null,
   goalSvc = null,
+  getGoalSvc = null,
   planModeSvc = null,
+  getPlanModeSvc = null,
   sessionsSvc = null,
+  getSessionsSvc = null,
 } = {}) {
   const baseDir = superagentDir || resolveSuperagentDir();
+  const resolveSvc = (explicit, getter, fallback) => explicit || (typeof getter === "function" ? getter() : null) || fallback || null;
   const resolveLiveSession = (sessionOrId) => {
     if (sessionOrId && typeof sessionOrId === "object") return sessionOrId;
     const sid = String(sessionOrId || "").trim();
-    if (!sid || !sessionsSvc) return null;
+    const svc = resolveSvc(null, getSessionsSvc, sessionsSvc);
+    if (!sid || !svc) return null;
     try {
-      if (typeof sessionsSvc.get === "function") return sessionsSvc.get(sid) || null;
-      if (typeof sessionsSvc.find === "function") return sessionsSvc.find(sid) || null;
+      if (typeof svc.get === "function") return svc.get(sid) || null;
+      if (typeof svc.find === "function") return svc.find(sid) || null;
     } catch (_err) {
       void _err;
     }
@@ -706,8 +730,8 @@ export function createDshMustKeepProvider({
       });
       const sess = opts.session || resolveLiveSession(opts.sessionId);
       const nativeRows = readNativeGoalAndPlanRows({
-        goalSvc: opts.goalSvc || goalSvc,
-        planModeSvc: opts.planModeSvc || planModeSvc,
+        goalSvc: resolveSvc(opts.goalSvc, getGoalSvc, goalSvc),
+        planModeSvc: resolveSvc(opts.planModeSvc, getPlanModeSvc, planModeSvc),
         session: sess,
         sessionId: opts.sessionId || (sess && (sess.id || sess.sessionId)) || "",
         agent: opts.agent || null,
@@ -723,7 +747,7 @@ export function createDshMustKeepProvider({
     },
     resolveSessionCwd(sessionId, opts = {}) {
       const wdHit = readWorkingDirectoryFromSvc(
-        opts.workingDirectorySvc || workingDirectorySvc,
+        resolveSvc(opts.workingDirectorySvc, getWorkingDirectorySvc, workingDirectorySvc),
         resolveLiveSession(sessionId),
         typeof sessionId === "string" ? sessionId : String((sessionId && (sessionId.id || sessionId.sessionId)) || ""),
       );

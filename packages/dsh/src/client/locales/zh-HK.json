@@ -23,8 +23,6 @@
   "nav.expandFullTip": "切到對話頂部「上下文治理」寬屏雙欄工作台",
   "nav.openCockpit": "↗ 全局駕駛艙",
   "nav.openCockpitTip": "打開上下文治理全局駕駛艙",
-  "nav.headerActionLabel": "上下文治理",
-  "nav.headerActionTip": "在右側分欄開啟 Resido 上下文治理工作台",
   "nav.noSessionBound": "尚未綁定對話上下文。",
   "nav.errHostNavNotReady": "宿主導航服務未就緒，請重啟 DeepSeek Harness 後重試",
   "nav.errOpenSession": "無法打開對話 {sid}（可能已被歸檔、刪除或宿主 uiWorkspace 未就緒）",

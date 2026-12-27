@@ -148,18 +148,52 @@ export function apply(ctx, config) {
     ctx.logger?.warn?.("resido: v2 SQLite store open failed: %s", e);
   }
 
-  const sessionsSvc = getOptionalService(ctx, "sessions");
-  const sessionQuerySvc = getOptionalService(ctx, "sessionQuery");
-  const sessionTitleSvc = getOptionalService(ctx, "sessionTitle");
-  const workingDirectorySvc = getOptionalService(ctx, "workingDirectory");
-  const goalSvc = getOptionalService(ctx, "goal");
-  const planModeSvc = getOptionalService(ctx, "planMode");
+  const hostServices = {
+    tokenMeter: getOptionalService(ctx, "tokenMeter"),
+    compaction: getOptionalService(ctx, "compaction"),
+    llm: getOptionalService(ctx, "llm"),
+    sessionQuery: getOptionalService(ctx, "sessionQuery"),
+    sessionTitle: getOptionalService(ctx, "sessionTitle"),
+    workingDirectory: getOptionalService(ctx, "workingDirectory"),
+    goal: getOptionalService(ctx, "goal"),
+    planMode: getOptionalService(ctx, "planMode"),
+  };
+  const attachOptional = (serviceName, onAttach, onDetach) => {
+    if (hostServices[serviceName] || typeof ctx.inject !== "function") return;
+    try {
+      const d = ctx.inject([serviceName], (scope) => {
+        const svc = (scope && scope[serviceName]) ?? getOptionalService(scope, serviceName);
+        if (!svc) return;
+        hostServices[serviceName] = svc;
+        if (typeof onAttach === "function") onAttach(svc);
+        return () => {
+          if (hostServices[serviceName] === svc) hostServices[serviceName] = null;
+          if (typeof onDetach === "function") onDetach();
+        };
+      });
+      if (typeof d === "function") effects.push(d);
+    } catch (_err) {
+      void _err;
+    }
+  };
+  const liveLlmProxy = new Proxy({}, {
+    get(_t, prop) {
+      const target = hostServices.llm;
+      if (!target) return undefined;
+      const val = target[prop];
+      return typeof val === "function" ? val.bind(target) : val;
+    },
+    has(_t, prop) {
+      return !!(hostServices.llm && prop in hostServices.llm);
+    },
+  });
 
+  const sessionsSvc = getOptionalService(ctx, "sessions");
   const sessionContextPort = createDshSessionContextPort({
     sessions: sessionsSvc,
-    sessionQuery: sessionQuerySvc,
-    sessionTitle: sessionTitleSvc,
-    workingDirectory: workingDirectorySvc,
+    get sessionQuery() { return hostServices.sessionQuery; },
+    get sessionTitle() { return hostServices.sessionTitle; },
+    get workingDirectory() { return hostServices.workingDirectory; },
     store: sharedStore,
   });
   const readSessionTitle = (sid) => sessionContextPort.getTitle(sid);
@@ -168,9 +202,9 @@ export function apply(ctx, config) {
   // Wave D + Wave 2: Register DSH MustKeepProvider (Tier 0 ctx.goal / ctx.planMode + superagent-mode)
   const dshMustKeepProvider = createDshMustKeepProvider({
     resolveSessionCwd,
-    workingDirectorySvc,
-    goalSvc,
-    planModeSvc,
+    getWorkingDirectorySvc: () => hostServices.workingDirectory,
+    getGoalSvc: () => hostServices.goal,
+    getPlanModeSvc: () => hostServices.planMode,
     sessionsSvc,
   });
   setDefaultMustKeepProvider(dshMustKeepProvider);
@@ -182,33 +216,21 @@ export function apply(ctx, config) {
 
   // ---- 1. 换页与结构化蒸馏引擎（SNR + 冷启感知 + B 路官方增强）----
   try {
-    let tokenMeterReachable = false;
-    let tokenMeterSvc = null;
-    try {
-      tokenMeterSvc = ctx.tokenMeter ?? (ctx.get && ctx.get("tokenMeter")) ?? null;
-    } catch (_err) {
-      void _err;
-    }
-    const dshTokenMeter = createDshTokenMeterPort({ tokenMeter: tokenMeterSvc });
-    tokenMeterReachable = dshTokenMeter.isAvailable();
-    const pressureFn = tokenMeterReachable ? createCompatPressureFn(dshTokenMeter) : null;
+    const dshTokenMeter = createDshTokenMeterPort({ getTokenMeter: () => hostServices.tokenMeter });
+    const tokenMeterReachable = dshTokenMeter.isAvailable();
+    const pressureFn = createCompatPressureFn(dshTokenMeter);
     sharedTokenMeterPort = dshTokenMeter;
     sharedPressureFn = pressureFn;
-
-    const llmSvc = (() => {
-      try { return ctx.llm ?? (ctx.get && ctx.get("llm")) ?? null; }
-      catch (_err) { void _err; return null; }
-    })();
 
     const distiller = createDistiller({
       bridgeDir,
       config: config || {},
       tokenMeterPort: dshTokenMeter,
       pressureFn,
-      llm: llmSvc,
+      llm: liveLlmProxy,
       store: v2Enabled ? sharedStore : null,
       resolveSessionCwd,
-      beforeFoldFlushFn: () => { try { gateRef?.flush?.(); } catch {} },
+      beforeFoldFlushFn: () => { try { gateRef?.flush?.(); } catch (_err) { void _err; } },
       log: (m) => ctx.logger?.info?.("resido: " + m),
     });
     distillerRef = distiller;
@@ -219,12 +241,9 @@ export function apply(ctx, config) {
         (session, event) => distiller.onSessionEvent(session, event),
         { global: true });
     }
-    effects.push(() => { try { subscribed?.(); } catch {} });
+    effects.push(() => { try { subscribed?.(); } catch (_err) { void _err; } });
 
-    let compactionReachable = false;
-    try {
-      compactionReachable = !!(ctx.compaction ?? (ctx.get && ctx.get("compaction")));
-    } catch { compactionReachable = false; }
+    const compactionReachable = !!hostServices.compaction;
 
     writeStatus(bridgeDir, {
       registeredAt: new Date().toISOString(),
@@ -236,6 +255,18 @@ export function apply(ctx, config) {
       compactionReachable,
       tokenMeterReachable,
     });
+    attachOptional("tokenMeter",
+      () => { writeStatus(bridgeDir, { tokenMeterReachable: dshTokenMeter.isAvailable() }); },
+      () => { writeStatus(bridgeDir, { tokenMeterReachable: dshTokenMeter.isAvailable() }); });
+    attachOptional("compaction",
+      () => { writeStatus(bridgeDir, { compactionReachable: true }); },
+      () => { writeStatus(bridgeDir, { compactionReachable: false }); });
+    attachOptional("llm");
+    attachOptional("sessionQuery");
+    attachOptional("sessionTitle");
+    attachOptional("workingDirectory");
+    attachOptional("goal");
+    attachOptional("planMode");
     ctx.logger?.info?.("resido: 换页接缝已注册（engine=%s，订阅=%s，switch=%s）",
       (v2Enabled && sharedStore) ? "v2-sqlite" : "fallback",
       subscribed ? "session/event(global)" : "失败",
@@ -307,7 +338,8 @@ export function apply(ctx, config) {
   }
 
   // ---- 4. Push 自动召回（Page-In）与缓存安全动态记忆上下文（systemPrompt.context 主通道，pre-step 兜底）----
-  let liveSyncChannel = "pre-step";
+  let sysCtxReg = null;
+  const getLiveSyncChannel = () => (sysCtxReg ? sysCtxReg.channel : "pre-step");
   if (v2Enabled && sharedStore && typeof ctx.on === "function") {
     try {
       const pushRecall = createPushRecall({
@@ -324,14 +356,13 @@ export function apply(ctx, config) {
       effects.push(() => { try { dRecallPre?.(); } catch (_err) { void _err; } try { dRecallEvt?.(); } catch (_err) { void _err; } });
       ctx.logger?.info?.("resido: Push 自动召回已挂载（agent/pre-step + citation-tracker）");
 
-      const sysCtxReg = registerDshLiveMemoryContext(ctx, {
+      sysCtxReg = registerDshLiveMemoryContext(ctx, {
         bridgeDir,
         store: sharedStore,
         log: (m) => ctx.logger?.info?.("resido: " + m),
       });
+      effects.push(sysCtxReg.dispose);
       if (sysCtxReg.active) {
-        liveSyncChannel = sysCtxReg.channel;
-        effects.push(sysCtxReg.dispose);
         ctx.logger?.info?.("resido: 人工修订记忆已挂载官方缓存安全通道（ctx.systemPrompt.context）");
       } else {
         const liveMemSync = createLiveMemorySync({
@@ -340,10 +371,10 @@ export function apply(ctx, config) {
           log: (m) => ctx.logger?.info?.("resido: " + m),
         });
         const dLiveSync = ctx.on("agent/pre-step",
-          (payload, next) => liveMemSync.middleware(payload, next),
+          (payload, next) => (sysCtxReg && sysCtxReg.active ? next() : liveMemSync.middleware(payload, next)),
           { global: true });
         effects.push(() => { try { dLiveSync?.(); } catch (_err) { void _err; } });
-        ctx.logger?.info?.("resido: 人工修订记忆即时下发通道已回退至 agent/pre-step memory-live");
+        ctx.logger?.info?.("resido: 人工修订记忆即时下发通道已挂接兜底 pre-step（待 systemPrompt 激活后自动让位）");
       }
     } catch (e) {
       ctx.logger?.warn?.("resido: Push 自动召回挂载失败（回退直通）: %s", e);
@@ -413,8 +444,9 @@ export function apply(ctx, config) {
         resolveSessionCwd,
         sessionContextPort,
         sessionProjection,
-        liveSyncChannel,
+        liveSyncChannel: getLiveSyncChannel,
         sessionQuery: sessionQuerySvc,
+        getSessionQuery: () => hostServices.sessionQuery,
         pulseCollector,
         enablePulseTimer: false,
       });
@@ -459,7 +491,7 @@ export function apply(ctx, config) {
       ...(config || {}),
       ...(sharedStore ? { store: sharedStore } : {}),
       sessionContextPort,
-      sessionQuery: sessionQuerySvc,
+      get sessionQuery() { return hostServices.sessionQuery; },
     };
     const mountTools = (scope) => {
       try {

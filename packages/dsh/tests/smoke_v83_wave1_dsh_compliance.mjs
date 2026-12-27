@@ -171,4 +171,62 @@ console.log("\n[4] W1-05: Manifest & dsh-market.json alignment");
     `dsh-market.json top version (${market?.plugins?.[0]?.versions?.[0]?.version}) === package.json (${dshPkg.version})`);
 }
 
+console.log("\n[5] Regression: Reactive ctx.inject() for late-mounted optional host services");
+{
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "resido-reactive-inj-"));
+  const bridge = path.join(tmp, "bridge");
+  fs.mkdirSync(bridge, { recursive: true });
+  const pendingInjects = [];
+  const activated = { projDef: null, sysCtx: null, cmd: null, storageName: null };
+  const ctx = {
+    logger: { info: () => {}, warn: () => {} },
+    connection: { fetch: { register: () => () => {} } },
+    sessions: { list: () => [], get: () => null },
+    on: () => () => {},
+    effect: (fn) => fn(),
+    inject: (deps, cb) => {
+      let cleanup = null;
+      pendingInjects.push({ deps, cb: (scope) => { cleanup = cb(scope); } });
+      return () => { if (typeof cleanup === "function") cleanup(); };
+    },
+  };
+  try {
+    const dispose = apply(ctx, { bridgeDir: bridge, distillCheckpoint: true });
+    const statusPath = path.join(bridge, "data", "distill_status.json");
+    const sBefore = JSON.parse(fs.readFileSync(statusPath, "utf8"));
+    ok(sBefore.tokenMeterReachable === false && sBefore.compactionReachable === false,
+      "initial distill_status records optional services absent before late activation");
+
+    // Simulate DSH activating optional services after apply()
+    const lateServices = {
+      tokenMeter: { measure: () => ({ totalTokens: 1234, surfaceTokens: 1200 }), contextPressure: () => ({ pressureTokens: 1234, contextWindow: 128000 }) },
+      compaction: { run: () => {} },
+      sessionProjections: { register: (def) => { activated.projDef = def; return { dispose: () => {} }; } },
+      systemPrompt: { context: (spec) => { activated.sysCtx = spec; return () => {}; } },
+      commands: { register: (spec) => { activated.cmd = spec; return () => {}; } },
+      storageDomain: { open: (spec) => { activated.storageName = spec.name; return { get: () => undefined, set: () => {}, close: () => {} }; } },
+    };
+    for (const entry of pendingInjects) {
+      if (entry.deps.every((d) => Object.hasOwn(lateServices, d))) {
+        entry.cb(Object.fromEntries(entry.deps.map((d) => [d, lateServices[d]])));
+      }
+    }
+
+    const sAfter = JSON.parse(fs.readFileSync(statusPath, "utf8"));
+    ok(sAfter.tokenMeterReachable === true, "late tokenMeter flips tokenMeterReachable=true in distill_status.json");
+    ok(sAfter.compactionReachable === true, "late compaction flips compactionReachable=true in distill_status.json");
+    ok(activated.projDef && activated.projDef.key === "resido-governance" && activated.projDef.wire.summary === false,
+      "late sessionProjections registers resido-governance with wire.summary=false");
+    ok(activated.sysCtx && activated.sysCtx.name === "resido:live-memory",
+      "late systemPrompt registers resido:live-memory");
+    ok(activated.cmd && activated.cmd.name === "resido",
+      "late commands registers /resido");
+    ok(activated.storageName === "resido-runtime",
+      "late storageDomain opens resido-runtime");
+    dispose();
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+}
+
 console.log(`\nsmoke_v83_wave1_dsh_compliance: ${passed} passed, 0 failed.`);

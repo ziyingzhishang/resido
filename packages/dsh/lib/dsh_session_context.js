@@ -102,6 +102,15 @@ function extractSessionId(sessionOrId) {
   return "";
 }
 
+function defuseThenable(v) {
+  if (v && typeof v.then === "function") {
+    if (typeof v.catch === "function") v.catch((_err) => { void _err; });
+    else v.then(undefined, (_err) => { void _err; });
+    return true;
+  }
+  return false;
+}
+
 /** Synchronously resolve session title: ctx.sessionTitle → primed native cache → projCache fallback. */
 export function readSessionTitleNative(sessionOrId, deps = {}) {
   const sid = extractSessionId(sessionOrId);
@@ -109,10 +118,13 @@ export function readSessionTitleNative(sessionOrId, deps = {}) {
   const titleSvc = deps.sessionTitle || null;
   if (titleSvc && typeof titleSvc.get === "function" && liveSess) {
     try {
-      const t = normalizeTitle(titleSvc.get(liveSess));
-      if (t) {
-        if (sid) boundTitleSet(_nativeTitleCache, sid, t);
-        return t;
+      const raw = titleSvc.get(liveSess);
+      if (!defuseThenable(raw)) {
+        const t = normalizeTitle(raw);
+        if (t) {
+          if (sid) boundTitleSet(_nativeTitleCache, sid, t);
+          return t;
+        }
       }
     } catch (_err) {
       void _err;
@@ -120,21 +132,6 @@ export function readSessionTitleNative(sessionOrId, deps = {}) {
   }
   if (sid && _nativeTitleCache.has(sid)) {
     return _nativeTitleCache.get(sid) || "";
-  }
-  const sq = deps.sessionQuery || null;
-  if (sid && sq && typeof sq.readTitleSnapshot === "function") {
-    try {
-      const snap = sq.readTitleSnapshot(sid);
-      if (snap && typeof snap.then !== "function") {
-        const t = normalizeTitle(snap);
-        if (t) {
-          boundTitleSet(_nativeTitleCache, sid, t);
-          return t;
-        }
-      }
-    } catch (_err) {
-      void _err;
-    }
   }
   if (!sid) return "";
   return readTitleFromProjCache(sid);
@@ -168,36 +165,41 @@ export async function primeTitleSnapshots(sessionIds, deps = {}) {
   let loaded = 0;
   try {
     if (typeof sq.readTitleSnapshots === "function") {
-      const res = await sq.readTitleSnapshots(ids);
-      if (res instanceof Map) {
-        for (const [k, v] of res.entries()) {
-          const t = normalizeTitle(v);
-          if (k && t) {
-            boundTitleSet(_nativeTitleCache, String(k), t);
-            loaded += 1;
+      try {
+        const res = await sq.readTitleSnapshots(ids);
+        if (res instanceof Map) {
+          for (const [k, v] of res.entries()) {
+            const t = normalizeTitle(v);
+            if (k && t) {
+              boundTitleSet(_nativeTitleCache, String(k), t);
+              loaded += 1;
+            }
           }
+          return loaded;
         }
-      } else if (res && typeof res === "object") {
-        for (const [k, v] of Object.entries(res)) {
-          const t = normalizeTitle(v);
-          if (k && t) {
-            boundTitleSet(_nativeTitleCache, String(k), t);
-            loaded += 1;
+        if (res && typeof res === "object") {
+          for (const [k, v] of Object.entries(res)) {
+            const t = normalizeTitle(v);
+            if (k && t) {
+              boundTitleSet(_nativeTitleCache, String(k), t);
+              loaded += 1;
+            }
           }
+          return loaded;
         }
+      } catch (_err) {
+        void _err;
       }
-      return loaded;
     }
     if (typeof sq.readTitleSnapshot === "function") {
       for (const id of ids.slice(0, 60)) {
         try {
           const t = normalizeTitle(await sq.readTitleSnapshot(id));
-          if (t) {
-            boundTitleSet(_nativeTitleCache, id, t);
-            loaded += 1;
-          }
+          boundTitleSet(_nativeTitleCache, id, t || "");
+          if (t) loaded += 1;
         } catch (_err) {
           void _err;
+          boundTitleSet(_nativeTitleCache, id, "");
         }
       }
     }
@@ -213,18 +215,22 @@ function readWorkingDirectorySvc(wdSvc, liveSess, sid) {
     if (typeof wdSvc.get === "function") {
       if (liveSess) {
         const v = wdSvc.get(liveSess);
-        if (typeof v === "string" && v.trim()) return v.trim();
-        if (v && typeof v === "object" && typeof v.cwd === "string" && v.cwd.trim()) return v.cwd.trim();
+        if (!defuseThenable(v)) {
+          if (typeof v === "string" && v.trim()) return v.trim();
+          if (v && typeof v === "object" && typeof v.cwd === "string" && v.cwd.trim()) return v.cwd.trim();
+        }
       }
       if (sid) {
         const v = wdSvc.get(sid);
-        if (typeof v === "string" && v.trim()) return v.trim();
-        if (v && typeof v === "object" && typeof v.cwd === "string" && v.cwd.trim()) return v.cwd.trim();
+        if (!defuseThenable(v)) {
+          if (typeof v === "string" && v.trim()) return v.trim();
+          if (v && typeof v === "object" && typeof v.cwd === "string" && v.cwd.trim()) return v.cwd.trim();
+        }
       }
     }
     if (typeof wdSvc.resolve === "function" && sid) {
       const v = wdSvc.resolve(sid);
-      if (typeof v === "string" && v.trim()) return v.trim();
+      if (!defuseThenable(v) && typeof v === "string" && v.trim()) return v.trim();
     }
     if (typeof wdSvc.cwd === "string" && wdSvc.cwd.trim()) return wdSvc.cwd.trim();
     if (typeof wdSvc.current === "string" && wdSvc.current.trim()) return wdSvc.current.trim();

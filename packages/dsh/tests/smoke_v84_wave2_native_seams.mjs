@@ -14,6 +14,7 @@ import { createOverflowRecovery, isContextOverflowFailure, isImageOffloadFailure
 import { createDshMustKeepProvider } from "../lib/dsh_mustkeep_provider.js";
 import { registerResidoCommands } from "../lib/dsh_commands.js";
 import { registerTools } from "../core/tools.js";
+import { apply as applyResidoCore } from "../core/index.js";
 import { ALL_TOOL_NAMES } from "@resido/core/tools";
 
 const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), "resido-w2-"));
@@ -149,6 +150,9 @@ try {
   });
   let registeredCtxSpec = null;
   let sysCtxDisposed = false;
+  let agentCreatedHandler = null;
+  let agentCtxSpec = null;
+  let agentCtxDisposed = false;
   const sysReg = registerDshLiveMemoryContext(
     {
       systemPrompt: {
@@ -157,16 +161,49 @@ try {
           return () => { sysCtxDisposed = true; };
         },
       },
+      on: (ev, fn) => {
+        if (ev === "agent/created") agentCreatedHandler = fn;
+        return () => {};
+      },
     },
     { bridgeDir: tmpRoot, store },
   );
   assert.equal(sysReg.active, true);
   assert.equal(sysReg.channel, "system-prompt");
   assert.equal(registeredCtxSpec.name, SYSTEM_PROMPT_CONTEXT_NAME);
+  assert.equal(registeredCtxSpec.interpolate, false, "systemPrompt.context must disable template interpolation");
   const renderedCtx = registeredCtxSpec.text({ session: liveMockSess, sessionId: "live-1" });
   assert.match(renderedCtx, /RTM 审批/);
+
+  // Regression: DSH passes available tool names array (string[]) and calls .indexOf("{{") on the result.
+  assert.equal(registeredCtxSpec.text(["bash", "read"]), "", "root context text must return empty string (never undefined) for array arg");
+  assert.equal(registeredCtxSpec.text(undefined), "", "root context text must return empty string for undefined arg");
+  fs.writeFileSync(path.join(dataDir, "plugin_gate"), "off\n");
+  assert.equal(registeredCtxSpec.text({ session: liveMockSess, sessionId: "live-1" }), "", "gate off must return empty string");
+  fs.writeFileSync(path.join(dataDir, "plugin_gate"), "on\n");
+
+  // Per-agent binding via agent/created resolves the bound session even when DSH passes string[]
+  assert.equal(typeof agentCreatedHandler, "function");
+  agentCreatedHandler({
+    agent: {
+      session: liveMockSess,
+      ctx: {
+        systemPrompt: {
+          context: (spec) => {
+            agentCtxSpec = spec;
+            return () => { agentCtxDisposed = true; };
+          },
+        },
+      },
+    },
+  });
+  assert.ok(agentCtxSpec, "agent/created must register per-agent systemPrompt.context");
+  assert.equal(agentCtxSpec.interpolate, false);
+  assert.match(agentCtxSpec.text(["bash", "read"]), /RTM 审批/);
+
   sysReg.dispose();
   assert.equal(sysCtxDisposed, true);
+  assert.equal(agentCtxDisposed, true);
 
   const fallbackReg = registerDshLiveMemoryContext({}, { bridgeDir: tmpRoot, store });
   assert.equal(fallbackReg.active, false);
@@ -324,6 +361,105 @@ try {
 
   disposeCmd();
   assert.equal(cmdDisposed, true);
+
+  // =========================================================================
+  // Regression: Strict DSH JsonSchemaNode subset check on all 7 tools
+  //   (mirrors @deepseek-ai/dsh-tools assertSupportedJsonSchema)
+  // =========================================================================
+  const DSH_SCHEMA_TYPES = new Set(["object", "array", "string", "number", "integer", "boolean", "null"]);
+  const DSH_CONSTRAINT_KEYS = new Set(["type", "oneOf", "properties", "required", "additionalProperties", "items", "enum", "const"]);
+  const DSH_ANNOTATION_KEYS = new Set(["description", "title", "default", "examples"]);
+  const DSH_ONE_OF_SIBLINGS = ["properties", "required", "additionalProperties", "items", "enum", "const"];
+  function assertDshSupportedJsonSchema(node, p = "schema") {
+    assert.ok(node && typeof node === "object" && !Array.isArray(node), `${p} must be a schema object`);
+    for (const key of Object.keys(node)) {
+      assert.ok(DSH_CONSTRAINT_KEYS.has(key) || DSH_ANNOTATION_KEYS.has(key), `${p}.${key} is not a supported DSH keyword`);
+    }
+    const hasType = Object.hasOwn(node, "type");
+    const hasOneOf = Object.hasOwn(node, "oneOf");
+    assert.ok(!(hasType && hasOneOf), `${p} cannot declare both type and oneOf`);
+    if (hasOneOf) {
+      for (const k of DSH_ONE_OF_SIBLINGS) assert.ok(!Object.hasOwn(node, k), `${p}.${k} not allowed beside oneOf`);
+      assert.ok(Array.isArray(node.oneOf) && node.oneOf.length >= 2, `${p}.oneOf must have >= 2 branches`);
+      node.oneOf.forEach((b, i) => assertDshSupportedJsonSchema(b, `${p}.oneOf[${i}]`));
+      return;
+    }
+    if (!hasType) return;
+    assert.equal(Array.isArray(node.type), false, `${p}.type arrays are not supported by DSH`);
+    assert.ok(typeof node.type === "string" && DSH_SCHEMA_TYPES.has(node.type), `${p}.type invalid: ${node.type}`);
+    if (node.type === "object") {
+      if (Object.hasOwn(node, "additionalProperties")) assert.equal(typeof node.additionalProperties, "boolean", `${p}.additionalProperties must be boolean`);
+      const props = node.properties || {};
+      for (const [k, v] of Object.entries(props)) assertDshSupportedJsonSchema(v, `${p}.properties.${k}`);
+      if (Object.hasOwn(node, "required")) {
+        assert.ok(Array.isArray(node.required), `${p}.required must be array`);
+        for (const req of node.required) assert.ok(Object.hasOwn(props, req), `${p}.required "${req}" missing in properties`);
+      }
+    } else if (node.type === "array" && Object.hasOwn(node, "items")) {
+      assertDshSupportedJsonSchema(node.items, `${p}.items`);
+    }
+  }
+  const capturedTools = [];
+  const disposeAllTools = registerTools(
+    { tools: { register: (def) => { capturedTools.push(def); return () => {}; } } },
+    { bridgeDir: tmpRoot, store, sessionContextPort: scPort },
+  );
+  assert.equal(capturedTools.length, ALL_TOOL_NAMES.length);
+  for (const def of capturedTools) {
+    assertDshSupportedJsonSchema(def.parameters, `${def.name}.parameters`);
+    assertDshSupportedJsonSchema(def.output.schema, `${def.name}.output.schema`);
+  }
+  disposeAllTools();
+
+  // Fail-soft guard: @resido/dsh/core apply() must not crash preset mount if tools.register throws
+  let coreWarned = false;
+  let coreCleanup = null;
+  applyResidoCore({
+    tools: { register: () => { throw new Error("boom-schema"); } },
+    logger: { warn: () => { coreWarned = true; } },
+    effect: (fn) => { coreCleanup = fn(); },
+  }, { bridgeDir: tmpRoot });
+  assert.equal(coreWarned, true, "@resido/dsh/core must warn on registerTools error");
+  if (typeof coreCleanup === "function") coreCleanup();
+
+  // =========================================================================
+  // Regression: Sync getTitle() must never leak unhandledRejection from async readTitleSnapshot
+  // =========================================================================
+  clearSessionContextCaches();
+  let unhandledCount = 0;
+  const onUnhandled = () => { unhandledCount += 1; };
+  process.on("unhandledRejection", onUnhandled);
+  try {
+    const rejectingSq = {
+      async readTitleSnapshots(ids) {
+        if (ids.includes("s1")) {
+          const err = new Error('session "s1" not found');
+          err.code = "SESSION_QUERY_SESSION_NOT_FOUND";
+          throw err;
+        }
+        return Object.fromEntries(ids.map((id) => [id, `Batch ${id}`]));
+      },
+      async readTitleSnapshot(id) {
+        if (id === "s1") {
+          const err = new Error('session "s1" not found');
+          err.code = "SESSION_QUERY_SESSION_NOT_FOUND";
+          throw err;
+        }
+        return `Single ${id}`;
+      },
+    };
+    const safePort = createDshSessionContextPort({ sessionQuery: rejectingSq, store });
+    assert.equal(safePort.getTitle("s1"), "");
+    assert.equal(await safePort.getTitleAsync("s1"), "");
+    const loaded = await safePort.primeTitles(["s1", "cold-sq-1"]);
+    assert.equal(loaded, 1, "primeTitles must fall back per-ID and prime valid sessions when batch fails");
+    assert.equal(safePort.getTitle("cold-sq-1"), "Single cold-sq-1");
+    assert.equal(safePort.getTitle("s1"), "");
+    await new Promise((r) => setTimeout(r, 20));
+    assert.equal(unhandledCount, 0, "must emit zero unhandledRejection for missing session IDs");
+  } finally {
+    process.off("unhandledRejection", onUnhandled);
+  }
 
   console.log("smoke_v84_wave2_native_seams: PASS");
 } finally {

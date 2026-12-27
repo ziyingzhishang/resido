@@ -61,6 +61,7 @@ try {
   assert.equal(def.key, RESIDO_PROJECTION_KEY);
   assert.equal(def.stateSchema.safeParse(folded).success, true);
   assert.equal(Object.is(def.wire.view(folded), folded), true);
+  assert.equal(def.wire.summary, false, "resido-governance projection must not pollute session list summaries");
 
   // Register on mock ctx.sessionProjections + verify dispose
   let projRegistered = null;
@@ -185,8 +186,8 @@ try {
   let baseKeys = null;
   for (const lf of localeNames) {
     const data = JSON.parse(fs.readFileSync(path.join(localesDir, lf), "utf8"));
-    assert.ok(data["nav.headerActionLabel"], `${lf} missing nav.headerActionLabel`);
-    assert.ok(data["nav.headerActionTip"], `${lf} missing nav.headerActionTip`);
+    assert.equal(Object.hasOwn(data, "nav.headerActionLabel"), false, `${lf} must not keep removed nav.headerActionLabel`);
+    assert.equal(Object.hasOwn(data, "nav.headerActionTip"), false, `${lf} must not keep removed nav.headerActionTip`);
     const keys = Object.keys(data).sort();
     if (!baseKeys) baseKeys = keys;
     else assert.deepEqual(keys, baseKeys, `${lf} locale keys must match zh-CN.json`);
@@ -231,15 +232,13 @@ try {
   };
   const disposeClient = loadedPlugin.apply(fakeClientCtx);
   const hdrEntry = slotEntries.find((e) => e.spec && e.spec.name === "conversation.session.header.actions");
-  assert.ok(hdrEntry, "conversation.session.header.actions slot must be registered");
-  assert.equal(hdrEntry.spec.id, "resido-ledger-action");
-  const btnNode = hdrEntry.comp(hdrEntry.spec.inject("sess-hdr-1"));
-  assert.equal(btnNode.type, "button");
-  btnNode.props.onClick();
-  assert.deepEqual(sidebarOpened, { sid: "sess-hdr-1", kind: "contextledger" });
+  assert.equal(hdrEntry, undefined, "conversation.session.header.actions must not be registered");
+  assert.ok(slotEntries.some((e) => e.spec && e.spec.name === "sidebar.panellist"), "sidebar.panellist must remain registered");
+  assert.ok(slotEntries.some((e) => e.spec && e.spec.name === "conversation.view"), "conversation.view must remain registered");
+  assert.ok(slotEntries.some((e) => e.spec && e.spec.name === "sidebar.right.pane.tab"), "sidebar.right.pane.tab must remain registered");
 
   disposeClient();
-  assert.ok(clientDisposed >= 8, `expected all client registrations disposed, got ${clientDisposed}`);
+  assert.ok(clientDisposed >= 7, `expected all client registrations disposed, got ${clientDisposed}`);
 
   console.log("smoke_v85_wave3_projections_and_client: PASS");
 } finally {

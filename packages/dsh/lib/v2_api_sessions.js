@@ -216,9 +216,10 @@ export function registerV2SessionRoutes(deps) {
           latestCurationAt > lastCkAt
           || memories.some((m) => m.userLocked && m.updatedAt > lastCkAt)
         ));
+        const resolveLiveSyncChannel = () => (typeof liveSyncChannel === "function" ? liveSyncChannel() : liveSyncChannel) || "pre-step";
         let liveSyncStatus = {
           hasCheckpoint: !!surfaceCp.hasCheckpoint,
-          channel: liveSyncChannel || "pre-step",
+          channel: resolveLiveSyncChannel(),
           pendingLiveInjectCount: 0,
           revokedPending: false,
         };
@@ -227,7 +228,7 @@ export function registerV2SessionRoutes(deps) {
             const patchEv = evaluateLiveMemoryPatch({ store, session: liveSess, sessionId: sid });
             liveSyncStatus = {
               hasCheckpoint: !!surfaceCp.hasCheckpoint,
-              channel: liveSyncChannel || "pre-step",
+              channel: resolveLiveSyncChannel(),
               pendingLiveInjectCount: patchEv.shouldInject ? patchEv.items.length : 0,
               revokedPending: !!(patchEv.shouldInject && patchEv.revoked),
               skipReason: patchEv.skipReason || null,

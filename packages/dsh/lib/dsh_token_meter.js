@@ -13,16 +13,23 @@
 /**
  * Create a TokenMeterPort backed by DSH `ctx.tokenMeter` (or a legacy `pressureFn`).
  */
-export function createDshTokenMeterPort({ tokenMeter = null, pressureFn = null } = {}) {
-  const tm = tokenMeter && typeof tokenMeter === "object" ? tokenMeter : null;
+export function createDshTokenMeterPort({ tokenMeter = null, getTokenMeter = null, pressureFn = null } = {}) {
+  const resolveTm = () => {
+    const raw = typeof getTokenMeter === "function" ? getTokenMeter() : tokenMeter;
+    return raw && typeof raw === "object" ? raw : null;
+  };
   const fallbackPressureFn = typeof pressureFn === "function" ? pressureFn : null;
 
-  const isAvailable = () => !!(
-    (tm && (typeof tm.measure === "function" || typeof tm.contextPressure === "function"))
-    || fallbackPressureFn
-  );
+  const isAvailable = () => {
+    const tm = resolveTm();
+    return !!(
+      (tm && (typeof tm.measure === "function" || typeof tm.contextPressure === "function"))
+      || fallbackPressureFn
+    );
+  };
 
   const readContextWindowRaw = (session) => {
+    const tm = resolveTm();
     if (tm && typeof tm.contextPressure === "function") {
       try {
         const cp = tm.contextPressure(session);
@@ -49,6 +56,7 @@ export function createDshTokenMeterPort({ tokenMeter = null, pressureFn = null }
 
   const measureSession = (session) => {
     if (!session) return null;
+    const tm = resolveTm();
     if (tm && typeof tm.measure === "function") {
       try {
         const m = tm.measure(session);
@@ -119,6 +127,7 @@ export function createDshTokenMeterPort({ tokenMeter = null, pressureFn = null }
 
   const estimateEvent = (ev, session = null) => {
     if (!ev) return null;
+    const tm = resolveTm();
     if (tm && typeof tm.estimateMessage === "function") {
       try {
         let msg = null;

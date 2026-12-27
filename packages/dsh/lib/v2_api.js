@@ -124,6 +124,7 @@ export function registerV2Routes(ctx, opts) {
     liveSyncChannel = "pre-step",
     sessionsRoot = undefined,
     sessionQuery = null,
+    getSessionQuery: _getSessionQuery = null,
     pulseCollector = null,
     enablePulseTimer = true,
   } = opts || {};
@@ -156,9 +157,13 @@ export function registerV2Routes(ctx, opts) {
    *  - 通道 2：尚未换页的在线活会话 → 标记 next-step-live-inject，由 live_sync.js 在下一推理步原生注入；
    *  - 跨会话作用域（project / global）变动时，顺带刷新同域全部在线活会话。 */
   const getSessionQuery = () => {
+    if (typeof _getSessionQuery === "function") {
+      const s = _getSessionQuery();
+      if (s) return s;
+    }
     if (sessionQuery) return sessionQuery;
     try { return ctx && (ctx.sessionQuery ?? (typeof ctx.get === "function" && ctx.get("sessionQuery"))) || null; }
-    catch { return null; }
+    catch (_err) { void _err; return null; }
   };
 
   async function queryHostSessions() {
