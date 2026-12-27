@@ -1,10 +1,10 @@
 #!/usr/bin/env node
 /**
  * Stage B2 Tarball Isolation Gate:
- *   1. Packs @resido/core, @resido/mcp, and @resido/dsh via `pnpm pack` into an isolated /tmp dir.
+ *   1. Packs @resido/core, @resido/mcp, @resido/dsh, and @resido/claude via `pnpm pack` into an isolated /tmp dir.
  *   2. Audits tarball contents (no tests/, no .DS_Store, no unresolved `workspace:*` protocol).
- *   3. Installs all 3 tarballs into a brand-new /tmp project completely outside this monorepo.
- *   4. Executes real E2E imports & stdio MCP subprocess checks against the installed node_modules.
+ *   3. Installs all 4 tarballs into a brand-new /tmp project completely outside this monorepo.
+ *   4. Executes real E2E imports, stdio MCP subprocess checks, and @resido/claude hook CLI checks against installed node_modules.
  */
 import assert from "node:assert/strict";
 import fs from "node:fs";
@@ -18,6 +18,7 @@ const PACKAGES = [
   { name: "@resido/core", dir: path.join(ROOT, "packages", "core") },
   { name: "@resido/mcp", dir: path.join(ROOT, "packages", "mcp") },
   { name: "@resido/dsh", dir: path.join(ROOT, "packages", "dsh") },
+  { name: "@resido/claude", dir: path.join(ROOT, "packages", "claude") },
 ];
 
 function findPnpm() {
@@ -52,7 +53,7 @@ fs.mkdirSync(packDir, { recursive: true });
 fs.mkdirSync(appDir, { recursive: true });
 
 try {
-  console.log("[1] Packing all 3 @resido/* packages...");
+  console.log("[1] Packing all 4 @resido/* packages...");
   const tarballs = {};
   for (const pkg of PACKAGES) {
     runPnpm(["pack", "--pack-destination", packDir], pkg.dir);
@@ -84,6 +85,7 @@ try {
       "@resido/core": toRelTarball(tarballs["@resido/core"]),
       "@resido/mcp": toRelTarball(tarballs["@resido/mcp"]),
       "@resido/dsh": toRelTarball(tarballs["@resido/dsh"]),
+      "@resido/claude": toRelTarball(tarballs["@resido/claude"]),
     },
   };
   fs.writeFileSync(path.join(appDir, "package.json"), JSON.stringify(consumerPkg, null, 2) + "\n");
@@ -94,7 +96,7 @@ try {
   runPnpm(["install", "--offline", "--ignore-scripts"], appDir);
   console.log("  ✓ Isolated consumer install succeeded");
 
-  console.log("\n[3] Verifying isolated imports (@resido/core & @resido/dsh)...");
+  console.log("\n[3] Verifying isolated imports (@resido/core, @resido/dsh & @resido/claude)...");
   const verifyScript = `
     import assert from "node:assert/strict";
     import fs from "node:fs";
@@ -104,6 +106,7 @@ try {
     import * as coreTranscript from "@resido/core/transcript";
     import * as dsh from "@resido/dsh";
     import * as dshCore from "@resido/dsh/core";
+    import * as claude from "@resido/claude";
     import { createRequire } from "node:module";
 
     assert.equal(typeof core.openStore, "function", "@resido/core openStore");
@@ -121,15 +124,22 @@ try {
     assert.ok(core.defaultDataRoot(path.join(process.cwd(), "nonexistent-home")).endsWith(path.join(".resido", "data")), "@resido/core standalone defaultDataRoot");
     assert.equal(typeof dsh.apply, "function", "@resido/dsh apply");
     assert.equal(typeof dshCore.apply, "function", "@resido/dsh/core apply");
+    assert.equal(typeof claude.createClaudeHostAdapter, "function", "@resido/claude createClaudeHostAdapter");
+    assert.equal(typeof claude.dispatchClaudeHook, "function", "@resido/claude dispatchClaudeHook");
+    assert.equal(typeof claude.resolveClaudeDbPath, "function", "@resido/claude resolveClaudeDbPath");
 
     const req = createRequire(import.meta.url);
     const coreRoot = path.dirname(req.resolve("@resido/core/package.json"));
     const mcpRoot = path.dirname(req.resolve("@resido/mcp/package.json"));
+    const claudeRoot = path.dirname(req.resolve("@resido/claude/package.json"));
     for (const rel of ["types/index.d.ts", "types/pruner.d.ts", "types/transcript.d.ts", "types/store.d.ts", "types/paths.d.ts", "types/llm_distill.d.ts"]) {
       assert.ok(fs.existsSync(path.join(coreRoot, rel)), "missing @resido/core " + rel);
     }
     for (const rel of ["types/index.d.ts", "types/handlers.d.ts", "types/hooks.d.ts", "types/inspect.d.ts", "types/protocol.d.ts"]) {
       assert.ok(fs.existsSync(path.join(mcpRoot, rel)), "missing @resido/mcp " + rel);
+    }
+    for (const rel of [".claude-plugin/plugin.json", "hooks/hooks.json", ".mcp.json", "skills/resido/SKILL.md", "bin/resido-claude-hook.mjs"]) {
+      assert.ok(fs.existsSync(path.join(claudeRoot, rel)), "missing @resido/claude asset: " + rel);
     }
     const dshPkgPath = req.resolve("@resido/dsh/package.json");
     const dshRoot = path.dirname(dshPkgPath);
@@ -138,7 +148,7 @@ try {
     }
     const clientSrc = fs.readFileSync(path.join(dshRoot, "client.js"), "utf8");
     assert.ok(clientSrc.includes('id: "@resido/dsh"') && clientSrc.includes("CL_LOCALES"), "client.js has @resido/dsh id & 5-language locales");
-    console.log("  ✓ @resido/core (+ /pruner + .d.ts) + @resido/mcp (.d.ts) + @resido/dsh + all Cordis/i18n assets verified");
+    console.log("  ✓ @resido/core (+ /pruner + .d.ts) + @resido/mcp (.d.ts) + @resido/dsh + @resido/claude + all assets verified");
   `;
   const impRes = spawnSync(process.execPath, ["--input-type=module", "-e", verifyScript], {
     cwd: appDir,
@@ -210,7 +220,28 @@ try {
   assert.equal(inspJson.db.schemaVersion, 12);
   console.log("  ✓ Isolated @resido/mcp CLI subcommands verified (init --dry-run, hook user-prompt, inspect --json)");
 
-  console.log("\n✅ ALL 3 TARBALLS PASSED ISOLATED PACKAGING & RUNTIME VERIFICATION.");
+  console.log("\n[5] Verifying isolated @resido/claude CLI binary...");
+  const claudeShimUnix = path.join(appDir, "node_modules", ".bin", "resido-claude-hook");
+  const claudeShimWin = path.join(appDir, "node_modules", ".bin", "resido-claude-hook.cmd");
+  assert.ok(fs.existsSync(claudeShimUnix) || fs.existsSync(claudeShimWin), "missing .bin/resido-claude-hook shim");
+  const claudeBin = path.join(appDir, "node_modules", "@resido", "claude", "bin", "resido-claude-hook.mjs");
+
+  const nonexistentDb = path.join(tmpDir, "should-not-exist-on-claude-status.db");
+  const claudeEmptyRes = spawnSync(process.execPath, [claudeBin, "status", "--db", nonexistentDb, "--cwd", appDir], {
+    encoding: "utf8",
+  });
+  assert.equal(claudeEmptyRes.status, 0, `resido-claude-hook status (empty) failed: ${claudeEmptyRes.stderr}`);
+  assert.ok(claudeEmptyRes.stdout.includes("not initialized yet"), `unexpected empty status output: ${claudeEmptyRes.stdout}`);
+  assert.ok(!fs.existsSync(nonexistentDb), "resido-claude-hook status must NOT create a missing DB");
+
+  const claudeSharedRes = spawnSync(process.execPath, [claudeBin, "status", "--db", dbPath, "--cwd", appDir], {
+    encoding: "utf8",
+  });
+  assert.equal(claudeSharedRes.status, 0, `resido-claude-hook status (shared) failed: ${claudeSharedRes.stderr}`);
+  assert.ok(claudeSharedRes.stdout.includes("活跃记忆"), `unexpected shared status output: ${claudeSharedRes.stdout}`);
+  console.log("  ✓ Isolated @resido/claude CLI binary passed cold-start & shared SQLite status checks");
+
+  console.log("\n✅ ALL 4 TARBALLS PASSED ISOLATED PACKAGING & RUNTIME VERIFICATION.");
 } finally {
   fs.rmSync(tmpDir, { recursive: true, force: true });
 }

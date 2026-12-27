@@ -2,9 +2,32 @@
 
 **English** | [简体中文](./CHANGELOG.zh-CN.md)
 
-All notable changes to **Resido** (`@resido/core`, `@resido/mcp`, `@resido/dsh`) are documented in this file.
+All notable changes to **Resido** (`@resido/core`, `@resido/mcp`, `@resido/dsh`, `@resido/claude`) are documented in this file.
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+
+---
+
+## [0.5.3] - 2026-12-27
+
+### Added
+- **Ports & Adapters Core Architecture (`@resido/core/ports`, `@resido/core/tools`)**:
+  - Added host-agnostic port contracts (`HostAdapter`, `MemoryStorePort`, `HostStatePort`, `SessionContextPort`, `TokenMeterPort`, `AuthoritySourcePort`) with zero DSH host coupling in `@resido/core/src/*` (enforced by G6 ratchet `coreDshCouplingAllowlist: []`).
+- **Native Claude Code Plugin (`@resido/claude`)**:
+  - Added standalone plugin package with official `.claude-plugin/plugin.json`, `hooks/hooks.json` (`${CLAUDE_PLUGIN_ROOT}`), `.mcp.json`, `skills/resido/SKILL.md`, and fail-soft `resido-claude-hook` CLI covering `SessionStart`, `UserPromptSubmit`, `PreCompact`, `SubagentStart`, and `SubagentStop` with cold-start read/write split and bounded JSONL `transcript_path` tail parsing.
+  - Added **5-level cross-host SQLite DB auto-discovery** (`--db`/`RESIDO_DB` → `RESIDO_DATA`/`RESIDO_DATA_ROOT` → `~/.resido/data/resido.db` → `~/.dsh/resido/data/resido.db` → `~/.dsh/contextledger/data/ledger.db` → `~/.resido/resido.db` → cold-start fallback).
+- **DSH Official API Integration (`@resido/dsh`)**:
+  - Aligned plugin manifest (`inject = ["connection", "sessions"]`), zero-dep Standard Schema v1 `Config`, `ctx.effect` lifecycle cleanup, `ctx.tokenMeter` metering, `ctx.systemPrompt.context` cache-safe live memory channel (`interpolate: false`), `ctx.sessionProjections` (`resido-governance`, `wire.summary: false`), `agent/request-error` overflow/image recovery, Tier-0 `ctx.goal`/`ctx.planMode` protection, `/resido` native command, and `V2_ROUTE_MANIFEST` with alias deprecation headers.
+- **4-Package Tarball Isolation Gate (`scripts/verify-tarballs.mjs`)**:
+  - Added `@resido/claude` to isolated `/tmp` packing, manifest/asset audit, consumer install, import verification, and `resido-claude-hook status` cold-start & shared-SQLite checks.
+
+### Fixed
+- **DSH `storageDomain` table contract (`packages/dsh/lib/dsh_host_state.js`)**:
+  - Switched `RESIDO_STORAGE_DOMAIN` to `"resido_runtime"` with `tables: { state: { valueSchema } }` (`domain.table("state")`), supporting `entries()`, `put()`, `delete()`, and `close()` while preserving legacy unit mock compatibility and logging open errors.
+- **Truthful `compactionScope` telemetry (`packages/dsh/index.js`)**:
+  - Added `compactionScope` (`"root" | "agent-preset" | "absent"`) and global `agent/created` detection for isolated per-agent `ctx.compaction` presets.
+- **Real-machine DSH post-restart hardening**:
+  - Converted array-`type` fields in `TOOL_OUTPUT_SCHEMAS` to DSH-supported `oneOf` unions with fail-soft registration guard; removed unwanted `conversation.session.header.actions` button; wired reactive `ctx.inject()` for late-mounted optional services; defused sync thenables & removed async `readTitleSnapshot` from sync `readSessionTitleNative`; guaranteed `string` return values in `dsh_system_context.js`.
 
 ---
 

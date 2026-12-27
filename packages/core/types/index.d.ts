@@ -1,5 +1,5 @@
 /**
- * TypeScript declarations for @resido/core (v0.5.2).
+ * TypeScript declarations for @resido/core (v0.5.3).
  * Pure Node.js >= 24 + built-in node:sqlite (Schema v12, WAL + FTS5), zero external runtime dependencies.
  */
 

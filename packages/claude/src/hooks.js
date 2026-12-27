@@ -458,7 +458,10 @@ export function handleStatus(opts = {}) {
   }
   try {
     const res = executeStatus({ store, gateState: "on", readMustKeep: () => mk });
-    return { ...res, dbExists: true };
+    const text = res && typeof res.text === "string" && !res.text.includes(dbPath)
+      ? `${res.text} · db=${dbPath}`
+      : (res && res.text);
+    return { ...res, text, dbExists: true, dbPath };
   } finally {
     try { store.close(); } catch (_err) { void _err; }
   }

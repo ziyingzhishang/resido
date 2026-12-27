@@ -12,6 +12,8 @@ import { openStore } from "@resido/core/store";
 import { executeRecall } from "@resido/core/tools";
 import {
   CLAUDE_HOST_CAPABILITIES,
+  resolveClaudeDbPath,
+  resolveClaudeDataRoot,
   createClaudeHostAdapter,
   readClaudeMdRules,
   clearClaudeAuthorityCache,
@@ -268,6 +270,61 @@ try {
   );
   assert.equal(stProc.status, 0, stProc.stderr);
   assert.match(stProc.stdout, /活跃记忆/);
+
+  // =========================================================================
+  // W5-03: 5-level cross-host SQLite DB auto-discovery
+  // =========================================================================
+  const discHome = path.join(tmpRoot, "disc-home");
+  fs.mkdirSync(discHome, { recursive: true });
+  const standaloneExpected = path.join(discHome, ".resido", "data", "resido.db");
+  const dshResidoDb = path.join(discHome, ".dsh", "resido", "data", "resido.db");
+  const dshLegacyDb = path.join(discHome, ".dsh", "contextledger", "data", "ledger.db");
+  const legacyRootDb = path.join(discHome, ".resido", "resido.db");
+
+  // Level 5: empty home falls back to standalone default without creating it
+  assert.equal(resolveClaudeDbPath({ homeDir: discHome, env: {} }), standaloneExpected);
+  assert.equal(resolveClaudeDataRoot({ homeDir: discHome, env: {} }), path.dirname(standaloneExpected));
+  assert.equal(fs.existsSync(standaloneExpected), false);
+
+  // Level 4: legacy ~/.resido/resido.db vs DSH contextledger ledger.db vs DSH resido.db
+  fs.mkdirSync(path.dirname(legacyRootDb), { recursive: true });
+  fs.writeFileSync(legacyRootDb, "");
+  assert.equal(resolveClaudeDbPath({ homeDir: discHome, env: {} }), legacyRootDb);
+
+  fs.mkdirSync(path.dirname(dshLegacyDb), { recursive: true });
+  fs.writeFileSync(dshLegacyDb, "");
+  assert.equal(resolveClaudeDbPath({ homeDir: discHome, env: {} }), dshLegacyDb, "DSH contextledger ledger.db wins over ~/.resido/resido.db");
+
+  fs.mkdirSync(path.dirname(dshResidoDb), { recursive: true });
+  fs.writeFileSync(dshResidoDb, "");
+  assert.equal(resolveClaudeDbPath({ homeDir: discHome, env: {} }), dshResidoDb, "DSH resido.db wins over contextledger ledger.db");
+
+  // Level 3: standalone ~/.resido/data/resido.db wins over DSH paths
+  fs.mkdirSync(path.dirname(standaloneExpected), { recursive: true });
+  fs.writeFileSync(standaloneExpected, "");
+  assert.equal(resolveClaudeDbPath({ homeDir: discHome, env: {} }), standaloneExpected);
+
+  // Level 2: RESIDO_DATA_ROOT / RESIDO_DATA overrides (prefers existing ledger.db when resido.db absent)
+  const customRoot = path.join(tmpRoot, "custom-data-root");
+  fs.mkdirSync(customRoot, { recursive: true });
+  fs.writeFileSync(path.join(customRoot, "ledger.db"), "");
+  assert.equal(
+    resolveClaudeDbPath({ homeDir: discHome, env: { RESIDO_DATA_ROOT: customRoot } }),
+    path.join(customRoot, "ledger.db"),
+  );
+  const customData = path.join(tmpRoot, "custom-data");
+  assert.equal(
+    resolveClaudeDbPath({ homeDir: discHome, env: { RESIDO_DATA: customData, RESIDO_DATA_ROOT: customRoot } }),
+    path.join(customData, "resido.db"),
+  );
+
+  // Level 1: RESIDO_DB & explicit dbPath win over all
+  const explicitDb = path.join(tmpRoot, "explicit.db");
+  assert.equal(
+    resolveClaudeDbPath({ homeDir: discHome, env: { RESIDO_DB: explicitDb, RESIDO_DATA: customData } }),
+    explicitDb,
+  );
+  assert.equal(resolveClaudeDbPath({ dbPath: ":memory:", homeDir: discHome, env: { RESIDO_DB: explicitDb } }), ":memory:");
 
   // =========================================================================
   // W4-05: Shared SQLite interoperability with @resido/core

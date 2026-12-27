@@ -12,12 +12,16 @@ Native Claude Code plugin adapter for **Resido**, built on `@resido/core` (zero 
 
 ## Shared SQLite Database
 
-All Resido adapters (`@resido/core`, `@resido/dsh`, `@resido/mcp`, `@resido/claude`) share the same database path resolution:
+`@resido/claude` automatically discovers existing Resido databases across hosts in the following priority order:
 
-1. `--db <path>` CLI argument
-2. `RESIDO_DB` environment variable
-3. `RESIDO_DATA` environment variable (`<RESIDO_DATA>/resido.db`)
-4. Default `~/.resido/data/resido.db`
+1. `--db <path>` CLI argument or `RESIDO_DB` environment variable
+2. `--data-root <dir>` / `RESIDO_DATA` / `RESIDO_DATA_ROOT` (`resido.db` if present, else `ledger.db`, else `resido.db`)
+3. Standalone default `~/.resido/data/resido.db` (if present)
+4. Existing cross-host / legacy DBs in order:
+   - `~/.dsh/resido/data/resido.db`
+   - `~/.dsh/contextledger/data/ledger.db`
+   - `~/.resido/resido.db`
+5. Cold-start fallback: `~/.resido/data/resido.db` (never created by read-only hooks)
 
 ## Cold-Start Behavior
 

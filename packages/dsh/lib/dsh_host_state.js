@@ -12,8 +12,39 @@ import fs from "node:fs";
 import path from "node:path";
 import { resolveDataRoot } from "../core/paths.js";
 
-export const RESIDO_STORAGE_DOMAIN = "resido-runtime";
+export const RESIDO_STORAGE_DOMAIN = "resido_runtime";
 export const RESIDO_STORAGE_DOMAIN_VERSION = 1;
+
+function createStateValueSchema() {
+  return Object.freeze({
+    parse(input) {
+      if (input && typeof input === "object" && !Array.isArray(input) && Object.hasOwn(input, "value")) {
+        return {
+          value: input.value,
+          updatedAt: Number.isFinite(Number(input.updatedAt)) ? Number(input.updatedAt) : Date.now(),
+        };
+      }
+      return { value: input, updatedAt: Date.now() };
+    },
+  });
+}
+
+function unwrapStateRecord(rec) {
+  if (rec === undefined) return undefined;
+  if (rec && typeof rec === "object" && !Array.isArray(rec) && Object.hasOwn(rec, "value")) {
+    return rec.value;
+  }
+  return rec;
+}
+
+function defuseThenable(val) {
+  if (val && typeof val.then === "function") {
+    if (typeof val.catch === "function") val.catch((_err) => { void _err; });
+    else val.then(undefined, (_err) => { void _err; });
+    return true;
+  }
+  return false;
+}
 
 function resolveDomainFacility(ctx, explicit) {
   if (explicit) return explicit;
@@ -68,11 +99,14 @@ function writeMirrorFile(root, key, value) {
   }
 }
 
-function writeToUnit(unit, key, value) {
-  if (!unit) return;
+function writeToUnit(unit, table, key, value) {
   try {
     let ret;
-    if (typeof unit.set === "function") {
+    if (table && typeof table.put === "function") {
+      ret = table.put(key, { value, updatedAt: Date.now() });
+    } else if (!unit) {
+      return;
+    } else if (typeof unit.set === "function") {
       ret = unit.set(key, value);
     } else if (typeof unit.putRecord === "function") {
       ret = unit.putRecord(key, value);
@@ -81,33 +115,28 @@ function writeToUnit(unit, key, value) {
     } else if (typeof unit.setGlobal === "function" && key === "plugin_gate") {
       ret = unit.setGlobal({ plugin_gate: value });
     }
-    if (ret && typeof ret.catch === "function") {
-      ret.catch((_err) => { void _err; });
-    }
+    defuseThenable(ret);
   } catch (_err) {
     void _err;
   }
 }
 
-function readFromUnit(unit, key) {
-  if (!unit) return undefined;
+function readFromUnit(unit, table, key) {
   try {
+    if (table && typeof table.get === "function") {
+      const v = table.get(key);
+      if (defuseThenable(v)) return undefined;
+      return unwrapStateRecord(v);
+    }
+    if (!unit) return undefined;
     if (typeof unit.get === "function") {
       const v = unit.get(key);
-      if (v && typeof v.then === "function") {
-        if (typeof v.catch === "function") v.catch((_err) => { void _err; });
-        else v.then(undefined, (_err) => { void _err; });
-        return undefined;
-      }
+      if (defuseThenable(v)) return undefined;
       return v;
     }
     if (typeof unit.getRecord === "function") {
       const v = unit.getRecord(key);
-      if (v && typeof v.then === "function") {
-        if (typeof v.catch === "function") v.catch((_err) => { void _err; });
-        else v.then(undefined, (_err) => { void _err; });
-        return undefined;
-      }
+      if (defuseThenable(v)) return undefined;
       return v;
     }
   } catch (_err) {
@@ -116,17 +145,36 @@ function readFromUnit(unit, key) {
   return undefined;
 }
 
-function deleteFromUnit(unit, key) {
-  if (!unit) return;
+function deleteFromUnit(unit, table, key) {
   try {
     let ret;
-    if (typeof unit.delete === "function") {
+    if (table && typeof table.delete === "function") {
+      ret = table.delete(key);
+    } else if (!unit) {
+      return;
+    } else if (typeof unit.delete === "function") {
       ret = unit.delete(key);
     } else if (typeof unit.deleteRecord === "function") {
       ret = unit.deleteRecord(key);
     }
-    if (ret && typeof ret.catch === "function") {
-      ret.catch((_err) => { void _err; });
+    defuseThenable(ret);
+  } catch (_err) {
+    void _err;
+  }
+}
+
+function hydrateFromTable(table, cache) {
+  if (!table || typeof table.entries !== "function") return;
+  try {
+    const it = table.entries();
+    if (!it || typeof it[Symbol.iterator] !== "function") return;
+    for (const entry of it) {
+      if (!Array.isArray(entry) || entry.length < 2) continue;
+      const [k, rec] = entry;
+      const key = String(k || "");
+      if (!key || cache.has(key)) continue;
+      const val = unwrapStateRecord(rec);
+      if (val !== undefined) cache.set(key, val);
     }
   } catch (_err) {
     void _err;
@@ -147,6 +195,7 @@ export function createDshHostStatePort({
   const facility = resolveDomainFacility(ctx, storageDomain);
   const cache = new Map();
   let unit = null;
+  let table = null;
   let nativeBacked = false;
   let closed = false;
   let injectDispose = null;
@@ -154,13 +203,38 @@ export function createDshHostStatePort({
   const closeUnit = () => {
     const u = unit;
     unit = null;
+    table = null;
     if (u && typeof u.close === "function") {
       try {
-        const ret = u.close();
-        if (ret && typeof ret.catch === "function") ret.catch((_err) => { void _err; });
+        defuseThenable(u.close());
       } catch (_err) {
         void _err;
       }
+    }
+  };
+
+  const bindOpened = (opened) => {
+    if (!opened || typeof opened !== "object") {
+      unit = null;
+      table = null;
+      nativeBacked = false;
+      return;
+    }
+    unit = opened;
+    if (typeof opened.table === "function") {
+      try {
+        table = opened.table("state") || null;
+      } catch (_err) {
+        log(`host-state: storageDomain table("state") failed: ${String((_err && _err.message) || _err)}`);
+        table = null;
+      }
+    } else {
+      table = null;
+    }
+    nativeBacked = true;
+    hydrateFromTable(table, cache);
+    for (const [k, v] of cache.entries()) {
+      writeToUnit(unit, table, k, v);
     }
   };
 
@@ -170,7 +244,11 @@ export function createDshHostStatePort({
       const opened = fac.open({
         name: RESIDO_STORAGE_DOMAIN,
         version: RESIDO_STORAGE_DOMAIN_VERSION,
-        layout: "single",
+        tables: {
+          state: {
+            valueSchema: createStateValueSchema(),
+          },
+        },
       });
       if (opened && typeof opened.then === "function") {
         nativeBacked = true;
@@ -178,34 +256,32 @@ export function createDshHostStatePort({
           if (closed) {
             if (u && typeof u.close === "function") {
               try {
-                const ret = u.close();
-                if (ret && typeof ret.catch === "function") ret.catch((_err) => { void _err; });
+                defuseThenable(u.close());
               } catch (_err) { void _err; }
             }
             return;
           }
-          unit = u || null;
-          for (const [k, v] of cache.entries()) {
-            writeToUnit(unit, k, v);
+          bindOpened(u);
+          if (nativeBacked) {
+            log(`host-state: attached storageDomain=${RESIDO_STORAGE_DOMAIN} (table=${table ? "state" : "legacy"})`);
           }
-        }).catch((_err) => {
-          void _err;
+        }).catch((err) => {
+          unit = null;
+          table = null;
           nativeBacked = false;
+          log(`host-state: storageDomain open failed: ${String((err && err.message) || err)}`);
         });
       } else if (opened && typeof opened === "object") {
-        unit = opened;
-        nativeBacked = true;
-        for (const [k, v] of cache.entries()) {
-          writeToUnit(unit, k, v);
+        bindOpened(opened);
+        if (nativeBacked) {
+          log(`host-state: attached storageDomain=${RESIDO_STORAGE_DOMAIN} (table=${table ? "state" : "legacy"})`);
         }
       }
-      if (nativeBacked) {
-        log(`host-state: attached storageDomain=${RESIDO_STORAGE_DOMAIN}`);
-      }
-    } catch (_err) {
-      void _err;
+    } catch (err) {
       unit = null;
+      table = null;
       nativeBacked = false;
+      log(`host-state: storageDomain open failed: ${String((err && err.message) || err)}`);
     }
   };
 
@@ -228,8 +304,8 @@ export function createDshHostStatePort({
     get(key) {
       const k = String(key || "");
       if (!k) return undefined;
-      if (unit) {
-        const uv = readFromUnit(unit, k);
+      if (unit || table) {
+        const uv = readFromUnit(unit, table, k);
         if (uv !== undefined) {
           cache.set(k, uv);
           return uv;
@@ -247,14 +323,14 @@ export function createDshHostStatePort({
       const k = String(key || "");
       if (!k) return;
       cache.set(k, value);
-      if (unit) writeToUnit(unit, k, value);
+      if (unit || table) writeToUnit(unit, table, k, value);
       writeMirrorFile(root, k, value);
     },
     delete(key) {
       const k = String(key || "");
       if (!k) return;
       cache.delete(k);
-      if (unit) deleteFromUnit(unit, k);
+      if (unit || table) deleteFromUnit(unit, table, k);
       const fp = mirrorFilePath(root, k);
       if (fp) {
         try { if (fs.existsSync(fp)) fs.unlinkSync(fp); } catch (_err) { void _err; }

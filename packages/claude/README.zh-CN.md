@@ -12,12 +12,16 @@
 
 ## 共享 SQLite 数据库
 
-`@resido/core`、`@resido/dsh`、`@resido/mcp` 与 `@resido/claude` 共享同一套数据库路径解析规则：
+`@resido/claude` 按以下 5 级优先级自动发现跨宿主已有的 Resido SQLite 数据库：
 
-1. `--db <path>` 命令行参数
-2. `RESIDO_DB` 环境变量
-3. `RESIDO_DATA` 环境变量（`<RESIDO_DATA>/resido.db`）
-4. 默认 `~/.resido/data/resido.db`
+1. `--db <path>` 命令行参数或 `RESIDO_DB` 环境变量
+2. `--data-root <dir>` / `RESIDO_DATA` / `RESIDO_DATA_ROOT`（优先匹配已有 `resido.db`，其次 `ledger.db`，默认 `resido.db`）
+3. 独立模式默认 `~/.resido/data/resido.db`（若已存在）
+4. 自动发现已有跨宿主/历史库（顺序保证活 DSH 库优先于空历史库）：
+   - `~/.dsh/resido/data/resido.db`
+   - `~/.dsh/contextledger/data/ledger.db`
+   - `~/.resido/resido.db`
+5. 冷启动兜底：`~/.resido/data/resido.db`（只读钩子绝不会提前创建）
 
 ## 冷启动读写分离策略
 

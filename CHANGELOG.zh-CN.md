@@ -2,9 +2,32 @@
 
 [English](./CHANGELOG.md) | **简体中文**
 
-本文件记录 **Resido**（`@resido/core`、`@resido/mcp`、`@resido/dsh`）的所有重要变更。
+本文件记录 **Resido**（`@resido/core`、`@resido/mcp`、`@resido/dsh`、`@resido/claude`）的所有重要变更。
 
 格式遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号遵循 [语义化版本（SemVer）](https://semver.org/lang/zh-CN/)。
+
+---
+
+## [0.5.3] - 2026-12-27
+
+### 新增（Added）
+- **Ports & Adapters 核心架构（`@resido/core/ports`、`@resido/core/tools`）**：
+  - 定义宿主无关端口契约（`HostAdapter`、`MemoryStorePort`、`HostStatePort`、`SessionContextPort`、`TokenMeterPort`、`AuthoritySourcePort`），`@resido/core/src/*` 实现零 DSH 宿主耦合（由 G6 门禁 `coreDshCouplingAllowlist: []` 锁定）。
+- **原生 Claude Code 插件（`@resido/claude`）**：
+  - 新增独立适配包，内置 `.claude-plugin/plugin.json`、`hooks/hooks.json`（`${CLAUDE_PLUGIN_ROOT}`）、`.mcp.json`、`skills/resido/SKILL.md` 及 fail-soft `resido-claude-hook` CLI，完整覆盖 `SessionStart`、`UserPromptSubmit`、`PreCompact`、`SubagentStart`、`SubagentStop` 五大事件，支持冷启动读写分离与有界 JSONL `transcript_path` 尾部解析。
+  - 新增 **5 级跨宿主 SQLite 数据库自动发现**（`--db`/`RESIDO_DB` → `RESIDO_DATA`/`RESIDO_DATA_ROOT` → `~/.resido/data/resido.db` → `~/.dsh/resido/data/resido.db` → `~/.dsh/contextledger/data/ledger.db` → `~/.resido/resido.db` → 冷启动兜底）。
+- **DSH 官方 API 全面对齐（`@resido/dsh`）**：
+  - 最小化 `inject = ["connection", "sessions"]`，补齐零依赖 Standard Schema v1 `Config`、`ctx.effect` 生命周期回收、`ctx.tokenMeter` 精确计量、`ctx.systemPrompt.context` 缓存安全动态记忆通道（`interpolate: false`）、`ctx.sessionProjections`（`resido-governance`，`wire.summary: false`）、`agent/request-error` 溢出/大图卸载自愈、Tier-0 `ctx.goal`/`ctx.planMode` 保护、原生 `/resido` 命令及带弃用响应头的 `V2_ROUTE_MANIFEST`。
+- **四包 Tarball 隔离门禁（`scripts/verify-tarballs.mjs`）**：
+  - 将 `@resido/claude` 纳入 `/tmp` 隔离打包、清单/资源审计、独立安装、导入校验及 `resido-claude-hook status` 冷启动与共享 SQLite 验证。
+
+### 修复（Fixed）
+- **DSH `storageDomain` 表契约（`packages/dsh/lib/dsh_host_state.js`）**：
+  - 将 `RESIDO_STORAGE_DOMAIN` 改为 `"resido_runtime"` 并按官方规范声明 `tables: { state: { valueSchema } }`（`domain.table("state")`），支持 `entries()`、`put()`、`delete()`、`close()` 并兼容既有 mock 与失败告警日志。
+- **真实的 `compactionScope` 遥测（`packages/dsh/index.js`）**：
+  - 新增 `compactionScope`（`"root" | "agent-preset" | "absent"`），通过全局 `agent/created` 探测按 agent preset 隔离挂载的 `ctx.compaction`。
+- **DSH 真机重启加固**：
+  - 将 `TOOL_OUTPUT_SCHEMAS` 中 5 处数组 `type` 改为 DSH 支持的 `oneOf` 联合并加 fail-soft 保护；移除误加的 `conversation.session.header.actions` 标题栏入口；为可选服务补齐响应式 `ctx.inject()`；清理同步路径 `readTitleSnapshot` 与悬空 thenable；确保 `dsh_system_context.js` 始终返回 `string`。
 
 ---
 

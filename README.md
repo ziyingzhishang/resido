@@ -31,6 +31,8 @@ Then **restart DeepSeek Harness** and turn **Resido** on in **Settings → Plugi
 
 **New in 0.5.0**: after a cleanup, inspect the measured ΔSNR and re-read-miss signals; before rewriting the prompt prefix, check that it pays off against KV-cache cost; rerun the public zero-PII benchmarks yourself (see [Empirical Benchmarks](./docs/benchmarks.md) for commands, sample sizes, and limits).
 
+**0.5.3**: aligns `@resido/dsh` with the full official DSH plugin contracts (Ports & Adapters via `@resido/core/ports`, reactive `ctx.inject`, `ctx.systemPrompt.context`, `ctx.sessionProjections`, `ctx.storageDomain` `resido_runtime` table contract, `compactionScope` telemetry, and live hardening) and adds the native **`@resido/claude`** Claude Code plugin with 5-level cross-host SQLite DB auto-discovery.
+
 **0.5.1 / 0.5.2 are documentation & metadata-only republishes**: the npm package READMEs, 5-language DSH plugin card descriptions, demo covers/redacted stills, and package docs are aligned with 0.5.0; runtime code and behavior are unchanged.
 
 ## What it preserves (reproducible)
@@ -66,7 +68,7 @@ npx -y @resido/mcp init --client claude-code --dry-run
 npx -y @resido/mcp init --client claude-code --apply
 ```
 
-For Cursor, Codex CLI, Windsurf, and Antigravity `mcpServers` JSON setup and the `inspect` CLI, see [`packages/mcp/README.md`](./packages/mcp/README.md).
+For Cursor, Codex CLI, Windsurf, and Antigravity `mcpServers` JSON setup and the `inspect` CLI, see [`packages/mcp/README.md`](./packages/mcp/README.md). For the native Claude Code plugin (`@resido/claude`, auto-discovering shared DSH/standalone SQLite DBs), see [`packages/claude/README.md`](./packages/claude/README.md) (`claude --plugin-dir ./packages/claude`).
 
 > **Scope note:** **Automatic folding is only available in the DeepSeek Harness plugin (`@resido/dsh`).** The MCP integration provides Tier 0/0.5 constraint protection, FTS5 push recall, `PreCompact` guardrail snapshots, and manual fold tools (`resido_snr_check` / `resido_fold`).
 

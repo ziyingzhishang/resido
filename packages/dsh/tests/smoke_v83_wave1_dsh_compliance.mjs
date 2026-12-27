@@ -177,12 +177,23 @@ console.log("\n[5] Regression: Reactive ctx.inject() for late-mounted optional h
   const bridge = path.join(tmp, "bridge");
   fs.mkdirSync(bridge, { recursive: true });
   const pendingInjects = [];
-  const activated = { projDef: null, sysCtx: null, cmd: null, storageName: null };
+  const listeners = new Map();
+  const activated = { projDef: null, sysCtx: null, cmd: null, storageName: null, storageSpec: null };
   const ctx = {
     logger: { info: () => {}, warn: () => {} },
     connection: { fetch: { register: () => () => {} } },
     sessions: { list: () => [], get: () => null },
-    on: () => () => {},
+    on: (eventName, fn) => {
+      if (!listeners.has(eventName)) listeners.set(eventName, []);
+      listeners.get(eventName).push(fn);
+      return () => {
+        const arr = listeners.get(eventName);
+        if (arr) {
+          const i = arr.indexOf(fn);
+          if (i >= 0) arr.splice(i, 1);
+        }
+      };
+    },
     effect: (fn) => fn(),
     inject: (deps, cb) => {
       let cleanup = null;
@@ -194,8 +205,26 @@ console.log("\n[5] Regression: Reactive ctx.inject() for late-mounted optional h
     const dispose = apply(ctx, { bridgeDir: bridge, distillCheckpoint: true });
     const statusPath = path.join(bridge, "data", "distill_status.json");
     const sBefore = JSON.parse(fs.readFileSync(statusPath, "utf8"));
-    ok(sBefore.tokenMeterReachable === false && sBefore.compactionReachable === false,
-      "initial distill_status records optional services absent before late activation");
+    ok(sBefore.tokenMeterReachable === false && sBefore.compactionReachable === false && sBefore.compactionScope === "absent",
+      "initial distill_status records optional services absent (compactionScope=absent) before late activation");
+
+    // Attach late agentPresets (without root compaction) to verify isolated realm lookup via serviceFor()
+    const presetService = {
+      serviceFor: (agent, svc) => (agent?.id === "isolated-agent" && svc === "compaction" ? { run: () => {} } : undefined),
+    };
+    for (const entry of pendingInjects) {
+      if (entry.deps.length === 1 && entry.deps[0] === "agentPresets") {
+        entry.cb({ agentPresets: presetService });
+      }
+    }
+
+    // Fire agent/created where agent.ctx.compaction is undefined (real Cordis isolate realm behavior)
+    for (const fn of listeners.get("agent/created") || []) {
+      fn({ agent: { id: "isolated-agent", ctx: {} } });
+    }
+    const sPreset = JSON.parse(fs.readFileSync(statusPath, "utf8"));
+    ok(sPreset.compactionReachable === true && sPreset.compactionScope === "agent-preset",
+      "agent/created resolves isolated compaction via agentPresets.serviceFor(agent, 'compaction')");
 
     // Simulate DSH activating optional services after apply()
     const lateServices = {
@@ -204,7 +233,7 @@ console.log("\n[5] Regression: Reactive ctx.inject() for late-mounted optional h
       sessionProjections: { register: (def) => { activated.projDef = def; return { dispose: () => {} }; } },
       systemPrompt: { context: (spec) => { activated.sysCtx = spec; return () => {}; } },
       commands: { register: (spec) => { activated.cmd = spec; return () => {}; } },
-      storageDomain: { open: (spec) => { activated.storageName = spec.name; return { get: () => undefined, set: () => {}, close: () => {} }; } },
+      storageDomain: { open: (spec) => { activated.storageName = spec.name; activated.storageSpec = spec; return { get: () => undefined, set: () => {}, close: () => {} }; } },
     };
     for (const entry of pendingInjects) {
       if (entry.deps.every((d) => Object.hasOwn(lateServices, d))) {
@@ -214,15 +243,18 @@ console.log("\n[5] Regression: Reactive ctx.inject() for late-mounted optional h
 
     const sAfter = JSON.parse(fs.readFileSync(statusPath, "utf8"));
     ok(sAfter.tokenMeterReachable === true, "late tokenMeter flips tokenMeterReachable=true in distill_status.json");
-    ok(sAfter.compactionReachable === true, "late compaction flips compactionReachable=true in distill_status.json");
+    ok(sAfter.compactionReachable === true && sAfter.compactionScope === "root",
+      "late root compaction upgrades compactionScope to root in distill_status.json");
     ok(activated.projDef && activated.projDef.key === "resido-governance" && activated.projDef.wire.summary === false,
       "late sessionProjections registers resido-governance with wire.summary=false");
     ok(activated.sysCtx && activated.sysCtx.name === "resido:live-memory",
       "late systemPrompt registers resido:live-memory");
     ok(activated.cmd && activated.cmd.name === "resido",
       "late commands registers /resido");
-    ok(activated.storageName === "resido-runtime",
-      "late storageDomain opens resido-runtime");
+    ok(activated.storageName === "resido_runtime"
+      && activated.storageSpec?.tables?.state
+      && typeof activated.storageSpec.tables.state.valueSchema?.parse === "function",
+      "late storageDomain opens resido_runtime with tables.state.valueSchema");
     dispose();
   } finally {
     fs.rmSync(tmp, { recursive: true, force: true });

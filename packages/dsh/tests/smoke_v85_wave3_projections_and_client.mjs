@@ -132,6 +132,87 @@ try {
   hostState.close();
   assert.equal(unitClosed, true);
 
+  // Real DSH StorageDomain table("state") contract (sync + async open)
+  const tableRows = new Map([["persisted_key", { value: "from-table", updatedAt: 100 }]]);
+  let realSpec = null;
+  let realClosed = false;
+  let parsedCount = 0;
+  const makeRealDomain = () => ({
+    table(name) {
+      assert.equal(name, "state");
+      return {
+        entries: () => tableRows.entries(),
+        get: (k) => tableRows.get(k),
+        put: (k, v) => {
+          const parsed = realSpec.tables.state.valueSchema.parse(v);
+          parsedCount += 1;
+          tableRows.set(k, parsed);
+          return Promise.resolve();
+        },
+        delete: (k) => {
+          tableRows.delete(k);
+          return Promise.resolve();
+        },
+      };
+    },
+    close: () => {
+      realClosed = true;
+      return Promise.resolve();
+    },
+  });
+  const realHostState = createDshHostStatePort({
+    dataRoot: dataDir,
+    storageDomain: {
+      open(spec) {
+        realSpec = spec;
+        return makeRealDomain();
+      },
+    },
+  });
+  assert.equal(realHostState.isNativeBacked(), true);
+  assert.equal(realSpec.name, "resido_runtime");
+  assert.equal(realSpec.version, 1);
+  assert.equal(typeof realSpec.tables?.state?.valueSchema?.parse, "function");
+  assert.equal(realHostState.get("persisted_key"), "from-table", "hydrates cache from table.entries()");
+  realHostState.set("plugin_gate", "on");
+  assert.equal(tableRows.get("plugin_gate").value, "on");
+  assert.ok(typeof tableRows.get("plugin_gate").updatedAt === "number");
+  assert.ok(parsedCount >= 1, "table.put validates through valueSchema.parse");
+  assert.equal(realHostState.get("plugin_gate"), "on");
+  realHostState.delete("plugin_gate");
+  assert.equal(tableRows.has("plugin_gate"), false);
+  realHostState.close();
+  assert.equal(realClosed, true);
+
+  // Async open() with table("state")
+  const asyncRows = new Map();
+  let asyncClosed = false;
+  let resolveAsyncOpen = null;
+  const asyncHostState = createDshHostStatePort({
+    dataRoot: dataDir,
+    storageDomain: {
+      open(spec) {
+        assert.equal(spec.name, "resido_runtime");
+        assert.ok(spec.tables && spec.tables.state && typeof spec.tables.state.valueSchema?.parse === "function");
+        return new Promise((resolve) => { resolveAsyncOpen = resolve; });
+      },
+    },
+  });
+  asyncHostState.set("buffered_key", "hello-async");
+  resolveAsyncOpen({
+    table: () => ({
+      entries: () => asyncRows.entries(),
+      get: (k) => asyncRows.get(k),
+      put: (k, v) => { asyncRows.set(k, v); return Promise.resolve(); },
+      delete: (k) => { asyncRows.delete(k); return Promise.resolve(); },
+    }),
+    close: () => { asyncClosed = true; return Promise.resolve(); },
+  });
+  await new Promise((r) => setTimeout(r, 10));
+  assert.equal(asyncRows.get("buffered_key")?.value, "hello-async", "flushes pre-attach writes after async open()");
+  asyncHostState.close();
+  assert.equal(asyncClosed, true);
+
   // File-only fallback
   const fallbackState = createDshHostStatePort({ dataRoot: dataDir });
   assert.equal(fallbackState.isNativeBacked(), false);

@@ -157,6 +157,8 @@ export function apply(ctx, config) {
     workingDirectory: getOptionalService(ctx, "workingDirectory"),
     goal: getOptionalService(ctx, "goal"),
     planMode: getOptionalService(ctx, "planMode"),
+    agentPresets: getOptionalService(ctx, "agentPresets"),
+    agents: getOptionalService(ctx, "agents"),
   };
   const attachOptional = (serviceName, onAttach, onDetach) => {
     if (hostServices[serviceName] || typeof ctx.inject !== "function") return;
@@ -243,7 +245,51 @@ export function apply(ctx, config) {
     }
     effects.push(() => { try { subscribed?.(); } catch (_err) { void _err; } });
 
-    const compactionReachable = !!hostServices.compaction;
+    let agentCompactionSeen = false;
+    let compactionScope = hostServices.compaction ? "root" : "absent";
+
+    const probeAgentCompaction = (agent) => {
+      if (!agent || agentCompactionSeen) return;
+      let found = null;
+      try {
+        if (hostServices.agentPresets && typeof hostServices.agentPresets.serviceFor === "function") {
+          found = hostServices.agentPresets.serviceFor(agent, "compaction") || null;
+        }
+      } catch (_err) {
+        void _err;
+      }
+      if (!found) {
+        try {
+          const actx = agent.ctx;
+          found = (actx && (actx.compaction ?? (typeof actx.get === "function" ? actx.get("compaction") : null))) || null;
+        } catch (_err) {
+          void _err;
+        }
+      }
+      if (found && !agentCompactionSeen) {
+        agentCompactionSeen = true;
+        if (!hostServices.compaction) {
+          compactionScope = "agent-preset";
+          writeStatus(bridgeDir, { compactionReachable: true, compactionScope: "agent-preset" });
+        }
+      }
+    };
+
+    const probeLiveAgentsCompaction = () => {
+      if (agentCompactionSeen || hostServices.compaction) return;
+      let list = [];
+      try {
+        if (hostServices.agents && typeof hostServices.agents.list === "function") {
+          list = hostServices.agents.list() || [];
+        }
+      } catch (_err) {
+        void _err;
+      }
+      for (const a of list) {
+        if (agentCompactionSeen) break;
+        probeAgentCompaction(a);
+      }
+    };
 
     writeStatus(bridgeDir, {
       registeredAt: new Date().toISOString(),
@@ -252,15 +298,36 @@ export function apply(ctx, config) {
       subscribedOk: !!subscribed,
       configDistill: !!config?.distillCheckpoint,
       switchOn: effectiveSwitch(bridgeDir, config || {}),
-      compactionReachable,
+      compactionReachable: Boolean(hostServices.compaction || agentCompactionSeen),
+      compactionScope,
       tokenMeterReachable,
     });
+    probeLiveAgentsCompaction();
     attachOptional("tokenMeter",
       () => { writeStatus(bridgeDir, { tokenMeterReachable: dshTokenMeter.isAvailable() }); },
       () => { writeStatus(bridgeDir, { tokenMeterReachable: dshTokenMeter.isAvailable() }); });
     attachOptional("compaction",
-      () => { writeStatus(bridgeDir, { compactionReachable: true }); },
-      () => { writeStatus(bridgeDir, { compactionReachable: false }); });
+      () => {
+        compactionScope = "root";
+        writeStatus(bridgeDir, { compactionReachable: true, compactionScope: "root" });
+      },
+      () => {
+        if (agentCompactionSeen) {
+          compactionScope = "agent-preset";
+          writeStatus(bridgeDir, { compactionReachable: true, compactionScope: "agent-preset" });
+        } else {
+          compactionScope = "absent";
+          writeStatus(bridgeDir, { compactionReachable: false, compactionScope: "absent" });
+        }
+      });
+    attachOptional("agentPresets", () => { probeLiveAgentsCompaction(); });
+    attachOptional("agents", () => { probeLiveAgentsCompaction(); });
+    if (typeof ctx.on === "function") {
+      const dCompProbe = ctx.on("agent/created", ({ agent } = {}) => {
+        probeAgentCompaction(agent);
+      }, { global: true });
+      effects.push(() => { try { dCompProbe?.(); } catch (_err) { void _err; } });
+    }
     attachOptional("llm");
     attachOptional("sessionQuery");
     attachOptional("sessionTitle");

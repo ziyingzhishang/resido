@@ -31,6 +31,8 @@ dsh plugin --profile desktop add @resido/dsh
 
 **0.5.0 新增**：清理后可回看实测 ΔSNR 与回读误杀线索；改前缀前，先按 KV 缓存成本判断值不值；公开零 PII 基准可自行复跑。命令、样本量与边界见[实测数据汇总](./docs/benchmarks.zh-CN.md)。
 
+**0.5.3**：完成 `@resido/dsh` 对 DSH 官方规范的全面对齐（`@resido/core/ports` 六边形架构、响应式 `ctx.inject`、`ctx.systemPrompt.context`、`ctx.sessionProjections`、`ctx.storageDomain` `resido_runtime` 表契约、`compactionScope` 真实遥测与真机加固），并新增原生 Claude Code 插件 **`@resido/claude`**（支持 5 级跨宿主 SQLite 库自动发现）。
+
 **0.5.1 / 0.5.2 是仅文档与元数据订正的重发版**：npm 包内 README、DSH 5 语言插件卡片描述、中英文演示封面与脱敏截图均已与 0.5.0 实际功能对齐；运行时代码与行为没有变化。
 
 ## 它守住了什么（可复现）
@@ -66,7 +68,7 @@ npx -y @resido/mcp init --client claude-code --dry-run
 npx -y @resido/mcp init --client claude-code --apply
 ```
 
-Cursor / Codex CLI / Windsurf / Antigravity 的 `mcpServers` JSON 配置与 `inspect` 诊断命令见 [`packages/mcp/README.zh-CN.md`](./packages/mcp/README.zh-CN.md)。
+Cursor / Codex CLI / Windsurf / Antigravity 的 `mcpServers` JSON 配置与 `inspect` 诊断命令见 [`packages/mcp/README.zh-CN.md`](./packages/mcp/README.zh-CN.md)。原生 Claude Code 插件 **`@resido/claude`**（自动发现 DSH/独立模式的共享 SQLite 库）见 [`packages/claude/README.zh-CN.md`](./packages/claude/README.zh-CN.md)（`claude --plugin-dir ./packages/claude`）。
 
 > **形态边界**：**自动换页仅在 DeepSeek Harness 插件（`@resido/dsh`）中提供。** MCP 形态提供约束保护（Tier 0/0.5）、FTS5 召回、`PreCompact` 护栏快照和手动换页工具（`resido_snr_check` / `resido_fold`）。
 
