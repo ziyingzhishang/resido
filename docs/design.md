@@ -59,7 +59,7 @@ Resido evaluates a **stateless, zero-LLM 3-arm trigger strictly over the foldabl
 
 ## Current Progress & Milestones
 
-Resido's core runtime has completed **v0.5.0 / v0.8 (KV-Aware Pruner Prefix-Cost Gate, Schema v12 Closed-Loop `snr_after` & Re-Read Miss Telemetry, Cross-Session Project Conflict Hints, Dynamic Token-Budgeted Tail, SSOT Settings Governance, Execution-Control Tier 0.5, Semantic Waterline Pruner, Window-Elastic SNR, Multimodal & Zero-Copy Rollback)** inside **DeepSeek Harness (DSH)**, ships with a **zero-dependency Stdio MCP Server + Lifecycle Hooks & `inspect` CLI (`@resido/mcp`)** for universal AI agents, and is verified in CI by **42 automated regression suites (`core/smoke_core_*` + `smoke_v44`–`smoke_v80` + `smoke_mcp`)** plus zero-PII public reproducible benchmarks (`npm run bench:public`, `npm run bench:longmem`).
+Resido's core runtime has completed **v0.6.0 (Ports & Adapters Core, Native `@resido/claude` Plugin, DSH Official API & ASAR Contract Gate, Phase 2 Legacy Config Sunset, FTS5 Recall 7–15× Speedup, 12-Stage Multi-Model Drift Eval, Full 5-Locale UI Zero-CJK Hardcoding, plus v0.5.0 KV-Aware Pruner, Schema v12 Closed-Loop Telemetry, Tier 0.5 & Zero-Copy Rollback)** inside **DeepSeek Harness (DSH)** and **Claude Code**, ships with a **zero-dependency Stdio MCP Server + Lifecycle Hooks & `inspect` CLI (`@resido/mcp`)** for universal AI agents, and is verified in CI by **51 automated regression suites (`claude/smoke_claude_plugin` + `core/smoke_core_*` + `smoke_v44`–`smoke_v85` + `smoke_mcp`)** plus zero-PII public reproducible benchmarks (`npm run bench:public`, `npm run bench:longmem`, `npm run eval:drift`).
 
 | Area | Status | What Is Already Shipped & Verified |
 |---|---|---|

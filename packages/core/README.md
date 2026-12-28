@@ -2,7 +2,7 @@
 
 > **Resido's host-agnostic context runtime: a deterministic working set and structured memory for long-running AI agents.**<br>
 > Pure **Node.js ≥ 24** + built-in **`node:sqlite`** (`Schema v12`, `WAL + FTS5`) · **Zero external runtime dependencies**.<br>
-> [Main Docs](https://github.com/ziyingzhishang/resido#readme) · [简体中文 README](./README.zh-CN.md) · [Architecture](https://github.com/ziyingzhishang/resido/blob/main/docs/architecture.md) · [MCP Server (`@resido/mcp`)](https://www.npmjs.com/package/@resido/mcp) · [DSH Plugin (`@resido/dsh`)](https://www.npmjs.com/package/@resido/dsh)
+> [Main Docs](https://github.com/ziyingzhishang/resido#readme) · [简体中文 README](./README.zh-CN.md) · [Architecture](https://github.com/ziyingzhishang/resido/blob/main/docs/architecture.md) · [MCP Server (`@resido/mcp`)](https://www.npmjs.com/package/@resido/mcp) · [DSH Plugin (`@resido/dsh`)](https://www.npmjs.com/package/@resido/dsh) · [Claude Code (`@resido/claude`)](https://www.npmjs.com/package/@resido/claude)
 
 ---
 
@@ -38,6 +38,8 @@ Every subsystem is exported both from `@resido/core` and as a focused subpath im
 | `@resido/core/tokens` | O(N) script-aware token estimator (CJK `0.68`, ASCII `0.25`, code `0.35`, emoji surrogate pairs) and KV-cache-aware ROI / break-even calculator. |
 | `@resido/core/mustkeep` | Fail-closed open workitem/attention reader with strict session & workspace scoping. |
 | `@resido/core/paths` | Host-agnostic data-root resolver (`$RESIDO_DATA`, defaults to `~/.resido/data/resido.db` on standalone hosts, with automatic zero-migration detection of existing `~/.dsh/resido/data` or `~/.dsh/contextledger/data`). |
+| `@resido/core/ports` | Host-agnostic Ports & Adapters interfaces (`HostAdapter`, `MemoryStorePort`, `HostStatePort`, `SessionContextPort`, `TokenMeterPort`, `AuthoritySourcePort`) with `createHostAdapter` and `validateHostAdapter`. |
+| `@resido/core/tools` | Shared pure-SQLite agent tool definitions (`TOOL_OUTPUT_SCHEMAS`, 7 `resido_*` tools) reused across DSH, MCP, and other host adapters. |
 
 ---
 

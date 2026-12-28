@@ -29,7 +29,8 @@
     "bin/",
     "src/",
     "README.md",
-    "README.zh-CN.md"
+    "README.zh-CN.md",
+    "LICENSE"
   ],
   "dependencies": {
     "@resido/core": "workspace:*"

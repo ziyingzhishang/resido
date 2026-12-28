@@ -59,7 +59,7 @@ Resido 只在受保护的 `system` 与最近 `keepRecentTurns` 真人轮之外�
 
 ## 当前已取得的进展
 
-Resido 核心引擎已在 **DeepSeek Harness（DSH）** 真实生产环境中完成 **v0.5.0 / v0.8（Pruner KV 前缀重建门控、Schema v12 实测 `snr_after` 与 3 步回读误杀闭环遥测、跨会话项目记忆冲突提示、动态尾窗、全局 SSOT 设置治理、执行状态 Tier 0.5、语义双档水线瘦身、窗口弹性 SNR + 多模态与零拷贝回滚）** 落地，同时提供面向通用 AI Agent 的**零依赖 Stdio MCP Server + 生命周期钩子与 `inspect` 诊断 CLI（`@resido/mcp`）**，并在 GitHub Actions CI 中通过 **42 套自动化回归套件（`core/smoke_core_*` + `smoke_v44`–`smoke_v80` + `smoke_mcp`）** 与零 PII 公开可复现基准（`npm run bench:public`、`npm run bench:longmem`）验证：
+Resido 核心引擎已在 **DeepSeek Harness（DSH）** 与 **Claude Code** 中完成 **v0.6.0（Ports & Adapters 六边形架构、原生 `@resido/claude` 插件、DSH 官方 API 与 ASAR 契约门禁、Phase 2 统一配置收口、FTS5 召回 7–15× 提速、12 阶段多模型诚实基准、前端 5 语言零硬编码收口，以及 v0.5.0 Pruner KV 门控、Schema v12 闭环遥测、Tier 0.5 与零拷贝回滚）** 落地，同时提供面向通用 AI Agent 的**零依赖 Stdio MCP Server + 生命周期钩子与 `inspect` 诊断 CLI（`@resido/mcp`）**，并在 GitHub Actions CI 中通过 **51 套自动化回归套件（`claude/smoke_claude_plugin` + `core/smoke_core_*` + `smoke_v44`–`smoke_v85` + `smoke_mcp`）** 与零 PII 公开可复现基准（`npm run bench:public`、`npm run bench:longmem`、`npm run eval:drift`）验证：
 
 | 模块 | 当前状态 | 已落地并验证的能力 |
 |---|---|---|

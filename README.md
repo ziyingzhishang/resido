@@ -33,7 +33,7 @@ Then **restart DeepSeek Harness** and turn **Resido** on in **Settings → Plugi
 
 **0.6.0**: aligns `@resido/dsh` with official DSH plugin contracts (Ports & Adapters via `@resido/core/ports`, reactive `ctx.inject`, `ctx.systemPrompt.context`, `ctx.sessionProjections`, `ctx.storageDomain` `resido_runtime` table contract, `compactionScope` telemetry, and `verify:dsh` 10-group ASAR contract gate), adds the native **`@resido/claude`** Claude Code plugin with `verify:claude` and 5-level cross-host SQLite DB discovery, switches Phase 2 unified config writes to `settings.json` only with UI/CLI migration, accelerates recall 7–15× via FTS5 `CROSS JOIN` + active-overflow recall fix, upgrades `e2e_drift_eval` to 12–15 stages, and zeroes out all remaining 155 UI hardcoded CJK strings across 5 locales (`1,365` keys/locale).
 
-**0.5.1 / 0.5.2 are documentation & metadata-only republishes**: the npm package READMEs, 5-language DSH plugin card descriptions, demo covers/redacted stills, and package docs are aligned with 0.5.0; runtime code and behavior are unchanged.
+**0.5.1 is a documentation & metadata-only republish**: the npm package READMEs, 5-language DSH plugin card descriptions, demo covers/redacted stills, and package docs are aligned with 0.5.0; runtime code and behavior are unchanged.
 
 ## What it preserves (reproducible)
 

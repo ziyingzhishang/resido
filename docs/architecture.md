@@ -57,7 +57,7 @@ Single-file SQLite (`WAL` + `FTS5` + `PRAGMA auto_vacuum = INCREMENTAL` on new D
 
 ## 4. DSH Frontend Architecture (`packages/dsh/src/client/`)
 
-Never edit `packages/dsh/client.js` directly. It is deterministically assembled by `packages/dsh/scripts/build-client.mjs` from 9 source modules + 5 locale dictionaries (`zh-CN`, `en`, `zh-HK`, `zh-TW`, `ja`, 1,218 keys/locale):
+Never edit `packages/dsh/client.js` directly. It is deterministically assembled by `packages/dsh/scripts/build-client.mjs` from 10 source modules + 5 locale dictionaries (`zh-CN`, `en`, `zh-HK`, `zh-TW`, `ja`, 1,365 keys/locale):
 
 - `01-constants.js` — i18n runtime, host locale sync, storage keys (`resido-*` with `cl-v2-*` fallback)
 - `02-styles.js` — Singleton host-token CSS (`--dsw-alias-*`, `--dsh-frame-top-clearance`, Container Queries)
@@ -67,13 +67,14 @@ Never edit `packages/dsh/client.js` directly. It is deterministically assembled 
 - `05-workspace.js` — Session Workspace (health bar, 6-criteria strip, WYSIWYG memory curation, Diff, source viewer)
 - `06-timeline.js` — Operations Timeline (same-ms composite cursor pagination, noise filter, one-click rollback)
 - `07-settings.js` — Policy editor, distillation model selector, cold-session discovery & import
+- `07a-legacy-banner.js` — Non-blocking Phase 2 legacy config migration banner & inline `SettingsLoadState` error/retry card
 - `08-workbench.js` — Cordis slot registration (`sidebar.panellist`, `conversation.view`, `sidebar.right.pane.tab`)
 
 ---
 
 ## 5. Regression Test Suite Index (snapshot; see `scripts/run-tests.mjs`)
 
-All suites run via `npm test` (`scripts/run-tests.mjs`). This table summarizes groups; currently **45 suites** run (including `core/smoke_arch_invariants.mjs` and `dsh/smoke_v82_efficiency_and_hardening.mjs`).
+All suites run via `npm test` (`scripts/run-tests.mjs`). This table summarizes groups; currently **51 suites** run (`1 Claude + 6 core + 43 DSH + 1 MCP`, incl. `core/smoke_arch_invariants.mjs` and `dsh/smoke_v82`–`smoke_v85`).
 
 | Group | Suites | Coverage |
 |---|---|---|

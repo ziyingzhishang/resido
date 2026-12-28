@@ -112,7 +112,7 @@ See [`live_llm_eval_2026-12-04T15-06-59.md`](../eval/reports/live_llm_eval_2026-
 | Production `sub-turn` Delta distillation | **7.8 s avg** *(down from 17.8 s / **-56%**, zero failures)* |
 | Single-file SQLite cold start | **4 KB · 27.5 ms** *(replaced 15,764 fragmented files / 209.5 MB)* |
 | Zero-copy Zstd frame rollback *(75.54 MB live log copy)* | **0 B copy on fold · `23.2 ms` rollback · `303.2 KB` tail (`-99.61%`, byte-identical restore)** |
-| Local automated verification | **127/127 JS/MJS syntax + G1/G3/G6/G7 gates · 45/45 regression suites · 3/3 isolated tarball installs passing** |
+| Local automated verification | **152/152 JS/MJS syntax + G1/G3/G6/G7/G8 gates · 51/51 regression suites · 4/4 isolated tarball installs · `verify:dsh` (10/10) · `verify:claude` (6/6) passing** |
 
 ---
 
@@ -125,7 +125,7 @@ See [`live_llm_eval_2026-12-04T15-06-59.md`](../eval/reports/live_llm_eval_2026-
 ```text
 resido/
 ├── .github/                  # CI workflow + issue/PR templates
-├── pnpm-workspace.yaml       # 3-package pnpm monorepo (packages/*)
+├── pnpm-workspace.yaml       # 4-package pnpm monorepo (packages/*)
 ├── dsh-market.json           # Format-1 DSH Plugin Market index
 ├── README.md / README.zh-CN.md
 ├── CHANGELOG.md / CHANGELOG.zh-CN.md
@@ -141,11 +141,12 @@ resido/
 │   ├── dev/                  # Historical engineering log archive
 │   └── paper/                # Full technical paper v0.8 (EN + ZH)
 ├── packages/
-│   ├── core/                 # @resido/core — host-agnostic Node 24 + SQLite (Schema v12) kernel (14 subpaths)
-│   ├── mcp/                  # @resido/mcp  — zero-dep Stdio MCP Server (8 tools, 3 resources, 2 prompts)
-│   └── dsh/                  # @resido/dsh  — DSH plugin (4-view 5-language UI, 7 tools, 40 DSH suites)
+│   ├── core/                 # @resido/core   — host-agnostic Node 24 + SQLite (Schema v12) kernel (16 subpaths)
+│   ├── mcp/                  # @resido/mcp    — zero-dep Stdio MCP Server (8 tools, 3 resources, 2 prompts)
+│   ├── dsh/                  # @resido/dsh    — DSH plugin (4-view 5-language UI, 7 tools, 43 DSH suites)
+│   └── claude/               # @resido/claude — native Claude Code plugin (5 hooks, MCP, 5-level DB discovery)
 ├── eval/                     # Decoupled replay, live QA, and multi-stage drift benchmarks + reports
-└── scripts/                  # check-all.mjs, run-tests.mjs, verify-tarballs.mjs
+└── scripts/                  # check-all.mjs, run-tests.mjs, verify-dsh-contracts.mjs, verify-claude-plugin.mjs, verify-tarballs.mjs
 ```
 
 ### Run Verification & Benchmarks Locally
@@ -158,18 +159,20 @@ pnpm install --offline
 # 1. Syntax check all JS/MJS files + verify 5-language client.js bundle sync + Markdown links
 npm run check
 
-# 2. Run all 42 regression test suites (41 engine/DSH suites + MCP E2E stdio suite)
+# 2. Run all 51 regression test suites (1 Claude + 6 core + 43 DSH + 1 MCP)
 npm test
 
 # 3. Run public zero-PII 8-trace KV-billing & ablation benchmark + LongMemEval 60-Q benchmark
 npm run bench:public
 npm run bench:longmem
 
-# 4. Pack all 3 @resido/* tarballs & verify isolated /tmp consumer install + runtime
+# 4. Pack all 4 @resido/* tarballs & verify isolated /tmp consumer install + runtime
 npm run pack:verify
 
-# 5. Run the offline QA rubric oracle (zero API cost)
+# 5. Run the Claude Code plugin verifier, offline QA rubric oracle & 12-stage drift eval (zero API cost)
+npm run verify:claude
 npm run eval:offline
+npm run eval:drift -- --stages 12 --no-report
 ```
 
 Live multi-stage drift benchmark against any OpenAI-compatible endpoint:

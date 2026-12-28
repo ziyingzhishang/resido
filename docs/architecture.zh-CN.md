@@ -56,7 +56,7 @@
 
 ## 4. DSH 前端模块化架构（`packages/dsh/src/client/`）
 
-**严禁直接修改 `packages/dsh/client.js`**。它由 `packages/dsh/scripts/build-client.mjs` 从 9 个源码模块 + 5 语言字典（`zh-CN`、`en`、`zh-HK`、`zh-TW`、`ja`，每语种 1,218 键）确定性组装：
+**严禁直接修改 `packages/dsh/client.js`**。它由 `packages/dsh/scripts/build-client.mjs` 从 10 个源码模块 + 5 语言字典（`zh-CN`、`en`、`zh-HK`、`zh-TW`、`ja`，每语种 1,365 键）确定性组装：
 
 - `01-constants.js`：5 语言 i18n 运行时、宿主语言同步、持久化键（`resido-*` 兼容 `cl-v2-*`）
 - `02-styles.js`：单例宿主令牌样式表（`--dsw-alias-*`、`--dsh-frame-top-clearance`、Container Queries）
@@ -66,13 +66,14 @@
 - `05-workspace.js`：会话工作台（健康条、6 判据条、工作集所见即所得协作、Diff、原文溯源）
 - `06-timeline.js`：运作时间线（同毫秒复合游标分页、降噪筛选、双态一键回滚）
 - `07-settings.js`：策略配置编辑器、蒸馏模型选择器、冷会话发现与只读导入
+- `07a-legacy-banner.js`：Phase 2 旧独立配置文件非阻塞迁移横幅与 `SettingsLoadState` 内联错误/重试卡片
 - `08-workbench.js`：Cordis 槽位挂载（`sidebar.panellist`、`conversation.view`、`sidebar.right.pane.tab`）
 
 ---
 
 ## 5. 回归测试套件索引（历史快照；当前清单见 `scripts/run-tests.mjs`）
 
-通过 `npm test`（`scripts/run-tests.mjs`）一键运行。本表为历史分组索引；当前共 **45 套回归套件**（含 `core/smoke_arch_invariants.mjs` 与 `dsh/smoke_v82_efficiency_and_hardening.mjs`），以 runner 实时输出为准。
+通过 `npm test`（`scripts/run-tests.mjs`）一键运行。本表为历史分组索引；当前共 **51 套回归套件**（`1 Claude + 6 Core + 43 DSH + 1 MCP`，含 `core/smoke_arch_invariants.mjs` 与 `dsh/smoke_v82`–`smoke_v85`），以 runner 实时输出为准。
 
 | 分组 | 套件 | 验证范围 |
 |---|---|---|

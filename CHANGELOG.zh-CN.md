@@ -10,7 +10,7 @@
 
 ## [0.6.0] - 2026-12-28
 
-合并未发布的 `0.5.3`（Wave 1~6 与阶段 0）及 Wave 7~10 全部变更。
+合并未发布的 `0.5.2` 文档/素材订正及 `0.5.3`（Wave 1~6 与阶段 0）、Wave 7~10 全部变更。
 
 ### 新增（Added）
 - **Ports & Adapters 核心架构（`@resido/core/ports`、`@resido/core/tools`）**：
@@ -39,6 +39,10 @@
 - **诚实基准与前端 5 语言零漏译收口（Wave 9~10）**：
   - 移除 `eval/live_llm_eval.mjs` 与 `eval/e2e_drift_eval.mjs` 中的 2 句硬编码稻草人摘要，改为预算对齐的滚动摘要基线（`--live` 模式下调用同模型实时压缩）。
   - 将 `03-utils.js`、`04-cockpit.js`、`04-session-cockpit.js`、`07-settings.js` 中剩余 **155 行硬编码 UI 中文**全部抽离至 5 套语言包（新增 142 键，每语种 `1,365` 键），并将 `.check-ratchet.json` `clientHardcodedCjkLines` 由 `176` 收紧至 **`20`**（仅保留 `01-constants.js` 语言自名与后端报错映射）。
+- **文档、5 语言插件卡片元数据与演示素材订正（合并自未发布的 `0.5.2`）**：
+  - 将 `packages/dsh/locale/{en,zh,zh-HK,zh-TW,ja}.json` 的 5 语言 DSH 插件卡片描述统一同步为 v0.5 用户视角定位。
+  - 为 30 秒演示生成中英文严格对齐的 1920×1080 封面图（`resido-0.5.1-demo-cover.png` 与 `resido-0.5.1-demo-cover.en.png`），主视觉改用同口径上下文窗口占用（`83.2K → 6.75K`）并同步标注折叠区间（`43 个节点 · 83,171 → 339 tok`）与实测净省（`−8.26K，尚未回本`）；对 3 张公开演示截图（`01-before-fold.png`、`02-after-fold.png`、`03-work-memory.png`）中的模型标识做了不可逆马赛克脱敏。
+  - 将 `README.md` / `README.zh-CN.md` 收束为首屏结构（定位 → 安装 → 可复现护栏指标 → 演示 → MCP / Claude Code → 链接），将设计说明迁至 `docs/design*.md`、实测数据迁至 `docs/benchmarks*.md`，并在 `.gitattributes` 补充 `*.mp4 binary`。
 
 ### 修复（Fixed）
 - **设置弹窗卡死在「正在加载配置…」（`@resido/core`、`@resido/dsh`）**：
@@ -61,18 +65,6 @@
   - 在 `@resido/dsh` 入口补齐 `createHostAdapter` + `validateHostAdapter` 与 `config.memoryStore` 外部覆盖装配点（销毁时不误关外部注入 store）。
 - **DSH 真机重启加固**：
   - 将 `TOOL_OUTPUT_SCHEMAS` 中 5 处数组 `type` 改为 DSH 支持的 `oneOf` 联合并加 fail-soft 保护；移除误加的 `conversation.session.header.actions` 标题栏入口；为可选服务补齐响应式 `ctx.inject()`；清理同步路径 `readTitleSnapshot` 与悬空 thenable；确保 `dsh_system_context.js` 始终返回 `string`。
-
----
-
-## [0.5.2] - 2026-12-22
-
-### 变更（Changed）
-- **文档、5 语言插件卡片元数据与演示素材订正（无运行时变化）**：
-  - 将 `packages/dsh/locale/{en,zh,zh-HK,zh-TW,ja}.json` 的 5 语言 DSH 插件卡片描述统一同步为 v0.5 用户视角定位。
-  - 为 30 秒演示生成中英文严格对齐的 1920×1080 封面图（`resido-0.5.1-demo-cover.png` 与 `resido-0.5.1-demo-cover.en.png`），主视觉改用同口径上下文窗口占用（`83.2K → 6.75K`）并同步标注折叠区间（`43 个节点 · 83,171 → 339 tok`）与实测净省（`−8.26K，尚未回本`）；对 3 张公开演示截图（`01-before-fold.png`、`02-after-fold.png`、`03-work-memory.png`）中的模型标识做了不可逆马赛克脱敏。
-  - 统一修正 `README.md`、`README.zh-CN.md`、`packages/core/README*.md`、`packages/dsh/README.md`、`docs/dsh-guide*.md`、`docs/architecture*.md` 与 `packages/core/types/index.d.ts` 中的遗漏与陈旧计数（补齐 `@resido/core/execution` 子路径、移除 `@resido/core` 路线图中已交付的 `.d.ts` 条目、将 `/api/resido/v2/*` 路由数统一为 12 条、前端模块数更新为 9 个、语种键数更新为 1,211 键、测试套件细分统一为 `3 Core + 38 DSH + 1 MCP = 42`），并在 `.gitattributes` 补充 `*.mp4 binary`。
-  - 包版本与发布冒烟断言同步升级为 `0.5.2`；运行时代码、API、Schema v12 与行为均与 `0.5.0` 保持完全一致。
-- **根 README 精简重构**：将 `README.md` / `README.zh-CN.md` 收束为首屏结构（定位 → 安装 → 可复现护栏指标 → 演示 → MCP / Claude Code → 链接）；将设计说明迁至 `docs/design*.md`，全部实测数据迁至 `docs/benchmarks*.md`（补齐 A/B/C 证据分级，私有轨迹回放显式标注不可公开复现）。
 
 ---
 

@@ -114,16 +114,18 @@ pnpm install --offline
 # 1. 全量 JS/MJS 语法检查 + 5 语言 client.js 构建一致性校验 + Markdown 链接校验
 npm run check
 
-# 2. 运行全部 45 套回归测试（44 套核心/DSH 套件 + MCP E2E 套件，零外部依赖）
+# 2. 运行全部 51 套回归测试（1 Claude + 6 Core + 43 DSH + 1 MCP，零外部依赖）
 npm test
 
 # 3. 运行公开零 PII 8 场景精确 KV 计费与消融基准 + LongMemEval 60 题长程记忆基准
 npm run bench:public
 npm run bench:longmem
 
-# 4. 打包全部 3 个 @resido/* tarball 并在隔离 /tmp 目录验证安装与运行
+# 4. 打包全部 4 个 @resido/* tarball 并在隔离 /tmp 目录验证安装与运行
 npm run pack:verify
 
-# 5. 零 API 成本跑离线问答 Rubric 保真校验
+# 5. 运行 Claude Code 插件校验器、零 API 成本离线问答 Rubric 校验与 12 阶段抗漂移回归
+npm run verify:claude
 npm run eval:offline
+npm run eval:drift -- --stages 12 --no-report
 ```

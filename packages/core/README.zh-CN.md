@@ -2,7 +2,7 @@
 
 > **Resido 的宿主无关上下文运行时：面向长会话 AI Agent 的确定性工作集与结构化记忆。**<br>
 > 纯 **Node.js ≥ 24** + 内置 **`node:sqlite`**（`Schema v12`，`WAL + FTS5`）· **零外部 npm 运行时依赖**。<br>
-> [English README](./README.md) · [项目主页](https://github.com/ziyingzhishang/resido/blob/main/README.zh-CN.md) · [架构导读](https://github.com/ziyingzhishang/resido/blob/main/docs/architecture.zh-CN.md) · [MCP (`@resido/mcp`)](https://www.npmjs.com/package/@resido/mcp) · [DSH (`@resido/dsh`)](https://www.npmjs.com/package/@resido/dsh)
+> [English README](./README.md) · [项目主页](https://github.com/ziyingzhishang/resido/blob/main/README.zh-CN.md) · [架构导读](https://github.com/ziyingzhishang/resido/blob/main/docs/architecture.zh-CN.md) · [MCP (`@resido/mcp`)](https://www.npmjs.com/package/@resido/mcp) · [DSH (`@resido/dsh`)](https://www.npmjs.com/package/@resido/dsh) · [Claude Code (`@resido/claude`)](https://www.npmjs.com/package/@resido/claude)
 
 ---
 
@@ -38,6 +38,8 @@
 | `@resido/core/tokens` | O(N) 分语言加权 Token 估算器（CJK `0.68` / ASCII `0.25` / 代码 `0.35` / Emoji 代理对）与 KV Cache ROI / 回本步数计算器。 |
 | `@resido/core/mustkeep` | fail-closed 作用域隔离的未结事项（workitems/attention）读取器。 |
 | `@resido/core/paths` | 宿主无关数据根目录解析（`$RESIDO_DATA`，非 DSH 宿主默认 `~/.resido/data/resido.db`，自动无损兼容本机既有 `~/.dsh/resido/data` 与 `~/.dsh/contextledger/data`）。 |
+| `@resido/core/ports` | 宿主无关 Ports & Adapters 端口契约（`HostAdapter`、`MemoryStorePort`、`HostStatePort`、`SessionContextPort`、`TokenMeterPort`、`AuthoritySourcePort`），含 `createHostAdapter` 与 `validateHostAdapter`。 |
+| `@resido/core/tools` | 跨宿主共享的 7 个纯 SQLite Agent 工具定义与 `TOOL_OUTPUT_SCHEMAS`，供 DSH、MCP 等适配包统一复用。 |
 
 ---
 
