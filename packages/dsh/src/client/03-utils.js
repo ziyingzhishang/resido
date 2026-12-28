@@ -668,7 +668,7 @@
         ctx2d.font = "10px ui-monospace, SFMono-Regular, Menlo, monospace";
         ctx2d.textAlign = "left";
         ctx2d.textBaseline = "bottom";
-        ctx2d.fillText(`起点 ${fmtY(baseV)}`, padL + 3, Math.max(padT + 11, baseY - 2));
+        ctx2d.fillText(t("ui.start", { v: fmtY(baseV) }), padL + 3, Math.max(padT + 11, baseY - 2));
       }
 
       // 4) 压力模式软阈值虚线（在视域内绘制并带清晰微标签）
@@ -684,7 +684,7 @@
         ctx2d.font = "600 10px ui-monospace, SFMono-Regular, Menlo, monospace";
         ctx2d.textAlign = "right";
         ctx2d.textBaseline = "bottom";
-        ctx2d.fillText(`软阈 ${Math.round(softCeil * 100)}%`, padL + plotW - 4, Math.max(padT + 11, yCeil - 2));
+        ctx2d.fillText(t("ui.softCeil", { pct: Math.round(softCeil * 100) }), padL + plotW - 4, Math.max(padT + 11, yCeil - 2));
       }
 
       // 5) 主图与底部活跃脉搏区清晰分割线
@@ -731,7 +731,7 @@
       ctx2d.font = "10px ui-monospace, SFMono-Regular, Menlo, monospace";
       ctx2d.textAlign = "left";
       ctx2d.textBaseline = "top";
-      ctx2d.fillText(hasOp ? `${maxOp}次` : (hasTurn ? `${maxTurn}轮` : "脉搏"), padL + plotW + 6, volTop + 4);
+      ctx2d.fillText(hasOp ? t("ui.timesUnit", { n: maxOp }) : (hasTurn ? t("ui.turnsUnit", { n: maxTurn }) : t("ui.pulse")), padL + plotW + 6, volTop + 4);
 
       // 7) 渐变面积填充
       const grad = ctx2d.createLinearGradient(0, padT, 0, padT + mainH);
@@ -798,8 +798,8 @@
           ctx2d.textBaseline = above ? "bottom" : "top";
           ctx2d.fillText(`${prefix} ${fmtY(vals[idx])}`, ex, above ? Math.max(padT + 10, ey - 5) : Math.min(padT + mainH - 10, ey + 5));
         };
-        drawExt(maxI, "高", true);
-        if (Math.abs(xOf(minI) - xOf(maxI)) > 36) drawExt(minI, "低", false);
+        drawExt(maxI, t("ui.high"), true);
+        if (Math.abs(xOf(minI) - xOf(maxI)) > 36) drawExt(minI, t("ui.low"), false);
       }
 
       // 11) 最新价位虚线 + 右侧圆角高亮徽标 + 发光脉动尾点
@@ -872,11 +872,11 @@
           ? fmtSignedTok(deltaBase)
           : `${deltaBase >= 0 ? "+" : ""}${deltaBase.toFixed(1)}%`;
         const evParts = [];
-        if ((Number(pt.pageEvt) || 0) > 0) evParts.push(`换页 ${pt.pageEvt}`);
-        if ((Number(pt.pruneEvt) || 0) > 0) evParts.push(`瘦身 ${pt.pruneEvt}`);
-        if ((Number(pt.turnEvt) || 0) > 0) evParts.push(`${pt.turnEvt} 轮`);
+        if ((Number(pt.pageEvt) || 0) > 0) evParts.push(`${t("ui.page")} ${pt.pageEvt}`);
+        if ((Number(pt.pruneEvt) || 0) > 0) evParts.push(`${t("ui.prune")} ${pt.pruneEvt}`);
+        if ((Number(pt.turnEvt) || 0) > 0) evParts.push(t("ui.turnsSp", { n: pt.turnEvt }));
         const avgHint = !isNet && avgVals && avgVals[idx] > 0 && Math.abs(avgVals[idx] - vals[idx]) >= 0.4
-          ? ` (均 ${avgVals[idx].toFixed(1)}%)`
+          ? t("ui.avgPct", { v: avgVals[idx].toFixed(1) })
           : "";
         const evTxt = evParts.length ? ` · ${evParts.join("/")}` : "";
         drawCanvasReadout(
@@ -1086,7 +1086,7 @@
       ctx.font = "600 11px ui-monospace, SFMono-Regular, Menlo, monospace";
       ctx.textAlign = "right";
       ctx.textBaseline = "top";
-      ctx.fillText(opts.liveLabel || "实时", padL + plotW, padT + plotH + 5);
+      ctx.fillText(opts.liveLabel || t("ui.live"), padL + plotW, padT + plotH + 5);
 
       // 3) 横向精细网格线（主画布）+ 固定右侧纵轴（axisCanvas）
       for (let ti = 0; ti < ticks.length; ti++) {
@@ -1255,15 +1255,15 @@
         let readout = "";
         if (isNet) {
           const parts = [];
-          if (b.pageTok > 0) parts.push(`换页 ${fmtTok(b.pageTok)}`);
-          if (b.pruneTok > 0) parts.push(`瘦身 ${fmtTok(b.pruneTok)}`);
-          if (b.recallTok > 0) parts.push(`召回 ${fmtTok(b.recallTok)}`);
-          if (b.gateChecks > 0) parts.push(`${b.gateChecks} 轮`);
-          readout = `${spanLbl} | ${parts.length ? parts.join(" · ") : "空闲"}`;
+          if (b.pageTok > 0) parts.push(`${t("ui.page")} ${fmtTok(b.pageTok)}`);
+          if (b.pruneTok > 0) parts.push(`${t("ui.prune")} ${fmtTok(b.pruneTok)}`);
+          if (b.recallTok > 0) parts.push(`${t("ui.recall")} ${fmtTok(b.recallTok)}`);
+          if (b.gateChecks > 0) parts.push(t("ui.turnsSp", { n: b.gateChecks }));
+          readout = `${spanLbl} | ${parts.length ? parts.join(" · ") : t("ui.idle")}`;
         } else {
           readout = b.maxPressure > 0
-            ? `${spanLbl} | 峰值 ${(b.maxPressure * 100).toFixed(1)}% · 均值 ${(b.avgPressure * 100).toFixed(1)}%${b.gateChecks ? ` · ${b.gateChecks} 轮` : ""}`
-            : `${spanLbl} | 无压力采样`;
+            ? `${spanLbl} | ${t("ui.peakAvg", { max: (b.maxPressure * 100).toFixed(1), avg: (b.avgPressure * 100).toFixed(1) })}${b.gateChecks ? ` · ${t("ui.turnsSp", { n: b.gateChecks })}` : ""}`
+            : `${spanLbl} | ${t("ui.noPressure")}`;
         }
         drawCanvasReadout(ctx, readout, cx, padT + 2, padL, plotW, th);
         hoverInfo = { idx, bucket: b, x: cx };
@@ -1367,7 +1367,7 @@
       let hoverInfo = null;
       if (hoverIdx >= 0) {
         const b = buckets[hoverIdx], cx = xOf(hoverIdx);
-        drawCanvasReadout(ctx2d, `${fmtBucketLabel(b.startMs, range, opts.granularity)} | 释放 ${fmtTok(totals[hoverIdx])} · 换页 ${fmtTok(b.pageTok || 0)}`, cx, padT + 2, padL, plotW, th);
+        drawCanvasReadout(ctx2d, `${fmtBucketLabel(b.startMs, range, opts.granularity)} | ${t("ui.released", { v: fmtTok(totals[hoverIdx]) })} · ${t("ui.page")} ${fmtTok(b.pageTok || 0)}`, cx, padT + 2, padL, plotW, th);
         hoverInfo = { idx: hoverIdx, bucket: b, x: cx };
       }
       const drawMs = typeof performance !== "undefined" ? Math.max(0.1, Number((performance.now() - t0).toFixed(2))) : 0.2;
@@ -1617,14 +1617,14 @@
         const y50 = yPct(hardPct);
         ctx2d.save(); ctx2d.globalAlpha = 0.6; ctx2d.setLineDash([4, 3]); ctx2d.strokeStyle = th.crit; ctx2d.lineWidth = 1;
         ctx2d.beginPath(); ctx2d.moveTo(padL, y50); ctx2d.lineTo(padL + plotW, y50); ctx2d.stroke(); ctx2d.restore();
-        ctx2d.fillStyle = th.crit; ctx2d.textAlign = "right"; ctx2d.fillText(`${hardPct}%墙`, padL + plotW - 2, y50 - 7);
+        ctx2d.fillStyle = th.crit; ctx2d.textAlign = "right"; ctx2d.fillText(t("ui.wallPct", { pct: hardPct }), padL + plotW - 2, y50 - 7);
       }
       if (softPct <= maxPct && (!nearOverlap || softPct !== hardPct)) {
         const ySoft = yPct(softPct);
         ctx2d.save(); ctx2d.globalAlpha = 0.6; ctx2d.setLineDash([4, 3]); ctx2d.strokeStyle = th.warn; ctx2d.lineWidth = 1;
         ctx2d.beginPath(); ctx2d.moveTo(padL, ySoft); ctx2d.lineTo(padL + plotW, ySoft); ctx2d.stroke(); ctx2d.restore();
         ctx2d.fillStyle = th.warn; ctx2d.textAlign = "left";
-        ctx2d.fillText(`${softPct}%兜底`, padL + 2, nearOverlap && softPct > hardPct ? ySoft - 8 : ySoft - 7);
+        ctx2d.fillText(t("ui.ceilPct", { pct: softPct }), padL + 2, nearOverlap && softPct > hardPct ? ySoft - 8 : ySoft - 7);
       }
 
       if (!hasAnyData) {
@@ -1635,7 +1635,7 @@
           tickFracs.forEach((f, idx) => {
             const x = padL + plotW * f;
             ctx2d.textAlign = idx === 0 ? "left" : idx === tickFracs.length - 1 ? "right" : "center";
-            const lbl = (idx === tickFracs.length - 1 && opts.isLive) ? (opts.liveAxisLabel || "实时") : fmtClock(winStart + windowMs * f);
+            const lbl = (idx === tickFracs.length - 1 && opts.isLive) ? (opts.liveAxisLabel || t("ui.live")) : fmtClock(winStart + windowMs * f);
             ctx2d.fillText(lbl, x, h - 15);
           });
         }
@@ -1785,7 +1785,7 @@
         tickFracs.forEach((f, idx) => {
           const x = padL + plotW * f;
           ctx2d.textAlign = idx === 0 ? "left" : idx === tickFracs.length - 1 ? "right" : "center";
-          const lbl = (idx === tickFracs.length - 1 && opts.isLive) ? (opts.liveAxisLabel || "实时") : fmtClock(winStart + windowMs * f);
+          const lbl = (idx === tickFracs.length - 1 && opts.isLive) ? (opts.liveAxisLabel || t("ui.live")) : fmtClock(winStart + windowMs * f);
           ctx2d.fillText(lbl, x, h - 15);
         });
       } else {
@@ -1794,7 +1794,7 @@
         if (series.length >= 2) {
           const lastS = series[series.length - 1];
           ctx2d.textAlign = "right";
-          ctx2d.fillText(opts.isLive ? (opts.liveAxisLabel || "实时") : fmtClock(lastS.latestTs), padL + plotW, h - 15);
+          ctx2d.fillText(opts.isLive ? (opts.liveAxisLabel || t("ui.live")) : fmtClock(lastS.latestTs), padL + plotW, h - 15);
         }
       }
 
@@ -1806,13 +1806,13 @@
           drawCanvasReadout(ctx2d, `${spanLbl} | —`, hx, padT + 2, padL, plotW, th);
         } else {
           const fmtP1 = (v) => (v >= 10 ? Math.round(v) + "%" : v.toFixed(1) + "%");
-          const parts = [`${spanLbl} | 占用 ${fmtP1(s.totPct)}`];
-          if (s.noisePct > 0.05) parts.push(`信 ${fmtP1(s.sigPct)} · 噪 ${fmtP1(s.noisePct)}`);
+          const parts = [`${spanLbl} | ${t("ui.usagePct", { v: fmtP1(s.totPct) })}`];
+          if (s.noisePct > 0.05) parts.push(t("ui.sigNoise", { sig: fmtP1(s.sigPct), noise: fmtP1(s.noisePct) }));
           if (s.snr != null) parts.push(`SNR ${Math.round(s.snr * 100)}%`);
           if (s.deltaTokens > 0 && s.isShave) {
-            parts.push(`削峰 -${fmtTok(s.deltaTokens)}`);
+            parts.push(t("ui.shavePeak", { v: fmtTok(s.deltaTokens) }));
           } else if (s.carried) {
-            parts.push("延续前值");
+            parts.push(t("ui.carryPrev"));
           }
           drawCanvasReadout(ctx2d, parts.join(" · "), hx, padT + 2, padL, plotW, th);
         }

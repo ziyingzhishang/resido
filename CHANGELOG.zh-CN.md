@@ -8,20 +8,41 @@
 
 ---
 
-## [0.5.3] - 2026-12-27
+## [0.6.0] - 2026-12-28
+
+合并未发布的 `0.5.3`（Wave 1~6 与阶段 0）及 Wave 7~10 全部变更。
 
 ### 新增（Added）
 - **Ports & Adapters 核心架构（`@resido/core/ports`、`@resido/core/tools`）**：
   - 定义宿主无关端口契约（`HostAdapter`、`MemoryStorePort`、`HostStatePort`、`SessionContextPort`、`TokenMeterPort`、`AuthoritySourcePort`），`@resido/core/src/*` 实现零 DSH 宿主耦合（由 G6 门禁 `coreDshCouplingAllowlist: []` 锁定）。
-- **原生 Claude Code 插件（`@resido/claude`）**：
+- **原生 Claude Code 插件（`@resido/claude`）与自动验证器（`verify:claude`）**：
   - 新增独立适配包，内置 `.claude-plugin/plugin.json`、`hooks/hooks.json`（`${CLAUDE_PLUGIN_ROOT}`）、`.mcp.json`、`skills/resido/SKILL.md` 及 fail-soft `resido-claude-hook` CLI，完整覆盖 `SessionStart`、`UserPromptSubmit`、`PreCompact`、`SubagentStart`、`SubagentStop` 五大事件，支持冷启动读写分离与有界 JSONL `transcript_path` 尾部解析。
   - 新增 **5 级跨宿主 SQLite 数据库自动发现**（`--db`/`RESIDO_DB` → `RESIDO_DATA`/`RESIDO_DATA_ROOT` → `~/.resido/data/resido.db` → `~/.dsh/resido/data/resido.db` → `~/.dsh/contextledger/data/ledger.db` → `~/.resido/resido.db` → 冷启动兜底）。
-- **DSH 官方 API 全面对齐（`@resido/dsh`）**：
-  - 最小化 `inject = ["connection", "sessions"]`，补齐零依赖 Standard Schema v1 `Config`、`ctx.effect` 生命周期回收、`ctx.tokenMeter` 精确计量、`ctx.systemPrompt.context` 缓存安全动态记忆通道（`interpolate: false`）、`ctx.sessionProjections`（`resido-governance`，`wire.summary: false`）、`agent/request-error` 溢出/大图卸载自愈、Tier-0 `ctx.goal`/`ctx.planMode` 保护、原生 `/resido` 命令及带弃用响应头的 `V2_ROUTE_MANIFEST`。
-- **四包 Tarball 隔离门禁（`scripts/verify-tarballs.mjs`）**：
-  - 将 `@resido/claude` 纳入 `/tmp` 隔离打包、清单/资源审计、独立安装、导入校验及 `resido-claude-hook status` 冷启动与共享 SQLite 验证。
+  - 新增零依赖 `scripts/verify-claude-plugin.mjs`（`npm run verify:claude`），运行 6 项隔离往返检查并支持可选 `--live-cli` 实测本机 Claude Code CLI（已验证 `2.1.286`）。
+- **DSH 官方 API 全面对齐与 ASAR 契约门禁（`@resido/dsh`、`verify:dsh`）**：
+  - 最小化 `inject = ["connection", "sessions"]`，补齐零依赖 Standard Schema v1 `Config`、`ctx.effect` 生命周期回收、`ctx.tokenMeter` 精确计量、`ctx.systemPrompt.context` 缓存安全动态记忆通道（`interpolate: false`）、`ctx.sessionProjections`（`resido-governance`，`wire.summary: false`）、`agent/request-finish` 溢出/大图卸载自愈、Tier-0 `ctx.goals`/`ctx.planMode` 保护、原生 `/resido` 命令及带弃用响应头的 `V2_ROUTE_MANIFEST`。
+  - 新增零依赖 `scripts/verify-dsh-contracts.mjs`（`npm run verify:dsh`），直接校验本机 `app.asar` 内 10 组真实宿主契约（无 ASAR 时默认 `SKIP`，`--strict` 时退出 1）。
+- **Phase 2 统一配置废弃提示 UI 与 CLI 迁移（`AGENTS.md` §5）**：
+  - 新增 `POST /api/resido/v2/settings` `{ action: "migrate-legacy-configs" }` 与非阻塞 `LegacyConfigBanner`（`packages/dsh/src/client/07a-legacy-banner.js`），支持一键迁移并归档至 `.legacy-config-backup/`。
+  - `resido-mcp inspect`（终端 / `--json` / `--web`）暴露 `legacyConfigFiles` 非阻塞告警，并新增 `resido-mcp migrate-config [--db <path>] [--dry-run|--apply] [--json]`（默认 `--dry-run`）。
+- **诚实 12~15 阶段多模型抗漂移基准（`eval/e2e_drift_eval.mjs`）与四包 Tarball 门禁**：
+  - 支持 `--stages <3..15>` 与 `--models <m1,m2,...>` 多模型四臂矩阵（`npm run eval:drift`），归档 `eval/reports/e2e_drift_12stage_v0.6.md`。
+  - 将 `@resido/claude` 纳入 `scripts/verify-tarballs.mjs` `/tmp` 隔离打包与运行校验；在 `.github/workflows/ci.yml` 增加 `verify:claude` 与 12 阶段 `eval:drift` 步骤。
+
+### 变更（Changed）
+- **性能与质量收敛（Wave 7）**：
+  - 普通 `decision` 不再在 2 轮后自动晋升 Tier-0b（仅 `constraint` 或硬约束措辞自动保护）；新增单会话 `MAX_SESSION_AUTOPROTECTED = 8` 软帽（溢出降级 `auto_protected=0`，不删数据、不碰 `user_locked=1`）。
+  - `sub-turn` 预蒸馏预热阈值由 `0.68×/0.72×` 下调至 `0.55×/0.58×`，新增冷却尾窗 `25s` 后台无锁预热并在 `distill_status.json` 记录 `subTurnPreStats`。
+  - 修复 SQLite FTS5 JOIN 顺序反转（改用 `CROSS JOIN`），补齐幂等 `idx_memories_supersedes` 索引，单次有界池扫描替代 8× 串行 `LIKE`，延迟表面去重仅作用于 Top 候选 —— recall 提速 **7–15×**（14.2 MB 真实库 `10.91 ms → 0.91–1.48 ms`，10,000 行基准 `25.64 ms → 1.64 ms`）。
+- **Phase 2 统一配置默认停写旧镜像（Wave 8）**：
+  - `shouldMirrorLegacyConfig` 默认改为 `"0"`（仅写 `settings.json`，显式 `RESIDO_LEGACY_CONFIG_MIRROR=1` 可恢复镜像），完整保留双读兼容桥并支持直传 `{ dataRoot }`。
+- **诚实基准与前端 5 语言零漏译收口（Wave 9~10）**：
+  - 移除 `eval/live_llm_eval.mjs` 与 `eval/e2e_drift_eval.mjs` 中的 2 句硬编码稻草人摘要，改为预算对齐的滚动摘要基线（`--live` 模式下调用同模型实时压缩）。
+  - 将 `03-utils.js`、`04-cockpit.js`、`04-session-cockpit.js`、`07-settings.js` 中剩余 **155 行硬编码 UI 中文**全部抽离至 5 套语言包（新增 140 键，每语种 `1,363` 键），并将 `.check-ratchet.json` `clientHardcodedCjkLines` 由 `176` 收紧至 **`20`**（仅保留 `01-constants.js` 语言自名与后端报错映射）。
 
 ### 修复（Fixed）
+- **溢出活跃记忆召回盲区（Wave 9）**：
+  - 12 阶段基准压测暴露当活跃会话 `decision` 超过 `DEFAULT_SLOT_CAPS.decision = 5` 时会被 `renderWorkingSet` 省略，但 `searchRecallPool` 仅查 `archived/resolved` 导致漏召回。现按 `hasSurface` 条件开放溢出 `active` 会话记忆召回并依赖表面去重防止重复注入（无 `surface` 宿主保持原语义）。
 - **DSH `storageDomain` 表契约（`packages/dsh/lib/dsh_host_state.js`）**：
   - 将 `RESIDO_STORAGE_DOMAIN` 改为 `"resido_runtime"` 并按官方规范声明 `tables: { state: { valueSchema } }`（`domain.table("state")`），支持 `entries()`、`put()`、`delete()`、`close()` 并兼容既有 mock 与失败告警日志。
 - **真实的 `compactionScope` 遥测（`packages/dsh/index.js`）**：

@@ -2,7 +2,7 @@
 
 [English](./dsh-guide.md) | **简体中文** · [返回中文 README](../README.zh-CN.md)
 
-本文档说明 **Resido**（`@resido/dsh` / `packages/dsh/`，当前 v0.5.3 / Schema v12，支持 5 语言国际化）在 **DeepSeek Harness（DSH）** 中通过 **npm 一键安装**或**本地开发态挂载**的完整用法，以及配置开关、工作台与 7 个 Agent 工具说明。
+本文档说明 **Resido**（`@resido/dsh` / `packages/dsh/`，当前 v0.6.0 / Schema v12，支持 5 语言国际化）在 **DeepSeek Harness（DSH）** 中通过 **npm 一键安装**或**本地开发态挂载**的完整用法，以及配置开关、工作台与 7 个 Agent 工具说明。
 
 ---
 
@@ -134,7 +134,7 @@ dsh plugin --profile desktop update @resido/dsh@latest
 
 ## 5. 开发、部署与卸载规范
 
-- **前端修改**：只编辑 `packages/dsh/src/client/01-constants.js` 至 `08-workbench.js` 等 9 个源码模块（含 `04-session-cockpit.js`，**禁止直接手改 `client.js`**），修改后运行 `npm run build:client` 重新组装 `client.js` 并更新 SHA-256 `src-manifest`。Web 端刷新页面即生效。
+- **前端修改**：只编辑 `packages/dsh/src/client/01-constants.js` 至 `08-workbench.js` 等 10 个源码模块（含 `04-session-cockpit.js` 与 `07a-legacy-banner.js`，**禁止直接手改 `client.js`**），修改后运行 `npm run build:client` 重新组装 `client.js` 并更新 SHA-256 `src-manifest`。Web 端刷新页面即生效。
 - **宿主侧修改（`index.js` / `core/` / `lib/`）**：修改后**必须重启 DeepSeek Harness**，避免“新 UI 调用旧路由”引发 404/JSON 解析错误。
 - **零风险 A/B 停用**：在 DSH 插件页关闭插件开关即可即时将 `plugin_gate` 切为 `off`，所有钩子与工具进入零写入停用态。
 - **彻底卸载**：从 `~/.dsh/profiles/desktop/package.json`（及可选 preset `cordis.patch.yml`）移除插件条目，运行 `pnpm install --prefer-offline` 并重启 DSH；`~/.dsh/resido/data/`（或历史 `~/.dsh/contextledger/data/`）下的 SQLite 数据默认保留，按需手动清理即可。

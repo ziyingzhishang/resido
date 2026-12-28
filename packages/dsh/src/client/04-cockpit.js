@@ -306,7 +306,7 @@
           if (!ps.length) { setTickerTxt("—"); return; }
           const cur = ps[ps.length - 1];
           const hi = Math.max(...ps);
-          setTickerTxt(`${cur.toFixed(1)}% · 峰 ${hi.toFixed(1)}%`);
+          setTickerTxt(`${cur.toFixed(1)}% · ${t("ui.peakShort", { v: hi.toFixed(1) })}`);
         } else {
           const sum8 = last8h.reduce((acc, b) => acc + (Number(b.pageTok) || 0) + (Number(b.pruneTok) || 0), 0);
           const sum24 = bs.reduce((acc, b) => acc + (Number(b.pageTok) || 0) + (Number(b.pruneTok) || 0), 0);
@@ -497,16 +497,16 @@
       const legendItems = isLiveRange
         ? (metric === "saved"
             ? [
-                { col: "var(--cl-ok)", label: "换页" },
-                { col: "#06b6d4", label: "瘦身" },
-                { col: "#8b5cf6", label: "召回" },
-                { col: "var(--cl-ink3)", label: "轮次", dim: true },
+                { col: "var(--cl-ok)", label: t("ui.page") },
+                { col: "#06b6d4", label: t("ui.prune") },
+                { col: "#8b5cf6", label: t("ui.recall") },
+                { col: "var(--cl-ink3)", label: t("ui.turnsLbl"), dim: true },
               ]
             : [
-                { col: "var(--cl-ok)", label: "健康" },
-                { col: "var(--cl-warn)", label: "近阈" },
-                { col: "var(--cl-crit)", label: "高压" },
-                { col: "var(--cl-warn)", label: "软阈", dash: true },
+                { col: "var(--cl-ok)", label: t("ui.healthy") },
+                { col: "var(--cl-warn)", label: t("ui.nearThresh") },
+                { col: "var(--cl-crit)", label: t("ui.highPressure") },
+                { col: "var(--cl-warn)", label: t("ui.softCeilLbl"), dash: true },
               ])
         : [
             { col: "var(--cl-ok)", label: t("sc.billActPage") },
@@ -563,7 +563,7 @@
               ? h("span", { className: "ck-mono", style: { fontSize: 11, color: "var(--cl-ink3)" } }, `${visWindowTxt} · ⇄ 24H`)
               : null,
             isLiveRange && !atLiveEdge
-              ? h("button", { type: "button", className: "clv2-btn sm", style: { padding: "0 6px", fontSize: 10.5 }, onClick: scrollToLiveEnd }, "回到实时 ›")
+              ? h("button", { type: "button", className: "clv2-btn sm", style: { padding: "0 6px", fontSize: 10.5 }, onClick: scrollToLiveEnd }, t("ui.backToLive"))
               : null),
           h("div", { className: "ck2-legend" },
             legendItems.map((it) => h("span", { key: it.label, className: "ck2-leg-item" },
@@ -610,21 +610,21 @@
               className: "clv2-btn sm",
               style: { alignSelf: "flex-start", marginBottom: 2 },
               onClick: () => onBackToMetric && onBackToMetric(inspect.backMetric),
-            }, "← 返回清单") : null,
+            }, t("ui.backToList")) : null,
             h("div", { style: { fontWeight: 600, fontSize: 13, color: "var(--cl-ink)" } }, s.title || shortSid(s.sessionId)),
             h("div", { className: "ck-mono clv2-muted", style: { fontSize: 11 } },
-              `${s.model || "—"} · ${s.turns || 0} 轮 · ${fmtAgo(s.lastActivityAt || s.sampledAt)}`)),
+              `${s.model || "—"} · ${t("ui.turnsSp", { n: s.turns || 0 })} · ${fmtAgo(s.lastActivityAt || s.sampledAt)}`)),
 
           h("div", { style: { flex: 1, overflowY: "auto", padding: "10px 0", display: "flex", flexDirection: "column", gap: 10 } },
             h("div", { className: "clv2-pop-grid2" },
               h("div", { className: "clv2-pop-cell" },
                 h("div", { className: "clv2-pop-k" }, `${t("sc.kpiPressure")} / SNR`),
-                h("div", { className: "clv2-pop-v ck-mono" }, s.pressureRatio != null ? `${Math.round(s.pressureRatio * 100)}% · ${s.snr != null ? Math.round(s.snr * 100) + "%" : "—"}` : "未采样")),
+                h("div", { className: "clv2-pop-v ck-mono" }, s.pressureRatio != null ? `${Math.round(s.pressureRatio * 100)}% · ${s.snr != null ? Math.round(s.snr * 100) + "%" : "—"}` : t("ui.unsampled"))),
               h("div", { className: "clv2-pop-cell" },
                 h("div", { className: "clv2-pop-k" }, t("ck2.sessColSaved")),
                 h("div", { className: "clv2-pop-v ck-mono", style: { color: netTok < 0 ? "var(--cl-warn)" : "var(--cl-ok)" } }, fmtSignedTok(netTok)))),
 
-            h("div", { style: { fontWeight: 600, fontSize: 12 } }, `${t("sc.tabMemory")}（${fmtNum(s.activeMemories)} 条）`),
+            h("div", { style: { fontWeight: 600, fontSize: 12 } }, t("ui.memTabCount", { lbl: t("sc.tabMemory"), n: fmtNum(s.activeMemories) })),
             peekLoading
               ? h("div", { className: "clv2-muted", style: { fontSize: 11.5 } }, t("ws.loading"))
               : peekMems.length === 0
@@ -670,15 +670,15 @@
             .map((s) => {
               const p = Number(s.pressureRatio) || 0;
               const reasons = [];
-              if (p >= hardRatio) reasons.push(`超 ${Math.round(hardRatio * 100)}% 墙`);
-              else if (p >= ceilRatio) reasons.push(`超 ${Math.round(ceilRatio * 100)}% 兜底`);
+              if (p >= hardRatio) reasons.push(t("ui.overWall", { pct: Math.round(hardRatio * 100) }));
+              else if (p >= ceilRatio) reasons.push(t("ui.overCeil", { pct: Math.round(ceilRatio * 100) }));
               if (s.snr != null && s.snr < snrThresh) reasons.push(`SNR ${Math.round(s.snr * 100)}%`);
-              if (s.shouldTrigger && !reasons.length) reasons.push("待换页");
+              if (s.shouldTrigger && !reasons.length) reasons.push(t("ui.pendingPage"));
               return {
                 s,
-                primary: s.pressureRatio != null ? Math.round(p * 100) + "%" : "待换页",
+                primary: s.pressureRatio != null ? Math.round(p * 100) + "%" : t("ui.pendingPage"),
                 col: p >= hardRatio ? "var(--cl-crit)" : "var(--cl-warn)",
-                hint: `${reasons.join(" · ")} · ${s.turns || 0} 轮 · ${s.stateKind === "live" ? "运行中" : "历史"}`,
+                hint: `${reasons.join(" · ")} · ${t("ui.turnsSp", { n: s.turns || 0 })} · ${s.stateKind === "live" ? t("ui.running") : t("ui.history")}`,
               };
             });
         }
@@ -692,7 +692,7 @@
                 s,
                 primary: Math.round(p * 100) + "%",
                 col: p >= hardRatio ? "var(--cl-crit)" : p >= ceilRatio ? "var(--cl-warn)" : "var(--cl-ok)",
-                hint: `SNR ${s.snr != null ? Math.round(s.snr * 100) + "%" : "—"} · ${s.turns || 0} 轮`,
+                hint: `SNR ${s.snr != null ? Math.round(s.snr * 100) + "%" : "—"} · ${t("ui.turnsSp", { n: s.turns || 0 })}`,
               };
             });
         }
@@ -704,7 +704,7 @@
               s,
               primary: s.gatePassRate != null ? fmtPct(s.gatePassRate, 1) : "—",
               col: (s.gateSuboptimal || 0) > 0 ? "var(--cl-warn)" : "var(--cl-ok)",
-              hint: `${s.gateChecks || 0} 检 · ${s.gateSuboptimal || 0} 提示`,
+              hint: t("ui.checksHints", { checks: s.gateChecks || 0, hints: s.gateSuboptimal || 0 }),
             }));
         }
         if (mKind === "memory") {
@@ -712,9 +712,9 @@
             .slice(0, 12)
             .map((s) => ({
               s,
-              primary: `${fmtNum(s.activeMemories)} 条`,
+              primary: t("ui.itemsCount", { n: fmtNum(s.activeMemories) }),
               col: "var(--cl-ink)",
-              hint: `🔒${s.lockedMemories || 0} · 采纳 ${s.recallCited || 0}/${s.recallInjected || 0}`,
+              hint: `🔒${s.lockedMemories || 0} · ${t("ui.adoptedRatio", { c: s.recallCited || 0, i: s.recallInjected || 0 })}`,
             }));
         }
         return sessions.filter((s) => s.multiTurn || (s.totalSavedTokens || 0) > 0)
@@ -730,17 +730,17 @@
               s,
               primary: fmtSignedTok(v),
               col: v < 0 ? "var(--cl-warn)" : "var(--cl-ok)",
-              hint: `释放 ${fmtTok(s.totalSavedTokens || 0)} · ${s.multiTurn && s.multiTurn.avgSteps != null ? `均 ${s.multiTurn.avgSteps} 步` : "—"}`,
+              hint: `${t("ui.released", { v: fmtTok(s.totalSavedTokens || 0) })} · ${s.multiTurn && s.multiTurn.avgSteps != null ? t("ui.stepsAvg", { n: s.multiTurn.avgSteps }) : "—"}`,
             };
           });
       })();
 
       const titleMap = {
-        warn: `需关注会话列表（${ranked.length}）`,
+        warn: t("ck3.popWarn", { n: ranked.length }),
         savings: `${t("ck2.inspectMetricTitle")}（${rangeLabelText(range)}）`,
-        health: `会话健康排序（${rangeLabelText(range)}）`,
-        gate: `守门检查明细（${rangeLabelText(range)}）`,
-        memory: `记忆资产清单（${rangeLabelText(range)}）`,
+        health: t("ck3.popHealth", { range: rangeLabelText(range) }),
+        gate: t("ck3.popGate", { range: rangeLabelText(range) }),
+        memory: t("ck3.popMem", { range: rangeLabelText(range) }),
       };
 
       return h("div", { style: { display: "flex", flexDirection: "column", gap: 10 } },
@@ -748,18 +748,18 @@
           h("strong", { style: { fontSize: 13 } }, titleMap[mKind] || titleMap.savings),
           h("div", { className: "clv2-muted", style: { fontSize: 11.5, marginTop: 2 } },
             mKind === "warn"
-              ? `压力 ≥ ${Math.round(ceilRatio * 100)}% 或有效信息比 < ${Math.round(snrThresh * 100)}%，点击速览或进入单会话`
+              ? t("ck3.popWarnSub", { ceil: Math.round(ceilRatio * 100), snr: Math.round(snrThresh * 100) })
               : mKind === "savings"
                 ? t("ck2.heroSavedSub", { raw: fmtTok(mt.rawReleasedTokens || ck.totalSavedTokens || 0), steps: mt.observedAvgSteps != null ? mt.observedAvgSteps : "—" })
-                : `共 ${ranked.length} 个关联会话，点击卡片查看速览`)),
+                : t("ck3.popAllSub", { n: ranked.length }))),
 
         mKind === "savings" ? h("div", { className: "clv2-pop-cell", style: { display: "flex", flexDirection: "column", gap: 5 } },
-          h("div", { style: { fontWeight: 600, color: "var(--cl-acc)", fontSize: 11.5 } }, "多轮真实节约核算公式"),
+          h("div", { style: { fontWeight: 600, color: "var(--cl-acc)", fontSize: 11.5 } }, t("ck3.roiFormulaTitle")),
           h("div", { className: "ck-mono", style: { fontSize: 11 } }, t("ck2.inspectFormulaPrompt")),
           h("div", { className: "ck-mono clv2-muted", style: { fontSize: 11 } }, t("ck2.inspectFormulaKv", { ceff: mt.cacheEffFactor != null ? mt.cacheEffFactor : 0.37 })),
           h("div", { style: { display: "flex", justifyContent: "space-between", fontSize: 11, paddingTop: 4, borderTop: "1px solid var(--cl-line)", color: "var(--cl-ink2)" } },
-            h("span", null, `KV 折损 -${fmtTok(kvPenalty)}`),
-            h("span", { className: "ck-mono" }, `回本 ${breakEven != null ? breakEven + " 步" : "—"} · Usage ${realUsagePages}/${llmPages}`)),
+            h("span", null, t("ck3.kvPenalty", { v: fmtTok(kvPenalty) })),
+            h("span", { className: "ck-mono" }, t("ck3.breakEvenUsage", { be: breakEven != null ? t("ui.stepsUnit", { n: breakEven }) : "—", real: realUsagePages, all: llmPages }))),
           h("div", { style: { fontSize: 10.5, color: "var(--cl-ink3)" } }, t("ck2.inspectCapNote", { cap: mt.stepCap || 12 }))) : null,
 
         ranked.length === 0
@@ -774,7 +774,7 @@
                 h("span", { className: "ck-mono", style: { fontWeight: 700, color: col, flex: "none" } }, primary)),
               h("div", { style: { display: "flex", justifyContent: "space-between", fontSize: 11, color: "var(--cl-ink3)" } },
                 h("span", { style: { overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" } }, hint),
-                h("span", { style: { color: "var(--cl-acc)", flex: "none" } }, "速览 ›")))));
+                h("span", { style: { color: "var(--cl-acc)", flex: "none" } }, t("ui.peek"))))));
     }
 
     function CockpitView(props) {
@@ -1032,10 +1032,10 @@
       // Layer 3.3 自动召回 4 级漏斗
       const recChecks = Number(recallFun.checks) || 0;
       const funnelRows = [
-        { step: "1. 触发检测", n: recChecks, pct: 100, col: "var(--cl-ink3)" },
-        { step: "2. 候选命中", n: Number(recallFun.candidates) || 0, pct: recChecks > 0 ? Math.round(((Number(recallFun.candidates) || 0) / recChecks) * 100) : 0, col: "var(--cl-acc)" },
-        { step: "3. 实际注入", n: Number(recallFun.injected) || 0, pct: recChecks > 0 ? Math.round(((Number(recallFun.injected) || 0) / recChecks) * 100) : 0, col: "var(--cl-cyan)" },
-        { step: "4. 模型采纳", n: Number(recallFun.cited) || 0, pct: recChecks > 0 ? Math.round(((Number(recallFun.cited) || 0) / recChecks) * 100) : 0, col: "var(--cl-ok)" },
+        { step: t("ck3.fun1"), n: recChecks, pct: 100, col: "var(--cl-ink3)" },
+        { step: t("ck3.fun2"), n: Number(recallFun.candidates) || 0, pct: recChecks > 0 ? Math.round(((Number(recallFun.candidates) || 0) / recChecks) * 100) : 0, col: "var(--cl-acc)" },
+        { step: t("ck3.fun3"), n: Number(recallFun.injected) || 0, pct: recChecks > 0 ? Math.round(((Number(recallFun.injected) || 0) / recChecks) * 100) : 0, col: "var(--cl-cyan)" },
+        { step: t("ck3.fun4"), n: Number(recallFun.cited) || 0, pct: recChecks > 0 ? Math.round(((Number(recallFun.cited) || 0) / recChecks) * 100) : 0, col: "var(--cl-ok)" },
       ];
 
       // Layer 3.4 记忆资产 5 槽位堆叠构成
@@ -1063,18 +1063,18 @@
           h("div", { className: "ck2-sum-strip" },
             h("div", { style: { display: "flex", alignItems: "center", gap: 10, minWidth: 0, flexWrap: "wrap", fontSize: 12.5, color: "var(--cl-ink)" } },
               h("span", { className: "clv2-pill " + (range === "24h" ? "ok" : "acc"), style: { flex: "none" } },
-                range === "24h" ? "● 24H 实时" : rangeLabelText(range)),
+                range === "24h" ? t("ck3.range24hLive") : rangeLabelText(range)),
               h("span", null,
-                "覆盖 ", h("b", null, `${totalN} 个会话`),
-                "，释放窗口 ", h("b", { className: "ck-mono" }, fmtTok(rawReleased)),
-                " × 实测均 ", h("b", { className: "ck-mono" }, `${mt.observedAvgSteps != null ? mt.observedAvgSteps : "0"} 步`),
-                "，扣成本后真实净省 ",
+                t("ck3.cover"), h("b", null, t("ck3.sessCount", { n: totalN })),
+                t("ck3.freedWin"), h("b", { className: "ck-mono" }, fmtTok(rawReleased)),
+                t("ck3.obsAvg"), h("b", { className: "ck-mono" }, t("ui.stepsUnit", { n: mt.observedAvgSteps != null ? mt.observedAvgSteps : "0" })),
+                t("ck3.netSavedLead"),
                 h("b", { className: "ck-mono", style: { color: mainNetSaved < 0 ? "var(--cl-warn)" : "var(--cl-ok)" } }, `${fmtSignedTok(mainNetSaved)} tok`),
-                appliedPages > 0 ? `（${paidCnt}/${appliedPages} 回本）` : ""),
+                appliedPages > 0 ? t("ck3.paidRatio", { paid: paidCnt, all: appliedPages }) : ""),
               ck.realUsagePages > 0 ? h("span", { className: "clv2-muted ck-mono", style: { fontSize: 11 } },
-                `· Usage ${ck.realUsagePages}/${ck.llmPages || ck.realUsagePages} · KV -${fmtTok(ck.kvCachePenaltyEst || 0)} · ${ck.avgBreakEvenSteps != null ? ck.avgBreakEvenSteps + "步回本" : ""}`) : null),
+                `· Usage ${ck.realUsagePages}/${ck.llmPages || ck.realUsagePages} · KV -${fmtTok(ck.kvCachePenaltyEst || 0)} · ${ck.avgBreakEvenSteps != null ? t("ck3.beSteps", { n: ck.avgBreakEvenSteps }) : ""}`) : null),
             h("div", { className: "ck2-seg", role: "tablist" },
-              [["24h", "24H"], ["7d", t("sc.range7d")], ["30d", "30 天"], ["all", t("sc.rangeAll")]].map(([k, lbl]) =>
+              [["24h", "24H"], ["7d", t("sc.range7d")], ["30d", t("ck3.range30d")], ["all", t("sc.rangeAll")]].map(([k, lbl]) =>
                 h("button", {
                   key: k,
                   type: "button",
@@ -1100,10 +1100,10 @@
                 roiX != null ? h("span", { className: "clv2-pill ok ck-mono", style: { padding: "0 6px", fontSize: 11 } }, `ROI ${roiX}×`) : null),
               h("div", { className: "ck2-kpi-foot" },
                 h("div", { className: "ck2-kpi-row" },
-                  h("span", null, "释放 Δ × 实测均步"),
-                  h("span", { className: "ck-mono", style: { color: "var(--cl-ink)" } }, `${fmtTok(rawReleased)} × ${mt.observedAvgSteps != null ? mt.observedAvgSteps : 0} 步`)),
+                  h("span", null, t("ck3.heroFormula")),
+                  h("span", { className: "ck-mono", style: { color: "var(--cl-ink)" } }, `${fmtTok(rawReleased)} × ${t("ui.stepsUnit", { n: mt.observedAvgSteps != null ? mt.observedAvgSteps : 0 })}`)),
                 h("div", { className: "ck2-kpi-row" },
-                  h("span", null, mt.tailUnpaidCount > 0 ? t("ck2.heroSavedUnpaid", { n: mt.tailUnpaidCount }) : "成本 / 回本率"),
+                  h("span", null, mt.tailUnpaidCount > 0 ? t("ck2.heroSavedUnpaid", { n: mt.tailUnpaidCount }) : t("ck3.costPayback")),
                   h("span", { className: "ck-mono" },
                     h("span", { style: { color: "var(--cl-warn)" } }, `-${fmtTok(directCost)}`),
                     ` · ${paidCnt}/${Math.max(appliedPages, totalEvs)}`)))),
@@ -1111,55 +1111,55 @@
             // KPI 2: 会话健康度（警示顶边 + 双色健康条 + 快照/峰值）
             h("div", { className: "ck2-kpi" + (warnN > 0 ? " warn-top" : ""), onClick: () => openInspectMetric("health") },
               h("div", { className: "ck2-kpi-top" },
-                h("span", null, "会话健康度"),
-                warnN > 0 ? h("span", { className: "clv2-pill warn", style: { padding: "0 6px", fontSize: 11 } }, `${warnN} 待换页`) : h("span", { className: "clv2-pill ok", style: { padding: "0 6px", fontSize: 11 } }, "健康")),
+                h("span", null, t("ck3.sessHealth")),
+                warnN > 0 ? h("span", { className: "clv2-pill warn", style: { padding: "0 6px", fontSize: 11 } }, t("ck3.warnCount", { n: warnN })) : h("span", { className: "clv2-pill ok", style: { padding: "0 6px", fontSize: 11 } }, t("ui.healthy"))),
               h("div", { className: "ck2-kpi-mid" },
                 h("span", { className: "ck2-kpi-val" },
                   String(liveN),
-                  h("span", { style: { fontSize: 13, fontWeight: 400, color: "var(--cl-ink3)", marginLeft: 5 } }, `活跃 / 共 ${totalN}`))),
+                  h("span", { style: { fontSize: 13, fontWeight: 400, color: "var(--cl-ink3)", marginLeft: 5 } }, t("ck3.activeOfTotal", { n: totalN })))),
               h("div", { className: "ck2-kpi-foot", style: { gap: 6 } },
                 h("div", { className: "ck2-bar lg" },
                   h("div", { className: "ck2-bar-fill", style: { width: `${(okN / Math.max(1, totalN)) * 100}%`, background: "var(--cl-ok)" } }),
                   h("div", { className: "ck2-bar-fill", style: { width: `${(warnN / Math.max(1, totalN)) * 100}%`, background: "var(--cl-warn)" } })),
                 h("div", { className: "ck2-kpi-row" },
-                  h("span", null, `快照 ${snapN} 个`),
+                  h("span", null, t("ck3.snapCount", { n: snapN })),
                   h("span", { className: "ck-mono", style: { color: peakP >= pressureCeiling ? "var(--cl-warn)" : "var(--cl-ink2)", fontWeight: 600 } },
-                    `峰值 ${liveSum.observedCount > 0 ? Math.round(peakP * 100) + "%" : "—"}`)))),
+                    t("ck3.peakLabel", { v: liveSum.observedCount > 0 ? Math.round(peakP * 100) + "%" : "—" }))))),
 
             // KPI 3: 守门可靠性
             h("div", { className: "ck2-kpi", onClick: () => openInspectMetric("gate") },
               h("div", { className: "ck2-kpi-top" },
-                h("span", null, "守门可靠性"),
+                h("span", null, t("ck3.gateRel")),
                 h("span", { className: "clv2-pill " + (hardRedlineFails === 0 ? "ok" : "crit"), style: { padding: "0 6px", fontSize: 11 } },
-                  hardRedlineFails === 0 ? "红线零违规" : `${hardRedlineFails} 红线告警`)),
+                  hardRedlineFails === 0 ? t("ck3.redlineZero") : t("ck3.redlineWarn", { n: hardRedlineFails }))),
               h("div", { className: "ck2-kpi-mid" },
                 h("div", { style: { display: "inline-flex", alignItems: "baseline", gap: 6 } },
                   h("span", { className: "ck2-kpi-val ok" }, gatePassPct),
-                  h("span", { className: "clv2-muted", style: { fontSize: 11.5 } }, "综合通过率"))),
+                  h("span", { className: "clv2-muted", style: { fontSize: 11.5 } }, t("ck3.overallPass")))),
               h("div", { className: "ck2-kpi-foot" },
                 h("div", { className: "ck2-kpi-row" },
-                  h("span", null, "检查与软提示"),
-                  h("span", { className: "ck-mono", style: { color: "var(--cl-ink)" } }, `${fmtNum(gateSum.checks || 0)} 次 · ${fmtNum(gateSum.suboptimal || 0)} 提示`)),
+                  h("span", null, t("ck3.checksSoft")),
+                  h("span", { className: "ck-mono", style: { color: "var(--cl-ink)" } }, t("ck3.checksSoftVal", { c: fmtNum(gateSum.checks || 0), h: fmtNum(gateSum.suboptimal || 0) }))),
                 h("div", { className: "ck2-kpi-row" },
-                  h("span", null, "耗时（限 50ms）"),
-                  h("span", { className: "ck-mono", style: { color: "var(--cl-ok)" } }, `均 ${gateSum.avgMs || 0}ms · ${gateSum.timeouts || 0} 超时`)))),
+                  h("span", null, t("ck3.latencyLim")),
+                  h("span", { className: "ck-mono", style: { color: "var(--cl-ok)" } }, t("ck3.latencyVal", { avg: gateSum.avgMs || 0, to: gateSum.timeouts || 0 }))))),
 
             // KPI 4: 记忆与自动召回
             h("div", { className: "ck2-kpi", onClick: () => openInspectMetric("memory") },
               h("div", { className: "ck2-kpi-top" },
-                h("span", null, "记忆与自动召回"),
-                h("span", { className: "clv2-pill acc ck-mono", style: { padding: "0 6px", fontSize: 11 } }, `采纳 ${citePct}`)),
+                h("span", null, t("ck3.memRecall")),
+                h("span", { className: "clv2-pill acc ck-mono", style: { padding: "0 6px", fontSize: 11 } }, t("ck3.citeBadge", { pct: citePct }))),
               h("div", { className: "ck2-kpi-mid" },
                 h("div", { style: { display: "inline-flex", alignItems: "baseline", gap: 6 } },
                   h("span", { className: "ck2-kpi-val" }, fmtNum(memStats.active || 0)),
-                  h("span", { className: "clv2-muted", style: { fontSize: 11.5 } }, "条活跃记忆"))),
+                  h("span", { className: "clv2-muted", style: { fontSize: 11.5 } }, t("ck3.activeMemLbl")))),
               h("div", { className: "ck2-kpi-foot" },
                 h("div", { className: "ck2-kpi-row" },
-                  h("span", null, "人工锁定约束"),
-                  h("span", { className: "ck-mono", style: { color: "var(--cl-ink)" } }, `🔒 ${fmtNum(memStats.locked || 0)} 条`)),
+                  h("span", null, t("ck3.lockedRules")),
+                  h("span", { className: "ck-mono", style: { color: "var(--cl-ink)" } }, `🔒 ${t("ui.itemsCount", { n: fmtNum(memStats.locked || 0) })}`)),
                 h("div", { className: "ck2-kpi-row" },
-                  h("span", null, "召回注入 / 采纳"),
-                  h("span", { className: "ck-mono", style: { color: "var(--cl-ink)" } }, `${fmtNum(recallFun.injected || 0)} / ${fmtNum(recallFun.cited || 0)} 次`))))),
+                  h("span", null, t("ck3.injCiteLbl")),
+                  h("span", { className: "ck-mono", style: { color: "var(--cl-ink)" } }, t("ck3.injCiteVal", { inj: fmtNum(recallFun.injected || 0), cite: fmtNum(recallFun.cited || 0) })))))),
 
           // 第 2 层：严格等高双主图（左 1:1 三色分区动态象限 + 右 24H 股票级实时分时 Canvas）
           h("div", { className: "ck2-dual" },
@@ -1185,8 +1185,8 @@
             // 3.1 换页与瘦身归因（4 条彩色进度条）
             h("div", { className: "ck2-diag" },
               h("div", { className: "ck2-diag-hd" },
-                h("span", null, "换页与瘦身归因"),
-                h("span", { className: "ck-mono clv2-muted", style: { fontSize: 11.5 } }, `${totalEvs} 次`)),
+                h("span", null, t("ck3.attrTitle")),
+                h("span", { className: "ck-mono clv2-muted", style: { fontSize: 11.5 } }, t("ui.timesSp", { n: totalEvs }))),
               h("div", { className: "ck2-diag-list" },
                 trigRows.length === 0
                   ? h("div", { className: "clv2-muted", style: { padding: "12px 0", textAlign: "center" } }, t("ck2.heroSavedZero"))
@@ -1207,30 +1207,30 @@
                   h("span", { title: t("ck2.snrLiftLabel") }, t("ck2.snrLiftLabel") + " ", h("b", { className: "ck-mono", style: { color: snrAfter.avgDelta != null && snrAfter.avgDelta > 0 ? "var(--cl-ok)" : "var(--cl-ink)" } }, snrDeltaStr)),
                   rrGlobal > 0
                     ? h("span", { style: { color: "var(--cl-warn)" } }, `⚠ ${t("sc.reReadMissPill", { n: rrGlobal })}`)
-                    : h("span", null, "跳过 ", h("b", { style: { color: "var(--cl-ink)" } }, fmtNum(ck.skipped || 0))));
+                    : h("span", null, t("ui.skip"), h("b", { style: { color: "var(--cl-ink)" } }, fmtNum(ck.skipped || 0))));
               })()),
 
             // 3.2 守门 6 判据（逐行绿/橙圆点清单）
             h("div", { className: "ck2-diag" },
               h("div", { className: "ck2-diag-hd" },
                 h("span", null, t("ck2.diagGateTitle")),
-                h("span", { className: "clv2-pill " + (hardRedlineFails === 0 ? "ok" : "warn"), style: { padding: "0 6px", fontSize: 10.5 } }, hardRedlineFails === 0 ? "零违规" : `${hardRedlineFails} 告警`)),
+                h("span", { className: "clv2-pill " + (hardRedlineFails === 0 ? "ok" : "warn"), style: { padding: "0 6px", fontSize: 10.5 } }, hardRedlineFails === 0 ? t("ck3.zeroViol") : t("ck3.warnShort", { n: hardRedlineFails }))),
               h("div", { className: "ck2-diag-list", style: { gap: 6 } },
                 critRows.map((c) => h("div", { key: c.k, className: "ck2-diag-row", style: { cursor: "pointer" }, onClick: () => openInspectMetric("gate") },
                   h("span", { style: { display: "inline-flex", alignItems: "center", gap: 6, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" } },
                     h("span", { className: "clv2-dot", style: { width: 6, height: 6, background: c.fails === 0 ? "var(--cl-ok)" : "var(--cl-warn)" } }),
                     c.name),
                   h("span", { className: "ck-mono", style: { fontWeight: 600, flex: "none", color: c.fails === 0 ? "var(--cl-ok)" : "var(--cl-warn)" } },
-                    c.fails === 0 ? "✓ 0" : `${c.fails} 提示`)))),
+                    c.fails === 0 ? "✓ 0" : t("ck3.hintCount", { n: c.fails }))))),
               h("div", { className: "ck2-diag-ft ck-mono" },
                 h("span", null, `P95 ${gateLat.p95 || gateSum.avgMs || 0}ms`),
-                h("span", { style: { color: (gateSum.timeouts || 0) === 0 ? "var(--cl-ok)" : "var(--cl-crit)" } }, `${gateSum.timeouts || 0} 超时`))),
+                h("span", { style: { color: (gateSum.timeouts || 0) === 0 ? "var(--cl-ok)" : "var(--cl-crit)" } }, t("ck3.timeoutCount", { n: gateSum.timeouts || 0 })))),
 
             // 3.3 自动召回转化（4 级转化漏斗进度条）
             h("div", { className: "ck2-diag" },
               h("div", { className: "ck2-diag-hd" },
-                h("span", null, "自动召回转化"),
-                h("span", { className: "ck-mono", style: { fontSize: 11.5, fontWeight: 600, color: "var(--cl-ok)" } }, `${citePct} 采纳`)),
+                h("span", null, t("ck3.recallFunTitle")),
+                h("span", { className: "ck-mono", style: { fontSize: 11.5, fontWeight: 600, color: "var(--cl-ok)" } }, t("ck3.citePct", { pct: citePct }))),
               h("div", { className: "ck2-diag-list" },
                 funnelRows.map((f) => h("div", { key: f.step, className: "ck2-diag-item", onClick: () => openInspectMetric("memory") },
                   h("div", { className: "ck2-diag-row" },
@@ -1239,14 +1239,14 @@
                   h("div", { className: "ck2-bar" },
                     h("div", { className: "ck2-bar-fill", style: { width: `${f.n > 0 ? Math.max(8, f.pct) : 0}%`, background: f.col } }))))),
               h("div", { className: "ck2-diag-ft" },
-                h("span", null, "均注 ", h("b", { className: "ck-mono", style: { color: "var(--cl-ink)" } }, `${recallFun.avgInjectedTokens || 0} tok`)),
-                h("span", null, "跳过 ", h("b", { className: "ck-mono", style: { color: "var(--cl-ink)" } }, fmtNum(Math.max(0, recChecks - (recallFun.injected || 0))))))),
+                h("span", null, t("ui.avgInj"), h("b", { className: "ck-mono", style: { color: "var(--cl-ink)" } }, `${recallFun.avgInjectedTokens || 0} tok`)),
+                h("span", null, t("ui.skip"), h("b", { className: "ck-mono", style: { color: "var(--cl-ink)" } }, fmtNum(Math.max(0, recChecks - (recallFun.injected || 0))))))),
 
             // 3.4 记忆资产构成（5 语义槽位双色堆叠细条）
             h("div", { className: "ck2-diag" },
               h("div", { className: "ck2-diag-hd" },
-                h("span", null, "记忆资产构成"),
-                h("span", { className: "ck-mono clv2-muted", style: { fontSize: 11.5 } }, `${fmtNum(memStats.active || 0)} 条`)),
+                h("span", null, t("ck3.memCompTitle")),
+                h("span", { className: "ck-mono clv2-muted", style: { fontSize: 11.5 } }, t("ui.itemsCount", { n: fmtNum(memStats.active || 0) }))),
               h("div", { className: "ck2-diag-list", style: { gap: 6 } },
                 slotTotals.map((sl) => h("div", {
                   key: sl.key,
@@ -1263,15 +1263,15 @@
                     String(sl.total),
                     sl.locked > 0 ? h("span", { style: { color: "var(--cl-warn)", marginLeft: 2 } }, "🔒") : null)))),
               h("div", { className: "ck2-diag-ft" },
-                h("span", null, "共享 ", h("b", { style: { color: "var(--cl-ink)" } }, `${sharedPct}%`)),
-                h("span", null, "锁定 ", h("b", { style: { color: "var(--cl-ink)" } }, fmtNum(memStats.locked || 0)))))),
+                h("span", null, t("ui.shared"), h("b", { style: { color: "var(--cl-ink)" } }, `${sharedPct}%`)),
+                h("span", null, t("ui.locked"), h("b", { style: { color: "var(--cl-ink)" } }, fmtNum(memStats.locked || 0)))))),
 
           // 第 4 层：主会话监控清单（置底真实分页，7 列高可读表格 + 右上角同行过滤器与搜索框）
           h("div", { className: "ck2-sess-card" },
             h("div", { className: "ck2-sess-bar" },
               h("div", { className: "ck2-sess-hd" },
-                h("h2", { style: { margin: 0, fontSize: 13.5, fontWeight: 600, color: "var(--cl-ink)", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" } }, `${t("ck2.sessTableTitle")}（${rangeLabelText(range)} · ${sessions.length} 个会话）`),
-                h("div", { className: "clv2-muted ck2-sess-sub", title: "单击行在右侧栏速览，点「进入驾驶舱」查看单会话实时锯齿图、追踪卡与工作记忆" }, "单击右侧速览 · 点「进入驾驶舱」查看详情")),
+                h("h2", { style: { margin: 0, fontSize: 13.5, fontWeight: 600, color: "var(--cl-ink)", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" } }, t("ck3.sessTableMeta", { title: t("ck2.sessTableTitle"), range: rangeLabelText(range), n: sessions.length })),
+                h("div", { className: "clv2-muted ck2-sess-sub", title: t("ck3.sessSubTitle") }, t("ck3.sessSubShort"))),
               h("div", { className: "ck2-sess-tools" },
                 h("div", { className: "ck2-seg sm" },
                   [
@@ -1292,13 +1292,13 @@
               h("table", { className: "ck2-tbl" },
                 h("thead", null,
                   h("tr", null,
-                    h("th", null, "会话名称与状态"),
-                    h("th", null, "窗口占用"),
-                    h("th", null, "信噪比"),
-                    h("th", null, `真实净省（${rangeLabelText(range)}）`),
-                    h("th", null, "单次释放 Δ"),
-                    h("th", null, "守门 / 召回"),
-                    h("th", { style: { textAlign: "right" } }, "操作"))),
+                    h("th", null, t("ck3.colSess")),
+                    h("th", null, t("ck3.colPress")),
+                    h("th", null, t("ck3.colSnr")),
+                    h("th", null, t("ck3.colNet", { range: rangeLabelText(range) })),
+                    h("th", null, t("ck3.colDelta")),
+                    h("th", null, t("ck3.colGateRec")),
+                    h("th", { style: { textAlign: "right" } }, t("ck3.colAct")))),
                 h("tbody", null,
                   pageSessions.length === 0
                     ? h("tr", null, h("td", { colSpan: 7, className: "clv2-muted", style: { textAlign: "center", padding: 22 } }, t("ck2.quadEmpty")))
@@ -1334,9 +1334,9 @@
                               h("div", { style: { minWidth: 0 } },
                                 h("div", { style: { fontWeight: 500, display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap" } },
                                   h("span", { style: { maxWidth: 260, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }, title: s.title || s.sessionId }, s.title || shortSid(s.sessionId)),
-                                  warn ? h("span", { className: "clv2-pill warn", style: { padding: "0 6px", fontSize: 10.5 } }, "待换页") : null),
+                                  warn ? h("span", { className: "clv2-pill warn", style: { padding: "0 6px", fontSize: 10.5 } }, t("ui.pendingPage")) : null),
                                 h("div", { className: "ck-mono clv2-muted", style: { fontSize: 11, marginTop: 2 } },
-                                  `${s.model || "—"} · ${s.turns || 0} 轮 · ${fmtAgo(s.lastActivityAt || s.sampledAt)}`)))),
+                                  `${s.model || "—"} · ${t("ui.turnsSp", { n: s.turns || 0 })} · ${fmtAgo(s.lastActivityAt || s.sampledAt)}`)))),
                           h("td", { className: "ck-mono", style: { fontWeight: 600, color: pCol } }, pPct == null ? "—" : pPct + "%"),
                           h("td", { className: "ck-mono", style: { fontWeight: 600, color: snrCol }, title: quietDefer ? snrReasonLabel(s.snrReason) : undefined }, snrPct == null ? "—" : snrPct + "%"),
                           h("td", null,
@@ -1344,34 +1344,34 @@
                               ? h("div", null,
                                   h("div", { className: "ck-mono", style: { fontWeight: 600, color: netVal >= 0 ? "var(--cl-ok)" : "var(--cl-crit)" } }, fmtSignedTok(netVal)),
                                   h("div", { className: "clv2-muted", style: { fontSize: 11 } },
-                                    netVal <= 0 ? "未回本" : (smt && smt.avgSteps != null ? `均 ${smt.avgSteps} 步` : "已释放")))
+                                    netVal <= 0 ? t("ck3.unpaid") : (smt && smt.avgSteps != null ? t("ui.stepsAvg", { n: smt.avgSteps }) : t("ck3.freed"))))
                               : h("span", { className: "ck-mono clv2-muted" }, "—")),
                           h("td", { className: "ck-mono clv2-muted" }, (s.totalSavedTokens || 0) > 0 ? fmtTok(s.totalSavedTokens) : "—"),
                           h("td", { className: "ck-mono", style: { fontSize: 11.5 } },
                             h("span", { style: { color: "var(--cl-ok)" } }, s.gatePassRate != null ? fmtPct(s.gatePassRate, 1) : "—"),
-                            ` · 采${s.recallCited || 0}/${s.recallInjected || 0}`),
+                            t("ck3.citeTiny", { c: s.recallCited || 0, i: s.recallInjected || 0 })),
                           h("td", { style: { textAlign: "right" }, onClick: (e) => e.stopPropagation() },
                             h("button", {
                               type: "button",
                               className: "clv2-btn sm pri",
                               onClick: () => onSelectSid && onSelectSid(s.sessionId),
-                            }, "进入驾驶舱")));
+                            }, t("ck3.openCockpit"))));
                       })))),
 
             h("div", { style: { display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8, flexWrap: "wrap", paddingTop: 8, borderTop: "1px solid var(--cl-line)", fontSize: 12, color: "var(--cl-ink3)" } },
               h("div", { style: { display: "inline-flex", alignItems: "center", gap: 8 } },
-                h("span", { className: "ck-mono" }, `${filteredSessions.length ? pageStart + 1 : 0}–${Math.min(filteredSessions.length, pageStart + sessPageSize)} / 共 ${filteredSessions.length}`),
+                h("span", { className: "ck-mono" }, t("ck3.pageSummary", { from: filteredSessions.length ? pageStart + 1 : 0, to: Math.min(filteredSessions.length, pageStart + sessPageSize), total: filteredSessions.length })),
                 h("div", { className: "ck2-seg sm" },
                   [5, 10, 20].map((sz) => h("button", {
                     key: sz,
                     type: "button",
                     className: "ck2-seg-btn" + (sessPageSize === sz ? " on" : ""),
                     onClick: () => setSessPageSize(sz),
-                  }, `${sz} 条`)))),
+                  }, t("ui.itemsCount", { n: sz }))))),
               h("div", { style: { display: "inline-flex", alignItems: "center", gap: 6 } },
-                h("button", { type: "button", className: "clv2-btn sm", disabled: safePage <= 1, onClick: () => setSessPage(safePage - 1) }, "‹ 上页"),
+                h("button", { type: "button", className: "clv2-btn sm", disabled: safePage <= 1, onClick: () => setSessPage(safePage - 1) }, t("ck3.prevPage")),
                 h("span", { className: "ck-mono", style: { padding: "0 4px" } }, `${safePage}/${totalPages}`),
-                h("button", { type: "button", className: "clv2-btn sm", disabled: safePage >= totalPages, onClick: () => setSessPage(safePage + 1) }, "下页 ›"))))),
+                h("button", { type: "button", className: "clv2-btn sm", disabled: safePage >= totalPages, onClick: () => setSessPage(safePage + 1) }, t("ck3.nextPage")))))),
 
         // 拖拽分界线（含中央抓手） + 右侧可调宽分栏（默认展示紧凑卡片式全局运作记录）
         asideOpen ? h("div", {
@@ -1416,6 +1416,6 @@
                   openSessionSidebar,
                 })),
           asideTab === "log" ? h("div", { className: "ck2-aside-ft" },
-            h("span", null, "⇄ 拖动分界线调宽"),
+            h("span", null, t("ck3.dragResize")),
             h("span", { className: "ck-mono" }, t("sc.rangeAll"))) : null) : null);
     }

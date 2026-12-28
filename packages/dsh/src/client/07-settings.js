@@ -1111,7 +1111,7 @@
                       const { cls, stLbl } = classifySampleSlot(it, idx);
                       const keepIfClick = PRUNER_SAMPLE_TOOLS.length - idx;
                       const slotTag = it.kind === "exec" ? "todo*"
-                        : it.kind === "superseded" ? "todo(旧)"
+                        : it.kind === "superseded" ? t("st.todoOld")
                           : it.kind === "plan" ? "plan.md"
                             : it.id;
                       return h("button", {

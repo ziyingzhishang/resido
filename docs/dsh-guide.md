@@ -2,7 +2,7 @@
 
 **English** | [简体中文](./dsh-guide.zh-CN.md) · [Back to README](../README.md)
 
-This guide explains how **Resido** (`@resido/dsh` / `packages/dsh/`, v0.5.3 / Schema v12, with 5-language i18n) runs inside **DeepSeek Harness (DSH)** via **npm** or local `link:` development mode, and how to configure its switches, workbench UI, and 7 agent tools.
+This guide explains how **Resido** (`@resido/dsh` / `packages/dsh/`, v0.6.0 / Schema v12, with 5-language i18n) runs inside **DeepSeek Harness (DSH)** via **npm** or local `link:` development mode, and how to configure its switches, workbench UI, and 7 agent tools.
 
 ---
 
@@ -134,7 +134,7 @@ All routes also expose backward-compatible `/api/contextledger/v2/*` aliases. Al
 
 ## 5. Development, Deployment & Rollback Rules
 
-- **Frontend edits**: Edit the 9 modules under `packages/dsh/src/client/01-constants.js` through `08-workbench.js` (incl. `04-session-cockpit.js`; never hand-edit `client.js`), then run `npm run build:client` to regenerate `client.js` with an updated SHA-256 `src-manifest`. Reload the DSH web UI to pick up frontend changes.
+- **Frontend edits**: Edit the 10 modules under `packages/dsh/src/client/01-constants.js` through `08-workbench.js` (incl. `04-session-cockpit.js` and `07a-legacy-banner.js`; never hand-edit `client.js`), then run `npm run build:client` to regenerate `client.js` with an updated SHA-256 `src-manifest`. Reload the DSH web UI to pick up frontend changes.
 - **Host-side edits (`index.js`, `core/`, `lib/`)**: Always **restart DeepSeek Harness** after modifying host-side code so new routes and schema migrations load cleanly.
 - **Instant A/B disable**: Toggle the plugin off on DSH's Plugins page—`plugin_gate` flips to `off` immediately with zero active hooks or tool mutations.
 - **Clean uninstall**: Remove the package entry from `~/.dsh/profiles/desktop/package.json` (and optional preset `cordis.patch.yml`), run `pnpm install --prefer-offline`, and restart DSH. Your SQLite database under `~/.dsh/resido/data/` (or legacy `~/.dsh/contextledger/data/`) remains intact unless manually deleted.

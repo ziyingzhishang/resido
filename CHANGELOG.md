@@ -8,20 +8,42 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ---
 
-## [0.5.3] - 2026-12-27
+## [0.6.0] - 2026-12-28
+
+Consolidates the previously unreleased `0.5.3` alignment work (Waves 1–6 & Phase 0) with Waves 7–10.
 
 ### Added
 - **Ports & Adapters Core Architecture (`@resido/core/ports`, `@resido/core/tools`)**:
   - Added host-agnostic port contracts (`HostAdapter`, `MemoryStorePort`, `HostStatePort`, `SessionContextPort`, `TokenMeterPort`, `AuthoritySourcePort`) with zero DSH host coupling in `@resido/core/src/*` (enforced by G6 ratchet `coreDshCouplingAllowlist: []`).
-- **Native Claude Code Plugin (`@resido/claude`)**:
+- **Native Claude Code Plugin (`@resido/claude`) & Automated Verifier (`verify:claude`)**:
   - Added standalone plugin package with official `.claude-plugin/plugin.json`, `hooks/hooks.json` (`${CLAUDE_PLUGIN_ROOT}`), `.mcp.json`, `skills/resido/SKILL.md`, and fail-soft `resido-claude-hook` CLI covering `SessionStart`, `UserPromptSubmit`, `PreCompact`, `SubagentStart`, and `SubagentStop` with cold-start read/write split and bounded JSONL `transcript_path` tail parsing.
   - Added **5-level cross-host SQLite DB auto-discovery** (`--db`/`RESIDO_DB` → `RESIDO_DATA`/`RESIDO_DATA_ROOT` → `~/.resido/data/resido.db` → `~/.dsh/resido/data/resido.db` → `~/.dsh/contextledger/data/ledger.db` → `~/.resido/resido.db` → cold-start fallback).
-- **DSH Official API Integration (`@resido/dsh`)**:
-  - Aligned plugin manifest (`inject = ["connection", "sessions"]`), zero-dep Standard Schema v1 `Config`, `ctx.effect` lifecycle cleanup, `ctx.tokenMeter` metering, `ctx.systemPrompt.context` cache-safe live memory channel (`interpolate: false`), `ctx.sessionProjections` (`resido-governance`, `wire.summary: false`), `agent/request-error` overflow/image recovery, Tier-0 `ctx.goal`/`ctx.planMode` protection, `/resido` native command, and `V2_ROUTE_MANIFEST` with alias deprecation headers.
-- **4-Package Tarball Isolation Gate (`scripts/verify-tarballs.mjs`)**:
-  - Added `@resido/claude` to isolated `/tmp` packing, manifest/asset audit, consumer install, import verification, and `resido-claude-hook status` cold-start & shared-SQLite checks.
+  - Added zero-dependency `scripts/verify-claude-plugin.mjs` (`npm run verify:claude`) running 6 isolated lifecycle checks plus optional `--live-cli` probing against local Claude Code CLI (`2.1.286` verified).
+- **DSH Official API Integration & ASAR Contract Gate (`@resido/dsh`, `verify:dsh`)**:
+  - Aligned plugin manifest (`inject = ["connection", "sessions"]`), zero-dep Standard Schema v1 `Config`, `ctx.effect` lifecycle cleanup, `ctx.tokenMeter` metering, `ctx.systemPrompt.context` cache-safe live memory channel (`interpolate: false`), `ctx.sessionProjections` (`resido-governance`, `wire.summary: false`), `agent/request-finish` overflow/image recovery, Tier-0 `ctx.goals`/`ctx.planMode` protection, `/resido` native command, and `V2_ROUTE_MANIFEST` with alias deprecation headers.
+  - Added zero-dependency `scripts/verify-dsh-contracts.mjs` (`npm run verify:dsh`) validating 10 real host contract groups against installed `app.asar` (clean `SKIP` when absent unless `--strict`).
+- **Phase 2 Unified Config Deprecation UI & CLI Migration (`AGENTS.md` §5)**:
+  - Added `POST /api/resido/v2/settings` `{ action: "migrate-legacy-configs" }` and non-blocking `LegacyConfigBanner` (`packages/dsh/src/client/07a-legacy-banner.js`) with one-click archive to `.legacy-config-backup/`.
+  - Surfaced `legacyConfigFiles` warnings in `resido-mcp inspect` (terminal / `--json` / `--web`) and added `resido-mcp migrate-config [--db <path>] [--dry-run|--apply] [--json]` (default `--dry-run`).
+- **Honest 12–15 Stage Multi-Model Drift Benchmark (`eval/e2e_drift_eval.mjs`) & 4-Package Tarball Gate**:
+  - Upgraded `eval/e2e_drift_eval.mjs` to configurable `--stages <3..15>` and `--models <m1,m2,...>` matrix reporting (`npm run eval:drift`), archiving `eval/reports/e2e_drift_12stage_v0.6.md`.
+  - Added `@resido/claude` to `scripts/verify-tarballs.mjs` isolated `/tmp` packing, install, import, and CLI verification.
+  - Added `npm run verify:claude` and 12-stage `npm run eval:drift` steps to `.github/workflows/ci.yml`.
+
+### Changed
+- **Performance & Quality Tuning (Wave 7)**:
+  - Ordinary `decision` entries no longer auto-promote to Tier-0b after 2 rounds (only `constraint` or hard-constraint phrasing); added `MAX_SESSION_AUTOPROTECTED = 8` soft cap (demotes overflow to `auto_protected=0` without deleting or touching `user_locked=1`).
+  - Lowered `sub-turn` pre-distill preheat thresholds from `0.68×/0.72×` to `0.55×/0.58×`, added `SUBTURN_COOLDOWN_TAIL_PREHEAT_SEC = 25` lock-free tail preheat, and persisted `subTurnPreStats` (`hits`, `misses`, `lastMissReason`) in `distill_status.json`.
+  - Fixed SQLite FTS5 join inversion using `CROSS JOIN`, added idempotent `idx_memories_supersedes` migration index, replaced 8× serial `LIKE` + `UNION ALL` with single-pass bounded pool scan, and lazily evaluated surface deduplication only on top recall candidates — accelerating recall **7–15×** (`10.91 ms → 0.91–1.48 ms` on a 14.2 MB production DB; `25.64 ms → 1.64 ms` on 10,000 rows).
+- **Phase 2 Unified Config Sunset (Wave 8)**:
+  - Flipped `shouldMirrorLegacyConfig` default from `"1"` to `"0"` (writes `settings.json` only; explicit `RESIDO_LEGACY_CONFIG_MIRROR=1` re-enables legacy mirroring) while keeping the dual-read compatibility bridge intact and adding direct `{ dataRoot }` support to config helpers.
+- **Honest Benchmarks & Complete Frontend i18n (Waves 9–10)**:
+  - Replaced hardcoded 2-sentence strawman summaries in `eval/live_llm_eval.mjs` and `eval/e2e_drift_eval.mjs` with budget-matched rolling compaction baselines (and same-model live compaction in `--live` mode).
+  - Extracted all **155 remaining hardcoded UI CJK lines** from `03-utils.js`, `04-cockpit.js`, `04-session-cockpit.js`, and `07-settings.js` into all 5 locales (`1,363` keys/locale, 140 new keys), tightening `.check-ratchet.json` `clientHardcodedCjkLines` from `176` down to `20` (`01-constants.js` native names & backend error matchers only).
 
 ### Fixed
+- **Active-overflow recall blind spot (Wave 9)**:
+  - 12-stage drift testing exposed that active `session` decisions exceeding `DEFAULT_SLOT_CAPS.decision = 5` were dropped from `renderWorkingSet` yet ignored by `searchRecallPool` (`status IN ('archived', 'resolved')`). Enabled `includeActiveSession: hasSurface` in `evaluatePushRecall` with `isAlreadyOnSurface` deduplication so overflow active decisions remain recallable on surface-backed hosts while preserving no-surface host semantics.
 - **DSH `storageDomain` table contract (`packages/dsh/lib/dsh_host_state.js`)**:
   - Switched `RESIDO_STORAGE_DOMAIN` to `"resido_runtime"` with `tables: { state: { valueSchema } }` (`domain.table("state")`), supporting `entries()`, `put()`, `delete()`, and `close()` while preserving legacy unit mock compatibility and logging open errors.
 - **Truthful `compactionScope` telemetry (`packages/dsh/index.js`)**:

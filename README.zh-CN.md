@@ -31,7 +31,7 @@ dsh plugin --profile desktop add @resido/dsh
 
 **0.5.0 新增**：清理后可回看实测 ΔSNR 与回读误杀线索；改前缀前，先按 KV 缓存成本判断值不值；公开零 PII 基准可自行复跑。命令、样本量与边界见[实测数据汇总](./docs/benchmarks.zh-CN.md)。
 
-**0.5.3**：完成 `@resido/dsh` 对 DSH 官方规范的全面对齐（`@resido/core/ports` 六边形架构、响应式 `ctx.inject`、`ctx.systemPrompt.context`、`ctx.sessionProjections`、`ctx.storageDomain` `resido_runtime` 表契约、`compactionScope` 真实遥测与真机加固），并新增原生 Claude Code 插件 **`@resido/claude`**（支持 5 级跨宿主 SQLite 库自动发现）。
+**0.6.0**：完成 `@resido/dsh` 对 DSH 官方规范的全面对齐（`@resido/core/ports` 六边形架构、响应式 `ctx.inject`、`ctx.systemPrompt.context`、`ctx.sessionProjections`、`ctx.storageDomain` `resido_runtime` 表契约、`compactionScope` 真实遥测与 `verify:dsh` 10 组 ASAR 契约门禁）；新增原生 Claude Code 插件 **`@resido/claude`**（含 `verify:claude` 与 5 级跨宿主单库自动发现）；落地 Phase 2 统一配置收口与 UI/CLI 一键归档；完成 FTS5 `CROSS JOIN` 召回 7–15× 提速与溢出活跃记忆召回修复；升级 12–15 阶段多模型诚实基准；并将前端剩余 155 行硬编码中文全部抽离至 5 语言包（每语种 `1,363` 键）。
 
 **0.5.1 / 0.5.2 是仅文档与元数据订正的重发版**：npm 包内 README、DSH 5 语言插件卡片描述、中英文演示封面与脱敏截图均已与 0.5.0 实际功能对齐；运行时代码与行为没有变化。
 

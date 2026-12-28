@@ -40,8 +40,14 @@ jobs:
       - name: Verify isolated npm tarballs (@resido/core, @resido/mcp, @resido/dsh, @resido/claude)
         run: npm run pack:verify
 
+      - name: Verify Claude Code plugin (@resido/claude) isolated roundtrip
+        run: npm run verify:claude
+
       - name: Run offline QA rubric oracle (zero API cost)
         run: npm run eval:offline
+
+      - name: Run 12-stage continuous distillation drift regression (zero API cost)
+        run: npm run eval:drift -- --stages 12 --no-report
 
       - name: Run public KV-cache & ablation benchmark regression gate
         run: npm run bench:public -- --no-report --assert

@@ -19,12 +19,7 @@
     "packages/mcp/lib/handlers.mjs": 1092
   },
   "clientHardcodedCjkLines": {
-    "packages/dsh/src/client/01-constants.js": 20,
-    "packages/dsh/src/client/03-utils.js": 27,
-    "packages/dsh/src/client/04-cockpit.js": 101,
-    "packages/dsh/src/client/04-session-cockpit.js": 26,
-    "packages/dsh/src/client/07-settings.js": 1,
-    "packages/dsh/src/client/08-workbench.js": 1
+    "packages/dsh/src/client/01-constants.js": 20
   },
   "coreDshCouplingAllowlist": []
 }
