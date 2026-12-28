@@ -32,7 +32,7 @@ function resolveLiveSession(invocation, sessionsSvc) {
 
 function parseInput(invocation) {
   const raw = String(
-    (invocation && (invocation.input ?? invocation.args ?? invocation.text)) || "",
+    (invocation && (invocation.rawInput ?? invocation.input ?? invocation.args ?? invocation.text)) || "",
   ).trim();
   if (!raw) return { sub: "status", rest: "" };
   const idx = raw.search(/\s/);

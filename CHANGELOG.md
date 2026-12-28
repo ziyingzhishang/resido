@@ -26,6 +26,11 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
   - Switched `RESIDO_STORAGE_DOMAIN` to `"resido_runtime"` with `tables: { state: { valueSchema } }` (`domain.table("state")`), supporting `entries()`, `put()`, `delete()`, and `close()` while preserving legacy unit mock compatibility and logging open errors.
 - **Truthful `compactionScope` telemetry (`packages/dsh/index.js`)**:
   - Added `compactionScope` (`"root" | "agent-preset" | "absent"`) and global `agent/created` detection for isolated per-agent `ctx.compaction` presets.
+- **Real-machine DSH contract closure (Wave 6)**:
+  - Fixed `/resido` command parsing to read official `invocation.rawInput` (preserving legacy fallbacks).
+  - Moved overflow & `IMAGE_OFFLOAD_REQUIRED` recovery to official `agent/request-finish` (`reason.failure`, integer `offloadImages`, `session.surface.replaceGeneration`) with O(1) short-circuit on normal completions.
+  - Switched Tier-0 goal lookup to plural `ctx.goals` with live `agent` resolution (`ctx.agents.get`) + `agentPresets.serviceFor` isolate lookup, `phase === "complete"` exit, and object `blockedReason` formatting.
+  - Wired canonical `createHostAdapter` + `validateHostAdapter` and external `config.memoryStore` override support in `@resido/dsh` `apply()` (without closing externally injected stores).
 - **Real-machine DSH post-restart hardening**:
   - Converted array-`type` fields in `TOOL_OUTPUT_SCHEMAS` to DSH-supported `oneOf` unions with fail-soft registration guard; removed unwanted `conversation.session.header.actions` button; wired reactive `ctx.inject()` for late-mounted optional services; defused sync thenables & removed async `readTitleSnapshot` from sync `readSessionTitleNative`; guaranteed `string` return values in `dsh_system_context.js`.
 

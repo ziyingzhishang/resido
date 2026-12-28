@@ -1,10 +1,10 @@
 /**
- * @resido/dsh/lib/dsh_overflow_recovery.js — Official `agent/request-error` overflow & image-offload recovery.
+ * @resido/dsh/lib/dsh_overflow_recovery.js — Official `agent/request-finish` overflow & image-offload recovery.
  *
- * Intercepts LLM request failures matching `IMAGE_OFFLOAD_REQUIRED` or context-window overflow,
+ * Intercepts failed LLM request finishes matching `IMAGE_OFFLOAD_REQUIRED` or context-window overflow,
  * attempts targeted recovery (image/offload → intra-turn prune → forced distill refresh), and
- * returns `{ kind: "retry" }` ONLY when `session.surface.replacementGeneration` strictly advances.
- * Always delegates to `next()` on failure or once per-turn recovery cap is reached.
+ * returns `{ kind: "retry" }` ONLY when `session.surface.replaceGeneration` strictly advances.
+ * Always delegates to `next()` on normal completion, abort, failure, or once per-turn cap is reached.
  */
 import { gateState, sessionGateCheck } from "../core/tools.js";
 import { defaultSessionFile } from "./distill.js";
@@ -35,6 +35,9 @@ export function isImageOffloadFailure(failure) {
   if (String(failure.code || "").trim().toUpperCase() === "IMAGE_OFFLOAD_REQUIRED") {
     return true;
   }
+  if (Number.isSafeInteger(failure.offloadImages) && failure.offloadImages > 0) {
+    return true;
+  }
   return Array.isArray(failure.offloadImages) && failure.offloadImages.length > 0;
 }
 
@@ -46,9 +49,57 @@ export function isContextOverflowFailure(failure) {
   return !!(msg && OVERFLOW_MSG_RE.test(msg));
 }
 
+function extractFailure(payload) {
+  if (!payload || typeof payload !== "object") return null;
+  if (payload.signal && payload.signal.aborted) return null;
+  if (payload.reason !== undefined) {
+    const r = payload.reason;
+    if (!r || (r.kind !== "error" && r.kind !== "aborted")) return null;
+    return r.failure || null;
+  }
+  return payload.failure || null;
+}
+
 function getSurfaceGeneration(session) {
-  const g = session && session.surface ? session.surface.replacementGeneration : 0;
+  const s = session && session.surface;
+  const g = s ? (s.replaceGeneration ?? s.replacementGeneration ?? 0) : 0;
   return Number.isFinite(Number(g)) ? Number(g) : 0;
+}
+
+function offloadOldestImagesCount(session, count) {
+  if (!session || !session.surface || !Array.isArray(session.surface.nodes) || typeof session.append !== "function") {
+    return false;
+  }
+  let remaining = count;
+  const targets = [];
+  for (const seq of session.surface.nodes) {
+    if (remaining <= 0) break;
+    const event = typeof session.eventAt === "function" ? session.eventAt(seq) : null;
+    if (!event || (event.type !== "user/message" && event.type !== "tool/result")) continue;
+    let message = null;
+    if (typeof session.deriveEventMessage === "function") {
+      try { message = session.deriveEventMessage(event); } catch (_err) { void _err; }
+    }
+    if (!message) message = (event.data && event.data.message) || event.data;
+    const blocks = message && Array.isArray(message.content) ? message.content : null;
+    if (!blocks) continue;
+    const imageIndexes = [];
+    let imageIndex = 0;
+    for (const block of blocks) {
+      if (remaining <= 0) break;
+      if (block && block.type === "image") {
+        if (block.offloaded !== true) {
+          imageIndexes.push(imageIndex);
+          remaining -= 1;
+        }
+        imageIndex += 1;
+      }
+    }
+    if (imageIndexes.length > 0) targets.push({ seq, imageIndexes });
+  }
+  if (targets.length === 0) return false;
+  session.append("image/offload", { targets });
+  return true;
 }
 
 function normalizeOffloadTargets(offloadImages) {
@@ -74,7 +125,7 @@ function recordAttempt(map, key, nextCount) {
 }
 
 /**
- * Create an `agent/request-error` waterfall middleware for overflow & image-offload recovery.
+ * Create an `agent/request-finish` waterfall middleware for overflow & image-offload recovery.
  */
 export function createOverflowRecovery(opts = {}) {
   const {
@@ -94,10 +145,11 @@ export function createOverflowRecovery(opts = {}) {
 
   async function middleware(payload, next) {
     try {
-      const failure = payload && payload.failure;
+      const failure = extractFailure(payload);
+      if (!failure) return next();
       const session = payload && payload.agent && payload.agent.session;
       const sid = String((session && (session.id || session.sessionId)) || "").trim();
-      if (!failure || !session || !sid || isInternalSystemSession(session)) {
+      if (!session || !sid || isInternalSystemSession(session)) {
         return next();
       }
       if (gateStateFn(bridgeDir) !== "on") {
@@ -126,7 +178,13 @@ export function createOverflowRecovery(opts = {}) {
       const prunerCfg = readPrunerConfigFn(bridgeDir) || {};
 
       if (imgFail) {
-        if (Array.isArray(failure.offloadImages) && failure.offloadImages.length > 0 && typeof session.append === "function") {
+        if (Number.isSafeInteger(failure.offloadImages) && failure.offloadImages > 0) {
+          try {
+            offloadOldestImagesCount(session, failure.offloadImages);
+          } catch (_err) {
+            void _err;
+          }
+        } else if (Array.isArray(failure.offloadImages) && failure.offloadImages.length > 0 && typeof session.append === "function") {
           const targets = normalizeOffloadTargets(failure.offloadImages);
           if (targets.length > 0) {
             try {

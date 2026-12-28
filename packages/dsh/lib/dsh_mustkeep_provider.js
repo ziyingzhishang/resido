@@ -586,73 +586,49 @@ function readWorkingDirectoryFromSvc(wdSvc, session, sessionId) {
   return "";
 }
 
-function readNativeGoalAndPlanRows({ goalSvc, planModeSvc, session, sessionId, agent } = {}) {
+function readNativeGoalAndPlanRows({ goalSvc, planModeSvc, agentPresetsSvc, session, sessionId, agent } = {}) {
   const rows = [];
   const callSync = (svc, method, arg) => {
-    if (!arg) return null;
-    const v = svc[method](arg);
-    return defuseThenable(v) ? null : v;
+    if (!arg || typeof svc[method] !== "function") return null;
+    try { const v = svc[method](arg); return defuseThenable(v) ? null : v; }
+    catch (_err) { void _err; return null; }
   };
-  if (goalSvc) {
-    let goal = null;
-    for (const method of ["get", "getState", "current"]) {
-      if (typeof goalSvc[method] !== "function") continue;
-      try {
-        goal = callSync(goalSvc, method, session) || callSync(goalSvc, method, sessionId) || null;
-        if (goal) break;
-      } catch (_err) {
-        void _err;
-      }
+  const pickSvc = (name, fallback) => {
+    try { return (agent && agentPresetsSvc?.serviceFor?.(agent, name)) || fallback || null; }
+    catch (_err) { void _err; return fallback || null; }
+  };
+  const querySvc = (svc, methods) => {
+    if (!svc) return null;
+    for (const m of methods) {
+      const hit = callSync(svc, m, agent) || callSync(svc, m, session) || callSync(svc, m, sessionId);
+      if (hit && typeof hit === "object") return hit;
     }
-    if (goal && typeof goal === "object") {
-      const phase = String(goal.phase || goal.status || "active").trim().toLowerCase();
-      const objective = oneLine(goal.objective || goal.title || goal.text || "", 140);
-      const closed = phase === "done" || phase === "completed" || phase === "cancelled" || phase === "canceled";
-      if (objective && !closed) {
-        const blocked = goal.blockedReason ? ` [受阻: ${oneLine(goal.blockedReason, 60)}]` : "";
-        rows.push({
-          kind: "GOAL",
-          id: "goal",
-          state: phase || "active",
-          title: `${objective}${blocked}`,
-          source: "dsh:goal",
-          scope: "own",
-          priority: -2,
-        });
-      }
-    }
-  }
-  if (planModeSvc) {
-    let pm = null;
-    for (const method of ["get", "getState"]) {
-      if (typeof planModeSvc[method] !== "function") continue;
-      try {
-        pm = callSync(planModeSvc, method, agent)
-          || callSync(planModeSvc, method, session)
-          || callSync(planModeSvc, method, sessionId)
-          || null;
-        if (pm) break;
-      } catch (_err) {
-        void _err;
-      }
-    }
-    if (pm && typeof pm === "object" && (pm.active || pm.pending)) {
-      const state = pm.active ? "active" : "pending";
-      const title = pm.summary
-        ? oneLine(pm.summary, 140)
-        : (pm.active
-          ? "当前处于 Plan Mode（仅规划、未获批前不改代码）"
-          : "存在待审批计划（Plan Mode pending）");
+    return null;
+  };
+  const goal = querySvc(pickSvc("goals", goalSvc), ["get", "getState", "current"]);
+  if (goal) {
+    const phase = String(goal.phase || goal.status || "active").trim().toLowerCase();
+    const objective = oneLine(goal.objective || goal.title || goal.text || "", 140);
+    const closed = phase === "complete" || phase === "completed" || phase === "done" || phase === "cancelled" || phase === "canceled";
+    if (objective && !closed) {
+      const rawBr = goal.blockedReason;
+      const brText = typeof rawBr === "string" ? rawBr : (rawBr && typeof rawBr === "object" ? (rawBr.message || rawBr.code || "") : "");
       rows.push({
-        kind: "PLAN",
-        id: "plan-mode",
-        state,
-        title,
-        source: "dsh:planMode",
-        scope: "own",
-        priority: -1,
+        kind: "GOAL", id: "goal", state: phase || "active",
+        title: `${objective}${brText ? ` [受阻: ${oneLine(brText, 60)}]` : ""}`,
+        source: "dsh:goals", scope: "own", priority: -2,
       });
     }
+  }
+  const pm = querySvc(pickSvc("planMode", planModeSvc), ["get", "getState"]);
+  if (pm && (pm.active || pm.pending)) {
+    const title = pm.summary
+      ? oneLine(pm.summary, 140)
+      : (pm.active ? "当前处于 Plan Mode（仅规划、未获批前不改代码）" : "存在待审批计划（Plan Mode pending）");
+    rows.push({
+      kind: "PLAN", id: "plan-mode", state: pm.active ? "active" : "pending",
+      title, source: "dsh:planMode", scope: "own", priority: -1,
+    });
   }
   return rows;
 }
@@ -660,49 +636,32 @@ function readNativeGoalAndPlanRows({ goalSvc, planModeSvc, session, sessionId, a
 function mergeNativeTier0Rows(base, nativeRows) {
   if (!Array.isArray(nativeRows) || nativeRows.length === 0) return base;
   const existingMarkers = new Set((base && Array.isArray(base.markers)) ? base.markers : []);
-  const freshRows = [];
-  const freshLines = [];
-  const freshMarkers = [];
+  const freshRows = [], freshLines = [], freshMarkers = [];
   for (const r of nativeRows) {
     const mark = `[${r.id}|${r.state}]`;
     if (existingMarkers.has(mark)) continue;
-    freshRows.push(r);
-    freshMarkers.push(mark);
-    freshLines.push(`  - ${mark} ${r.title}`);
+    freshRows.push(r); freshMarkers.push(mark); freshLines.push(`  - ${mark} ${r.title}`);
   }
   if (!freshRows.length) return base;
-  const prevItems = (base && Array.isArray(base.items)) ? base.items : [];
-  const prevLines = (base && Array.isArray(base.lines)) ? base.lines : [];
-  const prevMarkers = (base && Array.isArray(base.markers)) ? base.markers : [];
-  const nextItems = [...freshRows, ...prevItems];
-  const nextLines = [...freshLines, ...prevLines];
-  const nextMarkers = [...freshMarkers, ...prevMarkers];
   const nextTotal = (Number(base && base.total) || 0) + freshRows.length;
-  const nextShown = Math.min(nextTotal, (Number(base && base.shown) || 0) + freshRows.length);
   return {
     ...(base || emptyResult("ok", "", "none")),
-    status: "ok",
-    header: (base && base.header) || MUSTKEEP_HEADER,
-    lines: nextLines,
-    markers: nextMarkers,
-    items: nextItems,
-    total: nextTotal,
-    shown: nextShown,
+    status: "ok", header: (base && base.header) || MUSTKEEP_HEADER,
+    lines: [...freshLines, ...((base && base.lines) || [])],
+    markers: [...freshMarkers, ...((base && base.markers) || [])],
+    items: [...freshRows, ...((base && base.items) || [])],
+    total: nextTotal, shown: Math.min(nextTotal, (Number(base && base.shown) || 0) + freshRows.length),
   };
 }
 
 export function createDshMustKeepProvider({
-  superagentDir,
-  projCacheDir,
-  resolveSessionCwd,
-  workingDirectorySvc = null,
-  getWorkingDirectorySvc = null,
-  goalSvc = null,
-  getGoalSvc = null,
-  planModeSvc = null,
-  getPlanModeSvc = null,
-  sessionsSvc = null,
-  getSessionsSvc = null,
+  superagentDir, projCacheDir, resolveSessionCwd,
+  workingDirectorySvc = null, getWorkingDirectorySvc = null,
+  goalsSvc = null, getGoalsSvc = null, goalSvc = null, getGoalSvc = null,
+  planModeSvc = null, getPlanModeSvc = null,
+  agentsSvc = null, getAgentsSvc = null,
+  agentPresetsSvc = null, getAgentPresetsSvc = null,
+  sessionsSvc = null, getSessionsSvc = null,
 } = {}) {
   const baseDir = superagentDir || resolveSuperagentDir();
   const resolveSvc = (explicit, getter, fallback) => explicit || (typeof getter === "function" ? getter() : null) || fallback || null;
@@ -711,30 +670,32 @@ export function createDshMustKeepProvider({
     const sid = String(sessionOrId || "").trim();
     const svc = resolveSvc(null, getSessionsSvc, sessionsSvc);
     if (!sid || !svc) return null;
-    try {
-      if (typeof svc.get === "function") return svc.get(sid) || null;
-      if (typeof svc.find === "function") return svc.find(sid) || null;
-    } catch (_err) {
-      void _err;
-    }
-    return null;
+    try { return (typeof svc.get === "function" ? svc.get(sid) : (typeof svc.find === "function" ? svc.find(sid) : null)) || null; }
+    catch (_err) { void _err; return null; }
+  };
+  const resolveLiveAgent = (explicitAgent, sid) => {
+    if (explicitAgent && typeof explicitAgent === "object") return explicitAgent;
+    const svc = resolveSvc(null, getAgentsSvc, agentsSvc);
+    if (!sid || !svc || typeof svc.get !== "function") return null;
+    try { return svc.get(sid) || null; }
+    catch (_err) { void _err; return null; }
   };
   return {
     readMustKeep(opts = {}) {
       const base = readDshMustKeep({
-        ...opts,
-        dir: opts.dir || baseDir,
+        ...opts, dir: opts.dir || baseDir,
         projCacheDir: opts.projCacheDir || projCacheDir,
         resolveSessionCwd: opts.resolveSessionCwd || resolveSessionCwd,
         _skipProvider: true,
       });
       const sess = opts.session || resolveLiveSession(opts.sessionId);
+      const sid = opts.sessionId || (sess && (sess.id || sess.sessionId)) || "";
+      const agent = resolveLiveAgent(opts.agent, sid);
       const nativeRows = readNativeGoalAndPlanRows({
-        goalSvc: resolveSvc(opts.goalSvc, getGoalSvc, goalSvc),
+        goalSvc: resolveSvc(opts.goalsSvc || opts.goalSvc, getGoalsSvc || getGoalSvc, goalsSvc || goalSvc),
         planModeSvc: resolveSvc(opts.planModeSvc, getPlanModeSvc, planModeSvc),
-        session: sess,
-        sessionId: opts.sessionId || (sess && (sess.id || sess.sessionId)) || "",
-        agent: opts.agent || null,
+        agentPresetsSvc: resolveSvc(opts.agentPresetsSvc, getAgentPresetsSvc, agentPresetsSvc),
+        session: sess || (agent && agent.session) || null, sessionId: sid, agent,
       });
       return mergeNativeTier0Rows(base, nativeRows);
     },

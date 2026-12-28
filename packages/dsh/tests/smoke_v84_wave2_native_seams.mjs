@@ -240,82 +240,163 @@ try {
   disposeTools();
 
   // =========================================================================
-  // W2-04: agent/request-error overflow & IMAGE_OFFLOAD_REQUIRED recovery (4 paths)
+  // W2-04 + W6-02: agent/request-finish overflow & IMAGE_OFFLOAD_REQUIRED recovery
   // =========================================================================
   assert.equal(isContextOverflowFailure({ code: "context_length_exceeded" }), true);
+  assert.equal(isContextOverflowFailure({ code: "CONTEXT_WINDOW_EXCEEDED" }), true);
   assert.equal(isContextOverflowFailure({ message: "prompt is too long for model" }), true);
-  assert.equal(isImageOffloadFailure({ code: "IMAGE_OFFLOAD_REQUIRED", offloadImages: [{ seq: 2, imageIndexes: [0] }] }), true);
+  assert.equal(isImageOffloadFailure({ code: "IMAGE_OFFLOAD_REQUIRED", offloadImages: 2 }), true);
+  assert.equal(isImageOffloadFailure({ code: "OTHER", offloadImages: 1 }), true);
 
   let nextCalls = 0;
   const fakeNext = () => { nextCalls += 1; return { kind: "passthrough" }; };
 
-  // Path 1: Overflow + surface generation advances -> retry
-  const s1 = { id: "ovf-1", surface: { nodes: [], replacementGeneration: 1 } };
+  // Path 0a: Normal completed turn -> immediate next()
+  const s0 = { id: "ok-1", surface: { nodes: [], replaceGeneration: 1 } };
+  let pruneHit0 = 0;
+  const rec0 = createOverflowRecovery({
+    bridgeDir: tmpRoot,
+    pruneFn: () => { pruneHit0 += 1; },
+  });
+  assert.deepEqual(
+    await rec0.middleware({ agent: { session: s0 }, turn: 1, reason: { kind: "completed" } }, fakeNext),
+    { kind: "passthrough" },
+  );
+  assert.equal(pruneHit0, 0);
+
+  // Path 0b: Aborted signal -> immediate next()
+  assert.deepEqual(
+    await rec0.middleware(
+      {
+        agent: { session: s0 },
+        turn: 1,
+        signal: { aborted: true },
+        reason: { kind: "error", failure: { code: "CONTEXT_WINDOW_EXCEEDED" } },
+      },
+      fakeNext,
+    ),
+    { kind: "passthrough" },
+  );
+  assert.equal(pruneHit0, 0);
+
+  // Path 1: Real agent/request-finish overflow + surface.replaceGeneration advances -> retry
+  const s1 = { id: "ovf-1", surface: { nodes: [], replaceGeneration: 1 } };
   const rec1 = createOverflowRecovery({
     bridgeDir: tmpRoot,
-    pruneFn: () => { s1.surface.replacementGeneration = 2; },
+    pruneFn: () => { s1.surface.replaceGeneration = 2; },
     distillerRef: () => null,
     maxRecoveriesPerTurn: 2,
   });
-  const r1 = await rec1.middleware({ agent: { session: s1 }, turn: 1, failure: { code: "context_length_exceeded" } }, fakeNext);
+  const prevN1 = nextCalls;
+  const r1 = await rec1.middleware(
+    { agent: { session: s1 }, turn: 1, reason: { kind: "error", failure: { code: "CONTEXT_WINDOW_EXCEEDED" } } },
+    fakeNext,
+  );
   assert.deepEqual(r1, { kind: "retry" });
-  assert.equal(nextCalls, 0);
+  assert.equal(nextCalls, prevN1);
 
   // Path 2: Overflow + surface unchanged -> next()
-  const s2 = { id: "ovf-2", surface: { nodes: [], replacementGeneration: 3 } };
+  const s2 = { id: "ovf-2", surface: { nodes: [], replaceGeneration: 3 } };
   const rec2 = createOverflowRecovery({
     bridgeDir: tmpRoot,
     pruneFn: () => {},
     distillerRef: () => ({ triggerRefresh: async () => ({ applied: false }) }),
   });
-  const r2 = await rec2.middleware({ agent: { session: s2 }, turn: 1, failure: { message: "maximum context length exceeded" } }, fakeNext);
+  const r2 = await rec2.middleware(
+    { agent: { session: s2 }, turn: 1, reason: { kind: "error", failure: { message: "maximum context length exceeded" } } },
+    fakeNext,
+  );
   assert.deepEqual(r2, { kind: "passthrough" });
-  assert.equal(nextCalls, 1);
+  assert.equal(nextCalls, prevN1 + 1);
 
-  // Path 3: IMAGE_OFFLOAD_REQUIRED -> appends image/offload & retries on gen advance
+  // Path 3: Real integer offloadImages: 2 -> offloads oldest 2 non-offloaded images & retries on replaceGeneration advance
   const appended = [];
+  const imgEvents = new Map([
+    [1, { seq: 1, type: "user/message", data: { message: { content: [{ type: "image", offloaded: true }, { type: "image" }] } } }],
+    [2, { seq: 2, type: "tool/result", data: { message: { content: [{ type: "image" }, { type: "image" }] } } }],
+  ]);
   const s3 = {
     id: "img-1",
-    surface: { nodes: [], replacementGeneration: 5 },
+    surface: { nodes: [1, 2], replaceGeneration: 5 },
+    eventAt: (seq) => imgEvents.get(seq),
     append: (type, data) => {
       appended.push({ type, data });
-      if (type === "image/offload") s3.surface.replacementGeneration = 6;
+      if (type === "image/offload") s3.surface.replaceGeneration = 6;
     },
   };
   const rec3 = createOverflowRecovery({ bridgeDir: tmpRoot, pruneFn: () => {} });
   const r3 = await rec3.middleware(
-    { agent: { session: s3 }, turn: 1, failure: { code: "IMAGE_OFFLOAD_REQUIRED", offloadImages: [{ seq: 2, imageIndexes: [0] }] } },
+    { agent: { session: s3 }, turn: 1, reason: { kind: "error", failure: { code: "IMAGE_OFFLOAD_REQUIRED", offloadImages: 2 } } },
     fakeNext,
   );
   assert.deepEqual(r3, { kind: "retry" });
   assert.equal(appended.length, 1);
   assert.equal(appended[0].type, "image/offload");
+  assert.deepEqual(appended[0].data.targets, [
+    { seq: 1, imageIndexes: [1] },
+    { seq: 2, imageIndexes: [0] },
+  ]);
 
   // Path 4: Exceeding maxRecoveriesPerTurn -> immediate next()
-  const s4 = { id: "cap-1", surface: { nodes: [], replacementGeneration: 0 } };
+  const s4 = { id: "cap-1", surface: { nodes: [], replaceGeneration: 0 } };
   const rec4 = createOverflowRecovery({
     bridgeDir: tmpRoot,
-    pruneFn: () => { s4.surface.replacementGeneration += 1; },
+    pruneFn: () => { s4.surface.replaceGeneration += 1; },
     maxRecoveriesPerTurn: 1,
   });
-  assert.deepEqual(await rec4.middleware({ agent: { session: s4 }, turn: 9, failure: { code: "context_length_exceeded" } }, fakeNext), { kind: "retry" });
+  assert.deepEqual(await rec4.middleware({ agent: { session: s4 }, turn: 9, reason: { kind: "error", failure: { code: "context_length_exceeded" } } }, fakeNext), { kind: "retry" });
   const prevNext = nextCalls;
-  assert.deepEqual(await rec4.middleware({ agent: { session: s4 }, turn: 9, failure: { code: "context_length_exceeded" } }, fakeNext), { kind: "passthrough" });
+  assert.deepEqual(await rec4.middleware({ agent: { session: s4 }, turn: 9, reason: { kind: "error", failure: { code: "context_length_exceeded" } } }, fakeNext), { kind: "passthrough" });
   assert.equal(nextCalls, prevNext + 1);
 
   // =========================================================================
-  // W2-05: Native ctx.goal / ctx.planMode Tier 0 + /resido slash command
+  // W2-05 + W6-01 + W6-03: Real ctx.goals/ctx.planMode (live agent + isolate) & /resido rawInput
   // =========================================================================
+  const liveAgent = { id: "live-1", session: liveMockSess, ctx: {} };
   const mkProvider = createDshMustKeepProvider({
     superagentDir: path.join(tmpRoot, "no-superagent-dir"),
-    goalSvc: { get: (s) => (s && s.id === "live-1" ? { objective: "完成 Wave 2 原生接缝对齐", phase: "active" } : null) },
-    planModeSvc: { get: () => ({ active: true, summary: "按 RTM 逐步落地并跑全量测试" }) },
+    agentsSvc: { get: (id) => (id === "live-1" ? liveAgent : undefined) },
+    goalsSvc: {
+      get: (agentArg) => {
+        assert.equal(agentArg, liveAgent, "goals.get must receive exact live agent");
+        return {
+          objective: "完成 Wave 6 真机契约修复",
+          phase: "blocked",
+          blockedReason: { code: "NEED_INPUT", message: "等待确认发布范围" },
+        };
+      },
+    },
+    planModeSvc: {
+      get: (agentArg) => {
+        assert.equal(agentArg, liveAgent, "planMode.get must receive exact live agent");
+        return { active: true, summary: "按 RTM 逐步落地并跑全量测试" };
+      },
+    },
   });
   const mk = mkProvider.readMustKeep({ session: liveMockSess, sessionId: "live-1" });
   assert.equal(mk.status, "ok");
   assert.equal(mk.total, 2);
-  assert.ok(mk.markers.some((m) => m.includes("goal|active")));
+  assert.ok(mk.markers.some((m) => m.includes("goal|blocked")));
+  assert.ok(mk.lines.some((l) => l.includes("等待确认发布范围") && !l.includes("[object Object]")));
   assert.ok(mk.markers.some((m) => m.includes("plan-mode|active")));
+
+  // Complete phase must be skipped & preset isolate serviceFor must be resolved
+  const mkIsolated = createDshMustKeepProvider({
+    superagentDir: path.join(tmpRoot, "no-superagent-dir"),
+    agentsSvc: { get: (id) => (id === "live-1" ? liveAgent : undefined) },
+    agentPresetsSvc: {
+      serviceFor: (agentArg, name) => {
+        if (agentArg !== liveAgent) return undefined;
+        if (name === "goals") return { get: () => ({ objective: "已完成目标", phase: "complete" }) };
+        if (name === "planMode") return { get: () => ({ active: false, pending: true, summary: "隔离域待批计划" }) };
+        return undefined;
+      },
+    },
+  }).readMustKeep({ sessionId: "live-1" });
+  assert.equal(mkIsolated.status, "ok");
+  assert.equal(mkIsolated.total, 1, "complete goal must be skipped");
+  assert.ok(mkIsolated.markers.some((m) => m.includes("plan-mode|pending")));
+  assert.ok(mkIsolated.lines.some((l) => l.includes("隔离域待批计划")));
 
   let cmdSpec = null;
   let cmdDisposed = false;
@@ -333,24 +414,36 @@ try {
     },
   );
   assert.equal(cmdSpec.name, "resido");
-  const cStatus = await cmdSpec.handler({ input: "", session: liveMockSess });
+  const makeInv = (rawInput) => Object.freeze({
+    commandId: "cmd-test-1",
+    agent: liveAgent,
+    rawInput,
+    attachments: [],
+    signal: new AbortController().signal,
+  });
+  const cEmpty = await cmdSpec.handler(makeInv(""));
+  assert.equal(cEmpty.kind, "success");
+  assert.match(cEmpty.text, /plugin_gate=on/);
+
+  const cStatus = await cmdSpec.handler(makeInv("status"));
   assert.equal(cStatus.kind, "success");
   assert.match(cStatus.text, /plugin_gate=on/);
 
-  const cLock = await cmdSpec.handler({ input: "lock 所有新文件不超过 800 行", session: liveMockSess });
+  const cLock = await cmdSpec.handler(makeInv("lock 所有新文件不超过 800 行"));
   assert.equal(cLock.kind, "success");
   assert.match(cLock.text, /已锁定硬约束/);
 
-  const cRecall = await cmdSpec.handler({ input: "recall 800", session: liveMockSess });
+  const cRecall = await cmdSpec.handler(makeInv("recall 800"));
   assert.equal(cRecall.kind, "success");
   assert.match(cRecall.text, /800 行/);
 
-  const cCompact = await cmdSpec.handler({ input: "compact", session: liveMockSess });
+  const cCompact = await cmdSpec.handler(makeInv("compact"));
   assert.equal(cCompact.kind, "success");
   assert.equal(compactCalled, 1);
 
-  const cBad = await cmdSpec.handler({ input: "unknown-sub", session: liveMockSess });
+  const cBad = await cmdSpec.handler(makeInv("unknown-sub"));
   assert.equal(cBad.kind, "error");
+  assert.ok(typeof cBad.text === "string" && cBad.text.trim().length > 0);
 
   // Fail-closed when plugin_gate=off
   fs.writeFileSync(path.join(dataDir, "plugin_gate"), "off\n");

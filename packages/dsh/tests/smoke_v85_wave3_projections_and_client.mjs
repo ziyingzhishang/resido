@@ -18,6 +18,7 @@ import {
 } from "../lib/dsh_session_projection.js";
 import { RESIDO_STORAGE_DOMAIN, createDshHostStatePort } from "../lib/dsh_host_state.js";
 import { registerV2Routes, V2_ROUTE_MANIFEST } from "../lib/v2_api.js";
+import { apply as applyDsh } from "../index.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const pkgRoot = path.resolve(__dirname, "..");
@@ -320,6 +321,42 @@ try {
 
   disposeClient();
   assert.ok(clientDisposed >= 7, `expected all client registrations disposed, got ${clientDisposed}`);
+
+  // =========================================================================
+  // W6-04: External config.memoryStore injection & HostAdapter validation in apply()
+  // =========================================================================
+  const injBridge = path.join(tmpRoot, "inj-bridge");
+  fs.mkdirSync(injBridge, { recursive: true });
+  let externalCloseCalls = 0;
+  let externalListCalls = 0;
+  const externalStore = {
+    listMemories: (...args) => { externalListCalls += 1; return store.listMemories(...args); },
+    createMemory: (...args) => store.createMemory(...args),
+    updateMemory: (...args) => store.updateMemory(...args),
+    getMemory: (...args) => store.getMemory(...args),
+    deleteMemory: (...args) => store.deleteMemory(...args),
+    searchMemories: (...args) => store.searchMemories(...args),
+    getLatestCheckpoint: (...args) => store.getLatestCheckpoint(...args),
+    recordCheckpoint: (...args) => store.recordCheckpoint(...args),
+    listCheckpoints: (...args) => store.listCheckpoints(...args),
+    getSessionProjectKey: (...args) => store.getSessionProjectKey(...args),
+    walCheckpoint: () => {},
+    close: () => { externalCloseCalls += 1; },
+  };
+  const dshWarnings = [];
+  const dshCtx = {
+    logger: { info: () => {}, warn: (fmt, err) => { dshWarnings.push(`${fmt} ${String(err || "")}`); } },
+    connection: { fetch: { register: () => () => {} } },
+    sessions: { list: () => [mockSess], get: () => mockSess },
+    on: () => () => {},
+    effect: (fn) => fn(),
+    inject: () => () => {},
+  };
+  const disposeDsh = applyDsh(dshCtx, { bridgeDir: injBridge, memoryStore: externalStore, distillCheckpoint: true });
+  assert.equal(dshWarnings.some((w) => w.includes("HostAdapter validation failed")), false, `HostAdapter validation warned: ${dshWarnings.join("; ")}`);
+  disposeDsh();
+  assert.equal(externalCloseCalls, 0, "apply() dispose must NOT close externally injected config.memoryStore");
+  assert.ok(externalListCalls >= 0);
 
   console.log("smoke_v85_wave3_projections_and_client: PASS");
 } finally {

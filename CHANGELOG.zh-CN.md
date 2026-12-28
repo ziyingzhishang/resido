@@ -26,6 +26,11 @@
   - 将 `RESIDO_STORAGE_DOMAIN` 改为 `"resido_runtime"` 并按官方规范声明 `tables: { state: { valueSchema } }`（`domain.table("state")`），支持 `entries()`、`put()`、`delete()`、`close()` 并兼容既有 mock 与失败告警日志。
 - **真实的 `compactionScope` 遥测（`packages/dsh/index.js`）**：
   - 新增 `compactionScope`（`"root" | "agent-preset" | "absent"`），通过全局 `agent/created` 探测按 agent preset 隔离挂载的 `ctx.compaction`。
+- **DSH 真机契约闭环修复（Wave 6）**：
+  - 修复 `/resido` 命令参数解析优先读取官方 `invocation.rawInput`（兼容旧字段兜底）。
+  - 将溢出与 `IMAGE_OFFLOAD_REQUIRED` 自愈迁移至官方 `agent/request-finish`（`reason.failure`、整数 `offloadImages`、`session.surface.replaceGeneration`），并对正常完成请求做 O(1) 零分配短路。
+  - Tier-0 目标保护改读复数服务名 `ctx.goals`，接入 `ctx.agents.get` 解析 live `agent` 与 `agentPresets.serviceFor` 隔离域查找，正确跳过 `phase === "complete"` 终态并安全格式化对象形 `blockedReason`。
+  - 在 `@resido/dsh` 入口补齐 `createHostAdapter` + `validateHostAdapter` 与 `config.memoryStore` 外部覆盖装配点（销毁时不误关外部注入 store）。
 - **DSH 真机重启加固**：
   - 将 `TOOL_OUTPUT_SCHEMAS` 中 5 处数组 `type` 改为 DSH 支持的 `oneOf` 联合并加 fail-soft 保护；移除误加的 `conversation.session.header.actions` 标题栏入口；为可选服务补齐响应式 `ctx.inject()`；清理同步路径 `readTitleSnapshot` 与悬空 thenable；确保 `dsh_system_context.js` 始终返回 `string`。
 

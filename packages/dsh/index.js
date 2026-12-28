@@ -29,6 +29,8 @@ import { createDshHostStatePort } from "./lib/dsh_host_state.js";
 import { createLiveMemorySync } from "./lib/live_sync.js";
 import { isCheckpointEvent, registerDshInternalSessionMatcher } from "./lib/compact.js";
 import { createDshTokenMeterPort, createCompatPressureFn } from "./lib/dsh_token_meter.js";
+import { createHostAdapter, validateHostAdapter } from "@resido/core/ports";
+import { createMemoryStorePort } from "@resido/core/store";
 import { registerTools } from "./core/tools.js";
 import { readMustKeep } from "./lib/mustkeep.js";
 
@@ -141,11 +143,18 @@ export function apply(ctx, config) {
   let sharedTokenMeterPort = null;
   const v2Enabled = effectiveV2Switch(bridgeDir, config || {});
 
-  try {
-    // 使用独立连接（bypassSingleton）以免插件热重载时旧实例延迟 dispose 关闭新实例复用的全局单例
-    sharedStore = openStore(bridgeDir, { bypassSingleton: true });
-  } catch (e) {
-    ctx.logger?.warn?.("resido: v2 SQLite store open failed: %s", e);
+  const injectedStore = (config && (config.memoryStore || config.store)) || null;
+  let ownedStore = false;
+  if (injectedStore && typeof injectedStore.listMemories === "function" && typeof injectedStore.createMemory === "function") {
+    sharedStore = injectedStore;
+  } else {
+    try {
+      // 使用独立连接（bypassSingleton）以免插件热重载时旧实例延迟 dispose 关闭新实例复用的全局单例
+      sharedStore = openStore(bridgeDir, { bypassSingleton: true });
+      ownedStore = Boolean(sharedStore);
+    } catch (e) {
+      ctx.logger?.warn?.("resido: v2 SQLite store open failed: %s", e);
+    }
   }
 
   const hostServices = {
@@ -155,7 +164,7 @@ export function apply(ctx, config) {
     sessionQuery: getOptionalService(ctx, "sessionQuery"),
     sessionTitle: getOptionalService(ctx, "sessionTitle"),
     workingDirectory: getOptionalService(ctx, "workingDirectory"),
-    goal: getOptionalService(ctx, "goal"),
+    goals: getOptionalService(ctx, "goals") ?? getOptionalService(ctx, "goal"),
     planMode: getOptionalService(ctx, "planMode"),
     agentPresets: getOptionalService(ctx, "agentPresets"),
     agents: getOptionalService(ctx, "agents"),
@@ -201,12 +210,14 @@ export function apply(ctx, config) {
   const readSessionTitle = (sid) => sessionContextPort.getTitle(sid);
   const resolveSessionCwd = (targetSid) => sessionContextPort.resolveSessionCwd(targetSid);
 
-  // Wave D + Wave 2: Register DSH MustKeepProvider (Tier 0 ctx.goal / ctx.planMode + superagent-mode)
+  // Wave D + Wave 2 + Wave 6: Register DSH MustKeepProvider (Tier 0 ctx.goals / ctx.planMode + superagent-mode)
   const dshMustKeepProvider = createDshMustKeepProvider({
     resolveSessionCwd,
     getWorkingDirectorySvc: () => hostServices.workingDirectory,
-    getGoalSvc: () => hostServices.goal,
+    getGoalsSvc: () => hostServices.goals,
     getPlanModeSvc: () => hostServices.planMode,
+    getAgentsSvc: () => hostServices.agents,
+    getAgentPresetsSvc: () => hostServices.agentPresets,
     sessionsSvc,
   });
   setDefaultMustKeepProvider(dshMustKeepProvider);
@@ -332,7 +343,22 @@ export function apply(ctx, config) {
     attachOptional("sessionQuery");
     attachOptional("sessionTitle");
     attachOptional("workingDirectory");
-    attachOptional("goal");
+    attachOptional("goals");
+    if (!hostServices.goals && typeof ctx.inject === "function") {
+      try {
+        const dGoalCompat = ctx.inject(["goal"], (scope) => {
+          const svc = (scope && scope.goal) ?? getOptionalService(scope, "goal");
+          if (!svc || hostServices.goals) return;
+          hostServices.goals = svc;
+          return () => {
+            if (hostServices.goals === svc) hostServices.goals = null;
+          };
+        });
+        if (typeof dGoalCompat === "function") effects.push(dGoalCompat);
+      } catch (_err) {
+        void _err;
+      }
+    }
     attachOptional("planMode");
     ctx.logger?.info?.("resido: 换页接缝已注册（engine=%s，订阅=%s，switch=%s）",
       (v2Enabled && sharedStore) ? "v2-sqlite" : "fallback",
@@ -346,6 +372,33 @@ export function apply(ctx, config) {
       subscribedOk: false,
       registerError: String((e && e.message) || e).slice(0, 200),
     });
+  }
+
+  // Assemble & validate the canonical frozen DSH HostAdapter contract (W6-04).
+  try {
+    const dshHostAdapter = createHostAdapter({
+      host: "dsh",
+      capabilities: {
+        surfaceReplace: true,
+        intraTurnPrune: true,
+        imageOffload: true,
+        liveSystemContext: true,
+        pushRecall: true,
+        subagentLifecycle: true,
+        overflowRecovery: true,
+        nativeCommands: true,
+        nativeProjections: true,
+      },
+      storagePath: { resolveDataRoot: () => resolveDataRoot(bridgeDir) },
+      sessionContext: sessionContextPort,
+      authoritySource: dshMustKeepProvider,
+      tokenMeter: sharedTokenMeterPort || undefined,
+      hostState: hostStatePort,
+      memoryStore: sharedStore ? createMemoryStorePort(sharedStore) : null,
+    });
+    validateHostAdapter(dshHostAdapter);
+  } catch (e) {
+    ctx.logger?.warn?.("resido: HostAdapter validation failed: %s", e);
   }
 
   // ---- 2. 超长单轮分段换页 + 轮内已消费大工具结果安全瘦身（先于守门执行，避免即将被瘦身的冗余先触发守门假警）----
@@ -448,7 +501,7 @@ export function apply(ctx, config) {
     }
   }
 
-  // ---- 4a. 官方 agent/request-error 上下文溢出与 IMAGE_OFFLOAD_REQUIRED 自愈接缝 ----
+  // ---- 4a. 官方 agent/request-finish 上下文溢出与 IMAGE_OFFLOAD_REQUIRED 自愈接缝 ----
   if (v2Enabled && typeof ctx.on === "function") {
     try {
       const overflowRecovery = createOverflowRecovery({
@@ -456,13 +509,13 @@ export function apply(ctx, config) {
         distillerRef: () => distillerRef,
         log: (m) => ctx.logger?.info?.("resido: " + m),
       });
-      const dOverflow = ctx.on("agent/request-error",
+      const dOverflow = ctx.on("agent/request-finish",
         (payload, next) => overflowRecovery.middleware(payload, next),
         { global: true });
       effects.push(() => { try { dOverflow?.(); } catch (_err) { void _err; } });
-      ctx.logger?.info?.("resido: 上下文溢出与大图卸载自愈接缝已挂载（agent/request-error）");
+      ctx.logger?.info?.("resido: 上下文溢出与大图卸载自愈接缝已挂载（agent/request-finish）");
     } catch (e) {
-      ctx.logger?.warn?.("resido: agent/request-error 自愈挂载失败（跳过）: %s", e);
+      ctx.logger?.warn?.("resido: agent/request-finish 自愈挂载失败（跳过）: %s", e);
     }
   }
 
@@ -612,6 +665,7 @@ export function apply(ctx, config) {
     for (const d of effects) { try { d(); } catch (_err) { void _err; } }
     effects.length = 0;
     const closeStore = () => {
+      if (!ownedStore) return;
       try { sharedStore?.walCheckpoint?.("PASSIVE"); } catch (_err) { void _err; }
       try { sharedStore?.close?.(); } catch (_err) { void _err; }
     };

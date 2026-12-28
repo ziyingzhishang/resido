@@ -34,10 +34,10 @@ jobs:
       - name: Syntax checks & client bundle verification
         run: npm run check
 
-      - name: Run all workspace regression test suites (@resido/core, @resido/dsh, @resido/mcp)
+      - name: Run all workspace regression test suites (@resido/core, @resido/dsh, @resido/mcp, @resido/claude)
         run: npm test
 
-      - name: Verify isolated npm tarballs (@resido/core, @resido/mcp, @resido/dsh)
+      - name: Verify isolated npm tarballs (@resido/core, @resido/mcp, @resido/dsh, @resido/claude)
         run: npm run pack:verify
 
       - name: Run offline QA rubric oracle (zero API cost)
