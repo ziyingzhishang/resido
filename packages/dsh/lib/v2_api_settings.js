@@ -21,9 +21,26 @@ import { DEFAULT_PRUNER_CONFIG, readPrunerConfig, writePrunerConfig } from "./pr
 
 export function registerV2SettingsRoutes(deps) {
   const {
-    ctx, reg, json, bridgeDir, config, store, cockpitCache, gateRef,
+    ctx, reg, json, bridgeDir, config, store, cockpitCache, gateRef, getLlm = null,
     readSessionsAllowFile, writeSessionsAllowFile, readGateModeFile,
   } = deps;
+
+  const resolveLlm = () => {
+    try {
+      if (typeof getLlm === "function") {
+        const svc = getLlm();
+        if (svc) return svc;
+      }
+    } catch (_err) {
+      void _err;
+    }
+    try {
+      return (ctx && (ctx.llm ?? (typeof ctx.get === "function" ? ctx.get("llm") : null))) || null;
+    } catch (_err) {
+      void _err;
+      return null;
+    }
+  };
 
   // 9. GET/POST /api/contextledger/v2/settings — 统一策略与模型配置
   reg({
@@ -34,9 +51,26 @@ export function registerV2SettingsRoutes(deps) {
       try {
         const m = (request && request.method) || "GET";
         const root = resolveDataRoot(bridgeDir);
-        const llm = ctx && (ctx.llm ?? (typeof ctx.get === "function" && ctx.get("llm")));
+        const llm = resolveLlm();
         if (m === "GET" || m === "HEAD") {
-          const avail = await listAvailableModels(llm);
+          let avail = { ok: false, models: [] };
+          try {
+            avail = await listAvailableModels(llm, { timeoutMs: 2000 });
+          } catch (_err) {
+            void _err;
+          }
+          let snapshotsSummary = null;
+          try {
+            snapshotsSummary = inspectSnapshotsUsage(bridgeDir);
+          } catch (_err) {
+            void _err;
+          }
+          let legacyConfigFiles = [];
+          try {
+            legacyConfigFiles = detectLegacyConfigFiles(bridgeDir);
+          } catch (_err) {
+            void _err;
+          }
           return json({
             ok: true,
             pluginGate: gateState(bridgeDir),
@@ -46,7 +80,7 @@ export function registerV2SettingsRoutes(deps) {
             recall: readRecallConfig(bridgeDir),
             pruner: readPrunerConfig(bridgeDir),
             storage: readStorageConfig(bridgeDir),
-            snapshotsSummary: inspectSnapshotsUsage(bridgeDir),
+            snapshotsSummary,
             cadence: readCadenceConfig(bridgeDir),
             llmDistill: readLlmDistillConfig(bridgeDir, config),
             // 单一真源元数据：后端下发全部默认值与合法钳制边界，消灭前端双写漂移
@@ -64,7 +98,7 @@ export function registerV2SettingsRoutes(deps) {
             llmAvailable: !!(llm && (typeof llm.stream === "function" || typeof llm.prepareCall === "function")),
             observeMode: observeMode(bridgeDir),
             sessionRules: readSessionsAllowFile(bridgeDir),
-            legacyConfigFiles: detectLegacyConfigFiles(bridgeDir),
+            legacyConfigFiles,
             dbStats: store.stats(),
           });
         }

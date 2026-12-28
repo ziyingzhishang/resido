@@ -38,9 +38,13 @@
   - `shouldMirrorLegacyConfig` 默认改为 `"0"`（仅写 `settings.json`，显式 `RESIDO_LEGACY_CONFIG_MIRROR=1` 可恢复镜像），完整保留双读兼容桥并支持直传 `{ dataRoot }`。
 - **诚实基准与前端 5 语言零漏译收口（Wave 9~10）**：
   - 移除 `eval/live_llm_eval.mjs` 与 `eval/e2e_drift_eval.mjs` 中的 2 句硬编码稻草人摘要，改为预算对齐的滚动摘要基线（`--live` 模式下调用同模型实时压缩）。
-  - 将 `03-utils.js`、`04-cockpit.js`、`04-session-cockpit.js`、`07-settings.js` 中剩余 **155 行硬编码 UI 中文**全部抽离至 5 套语言包（新增 140 键，每语种 `1,363` 键），并将 `.check-ratchet.json` `clientHardcodedCjkLines` 由 `176` 收紧至 **`20`**（仅保留 `01-constants.js` 语言自名与后端报错映射）。
+  - 将 `03-utils.js`、`04-cockpit.js`、`04-session-cockpit.js`、`07-settings.js` 中剩余 **155 行硬编码 UI 中文**全部抽离至 5 套语言包（新增 142 键，每语种 `1,365` 键），并将 `.check-ratchet.json` `clientHardcodedCjkLines` 由 `176` 收紧至 **`20`**（仅保留 `01-constants.js` 语言自名与后端报错映射）。
 
 ### 修复（Fixed）
+- **设置弹窗卡死在「正在加载配置…」（`@resido/core`、`@resido/dsh`）**：
+  - 在 `packages/core/src/llm_distill.js` 的 `listAvailableModels` 中新增并行有界超时（`_withTO`，默认 `2500ms`，`/settings` 路由传 `2000ms`），避免单个慢/挂起 provider 拖住 `GET /api/resido/v2/settings` 直至前端超时。
+  - 在 `packages/dsh/lib/v2_api_settings.js` 中接入 fail-soft 响应式 `getLlm: () => hostServices.llm` 回退，并为 `listAvailableModels`、`inspectSnapshotsUsage`、`detectLegacyConfigFiles` 补齐路由级 `try/catch` 隔离保护。
+  - 在 `packages/dsh/src/client/07a-legacy-banner.js` 与 `07-settings.js` 中新增内联 `SettingsLoadState` 错误卡片与重试按钮（5 套语言包同步补齐 `st.loadFail` / `st.retryBtn`，每语种升至 `1,365` 键），杜绝弹窗内静默卡在加载态。
 - **溢出活跃记忆召回盲区（Wave 9）**：
   - 12 阶段基准压测暴露当活跃会话 `decision` 超过 `DEFAULT_SLOT_CAPS.decision = 5` 时会被 `renderWorkingSet` 省略，但 `searchRecallPool` 仅查 `archived/resolved` 导致漏召回。现按 `hasSurface` 条件开放溢出 `active` 会话记忆召回并依赖表面去重防止重复注入（无 `surface` 宿主保持原语义）。
 - **DSH `storageDomain` 表契约（`packages/dsh/lib/dsh_host_state.js`）**：

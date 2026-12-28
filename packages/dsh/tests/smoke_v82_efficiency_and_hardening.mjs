@@ -27,6 +27,7 @@ import { getDefaultMustKeepProvider, setDefaultMustKeepProvider } from "../lib/m
 import { apply as applyDshPlugin } from "../index.js";
 import { defaultSessionsRoot, discoverColdSessions } from "../lib/cold_sessions.js";
 import { registerV2Routes } from "../lib/v2_api.js";
+import { listAvailableModels } from "../lib/llm_distill.js";
 import { registerTools } from "../core/tools.js";
 
 let passed = 0;
@@ -529,6 +530,42 @@ try {
         && getAfter.recall.maxItems === 6
         && getAfter.trigger.minNoiseTokens === 7300,
       "migrate-legacy-configs 保留更新的 settings.json 分区并合入更新的旧文件");
+    }
+
+    // 5f. listAvailableModels 并行有界超时 & GET /v2/settings getLlm/throwing ctx.llm fail-soft 保护
+    {
+      const hangLlm = {
+        listProviders: async () => [{ id: "hang" }, { id: "fast" }],
+        listModels: (prov) => prov === "hang"
+          ? new Promise(() => {})
+          : Promise.resolve([{ id: "fast-m1", name: "Fast M1" }]),
+      };
+      const t0 = Date.now();
+      const lmRes = await listAvailableModels(hangLlm, { timeoutMs: 350 });
+      const elapsed = Date.now() - t0;
+      ok(lmRes.ok === true && elapsed < 1000 && lmRes.models.length === 1 && lmRes.models[0].model === "fast-m1",
+        `listAvailableModels 单个 provider 挂起时不阻塞快速 provider（elapsed=${elapsed}ms）`);
+
+      const throwRoutes = new Map();
+      const throwingCtx = {
+        connection: { fetch: { register: (r) => { throwRoutes.set(r.path, r); return () => {}; } } },
+        sessions: { list: () => [] },
+        get llm() { throw new Error("boom-llm-getter"); },
+      };
+      const disposeThrow = registerV2Routes(throwingCtx, {
+        bridgeDir: bridge,
+        store,
+        enablePulseTimer: false,
+        getLlm: () => hangLlm,
+      });
+      try {
+        const sRes = await throwRoutes.get("/api/resido/v2/settings").fetch({ method: "GET" });
+        const sJson = await sRes.json();
+        ok(sRes.status === 200 && sJson.ok === true && Array.isArray(sJson.models) && sJson.models.some((m) => m.model === "fast-m1"),
+          "GET /v2/settings 在 ctx.llm 抛错时安全回退 getLlm() 并返回 200");
+      } finally {
+        disposeThrow();
+      }
     }
   }
 

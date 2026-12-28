@@ -60,3 +60,27 @@
           onClick: handleMigrate,
         }, t(migrating ? "st.legacy.migrating" : "st.legacy.btn")));
     }
+
+    function SettingsLoadState(props) {
+      const { error, onRetry } = props;
+      if (!error) {
+        return h("div", { className: "clv2-muted", style: { padding: 20 } }, t("st.loading"));
+      }
+      return h("div", {
+        style: {
+          margin: 20,
+          padding: "14px 16px",
+          borderRadius: 8,
+          border: "1px solid var(--cl-crit)",
+          background: "var(--cl-card)",
+          display: "flex",
+          flexDirection: "column",
+          gap: 8,
+        },
+        role: "alert",
+      },
+        h("div", { style: { fontWeight: 600, fontSize: 13, color: "var(--cl-crit)" } }, t("st.loadFail")),
+        h("div", { className: "ck-mono", style: { fontSize: 11.5, color: "var(--cl-ink2)", wordBreak: "break-word" } }, String(error)),
+        h("div", null,
+          h("button", { type: "button", className: "clv2-btn sm", onClick: onRetry }, t("st.retryBtn"))));
+    }

@@ -125,6 +125,7 @@ export function registerV2Routes(ctx, opts) {
     sessionsRoot = undefined,
     sessionQuery = null,
     getSessionQuery: _getSessionQuery = null,
+    getLlm = null,
     pulseCollector = null,
     enablePulseTimer = true,
   } = opts || {};
@@ -265,7 +266,7 @@ export function registerV2Routes(ctx, opts) {
     sessionsRoot, getSessionQuery, cockpitCache,
   });
   registerV2SettingsRoutes({
-    ctx, reg, json, bridgeDir, config, store, cockpitCache, gateRef,
+    ctx, reg, json, bridgeDir, config, store, cockpitCache, gateRef, getLlm,
     readSessionsAllowFile, writeSessionsAllowFile, readGateModeFile,
   });
   registerV2CockpitRoutes({

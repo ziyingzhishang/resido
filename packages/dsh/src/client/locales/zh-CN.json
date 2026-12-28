@@ -1361,5 +1361,7 @@
   "sc3.prunerSaved": "已减负 {tok} tok · 均耗 {ms}ms{rr}",
   "sc3.nextDelta": "⚡ 下轮触发 Delta",
   "sc3.readyPct": "就绪 {pct}%",
-  "st.todoOld": "todo(旧)"
+  "st.todoOld": "todo(旧)",
+  "st.loadFail": "配置加载失败",
+  "st.retryBtn": "重试"
 }

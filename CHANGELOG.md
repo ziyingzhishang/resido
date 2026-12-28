@@ -39,9 +39,13 @@ Consolidates the previously unreleased `0.5.3` alignment work (Waves 1–6 & Pha
   - Flipped `shouldMirrorLegacyConfig` default from `"1"` to `"0"` (writes `settings.json` only; explicit `RESIDO_LEGACY_CONFIG_MIRROR=1` re-enables legacy mirroring) while keeping the dual-read compatibility bridge intact and adding direct `{ dataRoot }` support to config helpers.
 - **Honest Benchmarks & Complete Frontend i18n (Waves 9–10)**:
   - Replaced hardcoded 2-sentence strawman summaries in `eval/live_llm_eval.mjs` and `eval/e2e_drift_eval.mjs` with budget-matched rolling compaction baselines (and same-model live compaction in `--live` mode).
-  - Extracted all **155 remaining hardcoded UI CJK lines** from `03-utils.js`, `04-cockpit.js`, `04-session-cockpit.js`, and `07-settings.js` into all 5 locales (`1,363` keys/locale, 140 new keys), tightening `.check-ratchet.json` `clientHardcodedCjkLines` from `176` down to `20` (`01-constants.js` native names & backend error matchers only).
+  - Extracted all **155 remaining hardcoded UI CJK lines** from `03-utils.js`, `04-cockpit.js`, `04-session-cockpit.js`, and `07-settings.js` into all 5 locales (`1,365` keys/locale, 142 new keys), tightening `.check-ratchet.json` `clientHardcodedCjkLines` from `176` down to `20` (`01-constants.js` native names & backend error matchers only).
 
 ### Fixed
+- **Settings modal loading hang (`@resido/core`, `@resido/dsh`)**:
+  - Added parallel bounded timeout (`_withTO`, default `2500ms`, `/settings` `2000ms`) to `listAvailableModels` in `packages/core/src/llm_distill.js` so a hanging provider no longer blocks `GET /api/resido/v2/settings` until client abort.
+  - Wired fail-soft reactive `getLlm: () => hostServices.llm` fallback and route-level `try/catch` guards around `listAvailableModels`, `inspectSnapshotsUsage`, and `detectLegacyConfigFiles` in `packages/dsh/lib/v2_api_settings.js`.
+  - Added inline `SettingsLoadState` error card with retry button in `packages/dsh/src/client/07a-legacy-banner.js` & `07-settings.js` (plus `st.loadFail` / `st.retryBtn` across 5 locales, bringing total keys to `1,365`/locale) instead of leaving the modal stuck on `"Loading configuration…"`.
 - **Active-overflow recall blind spot (Wave 9)**:
   - 12-stage drift testing exposed that active `session` decisions exceeding `DEFAULT_SLOT_CAPS.decision = 5` were dropped from `renderWorkingSet` yet ignored by `searchRecallPool` (`status IN ('archived', 'resolved')`). Enabled `includeActiveSession: hasSurface` in `evaluatePushRecall` with `isAlreadyOnSurface` deduplication so overflow active decisions remain recallable on surface-backed hosts while preserving no-surface host semantics.
 - **DSH `storageDomain` table contract (`packages/dsh/lib/dsh_host_state.js`)**:

@@ -8,6 +8,12 @@ importers:
 
   .: {}
 
+  packages/claude:
+    dependencies:
+      '@resido/core':
+        specifier: workspace:*
+        version: link:../core
+
   packages/core: {}
 
   packages/dsh:

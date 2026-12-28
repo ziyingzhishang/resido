@@ -1361,5 +1361,7 @@
   "sc3.prunerSaved": "Saved {tok} tok · avg {ms}ms{rr}",
   "sc3.nextDelta": "⚡ Next turn: Delta",
   "sc3.readyPct": "Ready {pct}%",
-  "st.todoOld": "todo(old)"
+  "st.todoOld": "todo(old)",
+  "st.loadFail": "Failed to load settings",
+  "st.retryBtn": "Retry"
 }

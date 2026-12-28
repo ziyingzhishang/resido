@@ -196,32 +196,24 @@ export function writeLlmDistillConfig(bridgeDir, patch) {
   return next;
 }
 
-/** 枚举 DSH 可用模型（复用 ctx.llm.listProviders/listModels，fail-soft）。 */
-export async function listAvailableModels(llm) {
-  if (!llm || typeof llm.listProviders !== "function") {
-    return { ok: false, models: [], error: "ctx.llm 不可用" };
-  }
+const _withTO = (p, ms, fb) => {
+  let tm = null;
+  const tp = new Promise((r) => { tm = setTimeout(() => r({ to: true, v: fb }), ms); });
+  return Promise.race([Promise.resolve(p).then((v) => ({ to: false, v }), () => ({ to: false, v: fb })), tp]).finally(() => { if (tm !== null) clearTimeout(tm); });
+};
+/** 枚举 DSH 可用模型（并行有界超时，防单个 provider 挂起阻塞 /settings）。 */
+export async function listAvailableModels(llm, opts = {}) {
+  if (!llm || typeof llm.listProviders !== "function") return { ok: false, models: [], error: "ctx.llm 不可用" };
+  const ms = Math.max(300, Math.min(10000, Number(opts?.timeoutMs) || 2500));
   try {
-    const providers = await Promise.resolve(llm.listProviders());
-    const models = [];
-    for (const p of providers || []) {
-      if (!p || !p.id) continue;
-      try {
-        const list = await Promise.resolve(llm.listModels(p.id));
-        for (const m of list || []) {
-          if (!m || !m.id) continue;
-          models.push({
-            provider: String(p.id),
-            model: String(m.id),
-            label: (m.name || m.id) + " · " + p.id,
-          });
-        }
-      } catch { /* 单供应商失败跳过 */ }
-    }
-    return { ok: true, models };
-  } catch (e) {
-    return { ok: false, models: [], error: String((e && e.message) || e).slice(0, 120) };
-  }
+    const pr = await _withTO(Promise.resolve().then(() => llm.listProviders()), ms, null);
+    if (pr.to || !Array.isArray(pr.v)) return { ok: false, models: [], error: pr.to ? "listProviders timeout" : "listProviders unavailable" };
+    const lists = await Promise.all(pr.v.filter((p) => p && p.id).map(async (p) => {
+      const mr = await _withTO(Promise.resolve().then(() => llm.listModels(p.id)), ms, []);
+      return Array.isArray(mr.v) ? mr.v.filter((m) => m && m.id).map((m) => ({ provider: String(p.id), model: String(m.id), label: (m.name || m.id) + " · " + p.id })) : [];
+    }));
+    return { ok: true, models: lists.flat() };
+  } catch (e) { return { ok: false, models: [], error: String((e && e.message) || e).slice(0, 120) }; }
 }
 
 /** 从规则工作集文本中确定性抽取 〔未结事项·必保留〕 段（不经 LLM 改写）。 */

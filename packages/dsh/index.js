@@ -567,6 +567,7 @@ export function apply(ctx, config) {
         liveSyncChannel: getLiveSyncChannel,
         sessionQuery: sessionQuerySvc,
         getSessionQuery: () => hostServices.sessionQuery,
+        getLlm: () => hostServices.llm,
         pulseCollector,
         enablePulseTimer: false,
       });

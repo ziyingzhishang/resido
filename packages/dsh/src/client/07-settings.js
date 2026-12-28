@@ -536,16 +536,16 @@
       const [coldQ, setColdQ] = useState("");
       const [coldPage, setColdPage] = useState(1);
       const [adoptingSid, setAdoptingSid] = useState("");
+      const [loadErr, setLoadErr] = useState("");
       const pruneTimerRef = useRef(null);
       const snapPruneTimerRef = useRef(null);
-
       const serverBounds = (cfg && cfg.bounds && typeof cfg.bounds === "object") ? cfg.bounds : null;
       const effectiveDefaults = useMemo(() => (
         cfg && cfg.defaults ? parseSettingsForm(cfg.defaults, SETTINGS_DEFAULTS, serverBounds) : SETTINGS_DEFAULTS
       ), [cfg, serverBounds]);
       const effectivePresets = useMemo(() => buildEffectivePresets(effectiveDefaults), [effectiveDefaults]);
-
       const load = useCallback(async () => {
+        setLoadErr("");
         try {
           const j = await apiJson("/api/resido/v2/settings");
           setCfg(j);
@@ -558,7 +558,9 @@
             setColdSessions(Array.isArray(sj.coldSessions) ? sj.coldSessions : []);
           } catch { /* ignore */ }
         } catch (e) {
-          onNotify("err", String((e && e.message) || e));
+          const msg = String((e && e.message) || e);
+          setLoadErr(msg);
+          onNotify("err", msg);
         }
       }, [onNotify]);
 
@@ -584,7 +586,6 @@
 
       const presetList = useMemo(() => getPresetList(), [locale]);
       const fieldMeta = useMemo(() => getSettingsFieldMeta(), [locale]);
-
       const activePreset = useMemo(() => {
         for (const p of presetList) {
           const ref = effectivePresets[p.key];
@@ -592,7 +593,6 @@
         }
         return "custom";
       }, [form, presetList, effectivePresets]);
-
       const diffs = useMemo(() => {
         const out = [];
         for (const [key, meta] of Object.entries(fieldMeta)) {
@@ -783,7 +783,7 @@
         }
       };
 
-      if (!cfg) return h("div", { className: "clv2-muted", style: { padding: 20 } }, t("st.loading"));
+      if (!cfg) return h(SettingsLoadState, { error: loadErr, onRetry: load });
       const models = Array.isArray(cfg.models) ? cfg.models : [];
       const st = cfg.dbStats || {};
       const enabledCount = [form.trigEnabled, form.llmEnabled, form.pruneEnabled, form.recEnabled, form.gateMode !== "off"].filter(Boolean).length;

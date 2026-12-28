@@ -1361,5 +1361,7 @@
   "sc3.prunerSaved": "削減 {tok} tok · 平均 {ms}ms{rr}",
   "sc3.nextDelta": "⚡ 次ターンで Delta 実行",
   "sc3.readyPct": "準備 {pct}%",
-  "st.todoOld": "todo(旧)"
+  "st.todoOld": "todo(旧)",
+  "st.loadFail": "設定の読み込みに失敗しました",
+  "st.retryBtn": "再試行"
 }
