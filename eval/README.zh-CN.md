@@ -66,10 +66,11 @@ node eval/replay_bench.mjs --max-sessions 4 --sweep
 构造包含硬约束、精确参数事实、词法召回、零词面重叠语义标签召回与未结事项的工程基准（叠加高压护栏消融），对照 `raw-full`、`official-compaction`、`cl-v2-full` 三臂：
 
 ```bash
-# 离线上下文信息与 Rubric 保真校验（零 API 成本）
-node eval/live_llm_eval.mjs --offline-oracle
+# 离线上下文信息与 Rubric 保真校验（预算对齐滚动摘要基线，零 API 成本）
+npm run eval:offline
+# 或：node eval/live_llm_eval.mjs --offline-oracle --suite extended
 
-# 接入任意 OpenAI 兼容端点跑真实 LLM 回答质量打分（同时兼容旧 CL_EVAL_* 变量名）
+# 接入任意 OpenAI 兼容端点跑真实 LLM 评分（同模型实时生成通用滚动摘要并计入 Token 税）
 RESIDO_EVAL_API_URL="https://<endpoint>/v1/chat/completions" \
 RESIDO_EVAL_API_KEY="<your-key>" \
 RESIDO_EVAL_MODEL="deepseek-chat" \
@@ -80,19 +81,31 @@ RESIDO_EVAL_MODEL="deepseek-chat" \
 
 ---
 
-## 3. 多阶段连续蒸馏抗漂移与总成本账本基准（`e2e_drift_eval.mjs`）
+## 3. 多阶段连续蒸馏抗漂移与多模型总成本账本基准（`e2e_drift_eval.mjs`）
 
-初始 SQLite 记忆库**完全为空（零手工预填）**，连续 3 个高噪声工程阶段真实调用同一模型，四臂公平对照 `raw-full`、`official-live-summary`、`cl-v2-full-rewrite` 与 `cl-v2-delta` 的累积漂移率（DR）、净总省 Token 与 10 题端到端问答通过率：
+初始 SQLite 记忆库**完全为空（零手工预填）**，支持 **3~15 阶段可配置**连续压缩/蒸馏与**多模型矩阵**（`--models m1,m2`），四臂公平对照 `raw-full`、`official-live-summary`、`cl-v2-full-rewrite` 与 `cl-v2-delta` 的累积漂移率（DR）、蒸馏 Token 税、净总省 Token、P50/P95 延迟与端到端问答通过率：
 
 ```bash
-# 离线 mock 冒烟运行
-node eval/e2e_drift_eval.mjs --offline-mock
+# 离线确定性 12 阶段基线（零 API 成本）
+npm run eval:drift -- --stages 12
 
-# 真网连续 3 阶段实测
+# 真网 12 阶段多模型矩阵实测
 RESIDO_EVAL_API_URL="https://<endpoint>/v1" \
 RESIDO_EVAL_API_KEY="<your-key>" \
-RESIDO_EVAL_MODEL="deepseek-v4-flash" \
-  node eval/e2e_drift_eval.mjs --live
+  node eval/e2e_drift_eval.mjs --live --stages 12 --models deepseek-chat,gpt-4.1-mini
 ```
 
-归档真网实测报告：[`e2e_drift_eval_2026-12-05T01-28-30.md`](./reports/e2e_drift_eval_2026-12-05T01-28-30.md)。
+最新确定性 12 阶段报告：[`e2e_drift_12stage_v0.6.md`](./reports/e2e_drift_12stage_v0.6.md)。归档 3 阶段真网报告：[`e2e_drift_eval_2026-12-05T01-28-30.md`](./reports/e2e_drift_eval_2026-12-05T01-28-30.md)。
+
+---
+
+## 4. Claude Code 插件与 DSH 宿主契约验证器
+
+```bash
+# @resido/claude 6 项隔离往返验证（可选 --live-cli 实测本机 claude CLI）
+npm run verify:claude
+node scripts/verify-claude-plugin.mjs --live-cli
+
+# DSH app.asar 10 组真实宿主契约校验（无 ASAR 时默认 SKIP，--strict 时失败退出 1）
+npm run verify:dsh -- --strict
+```

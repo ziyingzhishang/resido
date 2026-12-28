@@ -67,10 +67,11 @@ Reports are written to `eval/reports/replay_report_<timestamp>.{md,json}`. Curat
 Evaluates `raw-full`, `official-compaction`, and `cl-v2-full` on engineering tasks testing hard constraints, exact constants, lexical recall, zero-lexical-overlap semantic tag recall, and open workitems, plus high-pressure guardrail ablations:
 
 ```bash
-# Zero-API offline rubric & information-retention oracle
-node eval/live_llm_eval.mjs --offline-oracle
+# Zero-API offline rubric & information-retention oracle (budget-matched rolling compaction baseline)
+npm run eval:offline
+# or: node eval/live_llm_eval.mjs --offline-oracle --suite extended
 
-# Live scoring against any OpenAI-compatible endpoint (also accepts legacy CL_EVAL_* vars)
+# Live scoring against any OpenAI-compatible endpoint (same-model rolling summary baseline + token tax)
 RESIDO_EVAL_API_URL="https://<endpoint>/v1/chat/completions" \
 RESIDO_EVAL_API_KEY="<your-key>" \
 RESIDO_EVAL_MODEL="deepseek-chat" \
@@ -83,17 +84,29 @@ Curated live report: [`live_llm_eval_2026-12-04T15-06-59.md`](./reports/live_llm
 
 ## 3. Multi-Stage Continuous Distillation Drift Benchmark (`e2e_drift_eval.mjs`)
 
-Starts from a **completely empty SQLite database** (zero pre-seeded memories), runs 3 consecutive live compression/distillation stages on the same model, and measures compounding drift rate (`DR`), net total token savings, and final 10-question E2E QA accuracy across 4 arms (`raw-full`, `official-live-summary`, `cl-v2-full-rewrite`, `cl-v2-delta`):
+Starts from a **completely empty SQLite database** (zero pre-seeded memories), runs **3–15 configurable** consecutive compression/distillation stages across **one or more models** (`--models m1,m2`), and measures compounding drift rate (`DR`), distillation token tax, net total token savings, P50/P95 latency, and E2E QA accuracy across 4 arms (`raw-full`, `official-live-summary`, `cl-v2-full-rewrite`, `cl-v2-delta`):
 
 ```bash
-# Offline mock smoke run
-node eval/e2e_drift_eval.mjs --offline-mock
+# Offline deterministic 12-stage baseline (zero API cost)
+npm run eval:drift -- --stages 12
 
-# Live multi-stage drift benchmark
+# Live 12-stage multi-model matrix
 RESIDO_EVAL_API_URL="https://<endpoint>/v1" \
 RESIDO_EVAL_API_KEY="<your-key>" \
-RESIDO_EVAL_MODEL="deepseek-v4-flash" \
-  node eval/e2e_drift_eval.mjs --live
+  node eval/e2e_drift_eval.mjs --live --stages 12 --models deepseek-chat,gpt-4.1-mini
 ```
 
-Curated live report: [`e2e_drift_eval_2026-12-05T01-28-30.md`](./reports/e2e_drift_eval_2026-12-05T01-28-30.md).
+Latest deterministic 12-stage report: [`e2e_drift_12stage_v0.6.md`](./reports/e2e_drift_12stage_v0.6.md). Curated 3-stage live report: [`e2e_drift_eval_2026-12-05T01-28-30.md`](./reports/e2e_drift_eval_2026-12-05T01-28-30.md).
+
+---
+
+## 4. Claude Code Plugin & DSH Contract Verifiers
+
+```bash
+# Claude Code @resido/claude 6-check isolated roundtrip (+ optional --live-cli probe)
+npm run verify:claude
+node scripts/verify-claude-plugin.mjs --live-cli
+
+# DSH host app.asar 10-group contract verifier (skips cleanly if ASAR absent unless --strict)
+npm run verify:dsh -- --strict
+```

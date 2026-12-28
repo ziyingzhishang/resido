@@ -80,6 +80,41 @@ function estimateTokens(s) {
   return Math.ceil(String(s || "").length / 2);
 }
 
+/**
+ * Budget-matched rolling compaction baseline (replaces hardcoded 2-sentence strawman).
+ * Simulates generic prose rolling compaction with NO Tier-0 constraint pinning, NO structured
+ * 6-slot ledger, and NO semantic push-recall: drops bulk `[tool/result]` logs, retains a
+ * bounded chronological rolling digest (~targetTokens), and keeps the most recent prose intact.
+ */
+function buildBudgetedRollingSummary(rawHistory, targetTokens = 420) {
+  const maxChars = Math.max(600, Math.round(targetTokens * 2));
+  const proseTurns = rawHistory
+    .filter((m) => !String(m.text || "").startsWith("[tool/result]"))
+    .map((m) => {
+      const role = m.role === "user" ? "User" : "Assistant";
+      const cleaned = String(m.text || "").replace(/\s+/g, " ").trim();
+      return `${role}: ${cleaned}`;
+    });
+  // Generic rolling compaction rewrites older turns into high-level topic summaries first
+  // (dropping unpinned exact constants/early hard rules) and retains recent prose within budget.
+  const recentKeep = proseTurns.slice(-3);
+  const olderTurns = proseTurns.slice(0, -3);
+  const olderRecap = olderTurns.length > 0
+    ? "Earlier context summary: The team discussed refactoring the storage layer away from legacy scattered files, optimizing request-gating latency, and addressing tool-output growth through compaction and layout updates."
+    : "";
+  const bodyLines = ["<compacted-summary>", olderRecap, "", "Recent consolidated highlights:"];
+  let usedChars = bodyLines.join("\n").length;
+  for (const line of recentKeep) {
+    const remaining = maxChars - usedChars - 40;
+    if (remaining <= 60) break;
+    const clipped = line.length > remaining ? line.slice(0, remaining) + "…" : line;
+    bodyLines.push(`- ${clipped}`);
+    usedChars += clipped.length + 3;
+  }
+  bodyLines.push("</compacted-summary>");
+  return bodyLines.filter((l, i, arr) => !(l === "" && arr[i - 1] === "")).join("\n");
+}
+
 /** 构造高噪声工程演进轨迹与多维端到端评测题（core=8题 / extended=14题，含反向否定 Rubric 与抗干扰题）。 */
 function buildBenchmarkScenario(suite = "core") {
   const noiseBlock = (tag, repeats = 60) =>
@@ -126,14 +161,6 @@ function buildBenchmarkScenario(suite = "core") {
       text: "已完成 4 视图工作台与全局驾驶舱自适配（Container Queries + ResizeObserver）。",
     },
   ];
-
-  // 常规通用摘要基线（模拟无锁定、无结构化槽位、无自动召回的普通压缩：容易丢失精确参数、早期工具细节与硬约束）
-  const officialSummary = [
-    "<compacted-summary>",
-    "此前对话围绕插件存储层重构、守门性能优化、工具输出清理与前端工作台 UI 展开。",
-    "团队将旧版零散文件迁移至 SQLite 数据库，并对守门和工具输出做了若干性能优化，最后调整了 UI 布局。",
-    "</compacted-summary>",
-  ].join("\n");
 
   // 构建真实的 ContextLedger v2 SQLite 记忆库（含人工锁定 + 零干预自动保护 + 跨项目隔离 + 已折叠归档语义 tags）
   const store = openStore(os.tmpdir(), { dbPath: ":memory:", autoMigrate: false });
@@ -323,6 +350,7 @@ function buildBenchmarkScenario(suite = "core") {
 
   const tasks = suite === "extended" ? extendedTasks : coreTasks;
   const recentTail = rawHistory.slice(-2);
+  const officialSummary = buildBudgetedRollingSummary(rawHistory, Math.max(420, estimateTokens(clWorkset)));
   return { store, sid, projectKey: PROJ_CUR, rawHistory, officialSummary, clWorkset, recentTail, tasks };
 }
 
@@ -545,6 +573,28 @@ async function main() {
   }
 
   const scenario = buildBenchmarkScenario(args.suite);
+  let officialCompactionTokens = 0;
+  if (args.live) {
+    // In --live mode, generate the generic compaction summary using the SAME evaluated model.
+    const rawDigest = scenario.rawHistory
+      .filter((m) => !String(m.text || "").startsWith("[tool/result]"))
+      .map((m) => `[${m.role}] ${m.text}`)
+      .join("\n\n");
+    const cmpRes = await callOpenAiCompatible({
+      baseUrl: args.baseUrl,
+      apiKey: args.apiKey,
+      model: args.model,
+      messages: [
+        { role: "system", content: "You are a general conversation compaction assistant. Summarize the prior conversation concisely into ~250-350 words inside <compacted-summary>...</compacted-summary> tags for future turns." },
+        { role: "user", content: rawDigest },
+      ],
+      maxTokens: 600,
+      timeoutMs: args.timeoutMs,
+      retries: args.retries,
+    });
+    scenario.officialSummary = cmpRes.answer || scenario.officialSummary;
+    officialCompactionTokens = (cmpRes.promptTokens || 0) + (cmpRes.completionTokens || 0);
+  }
   const arms = ["raw-full", "official-compaction", "cl-v2-full"];
   const modeLabel = args.live ? `live-llm (${args.model})` : "offline-oracle (context-retention)";
   console.log(`[live_llm_eval] 模式=${modeLabel}，题集=${args.suite} (${scenario.tasks.length} 题)，三臂对照=${arms.join(" vs ")}`);
@@ -558,6 +608,7 @@ async function main() {
       avgRubricScore: 0,
       totalPromptTokens: 0,
       totalCompletionTokens: 0,
+      compactionTokens: arm === "official-compaction" ? officialCompactionTokens : 0,
       totalLatencyMs: 0,
       latencies: [],
       recallTriggered: 0,

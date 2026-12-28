@@ -451,7 +451,8 @@ export function formatRecallBlock(items) {
     const slotTag = SLOT_ZH[it.slot] || it.slot || "记忆";
     const originTag = it.scope === "global" ? "全局共享"
       : it.scope === "project" ? "项目共享"
-      : (it.status === "resolved" ? "已解决历史" : "已折叠历史");
+      : (it.status === "resolved" ? "已解决历史"
+        : (it.status === "active" ? "溢出活跃记忆" : "已折叠历史"));
     const seqTag = Array.isArray(it.sourceSeqs) && it.sourceSeqs.length
       ? ("·seq=" + it.sourceSeqs.slice(0, 3).join(",")) : "";
     lines.push(`- [${slotTag}·${originTag}${seqTag}] ${it.content}`);
@@ -506,6 +507,11 @@ export function evaluatePushRecall({ store, session, sessionId, cue, config, foc
     return activeTextsCache;
   };
 
+  const hasSurface = Boolean(
+    session && session.surface && Array.isArray(session.surface.nodes)
+    && session.surface.nodes.length > 0 && typeof session.eventAt === "function"
+  );
+
   const runPass = (passCue, passMode) => {
     const passTok = extractCueTokens(passCue);
     const minLen = passMode === "direct" ? 6 : 4;
@@ -515,7 +521,13 @@ export function evaluatePushRecall({ store, session, sessionId, cue, config, foc
     if (passMode !== "direct" && passTok.identifiers.size === 0) {
       return { injected: false, channel: passMode, skipReason: "no-strong-anchor", candidateCount: 0, items: [], recallText: "", injectedTokens: 0 };
     }
-    const candidates = store.searchRecallPool(passCue, { sessionId: sid, projectKey: sessCwd, terms: passTok.searchTerms, limit: 64 });
+    const candidates = store.searchRecallPool(passCue, {
+      sessionId: sid,
+      projectKey: sessCwd,
+      terms: passTok.searchTerms,
+      includeActiveSession: hasSurface,
+      limit: 64,
+    });
     if (!candidates.length) {
       return { injected: false, channel: passMode, skipReason: "empty-pool", candidateCount: 0, items: [], recallText: "", injectedTokens: 0 };
     }
@@ -564,6 +576,10 @@ export function evaluatePushRecall({ store, session, sessionId, cue, config, foc
 
     for (let i = 0; i < inspectLimit && picked.length < maxItems; i += 1) {
       const { m, sc, finalScore } = scoredRaw[i];
+      if (m.scope === "session" && m.status === "active" && !surfaceLower.length) {
+        deduped += 1;
+        continue;
+      }
       if (m.status !== "active" && activeTexts.some((at) => memorySimilarity(at, m.content).nearDup)) {
         deduped += 1;
         continue;

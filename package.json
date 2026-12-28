@@ -34,8 +34,10 @@
     "test:mcp": "node packages/mcp/tests/smoke_mcp.mjs",
     "pack:verify": "node scripts/verify-tarballs.mjs",
     "verify:dsh": "node scripts/verify-dsh-contracts.mjs",
+    "verify:claude": "node scripts/verify-claude-plugin.mjs",
     "mcp": "node packages/mcp/bin/resido-mcp.mjs",
     "eval:offline": "node eval/live_llm_eval.mjs --offline-oracle",
+    "eval:drift": "node eval/e2e_drift_eval.mjs --offline-mock",
     "bench:public": "node eval/public_bench.mjs",
     "bench:longmem": "node eval/longmem_bench.mjs --offline-oracle"
   }

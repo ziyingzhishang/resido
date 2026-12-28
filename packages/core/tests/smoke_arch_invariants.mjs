@@ -26,6 +26,7 @@ import { readLlmDistillConfig } from "../src/llm_distill.js";
 import { readTriggerConfig, writeTriggerConfig } from "../src/snr.js";
 import { readPrunerConfig, writePrunerConfig } from "../src/pruner.js";
 import { readRecallConfig, writeRecallConfig, evaluatePushRecall } from "../src/recall.js";
+import { renderWorkingSet } from "../src/workset.js";
 import { openStore } from "../src/store.js";
 import {
   DISTILL_PROVIDER,
@@ -427,6 +428,72 @@ try {
     } finally {
       try { st.close(); } catch (_err) { void _err; }
       fs.rmSync(w7Dir, { recursive: true, force: true });
+    }
+  });
+
+  // 8. W9: Active-session overflow decisions remain recallable when surface dedupe is available
+  check("W9: active overflow decisions dropped by workset cap are recallable only when surface is present", () => {
+    const w9Dir = fs.mkdtempSync(path.join(os.tmpdir(), "resido-w9-overflow-"));
+    const st = openStore(w9Dir, { dataRoot: w9Dir, bypassSingleton: true });
+    try {
+      const sid = "sess-w9-overflow";
+      const baseTs = Date.now() - 10000;
+      const oldDrop = st.createMemory({
+        sessionId: sid, scope: "session", slot: "decision",
+        content: "Phase 2 overflow_policy_alpha defaults RESIDO_LEGACY_CONFIG_MIRROR=0 and archives to .legacy-config-backup/.",
+        origin: "llm",
+      });
+      // Force oldest updated_at so renderWorkingSet (DEFAULT_SLOT_CAPS.decision = 5) drops it
+      const rawDb = new DatabaseSync(st.dbPath);
+      try {
+        rawDb.prepare("UPDATE memories SET updated_at = ? WHERE id = ?").run(baseTs - 5000, oldDrop.id);
+      } finally {
+        rawDb.close();
+      }
+      for (let i = 1; i <= 7; i += 1) {
+        const m = st.createMemory({
+          sessionId: sid, scope: "session", slot: "decision",
+          content: `Recent decision #${i}: service_knob_${i} stays configured at value_${i}00.`,
+          origin: "llm",
+        });
+        const rdb = new DatabaseSync(st.dbPath);
+        try {
+          rdb.prepare("UPDATE memories SET updated_at = ? WHERE id = ?").run(baseTs + i * 100, m.id);
+        } finally {
+          rdb.close();
+        }
+      }
+      const active = st.listMemories({ sessionId: sid, status: "active", limit: 50 });
+      const wsText = renderWorkingSet({ memories: active }).text;
+      assert.equal(wsText.includes("overflow_policy_alpha"), false, "oldest decision beyond cap=5 must be omitted from workset");
+      assert.equal(wsText.includes("service_knob_7"), true, "newest decision must stay in workset");
+
+      const withSurface = {
+        id: sid,
+        surface: { nodes: [1] },
+        eventAt: () => ({ type: "user/message", data: { content: wsText } }),
+      };
+      const hitDropped = evaluatePushRecall({
+        store: st, session: withSurface, sessionId: sid,
+        cue: "What does overflow_policy_alpha set RESIDO_LEGACY_CONFIG_MIRROR to?",
+      });
+      assert.equal(hitDropped.injected, true, "dropped active decision must be recalled when surface is present");
+      assert.ok(hitDropped.items.some((it) => it.id === oldDrop.id));
+
+      const skipRendered = evaluatePushRecall({
+        store: st, session: withSurface, sessionId: sid,
+        cue: "What is service_knob_7 configured to?",
+      });
+      assert.equal(skipRendered.injected, false, "already-rendered active decision must NOT be re-injected");
+
+      const noSurface = evaluatePushRecall({
+        store: st, session: { id: sid }, sessionId: sid,
+        cue: "What does overflow_policy_alpha set RESIDO_LEGACY_CONFIG_MIRROR to?",
+      });
+      assert.equal(noSurface.injected, false, "no-surface hosts (e.g. Claude hooks) must not recall active session rows");
+    } finally {
+      try { st.close(); } catch (_err) { void _err; }
+      fs.rmSync(w9Dir, { recursive: true, force: true });
     }
   });
 
