@@ -29,6 +29,21 @@ export function createDistillPipeline(deps) {
     estimateTokens, watermarkLine, writeStatus, audit, scheduleDeferred, log,
   } = deps;
 
+  const subTurnPreStats = { hits: 0, misses: 0, lastMissReason: null };
+  const diagnoseSubTurnMiss = (rec, targetShadow, curMemVersion, targetNoise) => {
+    if (!rec) return "no-cache";
+    if (rec.startSeq !== targetShadow.startSeq) return "start-seq-mismatch";
+    if (curMemVersion != null && rec.memVersion != null && rec.memVersion !== curMemVersion) return "mem-version-changed";
+    if (rec.createdAt && (Date.now() - rec.createdAt) >= 10 * 60 * 1000) return "ttl-expired";
+    const endPos = Array.isArray(targetShadow.shadowedSeqs) ? targetShadow.shadowedSeqs.indexOf(rec.endSeq) : -1;
+    if (endPos < 1) return "end-seq-not-in-span";
+    const snapped = targetShadow.shadowedSeqs.slice(0, endPos + 1);
+    const seqRatio = snapped.length / Math.max(1, targetShadow.shadowedSeqs.length);
+    const noiseRatio = (targetNoise > 0 && rec.noiseTokens > 0) ? (rec.noiseTokens / targetNoise) : 0;
+    if (seqRatio < 0.5 && noiseRatio < 0.55) return "low-coverage";
+    return "unbalanced";
+  };
+
   async function refreshPipeline(session, snap, triggerBasis, deadline = null, abortSignal = null, extraOpts = {}) {
     const t0 = Date.now();
     const sid = sessionIdOf(session);
@@ -153,7 +168,7 @@ export function createDistillPipeline(deps) {
         const targetNoise = (snap && snap.snr && Number(snap.snr.noiseTokens)) || 0;
         const inflightSub = subTurnPreInflight.get(sid);
         if (inflightSub && matchSubTurnPre(inflightSub, shadow, eventAt, curMemVersion, targetNoise)) {
-          try { await inflightSub.promise; } catch { /* 预蒸馏异常回退现算 */ }
+          try { await inflightSub.promise; } catch (_err) { void _err; }
         }
         const cachedSub = subTurnPreCache.get(sid);
         const matchedSub = cachedSub ? matchSubTurnPre(cachedSub, shadow, eventAt, curMemVersion, targetNoise) : null;
@@ -162,6 +177,12 @@ export function createDistillPipeline(deps) {
           shadow = matchedSub.shadow;
           preSnappedDr = matchedSub.dr;
           preDistillHit = true;
+          subTurnPreStats.hits += 1;
+          writeStatus(bridgeDir, { subTurnPreStats: { ...subTurnPreStats } });
+        } else {
+          subTurnPreStats.misses += 1;
+          subTurnPreStats.lastMissReason = diagnoseSubTurnMiss(cachedSub || inflightSub, shadow, curMemVersion, targetNoise);
+          writeStatus(bridgeDir, { subTurnPreStats: { ...subTurnPreStats } });
         }
       }
 

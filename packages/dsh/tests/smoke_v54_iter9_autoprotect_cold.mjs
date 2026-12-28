@@ -49,40 +49,55 @@ console.log("\n[1] Schema v6 自动保护与跨轮自动晋升 scope=project");
   ok(looksLikeHardConstraint("今天天气不错") === false, "普通陈述不误判为硬约束");
 
   const sid = "session-iter9-auto";
-  // 第 1 次蒸馏：1 条硬约束 + 1 条普通决策 + 1 条临时进度
+  // 第 1 次蒸馏：1 条硬约束 + 1 条普通决策 + 1 条硬约束决策 + 1 条临时进度
   store.applyDistilledSlots(sid, {
     constraints: ["严禁直接修改用户原始会话日志文件"],
-    decisions: ["统一采用 WAL 模式并开启自动 checkpoint"],
+    decisions: [
+      "统一采用 WAL 模式并开启自动 checkpoint",
+      "架构决策：严禁在生产主线程调用同步 IO",
+    ],
     progress: ["完成第一阶段验证"],
   });
   let mems = store.listMemories({ sessionId: sid, status: "active", includeShared: true });
   const c1 = mems.find((m) => m.slot === "constraint");
-  const d1 = mems.find((m) => m.slot === "decision");
+  const d1 = mems.find((m) => m.slot === "decision" && m.content.includes("WAL 模式"));
+  const dh1 = mems.find((m) => m.slot === "decision" && m.content.includes("同步 IO"));
   const p1 = mems.find((m) => m.slot === "progress");
   ok(c1 && c1.autoProtected === true && c1.survivalCount === 1 && c1.scope === "session",
     `第 1 轮：硬约束即时获得 autoProtected=true (survival=${c1 && c1.survivalCount}, scope=${c1 && c1.scope})`);
   ok(d1 && d1.autoProtected === false && d1.survivalCount === 1,
     `第 1 轮：普通决策暂未自动保护 (autoProtected=${d1 && d1.autoProtected}, survival=${d1 && d1.survivalCount})`);
+  ok(dh1 && dh1.autoProtected === false && dh1.survivalCount === 1,
+    `第 1 轮：硬约束决策暂未自动保护 (autoProtected=${dh1 && dh1.autoProtected})`);
   ok(p1 && p1.autoProtected === false, "第 1 轮：临时进度不自动保护");
 
-  // 第 2 次蒸馏：硬约束与决策持续存活 → 决策在第 2 轮晋升 autoProtected=true
+  // 第 2 次蒸馏：W7-01 收敛——普通决策不再仅凭存活 2 轮就进 Tier-0b；含硬约束语义的决策正常自动保护
   store.applyDistilledSlots(sid, {
     constraints: ["严禁直接修改用户原始会话日志文件"],
-    decisions: ["统一采用 WAL 模式并开启自动 checkpoint"],
+    decisions: [
+      "统一采用 WAL 模式并开启自动 checkpoint",
+      "架构决策：严禁在生产主线程调用同步 IO",
+    ],
     progress: ["完成第二阶段测试"],
   });
   mems = store.listMemories({ sessionId: sid, status: "active", includeShared: true });
   const c2 = mems.find((m) => m.slot === "constraint");
-  const d2 = mems.find((m) => m.slot === "decision");
+  const d2 = mems.find((m) => m.slot === "decision" && m.content.includes("WAL 模式"));
+  const dh2 = mems.find((m) => m.slot === "decision" && m.content.includes("同步 IO"));
   ok(c2 && c2.survivalCount === 2 && c2.autoProtected === true && c2.scope === "session",
     `第 2 轮：硬约束 survivalCount=2 保持 autoProtected=true`);
-  ok(d2 && d2.survivalCount === 2 && d2.autoProtected === true,
-    `第 2 轮：普通决策跨 2 轮存活后自动晋升 autoProtected=true (survival=${d2 && d2.survivalCount})`);
+  ok(d2 && d2.survivalCount === 2 && d2.autoProtected === false,
+    `第 2 轮（W7-01）：普通决策不再膨胀进入 Tier-0b (survival=${d2 && d2.survivalCount}, autoProtected=${d2 && d2.autoProtected})`);
+  ok(dh2 && dh2.survivalCount === 2 && dh2.autoProtected === true,
+    `第 2 轮（W7-01）：含硬约束语义的决策正常晋升 autoProtected=true`);
 
   // 第 3 次蒸馏：硬约束跨 3 轮存活 → 自动晋升 scope='project' 跨会话共享
   const res3 = store.applyDistilledSlots(sid, {
     constraints: ["严禁直接修改用户原始会话日志文件"],
-    decisions: ["统一采用 WAL 模式并开启自动 checkpoint"],
+    decisions: [
+      "统一采用 WAL 模式并开启自动 checkpoint",
+      "架构决策：严禁在生产主线程调用同步 IO",
+    ],
     progress: ["进入第三阶段"],
   });
   mems = store.listMemories({ sessionId: sid, status: "active", includeShared: true });

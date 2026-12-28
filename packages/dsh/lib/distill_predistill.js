@@ -28,33 +28,49 @@ export function createPreDistiller(deps) {
     if (curMemVersion != null && rec.memVersion != null && rec.memVersion !== curMemVersion) return false;
     return true;
   }
-  /** v0.5 Iter 1：检验 sub-turn 预蒸馏前缀缓存是否仍是当前 targetShadow 的合法平衡前缀（零信息丢失、零破配对）。 */
-  function matchSubTurnPre(rec, targetShadow, eventAt, curMemVersion = null, targetNoiseTokens = 0) {
-    if (!rec || !targetShadow || !targetShadow.subTurn || !Array.isArray(targetShadow.shadowedSeqs)) return null;
-    if (rec.startSeq !== targetShadow.startSeq) return null;
-    if (curMemVersion != null && rec.memVersion != null && rec.memVersion !== curMemVersion) return null;
-    if (rec.createdAt && (Date.now() - rec.createdAt) >= SUBTURN_PRE_TTL_MS) return null;
+const SUBTURN_COOLDOWN_TAIL_PREHEAT_SEC = 25;
+
+  /** W7-02: 诊断 sub-turn 预蒸馏前缀缓存匹配结果（返回 { matched, reason }）。 */
+  function diagnoseSubTurnPreMatch(rec, targetShadow, eventAt, curMemVersion = null, targetNoiseTokens = 0) {
+    if (!rec) return { matched: null, reason: "no-cache" };
+    if (!targetShadow || !targetShadow.subTurn || !Array.isArray(targetShadow.shadowedSeqs)) {
+      return { matched: null, reason: "not-subturn" };
+    }
+    if (rec.startSeq !== targetShadow.startSeq) return { matched: null, reason: "start-seq-mismatch" };
+    if (curMemVersion != null && rec.memVersion != null && rec.memVersion !== curMemVersion) {
+      return { matched: null, reason: "mem-version-changed" };
+    }
+    if (rec.createdAt && (Date.now() - rec.createdAt) >= SUBTURN_PRE_TTL_MS) {
+      return { matched: null, reason: "ttl-expired" };
+    }
     const endPos = targetShadow.shadowedSeqs.indexOf(rec.endSeq);
-    if (endPos < 1) return null;
+    if (endPos < 1) return { matched: null, reason: "end-seq-not-in-span" };
     const snappedSeqs = targetShadow.shadowedSeqs.slice(0, endPos + 1);
     // 严格核验切口 tool-call 配对余额 === 0（防止 pruner 替换节点后引入悬挂调用）
     let bal = 0;
     for (const sq of snappedSeqs) bal += eventDelta(eventAt(sq));
-    if (bal !== 0) return null;
+    if (bal !== 0) return { matched: null, reason: "unbalanced" };
     // 覆盖率底线：至少覆盖当前可折叠区 50% 节点或 55% 噪声，避免复用过小陈旧前缀
     const seqRatio = snappedSeqs.length / Math.max(1, targetShadow.shadowedSeqs.length);
     const noiseRatio = (targetNoiseTokens > 0 && rec.noiseTokens > 0) ? (rec.noiseTokens / targetNoiseTokens) : 0;
-    if (seqRatio < 0.5 && noiseRatio < 0.55) return null;
+    if (seqRatio < 0.5 && noiseRatio < 0.55) return { matched: null, reason: "low-coverage" };
     return {
-      shadow: {
-        ...targetShadow,
-        startSeq: snappedSeqs[0],
-        endSeq: snappedSeqs[snappedSeqs.length - 1],
-        shadowedSeqs: snappedSeqs,
-        endIdx: Number.isInteger(targetShadow.startIdx) ? (targetShadow.startIdx + snappedSeqs.length - 1) : targetShadow.endIdx,
+      matched: {
+        shadow: {
+          ...targetShadow,
+          startSeq: snappedSeqs[0],
+          endSeq: snappedSeqs[snappedSeqs.length - 1],
+          shadowedSeqs: snappedSeqs,
+          endIdx: Number.isInteger(targetShadow.startIdx) ? (targetShadow.startIdx + snappedSeqs.length - 1) : targetShadow.endIdx,
+        },
+        dr: rec.dr || null,
       },
-      dr: rec.dr || null,
+      reason: null,
     };
+  }
+  /** v0.5 Iter 1：检验 sub-turn 预蒸馏前缀缓存是否仍是当前 targetShadow 的合法平衡前缀（零信息丢失、零破配对）。 */
+  function matchSubTurnPre(rec, targetShadow, eventAt, curMemVersion = null, targetNoiseTokens = 0) {
+    return diagnoseSubTurnPreMatch(rec, targetShadow, eventAt, curMemVersion, targetNoiseTokens).matched;
   }
 
   async function maybePreDistill(session) {
@@ -247,8 +263,12 @@ export function createPreDistiller(deps) {
       const earlyStep = Math.max(3, Math.min(trigCfg.subTurnMinStep, Number(trigCfg.subTurnEarlyStep) || 6));
       if (!Number.isFinite(step) || step < earlyStep) return { started: false, reason: "below-min-step" };
       const lastSubAt = lastSubTurnAtBySid.get(sid) || 0;
-      if (trigCfg.subTurnCooldownSec > 0 && lastSubAt > 0 && ((Date.now() - lastSubAt) / 1000) < trigCfg.subTurnCooldownSec) {
-        return { started: false, reason: "subturn-cooldown" };
+      if (trigCfg.subTurnCooldownSec > 0 && lastSubAt > 0) {
+        const elapsedSec = (Date.now() - lastSubAt) / 1000;
+        const remainingSec = trigCfg.subTurnCooldownSec - elapsedSec;
+        if (remainingSec > SUBTURN_COOLDOWN_TAIL_PREHEAT_SEC) {
+          return { started: false, reason: "subturn-cooldown" };
+        }
       }
       const sp = sessionFileFn(sid);
       if (sp) {
@@ -272,8 +292,8 @@ export function createPreDistiller(deps) {
       }
       const preMetrics = measureSpanSnr(preShadow.shadowedSeqs, eventAt);
       const elasticScale = computeWindowElasticScale(snap0.pressure && snap0.pressure.contextWindow, trigCfg);
-      const preNoiseMin = Math.round(trigCfg.subTurnNoiseTokens * elasticScale * 0.68);
-      const preVolMin = Math.round(trigCfg.subTurnHardFoldTokens * elasticScale * 0.72);
+      const preNoiseMin = Math.round(trigCfg.subTurnNoiseTokens * elasticScale * 0.55);
+      const preVolMin = Math.round(trigCfg.subTurnHardFoldTokens * elasticScale * 0.58);
       const noiseWarm = preMetrics.snr < Math.max(trigCfg.snrThreshold, 0.45) && preMetrics.noiseTokens >= preNoiseMin;
       const volWarm = preMetrics.newFoldTokens >= preVolMin;
       if (!noiseWarm && !volWarm) {
@@ -403,8 +423,8 @@ export function createPreDistiller(deps) {
         lastSubTurnAt: lastSubTurnAtBySid.get(sid) || 0,
       });
       if (!ev.shouldTrigger || !ev.shadow) {
-        // v0.5 Iter 1：未达正式分段线时（排除 KV 延迟态，避免白跑 35s LLM 预蒸馏），顺手检查是否进入预热区
-        if (trigCfg.preDistillEnabled && (ev.reason === "subturn-healthy" || ev.reason === "below-min-step")) {
+        // v0.5 Iter 1 + W7-02：未达正式分段线时（含冷却尾窗 ≤25s，排除 KV 延迟态），静默触发后台预蒸馏
+        if (trigCfg.preDistillEnabled && (ev.reason === "subturn-healthy" || ev.reason === "below-min-step" || ev.reason === "subturn-cooldown")) {
           maybeSubTurnPreDistill(session, { step, nodes, eventAt, trigCfg, snap0 });
         }
         return { triggered: false, reason: ev.reason || "subturn-healthy" };
@@ -447,5 +467,5 @@ export function createPreDistiller(deps) {
    *  轻扫其历史事件流（历次真人 user/message + 历次 compaction/summary + 当前表面关键对话），
    *  后台只读提炼结构化记忆写入 SQLite（origin='adopted'），绝不立刻强改 session.surface（保 KV Cache、零扰动）。 */
 
-  return { spanMatchesPre, matchSubTurnPre, maybePreDistill, maybeSubTurnPreDistill, maybeSubTurnRefresh };
+  return { spanMatchesPre, matchSubTurnPre, diagnoseSubTurnPreMatch, maybePreDistill, maybeSubTurnPreDistill, maybeSubTurnRefresh };
 }

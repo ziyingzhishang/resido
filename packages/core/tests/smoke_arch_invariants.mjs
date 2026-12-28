@@ -8,6 +8,7 @@
  *   5. MustKeepProvider inversion overriding default DSH filesystem reader cleanly.
  */
 import assert from "node:assert/strict";
+import { DatabaseSync } from "node:sqlite";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -24,7 +25,8 @@ import {
 import { readLlmDistillConfig } from "../src/llm_distill.js";
 import { readTriggerConfig, writeTriggerConfig } from "../src/snr.js";
 import { readPrunerConfig, writePrunerConfig } from "../src/pruner.js";
-import { readRecallConfig, writeRecallConfig } from "../src/recall.js";
+import { readRecallConfig, writeRecallConfig, evaluatePushRecall } from "../src/recall.js";
+import { openStore } from "../src/store.js";
 import {
   DISTILL_PROVIDER,
   buildCheckpointMessage,
@@ -297,6 +299,113 @@ try {
       assert.equal(resolver.readRecentSettledTasks({ sessionId: "sess-xyz" }).text, "- [MOCK-1|done]");
     } finally {
       setDefaultMustKeepProvider(prev);
+    }
+  });
+
+  // 6. W7-01: Tier-0b auto_protected convergence, soft cap (8), and explicit retire on legacy decision
+  check("W7-01: ordinary decisions stay unprotected; hard constraints auto-protect; soft cap=8; retire works", () => {
+    const w7Dir = fs.mkdtempSync(path.join(os.tmpdir(), "resido-w701-"));
+    const st = openStore(w7Dir, { dataRoot: w7Dir, bypassSingleton: true });
+    try {
+      const sid = "sess-w701";
+      // Ordinary decision survives 2 rounds -> stays autoProtected=false
+      st.applyDistilledSlots(sid, { decisions: ["采用模块化目录拆分方案"] });
+      st.applyDistilledSlots(sid, { decisions: ["采用模块化目录拆分方案"] });
+      const dOrd = st.listMemories({ sessionId: sid, status: "active" }).find((m) => m.slot === "decision");
+      assert.equal(dOrd.survivalCount, 2);
+      assert.equal(dOrd.autoProtected, false, "ordinary decision must NOT auto-promote after 2 rounds");
+
+      // Hard-constraint decision survives 2 rounds -> autoProtected=true
+      st.applyDistilledSlots(sid, {
+        decisions: ["采用模块化目录拆分方案", "核心原则：严禁跳过 schema 校验"],
+      });
+      st.applyDistilledSlots(sid, {
+        decisions: ["采用模块化目录拆分方案", "核心原则：严禁跳过 schema 校验"],
+      });
+      const dHard = st.listMemories({ sessionId: sid, status: "active" }).find((m) => m.content.includes("严禁跳过 schema"));
+      assert.equal(dHard.autoProtected, true, "hard-constraint decision must auto-promote after 2 rounds");
+
+      // Explicit retire removes legacy autoProtected decision, while constraint & user_locked stay safe
+      const lockedC = st.createMemory({
+        sessionId: sid, scope: "session", slot: "constraint", content: "必须保留用户锁定红线", userLocked: true, origin: "user",
+      });
+      st.applyDistilledSlots(sid, {
+        decisions: [],
+        retirements: [{ id: dHard.id, reason: "superseded" }, { id: lockedC.id, reason: "should-ignore" }],
+      }, { archiveMissing: false, applyReplacements: true });
+      assert.equal(st.getMemory(dHard.id).status, "archived", "legacy autoProtected decision must be retirable");
+      assert.equal(st.getMemory(lockedC.id).status, "active", "user_locked must never be retired");
+
+      // Soft cap = 8 non-locked autoProtected items per session (constraints prioritized, overflow demoted not deleted)
+      const capSid = "sess-w701-cap";
+      const capLocked = st.createMemory({
+        sessionId: capSid, scope: "session", slot: "constraint", content: "永久锁定测试项", userLocked: true, origin: "user",
+      });
+      const cList = Array.from({ length: 6 }, (_, i) => `约束_${i}：严禁违反红线规则编号${i}`);
+      const dList = Array.from({ length: 5 }, (_, i) => `决策_${i}：严禁绕过网关校验编号${i}`);
+      st.applyDistilledSlots(capSid, { constraints: cList, decisions: dList });
+      st.applyDistilledSlots(capSid, { constraints: cList, decisions: dList });
+      const activeCap = st.listMemories({ sessionId: capSid, status: "active", includeShared: false });
+      const nonLockedAp = activeCap.filter((m) => !m.userLocked && m.autoProtected);
+      assert.equal(nonLockedAp.length, 8, `expected soft cap=8 non-locked autoProtected, got ${nonLockedAp.length}`);
+      assert.equal(nonLockedAp.filter((m) => m.slot === "constraint").length, 6, "all 6 constraints must beat decisions");
+      assert.equal(activeCap.length, 12, "demoted items must stay status=active (never deleted)");
+      assert.equal(st.getMemory(capLocked.id).userLocked, true);
+    } finally {
+      try { st.close(); } catch (_err) { void _err; }
+      fs.rmSync(w7Dir, { recursive: true, force: true });
+    }
+  });
+
+  // 7. W7-03: 10,000-row recall scale, superseded suppression & latency check
+  check("W7-03: 10,000-row recall pool stays fast and suppresses superseded memories", () => {
+    const w7Dir = fs.mkdtempSync(path.join(os.tmpdir(), "resido-w703-"));
+    const st = openStore(w7Dir, { dataRoot: w7Dir, bypassSingleton: true });
+    try {
+      const targetSid = "sess-scale-target";
+      const oldMem = st.createMemory({
+        sessionId: targetSid, scope: "session", slot: "constraint", content: "旧规则：使用 legacy_token_alpha 连接缓存服务", origin: "llm",
+      });
+      st.supersedeMemory(oldMem.id, { content: "新规则：使用 modern_token_beta 连接缓存服务", sessionId: targetSid });
+      st.updateMemory(oldMem.id, { status: "archived" });
+      const hitMem = st.createMemory({
+        sessionId: targetSid, scope: "session", slot: "decision", content: "生产部署统一启用 zero_downtime_canary 灰度发布策略", origin: "llm",
+      });
+      st.updateMemory(hitMem.id, { status: "archived" });
+
+      // Bulk-insert 9,000 archived + 1,000 active noise rows via a direct SQLite handle
+      const rawDb = new DatabaseSync(st.dbPath);
+      try {
+        rawDb.exec("BEGIN");
+        const ins = rawDb.prepare(
+          `INSERT INTO memories (id, session_id, scope, slot, content, tags, status, user_locked, auto_protected, survival_count, origin, source_seqs, created_at, updated_at)
+           VALUES (?, ?, 'session', 'progress', ?, '', ?, 0, 0, 1, 'llm', '[]', ?, ?)`
+        );
+        const baseTs = Date.now() - 1000000;
+        for (let i = 0; i < 10000; i += 1) {
+          const status = i < 9000 ? "archived" : "active";
+          ins.run(`noise_${i}`, i % 20 === 0 ? targetSid : `sess_other_${i % 50}`, `背景扫描条目 #${i} 记录模块状态完成`, status, baseTs + i, baseTs + i);
+        }
+        rawDb.exec("COMMIT");
+      } finally {
+        rawDb.close();
+      }
+
+      // Warm once
+      evaluatePushRecall({ store: st, sessionId: targetSid, cue: "请问生产部署 zero_downtime_canary 策略是什么？" });
+      const t0 = performance.now();
+      const res = evaluatePushRecall({ store: st, sessionId: targetSid, cue: "请问生产部署 zero_downtime_canary 策略是什么？" });
+      const dtMs = Number((performance.now() - t0).toFixed(2));
+      assert.equal(res.injected, true, "must recall target archived memory out of 10k rows");
+      assert.ok(res.items.some((it) => it.content.includes("zero_downtime_canary")));
+      assert.ok(dtMs < 15, `10k-row recall too slow: ${dtMs}ms`);
+
+      const supPool = st.searchRecallPool("legacy_token_alpha", { sessionId: targetSid, terms: ["legacy_token_alpha"] });
+      assert.equal(supPool.some((m) => m.id === oldMem.id), false, "superseded memory must stay suppressed");
+      console.log(`    (10k-row warm recall: ${dtMs}ms)`);
+    } finally {
+      try { st.close(); } catch (_err) { void _err; }
+      fs.rmSync(w7Dir, { recursive: true, force: true });
     }
   });
 

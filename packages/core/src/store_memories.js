@@ -12,6 +12,8 @@ export function createStoreMemories(ctx) {
     logCuration, bumpWriteSeq, VALID_SLOTS, VALID_SCOPES, VALID_STATUSES, DEFAULT_RETENTION_CONFIG,
   } = ctx;
 
+  const MAX_SESSION_AUTOPROTECTED = 8;
+
   function getMemory(id) {
     const r = db.prepare("SELECT * FROM memories WHERE id = ?").get(String(id || ""));
     return hydrateMemory(r);
@@ -302,7 +304,7 @@ export function createStoreMemories(ctx) {
     if (tokens.length) {
       const ftsQuery = tokens.map((t) => `"${t}"`).join(" OR ");
       try {
-        const sql = `SELECT m.* FROM memories_fts f JOIN memories m ON m.rowid = f.rowid
+        const sql = `SELECT m.* FROM memories_fts f CROSS JOIN memories m ON m.rowid = f.rowid
                      WHERE memories_fts MATCH ? AND m.status = 'active' ${scopeClause}
                      ORDER BY bm25(memories_fts) LIMIT ?`;
         const rows = db.prepare(sql).all(ftsQuery, ...scopeParams, lim);
@@ -617,8 +619,9 @@ export function createStoreMemories(ctx) {
           const mergedTags = serializeTags(mergeTags(exist.tags, it.tags));
           const nextSurv = bumpSurvival ? ((exist.survivalCount || 1) + 1) : (exist.survivalCount || 1);
           const canAutoProt = !isEphemeralTurnDirective(exist.content);
-          const nextAutoProt = (exist.autoProtected || (canAutoProt && bumpSurvival && (exist.slot === "constraint" || exist.slot === "decision") && nextSurv >= 2)
-            || (canAutoProt && bumpSurvival && exist.slot === "constraint" && looksLikeHardConstraint(exist.content))) ? 1 : 0;
+          const nextAutoProt = (exist.autoProtected
+            || (canAutoProt && bumpSurvival && exist.slot === "constraint" && (nextSurv >= 2 || looksLikeHardConstraint(exist.content)))
+            || (canAutoProt && bumpSurvival && exist.slot === "decision" && nextSurv >= 2 && looksLikeHardConstraint(exist.content))) ? 1 : 0;
           const shouldPromote = autoPromote && bumpSurvival && exist.scope === "session" && exist.slot === "constraint" && nextAutoProt === 1 && nextSurv >= 3;
           const nextScope = shouldPromote ? "project" : exist.scope;
           const nextPk = projKey || exist.projectKey || null;
@@ -644,8 +647,9 @@ export function createStoreMemories(ctx) {
           const mergedTags = serializeTags(mergeTags(bestOld.tags, it.tags));
           const nextSurv = bumpSurvival ? ((bestOld.survivalCount || 1) + 1) : (bestOld.survivalCount || 1);
           const canAutoProt = !isEphemeralTurnDirective(it.content);
-          const nextAutoProt = (bestOld.autoProtected || (canAutoProt && bumpSurvival && (bestOld.slot === "constraint" || bestOld.slot === "decision") && nextSurv >= 2)
-            || (canAutoProt && bumpSurvival && bestOld.slot === "constraint" && looksLikeHardConstraint(it.content))) ? 1 : 0;
+          const nextAutoProt = (bestOld.autoProtected
+            || (canAutoProt && bumpSurvival && bestOld.slot === "constraint" && (nextSurv >= 2 || looksLikeHardConstraint(it.content)))
+            || (canAutoProt && bumpSurvival && bestOld.slot === "decision" && nextSurv >= 2 && looksLikeHardConstraint(it.content))) ? 1 : 0;
           const shouldPromote = autoPromote && bumpSurvival && bestOld.scope === "session" && bestOld.slot === "constraint" && nextAutoProt === 1 && nextSurv >= 3;
           const nextScope = shouldPromote ? "project" : bestOld.scope;
           const nextPk = projKey || bestOld.projectKey || null;
@@ -687,6 +691,23 @@ export function createStoreMemories(ctx) {
           }
         }
       }
+
+      // 单会话 Tier-0b 软帽：超帽时优先保留 constraint 与高存活项，将溢出非锁定项降级为常规活跃记忆（绝不删除或触碰 user_locked）
+      const autoProtCap = Math.max(1, Number(opts.maxSessionAutoProtected) || MAX_SESSION_AUTOPROTECTED);
+      db.prepare(
+        `UPDATE memories SET auto_protected = 0, updated_at = ?
+         WHERE id IN (
+           SELECT id FROM (
+             SELECT id, ROW_NUMBER() OVER (
+               ORDER BY CASE slot WHEN 'constraint' THEN 0 ELSE 1 END ASC,
+                        survival_count DESC, updated_at DESC, id DESC
+             ) AS rn
+             FROM memories
+             WHERE session_id = ? AND scope = 'session' AND status = 'active'
+               AND user_locked = 0 AND auto_protected = 1
+           ) WHERE rn > ?
+         )`
+      ).run(now, sid, autoProtCap);
 
       // 保护性封顶：限制单项目非人工锁定 scope='project' 活跃记忆上限，防止长期跨会话无限累积（user_locked=1 100% 豁免）
       const projectCap = Math.max(1, Number(opts.projectActiveMaxPerKey) || DEFAULT_RETENTION_CONFIG.projectActiveMaxPerKey);

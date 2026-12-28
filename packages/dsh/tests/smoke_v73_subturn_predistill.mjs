@@ -233,6 +233,45 @@ try {
       `step=7 (<12) 遇到 44k 单轮风暴成功触发 subturn-early-storm（reason=${rEarly.reason}）`);
     if (rEarly.promise) await rEarly.promise;
   }
+
+  // ==================== 6. W7-02: 0.55× 提前预热、冷却尾窗(<=25s)预热与 subTurnPreStats ====================
+  console.log("\n5. W7-02: 0.55× 预热门槛、冷却尾窗(<=25s)预热与 subTurnPreStats 遥测");
+  {
+    // 6a. 0.55× 提前预热（14 steps * 11000 ASCII chars ≈ 2750 tok/step；9~10 folded steps ≈ 24.7k noise，>22k(0.55×) 且 <27.2k(0.68×)）
+    llmCalls = 0;
+    llmDelayMs = 5;
+    const { session: sLow } = makeSubTurnSession("sess-w7-pre055", 14, 11000);
+    const rLow = distiller.maybeSubTurnRefresh(sLow, { step: 14 });
+    ok(rLow.triggered === false && rLow.reason === "subturn-healthy", "0.55× 预热区不触发正式换页");
+    await distiller.drain();
+    ok(llmCalls === 1, `W7-02: 0.55× 噪声区成功启动后台预蒸馏（llmCalls=${llmCalls}）`);
+
+    // 6b. 冷却早段（remaining > 25s）仍跳过预热；冷却尾窗（remaining <= 25s）允许无锁预热
+    const { session: sCd } = makeSubTurnSession("sess-w7-cd", 18, 13000);
+    writeTriggerConfig(tmpDir, { subTurnCooldownSec: 60 });
+    const rCdTrigger = distiller.maybeSubTurnRefresh(sCd, { step: 18 });
+    ok(rCdTrigger.triggered === true, "冷却测试：首次 sub-turn 正常触发");
+    await rCdTrigger.promise;
+    for (let k = 19; k <= 34; k++) sCd.addStep(k, 13000);
+    sCd.pushAssistantNote("冷却期内继续产生噪声");
+    llmCalls = 0;
+    const rCdEarly = distiller.maybeSubTurnRefresh(sCd, { step: 34 });
+    await distiller.drain();
+    ok(rCdEarly.triggered === false && rCdEarly.reason === "subturn-cooldown" && llmCalls === 0,
+      `冷却早段（剩余 ~60s > 25s）不启动预蒸馏（reason=${rCdEarly.reason}, llmCalls=${llmCalls}）`);
+
+    writeTriggerConfig(tmpDir, { subTurnCooldownSec: 20 });
+    const rCdTail = distiller.maybeSubTurnRefresh(sCd, { step: 34 });
+    await distiller.drain();
+    ok(rCdTail.triggered === false && rCdTail.reason === "subturn-cooldown" && llmCalls === 1,
+      `冷却尾窗（剩余 ~20s <= 25s）允许无锁后台预蒸馏（reason=${rCdTail.reason}, llmCalls=${llmCalls}）`);
+
+    // 6c. distill_status.json 记录 subTurnPreStats
+    const statusPath = path.join(tmpDir, "data", "distill_status.json");
+    const status = JSON.parse(fs.readFileSync(statusPath, "utf8"));
+    ok(status.subTurnPreStats && status.subTurnPreStats.hits >= 2 && status.subTurnPreStats.misses >= 1 && typeof status.subTurnPreStats.lastMissReason === "string",
+      `distill_status.json 记录 subTurnPreStats（${JSON.stringify(status.subTurnPreStats)}）`);
+  }
 } finally {
   await distiller.drain();
   store.close();

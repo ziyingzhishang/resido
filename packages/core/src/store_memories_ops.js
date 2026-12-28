@@ -11,6 +11,19 @@ export function createStoreMemoryOps(ctx) {
     normalizeProjectKey, sharedScopeFilter, escapeLike, logCuration, bumpWriteSeq,
   } = ctx;
 
+  // W7-03: Cache hot recall statements and fetch active superseded_id set once (eliminates 8x serial LIKE + NOT EXISTS scans)
+  const stmtSuperseded = db.prepare("SELECT DISTINCT supersedes_id FROM memories WHERE status = 'active' AND supersedes_id IS NOT NULL");
+  const stmtPoolSession = db.prepare(
+    `SELECT * FROM memories
+     WHERE session_id = ? AND scope = 'session' AND status IN ('archived', 'resolved')
+     ORDER BY updated_at DESC LIMIT 240`
+  );
+  const stmtPoolAll = db.prepare(
+    `SELECT * FROM memories
+     WHERE scope = 'session' AND status IN ('archived', 'resolved')
+     ORDER BY updated_at DESC LIMIT 240`
+  );
+
   function searchRecallPool(query, opts = {}) {
     const raw = String(query || "").trim();
     const sid = opts.sessionId ? String(opts.sessionId) : "";
@@ -20,16 +33,18 @@ export function createStoreMemoryOps(ctx) {
     const seen = new Set();
     const out = [];
 
-    // 候选池条件：当前会话的 archived/resolved（排除已被活跃新记忆替代的过时规则，防止推翻的旧约束被召回复活），或跨会话 project/global 活跃记忆
+    const supRows = stmtSuperseded.all();
+    const supersededIds = supRows.length ? new Set(supRows.map((r) => r.supersedes_id)) : null;
+
+    // 候选池条件：当前会话的 archived/resolved（排除已被活跃新记忆替代的过时规则），或跨会话 project/global 活跃记忆
     const sf = sharedScopeFilter("m", pk);
-    const notSuperseded = "NOT EXISTS (SELECT 1 FROM memories nxt WHERE nxt.supersedes_id = m.id AND nxt.status = 'active')";
     const poolWhere = sid
-      ? `((m.session_id = ? AND m.scope = 'session' AND m.status IN ('archived', 'resolved') AND ${notSuperseded}) OR (${sf.sql} AND m.status = 'active'))`
-      : `((m.scope = 'session' AND m.status IN ('archived', 'resolved') AND ${notSuperseded}) OR (${sf.sql} AND m.status = 'active'))`;
+      ? `((m.session_id = ? AND m.scope = 'session' AND m.status IN ('archived', 'resolved')) OR (${sf.sql} AND m.status = 'active'))`
+      : `((m.scope = 'session' AND m.status IN ('archived', 'resolved')) OR (${sf.sql} AND m.status = 'active'))`;
     const poolParams = sid ? [sid, ...sf.params] : [...sf.params];
     const pushRows = (rows) => {
       for (const r of rows || []) {
-        if (!r || seen.has(r.id)) continue;
+        if (!r || seen.has(r.id) || (supersededIds && supersededIds.has(r.id))) continue;
         seen.add(r.id);
         out.push(hydrateMemory(r));
         if (out.length >= lim) break;
@@ -44,62 +59,73 @@ export function createStoreMemoryOps(ctx) {
     if (ftsTokens.length) {
       const ftsQuery = ftsTokens.map((t) => `"${t}"`).join(" OR ");
       try {
-        const sql = `SELECT m.* FROM memories_fts f JOIN memories m ON m.rowid = f.rowid
+        const sql = `SELECT m.* FROM memories_fts f CROSS JOIN memories m ON m.rowid = f.rowid
                      WHERE memories_fts MATCH ? AND ${poolWhere}
                      ORDER BY bm25(memories_fts) LIMIT ?`;
         const rows = db.prepare(sql).all(ftsQuery, ...poolParams, lim);
         pushRows(rows);
-      } catch { /* FTS 容错 → LIKE 兜底 */ }
-    }
-
-    // 2) CJK / 子串 LIKE 检索（拆分 session 与 shared 两分支 UNION ALL，确保命中各自复合索引而非全库扫表）
-    const likeTerms = (terms.length ? terms : raw.split(/[\s,，。；;？?!！:：/]+/))
-      .map((t) => String(t || "").trim())
-      .filter((t) => t.length >= 2)
-      .slice(0, 8);
-    if (out.length < lim && likeTerms.length) {
-      for (const term of likeTerms) {
-        const pat = "%" + escapeLike(term) + "%";
-        const remain = lim - out.length;
-        const sql = sid
-          ? `SELECT * FROM (
-               SELECT m.* FROM memories m
-               WHERE m.session_id = ? AND m.scope = 'session' AND m.status IN ('archived', 'resolved')
-                 AND ${notSuperseded} AND (m.content LIKE ? ESCAPE '\\' OR m.tags LIKE ? ESCAPE '\\')
-               UNION ALL
-               SELECT m.* FROM memories m
-               WHERE ${sf.sql} AND m.status = 'active'
-                 AND (m.content LIKE ? ESCAPE '\\' OR m.tags LIKE ? ESCAPE '\\')
-             ) ORDER BY user_locked DESC, updated_at DESC LIMIT ?`
-          : `SELECT m.* FROM memories m
-             WHERE ${poolWhere} AND (m.content LIKE ? ESCAPE '\\' OR m.tags LIKE ? ESCAPE '\\')
-             ORDER BY m.user_locked DESC, m.updated_at DESC LIMIT ?`;
-        const rows = sid
-          ? db.prepare(sql).all(sid, pat, pat, ...sf.params, pat, pat, remain)
-          : db.prepare(sql).all(...poolParams, pat, pat, remain);
-        pushRows(rows);
-        if (out.length >= lim) break;
+      } catch (_err) {
+        void _err;
       }
     }
 
-    // 3) 若候选池规模较小且尚未凑满，补充最近归档/共享记忆交由上层细粒度 2-gram 精排
-    if (out.length < Math.min(lim, 12)) {
-      const cap = Math.min(lim - out.length, 16);
-      const sql = sid
-        ? `SELECT * FROM (
-             SELECT m.* FROM memories m
-             WHERE m.session_id = ? AND m.scope = 'session' AND m.status IN ('archived', 'resolved') AND ${notSuperseded}
-             UNION ALL
-             SELECT m.* FROM memories m
-             WHERE ${sf.sql} AND m.status = 'active'
-           ) ORDER BY user_locked DESC, updated_at DESC LIMIT ?`
-        : `SELECT m.* FROM memories m
-           WHERE ${poolWhere}
-           ORDER BY m.user_locked DESC, m.updated_at DESC LIMIT ?`;
-      const rows = sid
-        ? db.prepare(sql).all(sid, ...sf.params, cap)
-        : db.prepare(sql).all(...poolParams, cap);
-      pushRows(rows);
+    if (out.length >= lim) return out;
+
+    // 2 + 3) 单次有界候选拉取 + 内存单趟子串匹配（替代 8 次串行 LIKE UNION ALL + 相关子查询）
+    const likeTerms = (terms.length ? terms : raw.split(/[\s,，。；;？?!！:：/]+/))
+      .map((t) => String(t || "").trim().toLowerCase())
+      .filter((t) => t.length >= 2)
+      .slice(0, 8);
+
+    const sessionRows = sid ? stmtPoolSession.all(sid) : stmtPoolAll.all();
+    const sharedRows = db.prepare(
+      `SELECT m.* FROM memories m
+       WHERE ${sf.sql} AND m.status = 'active'
+       ORDER BY m.user_locked DESC, m.updated_at DESC LIMIT 80`
+    ).all(...sf.params);
+
+    const poolRows = [];
+    for (const r of sharedRows) {
+      if (r && !seen.has(r.id) && (!supersededIds || !supersededIds.has(r.id))) poolRows.push(r);
+    }
+    for (const r of sessionRows) {
+      if (r && !seen.has(r.id) && (!supersededIds || !supersededIds.has(r.id))) poolRows.push(r);
+    }
+
+    const nonMatching = [];
+    if (likeTerms.length) {
+      for (const r of poolRows) {
+        if (out.length >= lim) break;
+        const cLow = String(r.content || "").toLowerCase();
+        const tLow = String(r.tags || "").toLowerCase();
+        let hit = false;
+        for (let i = 0; i < likeTerms.length; i += 1) {
+          const term = likeTerms[i];
+          if (cLow.includes(term) || (tLow && tLow.includes(term))) {
+            hit = true;
+            break;
+          }
+        }
+        if (hit) {
+          seen.add(r.id);
+          out.push(hydrateMemory(r));
+        } else if (nonMatching.length < 16) {
+          nonMatching.push(r);
+        }
+      }
+    } else {
+      for (let i = 0; i < poolRows.length && nonMatching.length < 16; i += 1) {
+        nonMatching.push(poolRows[i]);
+      }
+    }
+
+    const fillCap = Math.min(lim, 12);
+    for (let i = 0; i < nonMatching.length && out.length < fillCap; i += 1) {
+      const r = nonMatching[i];
+      if (!seen.has(r.id)) {
+        seen.add(r.id);
+        out.push(hydrateMemory(r));
+      }
     }
 
     return out;

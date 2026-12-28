@@ -520,8 +520,6 @@ export function evaluatePushRecall({ store, session, sessionId, cue, config, foc
       return { injected: false, channel: passMode, skipReason: "empty-pool", candidateCount: 0, items: [], recallText: "", injectedTokens: 0 };
     }
 
-    const surfaceLower = getSurfaceLower();
-    const activeTexts = getActiveTexts();
     const minScore = passMode === "tool-discovery"
       ? Math.max(cfg.minScore + 0.10, 0.42)
       : (passMode === "focus-augmented" ? Math.max(cfg.minScore + 0.06, 0.38) : cfg.minScore);
@@ -531,14 +529,41 @@ export function evaluatePushRecall({ store, session, sessionId, cue, config, foc
       : (passMode === "focus-augmented" ? Math.min(cfg.maxTokens, 360) : cfg.maxTokens);
     const scoreScale = passMode === "focus-augmented" ? 0.90 : 1.0;
 
-    const scored = [];
-    let deduped = 0;
+    // W7-03: 先纯评分过滤与排序，仅对进入 Top 候选延迟执行表面扫描与相似度去重
+    const scoredRaw = [];
     for (const m of candidates) {
       const sc = scoreCandidate(m, passTok);
       // 辅助/工具发现通道硬要求强标识符精确命中（严守 FPR=0%）
       if (passMode !== "direct" && (!sc.strongId || sc.idHits < 1)) continue;
       const finalScore = Number((sc.score * scoreScale).toFixed(4));
       if (finalScore < minScore) continue;
+      scoredRaw.push({ m, sc, finalScore });
+    }
+
+    if (!scoredRaw.length) {
+      return {
+        injected: false,
+        channel: passMode,
+        skipReason: "below-threshold",
+        candidateCount: candidates.length,
+        items: [],
+        recallText: "",
+        injectedTokens: 0,
+      };
+    }
+
+    scoredRaw.sort((a, b) => (b.finalScore - a.finalScore) || ((b.m.userLocked ? 1 : 0) - (a.m.userLocked ? 1 : 0)));
+
+    const surfaceLower = getSurfaceLower();
+    const activeTexts = getActiveTexts();
+    const inspectLimit = Math.min(scoredRaw.length, Math.max(maxItems * 4, 16));
+    const headerTok = 45;
+    const picked = [];
+    let usedTok = headerTok;
+    let deduped = 0;
+
+    for (let i = 0; i < inspectLimit && picked.length < maxItems; i += 1) {
+      const { m, sc, finalScore } = scoredRaw[i];
       if (m.status !== "active" && activeTexts.some((at) => memorySimilarity(at, m.content).nearDup)) {
         deduped += 1;
         continue;
@@ -547,7 +572,9 @@ export function evaluatePushRecall({ store, session, sessionId, cue, config, foc
         deduped += 1;
         continue;
       }
-      scored.push({
+      const tok = estimateTokens(m.content) + 12;
+      if (picked.length > 0 && usedTok + tok > maxTok) continue;
+      picked.push({
         id: m.id,
         slot: m.slot,
         scope: m.scope,
@@ -564,13 +591,14 @@ export function evaluatePushRecall({ store, session, sessionId, cue, config, foc
         gramHits: sc.gramHits,
         tagHits: sc.tagHits || 0,
       });
+      usedTok += tok;
     }
 
-    if (!scored.length) {
+    if (!picked.length) {
       return {
         injected: false,
         channel: passMode,
-        skipReason: deduped > 0 ? "all-on-surface" : "below-threshold",
+        skipReason: deduped > 0 ? "all-on-surface" : "budget-exhausted",
         candidateCount: candidates.length,
         items: [],
         recallText: "",
@@ -578,25 +606,12 @@ export function evaluatePushRecall({ store, session, sessionId, cue, config, foc
       };
     }
 
-    scored.sort((a, b) => (b.score - a.score) || ((b.userLocked ? 1 : 0) - (a.userLocked ? 1 : 0)));
-
-    const headerTok = 45;
-    const picked = [];
-    let usedTok = headerTok;
-    for (const it of scored) {
-      if (picked.length >= maxItems) break;
-      const tok = estimateTokens(it.content) + 12;
-      if (picked.length > 0 && usedTok + tok > maxTok) continue;
-      picked.push(it);
-      usedTok += tok;
-    }
-
     const recallText = formatRecallBlock(picked);
     const injectedTokens = estimateTokens(recallText);
     return {
-      injected: picked.length > 0,
+      injected: true,
       channel: passMode,
-      skipReason: picked.length > 0 ? null : "budget-exhausted",
+      skipReason: null,
       candidateCount: candidates.length,
       items: picked,
       recallText,

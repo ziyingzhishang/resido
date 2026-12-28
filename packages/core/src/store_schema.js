@@ -260,6 +260,11 @@ export function applyStoreMigrations({ db, getMeta, setMeta, parseJsonSafe, look
   db.exec("CREATE INDEX IF NOT EXISTS idx_memories_checkpoint ON memories(checkpoint_id)");
   db.exec("CREATE INDEX IF NOT EXISTS idx_curation_session_id ON curation_log(session_id, id DESC)");
   db.exec("CREATE INDEX IF NOT EXISTS idx_gate_verdict_ts ON gate_events(verdict, created_at)");
+  try {
+    db.exec("CREATE INDEX IF NOT EXISTS idx_memories_supersedes ON memories(supersedes_id, status)");
+  } catch (_err) {
+    void _err;
+  }
 }
 
 /** 一次性精选迁移：仅迁移旧 resident.json + resident_ops.jsonl 中人工 pinned/user_locked 的高价值条目。 */
