@@ -1216,5 +1216,10 @@
   "ck2.quadStateLive": "● 活躍",
   "ck2.quadStateSnap": "◐ 快照",
   "ck2.quadTipHint": "單擊右側速覽 · 雙擊進單會話駕駛艙",
-  "ck2.quadFooterCap": "{pct}% 兜底 · 50% 牆"
+  "ck2.quadFooterCap": "{pct}% 兜底 · 50% 牆",
+  "st.legacy.title": "偵測到 {n} 個舊版策略設定檔",
+  "st.legacy.desc": "以下檔案已棄用，建議遷移至 settings.json 並封存到 .legacy-config-backup/：{files}",
+  "st.legacy.btn": "一鍵遷移並封存",
+  "st.legacy.migrating": "遷移中…",
+  "st.legacy.done": "已遷移並封存 {n} 個舊版設定檔"
 }

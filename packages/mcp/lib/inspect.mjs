@@ -10,6 +10,7 @@ import http from "node:http";
 import os from "node:os";
 import path from "node:path";
 import { openStore, normalizeProjectKey } from "@resido/core/store";
+import { detectLegacyConfigFiles, migrateLegacyConfigs, settingsFilePath } from "@resido/core/config";
 import { MCP_VERSION } from "./handlers.mjs";
 import { resolveMcpDbPath } from "./legacy_paths.mjs";
 
@@ -56,6 +57,8 @@ export function collectInspectSnapshot(opts = {}) {
   const projectKey = rawProject ? normalizeProjectKey(rawProject) : null;
   const sessionId = opts.sessionId ? String(opts.sessionId).trim() : "";
   const limit = Math.max(5, Math.min(200, Number(opts.limit) || 60));
+  const configDir = dbPath && dbPath !== ":memory:" ? path.dirname(path.resolve(dbPath)) : null;
+  const legacyConfigFiles = configDir ? detectLegacyConfigFiles(null, { dataRoot: configDir }) : [];
 
   if (dbPath !== ":memory:" && !fs.existsSync(dbPath)) {
     return {
@@ -63,6 +66,8 @@ export function collectInspectSnapshot(opts = {}) {
       exists: false,
       version: MCP_VERSION,
       dbPath,
+      configDir,
+      legacyConfigFiles,
       scope: { projectKey, sessionId: sessionId || null },
       message: `No Resido database found at ${dbPath}. Connect @resido/mcp or call resido_remember first.`,
     };
@@ -190,6 +195,8 @@ export function collectInspectSnapshot(opts = {}) {
       exists: true,
       version: MCP_VERSION,
       generatedAt: new Date().toISOString(),
+      configDir,
+      legacyConfigFiles,
       db: {
         dbPath: dbStats.dbPath,
         schemaVersion: dbStats.schemaVersion,
@@ -237,8 +244,12 @@ export function collectInspectSnapshot(opts = {}) {
  * Format an inspect snapshot as a concise, human-readable terminal report.
  */
 export function formatInspectTerminal(snap) {
+  const legacy = Array.isArray(snap && snap.legacyConfigFiles) ? snap.legacyConfigFiles : [];
+  const legacyWarn = legacy.length > 0
+    ? `⚠ Legacy Config Files (${legacy.length}): ${legacy.join(", ")} — run 'resido-mcp migrate-config --apply' to merge into settings.json & archive.\n`
+    : "";
   if (!snap || !snap.exists) {
-    return `[resido-mcp inspect] ${(snap && snap.message) || "Database not found."}\n`;
+    return `[resido-mcp inspect] ${(snap && snap.message) || "Database not found."}\n${legacyWarn}`;
   }
   const { db, scope, closedLoop, recall, invariants, conflicts, activeMemories, checkpoints } = snap;
   const lines = [
@@ -249,6 +260,10 @@ export function formatInspectTerminal(snap) {
     `Loop:  pages=${closedLoop.appliedPages} (saved ${closedLoop.savedPageTokens} tok) | prunes=${closedLoop.prunePasses} (saved ${closedLoop.savedPruneTokens} tok) | avg ΔSNR=${fmtSignedPp(closedLoop.snrDeltaAvg)} | re-read misses=${closedLoop.reReadMisses}`,
     `Recall: checks=${recall.checks} | injected=${recall.injected} | cited=${recall.cited} (${fmtPct(recall.citationRate)}) | avg=${recall.avgMs}ms`,
   ];
+  if (legacyWarn) {
+    lines.push("");
+    lines.push(legacyWarn.trimEnd());
+  }
 
   lines.push("");
   if (conflicts.length > 0) {
@@ -383,9 +398,15 @@ async function loadLineage(id, el) {
 function render(d) {
   const meta = document.getElementById("meta");
   const app = document.getElementById("app");
+  const legacyList = Array.isArray(d && d.legacyConfigFiles) ? d.legacyConfigFiles : [];
+  const legacyHtml = legacyList.length > 0
+    ? "<div class='card section conflict'><h2>⚠ Legacy Config Files (" + legacyList.length + ")</h2>" +
+      "<div class='mono'>" + esc(legacyList.join(", ")) + "</div>" +
+      "<div class='muted' style='margin-top:4px'>Run <code>resido-mcp migrate-config --apply</code> to merge into settings.json and archive to .legacy-config-backup/.</div></div>"
+    : "";
   if (!d || !d.exists) {
     meta.textContent = (d && d.dbPath) || "";
-    app.innerHTML = "<div class='card'>" + esc((d && d.message) || "Database not found.") + "</div>";
+    app.innerHTML = legacyHtml + "<div class='card'>" + esc((d && d.message) || "Database not found.") + "</div>";
     return;
   }
   meta.textContent = "v" + d.version + " · Schema v" + d.db.schemaVersion + " · " + d.db.dbPath + " (" + (d.db.dbBytes/1024).toFixed(1) + " KB)";
@@ -423,6 +444,7 @@ function render(d) {
   ).join("");
 
   app.innerHTML =
+    legacyHtml +
     "<div class='grid'>" +
       "<div class='card'><div class='kpi-lbl'>Active Memories</div><div class='kpi-val'>" + esc(d.db.memoriesActive) + "</div><div class='mono muted'>🔒 " + esc(d.db.memoriesLocked) + " locked · 🛡️ " + esc(d.db.memoriesAutoProtected) + " auto</div></div>" +
       "<div class='card'><div class='kpi-lbl'>Paging &amp; Pruning Saved</div><div class='kpi-val'>" + esc(((cl.savedPageTokens||0)+(cl.savedPruneTokens||0)).toLocaleString()) + " tok</div><div class='mono muted'>pages=" + esc(cl.appliedPages) + " · prunes=" + esc(cl.prunePasses) + "</div></div>" +
@@ -581,6 +603,43 @@ export function startInspectWebServer(opts = {}) {
       });
     });
   });
+}
+
+/**
+ * Preview (--dry-run, default) or apply migration & archival of legacy flat policy files.
+ */
+export function runMigrateConfigCommand(opts = {}) {
+  const dbPath = resolveMcpDbPath({ dbPath: opts.dbPath, dataRoot: opts.dataRoot });
+  if (dbPath === ":memory:") {
+    return { ok: false, error: "Cannot migrate configs for :memory: database" };
+  }
+  const dataRoot = path.dirname(path.resolve(dbPath));
+  const found = detectLegacyConfigFiles(null, { dataRoot });
+  if (!opts.apply) {
+    return {
+      ok: true,
+      dryRun: true,
+      applied: false,
+      dbPath,
+      dataRoot,
+      settingsPath: settingsFilePath(null, { dataRoot }),
+      legacyConfigFiles: found,
+      migrated: [],
+      archived: [],
+    };
+  }
+  const res = migrateLegacyConfigs(null, { dataRoot, archive: true });
+  return {
+    ok: true,
+    dryRun: false,
+    applied: true,
+    dbPath,
+    dataRoot,
+    settingsPath: res.settingsPath,
+    legacyConfigFiles: detectLegacyConfigFiles(null, { dataRoot }),
+    migrated: res.migrated,
+    archived: res.archived,
+  };
 }
 
 export { escapeHtml };

@@ -1465,7 +1465,7 @@
                 },
               }, p.label))),
             activePreset === "custom" ? h("span", { className: "clv2-pill warn" }, t("st.topCustom")) : null)),
-
+        h(LegacyConfigBanner, { files: cfg.legacyConfigFiles, onMigrated: load, onNotify }),
         // 2. 中部左导右切主工作区
         h("div", { className: "clst-workspace" },
           h("aside", { className: "clst-rail", role: "tablist", "aria-label": t("st.rail.aria") },

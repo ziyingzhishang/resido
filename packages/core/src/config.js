@@ -9,15 +9,16 @@
  *      legacy flat-file bridge.
  *
  * ── Legacy Flat Config File Deprecation & Sunset Policy ─────────────────────────────
- *   Phase 1 (v0.5.x — Current):
+ *   Phase 1 (v0.5.x — Completed):
  *     - Dual-read precedence:
  *         env vars > legacy file (ONLY when exists AND mtimeNs > settings.json.mtimeNs)
  *         > settings.json[section] > legacy file > DEFAULT_*_CONFIG
  *     - Write order (unless `RESIDO_LEGACY_CONFIG_MIRROR=0`):
  *         1) atomically write legacy mirror file FIRST (for older external tools/scripts),
  *         2) atomically write `settings.json` LAST so `settings.json.mtimeNs >= legacy.mtimeNs`.
- *   Phase 2 (v0.6.0 — ≥90-day deprecation window):
- *     - Flip default `RESIDO_LEGACY_CONFIG_MIRROR=0` so writes target `settings.json` only.
+ *   Phase 2 (v0.6.0 — Current, ≥90-day deprecation window):
+ *     - Default `RESIDO_LEGACY_CONFIG_MIRROR=0` so writes target `settings.json` only
+ *       (explicit `RESIDO_LEGACY_CONFIG_MIRROR=1` re-enables mirroring).
  *     - Surface non-blocking deprecation warning in `resido-mcp inspect` & DSH Settings UI
  *       whenever `detectLegacyConfigFiles(bridgeDir)` is non-empty.
  *     - Provide one-click & CLI `migrateLegacyConfigs(bridgeDir, { archive: true })` moving
@@ -175,16 +176,27 @@ export function clearConfigCaches() {
   _jsonCache.clear();
 }
 
-export function settingsFilePath(bridgeDir) {
-  return path.join(resolveDataRoot(bridgeDir), SETTINGS_FILE);
+function resolveConfigRoot(bridgeDir, opts) {
+  if (opts && typeof opts.dataRoot === "string" && opts.dataRoot.trim()) {
+    return path.resolve(opts.dataRoot.trim());
+  }
+  if (bridgeDir && typeof bridgeDir === "object" && typeof bridgeDir.dataRoot === "string" && bridgeDir.dataRoot.trim()) {
+    return path.resolve(bridgeDir.dataRoot.trim());
+  }
+  return resolveDataRoot(bridgeDir);
+}
+
+export function settingsFilePath(bridgeDir, opts) {
+  return path.join(resolveConfigRoot(bridgeDir, opts), SETTINGS_FILE);
 }
 
 export function shouldMirrorLegacyConfig(env = process.env) {
-  return String((env && env.RESIDO_LEGACY_CONFIG_MIRROR) ?? "1").trim() !== "0";
+  const v = String((env && env.RESIDO_LEGACY_CONFIG_MIRROR) ?? "0").trim().toLowerCase();
+  return v === "1" || v === "true";
 }
 
-export function readUnifiedSettings(bridgeDir) {
-  const p = settingsFilePath(bridgeDir);
+export function readUnifiedSettings(bridgeDir, opts) {
+  const p = settingsFilePath(bridgeDir, opts);
   const raw = readCachedJson(p);
   return (raw && typeof raw === "object") ? raw : {};
 }
@@ -192,8 +204,8 @@ export function readUnifiedSettings(bridgeDir) {
 const SECTION_META_KEY = "_sectionMtimeNs";
 const RESERVED_SETTINGS_KEYS = new Set(["schemaVersion", "updatedAt", SECTION_META_KEY]);
 
-function readUnifiedWithStat(bridgeDir) {
-  const p = settingsFilePath(bridgeDir);
+function readUnifiedWithStat(bridgeDir, opts) {
+  const p = settingsFilePath(bridgeDir, opts);
   const entry = statEntry(p);
   if (entry.mtimeNs === 0n) return { path: p, mtimeNs: 0n, data: {} };
   const hit = _jsonCache.get(p);
@@ -222,8 +234,8 @@ function parseSectionMtimeBigInt(raw) {
 }
 
 /** Return the effective last-write mtimeNs for a specific section in `settings.json` (0n if absent). */
-export function readSectionMtimeNs(bridgeDir, section) {
-  const { mtimeNs, data } = readUnifiedWithStat(bridgeDir);
+export function readSectionMtimeNs(bridgeDir, section, opts) {
+  const { mtimeNs, data } = readUnifiedWithStat(bridgeDir, opts);
   if (mtimeNs === 0n) return 0n;
   if (!Object.prototype.hasOwnProperty.call(data, section) || data[section] === undefined) return 0n;
   const meta = data[SECTION_META_KEY] && typeof data[SECTION_META_KEY] === "object" ? data[SECTION_META_KEY] : null;
@@ -234,8 +246,8 @@ export function readSectionMtimeNs(bridgeDir, section) {
   return mtimeNs;
 }
 
-export function writeUnifiedSettings(bridgeDir, patch = {}) {
-  const { path: p, mtimeNs: prevMtimeNs, data: cur } = readUnifiedWithStat(bridgeDir);
+export function writeUnifiedSettings(bridgeDir, patch = {}, opts) {
+  const { path: p, mtimeNs: prevMtimeNs, data: cur } = readUnifiedWithStat(bridgeDir, opts);
   const patchObj = (patch && typeof patch === "object") ? cloneValue(patch) : {};
   const prevMeta = (cur[SECTION_META_KEY] && typeof cur[SECTION_META_KEY] === "object")
     ? { ...cur[SECTION_META_KEY] }
@@ -313,9 +325,9 @@ function readLegacySpec(dataRoot, spec) {
  *   3. First existing legacy file in `legacySpecs` order
  *   4. `{ raw: null, source: "default", fromLegacy: false }`
  */
-export function readConfigSection(bridgeDir, section, legacySpecs = []) {
-  const root = resolveDataRoot(bridgeDir);
-  const { mtimeNs: fileMtimeNs, data: unified } = readUnifiedWithStat(bridgeDir);
+export function readConfigSection(bridgeDir, section, legacySpecs = [], opts) {
+  const root = resolveConfigRoot(bridgeDir, opts);
+  const { mtimeNs: fileMtimeNs, data: unified } = readUnifiedWithStat(bridgeDir, opts);
   const hasUnifiedSection = fileMtimeNs > 0n
     && Object.prototype.hasOwnProperty.call(unified, section)
     && unified[section] !== undefined;
@@ -360,7 +372,7 @@ export function readConfigSection(bridgeDir, section, legacySpecs = []) {
  * to the legacy flat file FIRST (so `settings.json.mtimeNs >= legacy.mtimeNs`).
  */
 export function writeConfigSection(bridgeDir, section, value, opts = {}) {
-  const root = resolveDataRoot(bridgeDir);
+  const root = resolveConfigRoot(bridgeDir, opts);
   fs.mkdirSync(root, { recursive: true });
   const mirror = opts.mirror !== undefined ? !!opts.mirror : shouldMirrorLegacyConfig();
 
@@ -387,12 +399,12 @@ export function writeConfigSection(bridgeDir, section, value, opts = {}) {
     }
   }
 
-  return writeUnifiedSettings(bridgeDir, { [section]: value });
+  return writeUnifiedSettings(bridgeDir, { [section]: value }, { dataRoot: root });
 }
 
-/** List legacy flat policy files currently present under `resolveDataRoot(bridgeDir)`. */
-export function detectLegacyConfigFiles(bridgeDir) {
-  const root = resolveDataRoot(bridgeDir);
+/** List legacy flat policy files currently present under `resolveConfigRoot(bridgeDir, opts)`. */
+export function detectLegacyConfigFiles(bridgeDir, opts) {
+  const root = resolveConfigRoot(bridgeDir, opts);
   const found = [];
   for (const name of LEGACY_POLICY_FILES) {
     if (statMtimeNs(path.join(root, name)) > 0n) found.push(name);
@@ -406,15 +418,16 @@ export function detectLegacyConfigFiles(bridgeDir) {
  * When `opts.archive === true`, moves migrated files into `<dataRoot>/.legacy-config-backup/`.
  */
 export function migrateLegacyConfigs(bridgeDir, opts = {}) {
-  const root = resolveDataRoot(bridgeDir);
-  const found = detectLegacyConfigFiles(bridgeDir);
+  const root = resolveConfigRoot(bridgeDir, opts);
+  const rootOpts = { dataRoot: root };
+  const found = detectLegacyConfigFiles(null, rootOpts);
   if (!found.length) {
-    return { ok: true, migrated: [], archived: [], settingsPath: settingsFilePath(bridgeDir) };
+    return { ok: true, migrated: [], archived: [], settingsPath: settingsFilePath(null, rootOpts) };
   }
 
-  const unified = readUnifiedSettings(bridgeDir);
+  const unified = readUnifiedSettings(null, rootOpts);
   const force = Boolean(opts && opts.force);
-  const secMtime = (sec) => (force ? 0n : readSectionMtimeNs(bridgeDir, sec));
+  const secMtime = (sec) => (force ? 0n : readSectionMtimeNs(null, sec, rootOpts));
   const has = (f) => found.includes(f);
   const patch = {};
   const migrated = [];
@@ -497,7 +510,7 @@ export function migrateLegacyConfigs(bridgeDir, opts = {}) {
   }
 
   if (Object.keys(patch).length > 0) {
-    writeUnifiedSettings(bridgeDir, patch);
+    writeUnifiedSettings(null, patch, rootOpts);
   }
 
   const archived = [];
@@ -521,7 +534,7 @@ export function migrateLegacyConfigs(bridgeDir, opts = {}) {
     clearConfigCaches();
   }
 
-  return { ok: true, migrated, archived, settingsPath: settingsFilePath(bridgeDir) };
+  return { ok: true, migrated, archived, settingsPath: settingsFilePath(null, rootOpts) };
 }
 
 export default {

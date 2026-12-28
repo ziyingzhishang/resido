@@ -1216,5 +1216,10 @@
   "ck2.quadStateLive": "● 稼働中",
   "ck2.quadStateSnap": "◐ スナップショット",
   "ck2.quadTipHint": "クリックで概要表示 · ダブルクリックでセッション詳細",
-  "ck2.quadFooterCap": "{pct}% 上限 · 50% 壁"
+  "ck2.quadFooterCap": "{pct}% 上限 · 50% 壁",
+  "st.legacy.title": "旧版のポリシー設定ファイルを {n} 件検出しました",
+  "st.legacy.desc": "非推奨のフラットファイルです。settings.json に統合し .legacy-config-backup/ へアーカイブしてください：{files}",
+  "st.legacy.btn": "移行してアーカイブ",
+  "st.legacy.migrating": "移行中…",
+  "st.legacy.done": "{n} 件の旧版設定ファイルを移行・アーカイブしました"
 }

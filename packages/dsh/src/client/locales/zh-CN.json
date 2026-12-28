@@ -1216,5 +1216,10 @@
   "ck2.quadStateLive": "● 活跃",
   "ck2.quadStateSnap": "◐ 快照",
   "ck2.quadTipHint": "单击右侧速览 · 双击进单会话驾驶舱",
-  "ck2.quadFooterCap": "{pct}% 兜底 · 50% 墙"
+  "ck2.quadFooterCap": "{pct}% 兜底 · 50% 墙",
+  "st.legacy.title": "检测到 {n} 个旧版策略配置文件",
+  "st.legacy.desc": "以下文件已废弃，建议迁移至 settings.json 并归档到 .legacy-config-backup/：{files}",
+  "st.legacy.btn": "一键迁移并归档",
+  "st.legacy.migrating": "迁移中…",
+  "st.legacy.done": "已迁移并归档 {n} 个旧版配置文件"
 }

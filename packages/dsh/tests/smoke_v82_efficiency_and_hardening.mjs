@@ -488,6 +488,48 @@ try {
       if (prevMir === undefined) delete process.env.RESIDO_LEGACY_CONFIG_MIRROR;
       else process.env.RESIDO_LEGACY_CONFIG_MIRROR = prevMir;
     }
+
+    // 5e. W8-03: GET legacyConfigFiles + POST { action: "migrate-legacy-configs" }
+    {
+      const migDataDir = path.join(bridge, "data");
+      const oldTime = new Date(Date.now() - 60_000);
+      const staleRecallPath = path.join(migDataDir, "recall.json");
+      fs.writeFileSync(staleRecallPath, JSON.stringify({ maxItems: 1 }));
+      fs.utimesSync(staleRecallPath, oldTime, oldTime);
+      const newerRecallRes = await setRoute.fetch({
+        method: "POST",
+        json: async () => ({ recall: { maxItems: 6 } }),
+      });
+      await newerRecallRes.json();
+      const trigLegacyPath = path.join(migDataDir, "trigger.json");
+      const futureTime = new Date(Date.now() + 5000);
+      fs.writeFileSync(trigLegacyPath, JSON.stringify({ mode: "snr", minNoiseTokens: 7300 }));
+      fs.utimesSync(trigLegacyPath, futureTime, futureTime);
+
+      const getBefore = await (await setRoute.fetch({ method: "GET" })).json();
+      ok(Array.isArray(getBefore.legacyConfigFiles)
+        && getBefore.legacyConfigFiles.includes("trigger.json")
+        && getBefore.legacyConfigFiles.includes("recall.json"),
+      "GET /v2/settings 暴露 legacyConfigFiles 废弃文件列表");
+
+      const migRes = await (await setRoute.fetch({
+        method: "POST",
+        json: async () => ({ action: "migrate-legacy-configs" }),
+      })).json();
+      ok(migRes.ok === true
+        && migRes.action === "migrate-legacy-configs"
+        && Array.isArray(migRes.legacyConfigFiles) && migRes.legacyConfigFiles.length === 0
+        && Array.isArray(migRes.archived) && migRes.archived.includes("trigger.json") && migRes.archived.includes("recall.json")
+        && fs.existsSync(path.join(migDataDir, ".legacy-config-backup", "trigger.json"))
+        && fs.existsSync(path.join(migDataDir, ".legacy-config-backup", "recall.json")),
+      "POST /v2/settings migrate-legacy-configs 归档旧文件并清零 legacyConfigFiles");
+
+      const getAfter = await (await setRoute.fetch({ method: "GET" })).json();
+      ok(getAfter.legacyConfigFiles.length === 0
+        && getAfter.recall.maxItems === 6
+        && getAfter.trigger.minNoiseTokens === 7300,
+      "migrate-legacy-configs 保留更新的 settings.json 分区并合入更新的旧文件");
+    }
   }
 
   console.log(`\n✅ smoke_v82_efficiency_and_hardening 全部通过 (${passed} 项断言)`);

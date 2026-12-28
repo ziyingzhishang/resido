@@ -1216,5 +1216,10 @@
   "ck2.quadStateLive": "● Live",
   "ck2.quadStateSnap": "◐ Snapshot",
   "ck2.quadTipHint": "Click for quick peek · Double-click for session cockpit",
-  "ck2.quadFooterCap": "{pct}% Cap · 50% Wall"
+  "ck2.quadFooterCap": "{pct}% Cap · 50% Wall",
+  "st.legacy.title": "{n} legacy policy config files detected",
+  "st.legacy.desc": "Deprecated flat files should be merged into settings.json and archived to .legacy-config-backup/: {files}",
+  "st.legacy.btn": "Migrate & Archive",
+  "st.legacy.migrating": "Migrating…",
+  "st.legacy.done": "Migrated and archived {n} legacy config files"
 }

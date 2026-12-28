@@ -834,6 +834,51 @@ try {
   ok(resolveMcpDbPath({ homeDir: discHome, env: { RESIDO_DB: explicitDb, RESIDO_DATA: customRoot } }) === explicitDb
      && resolveMcpDbPath({ dbPath: ":memory:", homeDir: discHome, env: { RESIDO_DB: explicitDb } }) === ":memory:",
     "resolveMcpDbPath honors RESIDO_DB and explicit :memory: dbPath highest");
+
+  // Wave 8 W8-04: inspect legacyConfigFiles warning + migrate-config (--dry-run default / --apply)
+  const migDir = path.join(tmpDir, "mcp-legacy-mig");
+  fs.mkdirSync(migDir, { recursive: true });
+  const migDb = path.join(migDir, "resido.db");
+  fs.writeFileSync(path.join(migDir, "trigger.json"), JSON.stringify({ mode: "snr", minNoiseTokens: 6600 }));
+  fs.writeFileSync(path.join(migDir, "gate_switch"), "check\n");
+
+  const migInspJsonRun = spawnSync(process.execPath, [BIN, "inspect", "--db", migDb, "--json"], { encoding: "utf8", timeout: 5000 });
+  const migInspSnap = JSON.parse(migInspJsonRun.stdout);
+  ok(migInspJsonRun.status === 0
+    && Array.isArray(migInspSnap.legacyConfigFiles)
+    && migInspSnap.legacyConfigFiles.includes("trigger.json")
+    && migInspSnap.legacyConfigFiles.includes("gate_switch"),
+  "inspect --json reports legacyConfigFiles when flat policy files exist");
+
+  const migInspTermRun = spawnSync(process.execPath, [BIN, "inspect", "--db", migDb], { encoding: "utf8", timeout: 5000 });
+  ok(migInspTermRun.status === 0 && migInspTermRun.stdout.includes("Legacy Config Files (2)") && migInspTermRun.stdout.includes("migrate-config --apply"),
+    "inspect terminal prints non-blocking legacy config warning");
+
+  const dryRun = spawnSync(process.execPath, [BIN, "migrate-config", "--db", migDb, "--json"], { encoding: "utf8", timeout: 5000 });
+  const dryJson = JSON.parse(dryRun.stdout);
+  ok(dryRun.status === 0
+    && dryJson.ok === true
+    && dryJson.dryRun === true
+    && dryJson.applied === false
+    && fs.existsSync(path.join(migDir, "trigger.json"))
+    && fs.existsSync(path.join(migDir, "gate_switch")),
+  "migrate-config defaults to --dry-run and leaves legacy files untouched");
+
+  const applyRun = spawnSync(process.execPath, [BIN, "migrate-config", "--db", migDb, "--apply", "--json"], { encoding: "utf8", timeout: 5000 });
+  const applyJson = JSON.parse(applyRun.stdout);
+  ok(applyRun.status === 0
+    && applyJson.ok === true
+    && applyJson.applied === true
+    && Array.isArray(applyJson.legacyConfigFiles) && applyJson.legacyConfigFiles.length === 0
+    && fs.existsSync(path.join(migDir, "settings.json"))
+    && fs.existsSync(path.join(migDir, ".legacy-config-backup", "trigger.json"))
+    && fs.existsSync(path.join(migDir, ".legacy-config-backup", "gate_switch")),
+  "migrate-config --apply merges into settings.json and archives legacy files");
+
+  const migInspAfterRun = spawnSync(process.execPath, [BIN, "inspect", "--db", migDb, "--json"], { encoding: "utf8", timeout: 5000 });
+  const migInspAfter = JSON.parse(migInspAfterRun.stdout);
+  ok(migInspAfterRun.status === 0 && Array.isArray(migInspAfter.legacyConfigFiles) && migInspAfter.legacyConfigFiles.length === 0,
+    "inspect --json reports empty legacyConfigFiles after migrate-config --apply");
 } finally {
   fs.rmSync(tmpDir, { recursive: true, force: true });
 }

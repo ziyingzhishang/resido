@@ -72,8 +72,8 @@ try {
   const pkgDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
   const built = buildClientSource(path.join(pkgDir, "src", "client"));
   const diskClient = fs.readFileSync(path.join(pkgDir, "client.js"), "utf8");
-  ok(built.files.length === 9, `src/client 共 9 个模块（实际 ${built.files.length}）`);
-  ok(diskClient === built.code, "client.js 与 src/client/01..08.js 字节级完全同步");
+  ok(built.files.length === 10, `src/client 共 10 个模块（实际 ${built.files.length}）`);
+  ok(diskClient === built.code, "client.js 与 src/client/01..08.js（含 07a-legacy-banner.js）字节级完全同步");
   // Wave 3.1: Windows CRLF 检出场景下 buildClientSource 产出完全一致的 manifestHash 与 LF 代码
   const crlfDir = path.join(tmpDir, "crlf-client");
   fs.mkdirSync(path.join(crlfDir, "locales"), { recursive: true });

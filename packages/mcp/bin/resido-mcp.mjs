@@ -27,7 +27,7 @@ const [
   { createResidoMcpServer, SERVER_INFO },
   { DEFAULT_DB_PATH },
   { runUserPromptHook, runPreCompactHook, runInitCommand },
-  { collectInspectSnapshot, formatInspectTerminal, startInspectWebServer },
+  { collectInspectSnapshot, formatInspectTerminal, startInspectWebServer, runMigrateConfigCommand },
 ] = await Promise.all([
   import("../lib/server.mjs"),
   import("../lib/handlers.mjs"),
@@ -142,7 +142,8 @@ function formatHelp() {
     `  resido-mcp hook user-prompt [options]                 Claude Code UserPromptSubmit push-recall hook (fail-soft)\n` +
     `  resido-mcp hook pre-compact [options]                 Claude Code PreCompact Tier 0/0.5 guardrail hook (fail-soft)\n` +
     `  resido-mcp init --client <claude-code|cursor> [opts]  Preview (--dry-run, default) or --apply client hook/rule setup\n` +
-    `  resido-mcp inspect [options]                          Inspect local SQLite DB (CLI summary, --json, or --web on 127.0.0.1)\n\n` +
+    `  resido-mcp inspect [options]                          Inspect local SQLite DB (CLI summary, --json, or --web on 127.0.0.1)\n` +
+    `  resido-mcp migrate-config [options]                   Migrate legacy flat policy files to settings.json (--dry-run default)\n\n` +
     `Options:\n` +
     `  --db <path>       SQLite database path (default: $RESIDO_DB or ${DEFAULT_DB_PATH})\n` +
     `  --project <dir>   Project workspace key for strict isolation (default: $RESIDO_PROJECT or cwd)\n` +
@@ -151,10 +152,10 @@ function formatHelp() {
     `  --client <name>   Client target for init: claude-code | cursor\n` +
     `  --cwd <dir>       Target workspace directory for init (default: current directory)\n` +
     `  --dry-run         Preview init output without writing files (default)\n` +
-    `  --apply           Atomically merge/write client config during init\n` +
+    `  --apply           Atomically merge/write client config during init or migrate-config\n` +
     `  --web             Launch read-only local browser viewer (127.0.0.1 only) for inspect\n` +
     `  --port <n>        Local port for inspect --web (default: 0 = auto-assign)\n` +
-    `  --json            Emit structured JSON result for init / inspect\n` +
+    `  --json            Emit structured JSON result for init / inspect / migrate-config\n` +
     `  -v, --version     Print server version\n` +
     `  -h, --help        Show this help\n`
   );
@@ -252,6 +253,36 @@ if (opts.version) {
     } catch (err) {
       writeAndExit(process.stderr, `[resido-mcp inspect] ${String((err && err.message) || err)}\n`, 1);
     }
+  }
+} else if (cmd === "migrate-config") {
+  // ── Subcommand: migrate-config [--db <path>] [--dry-run|--apply] [--json] ───
+  try {
+    const res = runMigrateConfigCommand({
+      dbPath: opts.dbPath,
+      apply: Boolean(opts.apply),
+    });
+    if (opts.json) {
+      writeAndExit(process.stdout, JSON.stringify(res, null, 2) + "\n", res.ok ? 0 : 1);
+    } else if (!res.ok) {
+      writeAndExit(process.stderr, `[resido-mcp migrate-config] ${res.error}\n`, 1);
+    } else if (!res.applied) {
+      const msg = res.legacyConfigFiles.length === 0
+        ? `[resido-mcp migrate-config] No legacy config files found in ${res.dataRoot}\n`
+        : `[resido-mcp migrate-config] Dry-run preview (${res.legacyConfigFiles.length} legacy files in ${res.dataRoot}):\n`
+          + `  Files: ${res.legacyConfigFiles.join(", ")}\n`
+          + `  Target: ${res.settingsPath}\n`
+          + `  Pass --apply to merge into settings.json and archive to .legacy-config-backup/\n`;
+      writeAndExit(process.stdout, msg, 0);
+    } else {
+      const msg = `[resido-mcp migrate-config] Applied in ${res.dataRoot}\n`
+        + `  Settings: ${res.settingsPath}\n`
+        + `  Migrated: ${res.migrated.join(", ") || "(none newer than settings.json)"}\n`
+        + `  Archived: ${res.archived.join(", ") || "(none)"}\n`
+        + `  Remaining legacy files: ${res.legacyConfigFiles.length}\n`;
+      writeAndExit(process.stdout, msg, 0);
+    }
+  } catch (err) {
+    writeAndExit(process.stderr, `[resido-mcp migrate-config] ${String((err && err.message) || err)}\n`, 1);
   }
 } else if (cmd) {
   writeAndExit(

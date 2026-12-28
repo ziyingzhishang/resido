@@ -139,7 +139,9 @@ try {
 
   check("readCachedJson returns isolated clones & cross-section mtimeNs isolation", () => {
     const dirIso = fs.mkdtempSync(path.join(os.tmpdir(), "resido-iso-"));
+    const prev = process.env.RESIDO_LEGACY_CONFIG_MIRROR;
     try {
+      process.env.RESIDO_LEGACY_CONFIG_MIRROR = "1";
       clearConfigCaches();
       writePrunerConfig(dirIso, { thresholdTokens: 1500 });
       const fp = path.join(dirIso, "data", "pruner.json");
@@ -164,22 +166,41 @@ try {
       migrateLegacyConfigs(dirIso);
       assert.equal(readRecallConfig(dirIso).maxItems, 4, "stale legacy file must not overwrite newer settings.json");
     } finally {
+      if (prev === undefined) delete process.env.RESIDO_LEGACY_CONFIG_MIRROR;
+      else process.env.RESIDO_LEGACY_CONFIG_MIRROR = prev;
       fs.rmSync(dirIso, { recursive: true, force: true });
     }
   });
 
-  check("RESIDO_LEGACY_CONFIG_MIRROR=0 writes settings.json only", () => {
+  check("Phase 2: default writes settings.json only, RESIDO_LEGACY_CONFIG_MIRROR=1 mirrors, direct { dataRoot } works", () => {
     const dir3 = fs.mkdtempSync(path.join(os.tmpdir(), "resido-nomirror-"));
+    const flatRoot = fs.mkdtempSync(path.join(os.tmpdir(), "resido-flatroot-"));
     const prev = process.env.RESIDO_LEGACY_CONFIG_MIRROR;
     try {
-      process.env.RESIDO_LEGACY_CONFIG_MIRROR = "0";
+      delete process.env.RESIDO_LEGACY_CONFIG_MIRROR;
       writeConfigSection(dir3, "recall", { maxItems: 3 }, { legacyFile: "recall.json" });
-      assert.ok(fs.existsSync(path.join(dir3, "data", "settings.json")));
-      assert.ok(!fs.existsSync(path.join(dir3, "data", "recall.json")));
+      assert.ok(fs.existsSync(path.join(dir3, "data", "settings.json")), "settings.json must be written by default");
+      assert.ok(!fs.existsSync(path.join(dir3, "data", "recall.json")), "legacy recall.json must NOT be mirrored by default in Phase 2");
+
+      process.env.RESIDO_LEGACY_CONFIG_MIRROR = "1";
+      writeConfigSection(dir3, "recall", { maxItems: 5 }, { legacyFile: "recall.json" });
+      assert.ok(fs.existsSync(path.join(dir3, "data", "recall.json")), "RESIDO_LEGACY_CONFIG_MIRROR=1 must still mirror recall.json");
+
+      delete process.env.RESIDO_LEGACY_CONFIG_MIRROR;
+      fs.writeFileSync(path.join(flatRoot, "trigger.json"), JSON.stringify({ minNoiseTokens: 7777 }));
+      const found = detectLegacyConfigFiles(null, { dataRoot: flatRoot });
+      assert.deepEqual(found, ["trigger.json"]);
+      const mig = migrateLegacyConfigs(null, { dataRoot: flatRoot, archive: true });
+      assert.equal(mig.ok, true);
+      assert.equal(mig.settingsPath, path.join(flatRoot, "settings.json"));
+      assert.ok(!fs.existsSync(path.join(flatRoot, "data", "settings.json")), "must not double-nest data/data");
+      assert.ok(fs.existsSync(path.join(flatRoot, ".legacy-config-backup", "trigger.json")));
+      assert.equal(detectLegacyConfigFiles(null, { dataRoot: flatRoot }).length, 0);
     } finally {
       if (prev === undefined) delete process.env.RESIDO_LEGACY_CONFIG_MIRROR;
       else process.env.RESIDO_LEGACY_CONFIG_MIRROR = prev;
       fs.rmSync(dir3, { recursive: true, force: true });
+      fs.rmSync(flatRoot, { recursive: true, force: true });
     }
   });
 

@@ -4,7 +4,7 @@
  */
 import fs from "node:fs";
 import { resolveDataRoot } from "../core/paths.js";
-import { SETTINGS_BOUNDS, writeConfigSection, detectLegacyConfigFiles } from "@resido/core/config";
+import { SETTINGS_BOUNDS, writeConfigSection, detectLegacyConfigFiles, migrateLegacyConfigs } from "@resido/core/config";
 import { gateState, observeMode } from "../core/tools.js";
 import { effectiveV2Switch } from "./store.js";
 import { DEFAULT_LLM_DISTILL_CONFIG, readLlmDistillConfig, writeLlmDistillConfig, listAvailableModels } from "./llm_distill.js";
@@ -70,6 +70,20 @@ export function registerV2SettingsRoutes(deps) {
         }
         const body = await request.json();
         fs.mkdirSync(root, { recursive: true });
+        if (body && body.action === "migrate-legacy-configs") {
+          const res = migrateLegacyConfigs(bridgeDir, { archive: true });
+          cockpitCache.clear();
+          const g = typeof gateRef === "function" ? gateRef() : null;
+          if (g && typeof g.invalidateCache === "function") g.invalidateCache();
+          return json({
+            ok: true,
+            action: "migrate-legacy-configs",
+            migrated: res.migrated,
+            archived: res.archived,
+            settingsPath: res.settingsPath,
+            legacyConfigFiles: detectLegacyConfigFiles(bridgeDir),
+          });
+        }
         if (body.gateMode === "off" || body.gateMode === "check" || body.gateMode === "act") {
           writeConfigSection(bridgeDir, "gateMode", body.gateMode, {
             legacyFile: "gate_switch",
@@ -131,6 +145,7 @@ export function registerV2SettingsRoutes(deps) {
           llmDistill: readLlmDistillConfig(bridgeDir, config),
           observeMode: observeMode(bridgeDir),
           sessionRules: readSessionsAllowFile(bridgeDir),
+          legacyConfigFiles: detectLegacyConfigFiles(bridgeDir),
         });
       } catch (e) {
         return json({ ok: false, error: String((e && e.message) || e) }, 400);
