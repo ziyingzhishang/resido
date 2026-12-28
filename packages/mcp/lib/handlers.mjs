@@ -18,7 +18,7 @@ import {
   looksLikeHardConstraint,
 } from "@resido/core/store";
 import { defaultDataRoot } from "@resido/core/paths";
-import "./legacy_paths.mjs";
+import { resolveMcpDbPath } from "./legacy_paths.mjs";
 import {
   renderWorkingSet,
   normalizeSlotName,
@@ -60,11 +60,7 @@ export const MCP_VERSION = (() => {
   }
 })();
 
-export const DEFAULT_DB_PATH = (() => {
-  const legacyMcpDb = path.join(os.homedir(), ".resido", "resido.db");
-  try { if (fs.existsSync(legacyMcpDb)) return legacyMcpDb; } catch (_err) { void _err; }
-  return resolveDefaultDbPath(defaultDataRoot());
-})();
+export const DEFAULT_DB_PATH = resolveMcpDbPath();
 
 export const TOOLS = Object.freeze([
   {
@@ -399,7 +395,7 @@ function summarizeMemory(m) {
 }
 
 export function createResidoMcpHandlers(opts = {}) {
-  const dbPath = opts.dbPath || process.env.RESIDO_DB || DEFAULT_DB_PATH;
+  const dbPath = resolveMcpDbPath({ dbPath: opts.dbPath, dataRoot: opts.dataRoot });
   const defaultProjectKey = normalizeProjectKey(
     opts.projectKey ?? opts.cwd ?? process.env.RESIDO_PROJECT ?? process.cwd(),
   );

@@ -167,6 +167,24 @@ export async function primeTitleSnapshots(sessionIds, deps = {}) {
     if (typeof sq.readTitleSnapshots === "function") {
       try {
         const res = await sq.readTitleSnapshots(ids);
+        if (Array.isArray(res)) {
+          for (const entry of res) {
+            if (!entry || typeof entry !== "object") continue;
+            const id = String(
+              (entry.session && entry.session.id)
+              || (entry.header && entry.header.id)
+              || entry.sessionId
+              || entry.id
+              || "",
+            ).trim();
+            const t = normalizeTitle(entry.title);
+            if (id && t) {
+              boundTitleSet(_nativeTitleCache, id, t);
+              loaded += 1;
+            }
+          }
+          return loaded;
+        }
         if (res instanceof Map) {
           for (const [k, v] of res.entries()) {
             const t = normalizeTitle(v);
@@ -332,14 +350,15 @@ export async function listColdSessionsNative({
 
 async function callReadEvent(sessionQuery, sessionId, seq) {
   if (!sessionQuery || typeof sessionQuery.readEvent !== "function") return null;
+  const unwrap = (r) => (r && typeof r === "object" && r.target && typeof r.target === "object" ? r.target : r);
   try {
     const res = await sessionQuery.readEvent({ sessionId, seq });
-    if (res) return res;
+    if (res) return unwrap(res);
   } catch (_err) {
     void _err;
     try {
       const res2 = await sessionQuery.readEvent(sessionId, seq);
-      if (res2) return res2;
+      if (res2) return unwrap(res2);
     } catch (_err2) {
       void _err2;
     }
@@ -398,7 +417,9 @@ export async function readSessionEventsNative({
     ? raw
     : (Array.isArray(raw.events) ? raw.events : (Array.isArray(raw.nodes) ? raw.nodes : null));
   if (!Array.isArray(events)) return null;
-  const header = (!Array.isArray(raw) && raw.header && typeof raw.header === "object") ? raw.header : null;
+  const header = (!Array.isArray(raw) && raw.session && typeof raw.session === "object")
+    ? raw.session
+    : ((!Array.isArray(raw) && raw.header && typeof raw.header === "object") ? raw.header : null);
   const cwd = (header && header.cwd) || (!Array.isArray(raw) && raw.cwd) || null;
   return {
     events: events.slice(0, Math.max(1, Number(maxEvents) || 40000)),

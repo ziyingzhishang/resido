@@ -26,6 +26,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
   - Switched `RESIDO_STORAGE_DOMAIN` to `"resido_runtime"` with `tables: { state: { valueSchema } }` (`domain.table("state")`), supporting `entries()`, `put()`, `delete()`, and `close()` while preserving legacy unit mock compatibility and logging open errors.
 - **Truthful `compactionScope` telemetry (`packages/dsh/index.js`)**:
   - Added `compactionScope` (`"root" | "agent-preset" | "absent"`) and global `agent/created` detection for isolated per-agent `ctx.compaction` presets.
+- **Cross-host DB convergence & `sessionQuery` return-shape fixes (Phase 0)**:
+  - Unified `@resido/mcp` default DB resolution (`resolveMcpDbPath` in `packages/mcp/lib/legacy_paths.mjs`) to match `@resido/claude`'s 5-level discovery order (DSH live DB wins over stale `~/.resido/resido.db`), eliminating split-brain between Claude Code hooks and bundled MCP tools.
+  - Fixed 3 real DSH `ctx.sessionQuery` return-shape mismatches in `dsh_session_context.js`: array-shaped `readTitleSnapshots()`, `readEvent().target` unwrapping, and `readSession().session` header lookup.
 - **Real-machine DSH contract closure (Wave 6)**:
   - Fixed `/resido` command parsing to read official `invocation.rawInput` (preserving legacy fallbacks).
   - Moved overflow & `IMAGE_OFFLOAD_REQUIRED` recovery to official `agent/request-finish` (`reason.failure`, integer `offloadImages`, `session.surface.replaceGeneration`) with O(1) short-circuit on normal completions.

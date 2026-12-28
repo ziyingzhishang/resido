@@ -25,6 +25,7 @@ import { openStore } from "@resido/core/store";
 import { createStdioFrameParser, encodeFrame } from "../lib/protocol.mjs";
 import { shellQuoteIfNeeded } from "../lib/hooks.mjs";
 import { startInspectWebServer } from "../lib/inspect.mjs";
+import { resolveMcpDbPath } from "../lib/legacy_paths.mjs";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const BIN = path.resolve(HERE, "../bin/resido-mcp.mjs");
@@ -798,6 +799,41 @@ try {
      && shellQuoteIfNeeded("C:\\a,b\\r.db", "win32") === '"C:\\a,b\\r.db"'
      && shellQuoteIfNeeded("C:\\k=v\\r.db", "win32") === '"C:\\k=v\\r.db"',
     "shellQuoteIfNeeded(win32) escapes trailing backslashes and quotes cmd.exe delimiters (, =)");
+
+  // Phase 0 P0-1: Unified 5-level cross-host DB discovery (prevents split-brain with @resido/claude & @resido/dsh)
+  const discHome = path.join(tmpDir, "mcp-disc-home");
+  fs.mkdirSync(discHome, { recursive: true });
+  const standaloneDb = path.join(discHome, ".resido", "data", "resido.db");
+  const dshResidoDb = path.join(discHome, ".dsh", "resido", "data", "resido.db");
+  const dshLegacyDb = path.join(discHome, ".dsh", "contextledger", "data", "ledger.db");
+  const staleLegacyDb = path.join(discHome, ".resido", "resido.db");
+  ok(resolveMcpDbPath({ homeDir: discHome, env: {} }) === standaloneDb,
+    "resolveMcpDbPath falls back to ~/.resido/data/resido.db on empty home");
+  fs.mkdirSync(path.dirname(staleLegacyDb), { recursive: true });
+  fs.writeFileSync(staleLegacyDb, "");
+  ok(resolveMcpDbPath({ homeDir: discHome, env: {} }) === staleLegacyDb,
+    "resolveMcpDbPath uses ~/.resido/resido.db when no DSH/standalone DB exists");
+  fs.mkdirSync(path.dirname(dshLegacyDb), { recursive: true });
+  fs.writeFileSync(dshLegacyDb, "");
+  ok(resolveMcpDbPath({ homeDir: discHome, env: {} }) === dshLegacyDb,
+    "resolveMcpDbPath prefers live DSH contextledger ledger.db over stale ~/.resido/resido.db");
+  fs.mkdirSync(path.dirname(dshResidoDb), { recursive: true });
+  fs.writeFileSync(dshResidoDb, "");
+  ok(resolveMcpDbPath({ homeDir: discHome, env: {} }) === dshResidoDb,
+    "resolveMcpDbPath prefers DSH resido.db over contextledger ledger.db");
+  fs.mkdirSync(path.dirname(standaloneDb), { recursive: true });
+  fs.writeFileSync(standaloneDb, "");
+  ok(resolveMcpDbPath({ homeDir: discHome, env: {} }) === standaloneDb,
+    "resolveMcpDbPath prefers standalone ~/.resido/data/resido.db over DSH DBs");
+  const customRoot = path.join(tmpDir, "mcp-data-root");
+  fs.mkdirSync(customRoot, { recursive: true });
+  fs.writeFileSync(path.join(customRoot, "ledger.db"), "");
+  ok(resolveMcpDbPath({ homeDir: discHome, env: { RESIDO_DATA_ROOT: customRoot } }) === path.join(customRoot, "ledger.db"),
+    "resolveMcpDbPath honors RESIDO_DATA_ROOT and detects ledger.db");
+  const explicitDb = path.join(tmpDir, "mcp-explicit.db");
+  ok(resolveMcpDbPath({ homeDir: discHome, env: { RESIDO_DB: explicitDb, RESIDO_DATA: customRoot } }) === explicitDb
+     && resolveMcpDbPath({ dbPath: ":memory:", homeDir: discHome, env: { RESIDO_DB: explicitDb } }) === ":memory:",
+    "resolveMcpDbPath honors RESIDO_DB and explicit :memory: dbPath highest");
 } finally {
   fs.rmSync(tmpDir, { recursive: true, force: true });
 }

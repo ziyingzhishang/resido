@@ -26,6 +26,9 @@
   - 将 `RESIDO_STORAGE_DOMAIN` 改为 `"resido_runtime"` 并按官方规范声明 `tables: { state: { valueSchema } }`（`domain.table("state")`），支持 `entries()`、`put()`、`delete()`、`close()` 并兼容既有 mock 与失败告警日志。
 - **真实的 `compactionScope` 遥测（`packages/dsh/index.js`）**：
   - 新增 `compactionScope`（`"root" | "agent-preset" | "absent"`），通过全局 `agent/created` 探测按 agent preset 隔离挂载的 `ctx.compaction`。
+- **跨宿主单库收敛与 `sessionQuery` 真实返回结构修复（阶段 0）**：
+  - 将 `@resido/mcp` 默认数据库发现（`packages/mcp/lib/legacy_paths.mjs` 的 `resolveMcpDbPath`）与 `@resido/claude` 的 5 级优先级完全对齐（活 DSH 库优先于陈旧 `~/.resido/resido.db`），根治 Claude Code 钩子与内置 MCP 工具之间的同机双库脑裂。
+  - 修复 `dsh_session_context.js` 中 3 处 DSH `ctx.sessionQuery` 真实返回结构错位：数组形 `readTitleSnapshots()`、`readEvent().target` 解包与 `readSession().session` header 读取。
 - **DSH 真机契约闭环修复（Wave 6）**：
   - 修复 `/resido` 命令参数解析优先读取官方 `invocation.rawInput`（兼容旧字段兜底）。
   - 将溢出与 `IMAGE_OFFLOAD_REQUIRED` 自愈迁移至官方 `agent/request-finish`（`reason.failure`、整数 `offloadImages`、`session.surface.replaceGeneration`），并对正常完成请求做 O(1) 零分配短路。

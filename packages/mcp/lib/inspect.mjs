@@ -10,7 +10,8 @@ import http from "node:http";
 import os from "node:os";
 import path from "node:path";
 import { openStore, normalizeProjectKey } from "@resido/core/store";
-import { DEFAULT_DB_PATH, MCP_VERSION } from "./handlers.mjs";
+import { MCP_VERSION } from "./handlers.mjs";
+import { resolveMcpDbPath } from "./legacy_paths.mjs";
 
 function openReadStore(dbPath) {
   const dataRoot = dbPath === ":memory:" ? os.tmpdir() : path.dirname(path.resolve(dbPath));
@@ -48,7 +49,7 @@ function escapeHtml(s) {
  * Collect a structured read-only diagnostic snapshot of a Resido SQLite database.
  */
 export function collectInspectSnapshot(opts = {}) {
-  const dbPath = String(opts.dbPath || process.env.RESIDO_DB || DEFAULT_DB_PATH);
+  const dbPath = resolveMcpDbPath({ dbPath: opts.dbPath, dataRoot: opts.dataRoot });
   const rawProject = opts.projectKey !== undefined
     ? opts.projectKey
     : (process.env.RESIDO_PROJECT || null);
@@ -486,7 +487,7 @@ function isMemoryInInspectScope(mem, projectKey, sessionId) {
 export function startInspectWebServer(opts = {}) {
   const host = "127.0.0.1";
   const port = Number.isInteger(Number(opts.port)) && Number(opts.port) >= 0 ? Number(opts.port) : 0;
-  const dbPath = String(opts.dbPath || process.env.RESIDO_DB || DEFAULT_DB_PATH);
+  const dbPath = resolveMcpDbPath({ dbPath: opts.dbPath, dataRoot: opts.dataRoot });
   const rawProject = opts.projectKey !== undefined ? opts.projectKey : (process.env.RESIDO_PROJECT || "");
   const scopeProjectKey = rawProject ? normalizeProjectKey(rawProject) : null;
   const scopeSessionId = String(opts.sessionId || process.env.RESIDO_SESSION || "").trim();

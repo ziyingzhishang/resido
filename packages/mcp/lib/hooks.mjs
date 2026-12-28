@@ -18,7 +18,7 @@ import {
   extractExecutionStateFromWorkingSet,
   ensureExecutionStateMaterialized,
 } from "@resido/core/execution";
-import { DEFAULT_DB_PATH } from "./handlers.mjs";
+import { resolveMcpDbPath } from "./legacy_paths.mjs";
 
 function parseHookStdin(stdinText) {
   const raw = String(stdinText || "").trim();
@@ -32,7 +32,7 @@ function parseHookStdin(stdinText) {
 }
 
 function resolveHookDbPath(opts = {}) {
-  return String(opts.dbPath || process.env.RESIDO_DB || DEFAULT_DB_PATH);
+  return resolveMcpDbPath({ dbPath: opts.dbPath, dataRoot: opts.dataRoot });
 }
 
 function openHookStore(dbPath, opts = {}) {

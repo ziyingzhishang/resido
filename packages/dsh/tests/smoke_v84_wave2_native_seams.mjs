@@ -136,6 +136,46 @@ try {
   assert.equal(wsJson.liveSyncStatus.channel, "system-prompt");
   disposeApi();
 
+  // Phase 0 P0-2: Real DSH app.asar sessionQuery return shapes
+  const realShapeQuery = {
+    async readTitleSnapshots(ids) {
+      return ids.map((id) => ({
+        session: { id, cwd: "/repo/beta" },
+        title: { text: "Real DSH Array Title", source: { kind: "user" } },
+      }));
+    },
+    async readEvent({ sessionId, seq }) {
+      const target = coldEvents.find((e) => e.seq === seq) || null;
+      return {
+        session: { id: sessionId, cwd: "/repo/beta" },
+        inheritedEventCount: 0,
+        target,
+        events: target ? [target] : [],
+        startSeq: seq,
+        endSeq: seq,
+      };
+    },
+    async readSession(sessionId) {
+      return {
+        session: { id: sessionId, cwd: "/repo/beta" },
+        inheritedEventCount: 0,
+        events: coldEvents,
+      };
+    },
+  };
+  const realScPort = createDshSessionContextPort({ sessionQuery: realShapeQuery, store });
+  const primedReal = await realScPort.primeTitles(["cold-arr-1"]);
+  assert.equal(primedReal, 1, "array-shaped readTitleSnapshots must prime exact sessionId");
+  assert.equal(realScPort.getTitle("cold-arr-1"), "Real DSH Array Title");
+  assert.equal(realScPort.getTitle("0"), "", "must not cache array index '0' as sessionId");
+  const realEvs = await realScPort.readSessionEvents({ sessionId: "cold-arr-1", seqs: [1] });
+  assert.equal(realEvs.length, 1);
+  assert.equal(realEvs[0].seq, 1, "readEvent envelope must unwrap .target");
+  assert.equal(realEvs[0].type, "user/message");
+  const realSess = await realScPort.readSessionEvents({ sessionId: "cold-arr-1" });
+  assert.equal(realSess.header.id, "cold-arr-1", "readSession must read .session as header");
+  assert.equal(realSess.cwd, "/repo/beta");
+
   // =========================================================================
   // W2-02: ctx.systemPrompt.context() primary channel & fallback
   // =========================================================================
