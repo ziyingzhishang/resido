@@ -7,10 +7,13 @@
  *   /resido recall <cue> — Recall matching memories from SQLite
  *   /resido lock <rule>  — Lock a hard constraint into current session memory
  */
+import fs from "node:fs";
+import path from "node:path";
 import { executeStatus, executeRecall } from "@resido/core/tools";
+import { renderWorkingSet } from "@resido/core/workset";
 import { gateState } from "../core/tools.js";
 
-const USAGE_TEXT = "用法: /resido [status | compact | recall <cue> | lock <rule>]";
+const USAGE_TEXT = "用法: /resido [status | compact | recall <cue> | lock <rule> | pin [project] <rule> | forget <id|kw> | why | undo | handoff]";
 
 function resolveLiveSession(invocation, sessionsSvc) {
   if (invocation && invocation.session && typeof invocation.session === "object") {
@@ -77,8 +80,8 @@ export function registerResidoCommands(ctx, opts = {}) {
     try {
       const d = svc.register({
         name: "resido",
-        description: "Resido 上下文治理：状态、换页、记忆召回与硬约束锁定",
-        input: { hint: "[status | compact | recall <cue> | lock <rule>]" },
+        description: "Resido 上下文治理：状态、换页、召回、锁定/遗忘、原因解释、撤销与交接导出",
+        input: { hint: "[status | compact | recall <cue> | lock|pin [project] <rule> | forget <id|kw> | why | undo | handoff]" },
         handler: async (invocation) => {
           try {
             if (!store) {
@@ -144,23 +147,105 @@ export function registerResidoCommands(ctx, opts = {}) {
               return { kind: "success", text: res.text };
             }
 
-            if (sub === "lock") {
+            if (sub === "lock" || sub === "pin") {
               if (!rest) {
-                return { kind: "error", text: "请提供要锁定的约束内容：/resido lock <rule>" };
+                return { kind: "error", text: `请提供要锁定的约束内容：/resido ${sub} [project] <rule>` };
+              }
+              const isProject = /^project\s+/i.test(rest);
+              const ruleText = isProject ? rest.replace(/^project\s+/i, "").trim() : rest;
+              if (!ruleText) {
+                return { kind: "error", text: `请提供要锁定的约束内容：/resido ${sub} [project] <rule>` };
               }
               const targetSid = sid || "project";
+              const scope = (isProject || targetSid === "project") ? "project" : "session";
               const rec = store.createMemory({
                 sessionId: targetSid,
-                scope: targetSid === "project" ? "project" : "session",
+                scope,
                 projectKey: cwd || undefined,
                 slot: "constraint",
-                content: rest,
+                content: ruleText,
                 userLocked: true,
                 origin: "user",
               });
               return {
                 kind: "success",
-                text: `已锁定硬约束（id=${rec.id}, session=${rec.sessionId}）：${rec.content}`,
+                text: `已锁定硬约束（id=${rec.id}, scope=${rec.scope}）：${rec.content}`,
+              };
+            }
+
+            if (sub === "forget") {
+              if (!rest) {
+                return { kind: "error", text: "请提供要遗忘的记忆 ID 或关键词：/resido forget <id|keyword>" };
+              }
+              let target = typeof store.getMemory === "function" ? store.getMemory(rest) : null;
+              if (!target && typeof store.listMemories === "function") {
+                const qLow = rest.toLowerCase();
+                const list = store.listMemories({ sessionId: sid || undefined, projectKey: cwd || undefined, status: "active", includeShared: true, limit: 120 });
+                target = list.find((m) => m && String(m.content || "").toLowerCase().includes(qLow)) || null;
+              }
+              if (!target) {
+                return { kind: "error", text: `未找到匹配的活跃记忆：${rest}` };
+              }
+              store.updateMemory(target.id, { status: "archived", userLocked: false, recordLog: true });
+              return {
+                kind: "success",
+                text: `已退役记忆（id=${target.id}）：${String(target.content || "").slice(0, 80)} — 可用 /resido undo 撤销`,
+              };
+            }
+
+            if (sub === "undo") {
+              if (typeof store.undoLastCuration !== "function") {
+                return { kind: "error", text: "当前存储未支持撤销操作" };
+              }
+              const u = store.undoLastCuration(sid || null);
+              if (u && u.ok) {
+                return { kind: "success", text: `已撤销最近一次记忆操作（op=${u.op || "-"}, id=${u.memoryId || "-"}）` };
+              }
+              return { kind: "error", text: "没有可撤销的人工修订记录" };
+            }
+
+            if (sub === "why") {
+              const lines = [];
+              try {
+                const sp = bridgeDir ? path.join(bridgeDir, "distill_status.json") : "";
+                if (sp && fs.existsSync(sp)) {
+                  const st = JSON.parse(fs.readFileSync(sp, "utf8"));
+                  if (st.lastSnrEval) {
+                    const se = st.lastSnrEval;
+                    lines.push(`• 最近 SNR 评估：reason=${se.reason || "-"}, snr=${se.snr ?? "-"}, noise=${se.noiseTokens ?? "-"} tok`);
+                  }
+                  if (st.lastSubTurn) {
+                    lines.push(`• 最近 sub-turn：decision=${st.lastSubTurn.decision || "-"}, basis=${st.lastSubTurn.triggerBasis || "-"}`);
+                  }
+                  if (st.lastGateCheck) {
+                    lines.push(`• 最近守门：verdict=${st.lastGateCheck.verdict || "-"}, checkMs=${st.lastGateCheck.checkMs ?? "-"}ms`);
+                  }
+                }
+              } catch (_err) { void _err; }
+              try {
+                if (typeof store.listCheckpoints === "function") {
+                  const cks = store.listCheckpoints({ sessionId: sid || undefined, limit: 1 });
+                  const ck = cks && cks[0];
+                  if (ck) {
+                    lines.push(`• 最近 Checkpoint：${ck.triggerSource}/${ck.distillMode} status=${ck.status} (${ck.beforeTokens || 0}→${ck.afterTokens || 0} tok)`);
+                  }
+                }
+              } catch (_err) { void _err; }
+              return {
+                kind: "success",
+                text: lines.length ? `Resido 最近治理决策：\n${lines.join("\n")}` : "暂无最近的治理决策记录",
+              };
+            }
+
+            if (sub === "handoff") {
+              const mems = typeof store.listMemories === "function"
+                ? store.listMemories({ sessionId: sid || undefined, projectKey: cwd || undefined, status: "active", includeShared: true, limit: 60 })
+                : [];
+              const ws = renderWorkingSet({ memories: mems, maxTokens: 900 });
+              const body = (ws && ws.text) ? ws.text.trim() : "（当前无活跃约束或决策）";
+              return {
+                kind: "success",
+                text: `### Resido 会话交接简报（session=${sid || "global"}）\n\n${body}`,
               };
             }
 

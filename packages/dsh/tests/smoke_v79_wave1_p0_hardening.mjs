@@ -289,7 +289,7 @@ try {
     const registered = new Map();
     registerTools(
       { tools: { register: (t) => { registered.set(t.name, t); return () => {}; } }, llm: null },
-      { bridgeDir, sessionsRoot },
+      { bridgeDir, sessionsRoot, toolProfile: "full" },
     );
     const outsidePath = path.join(tmpDir, "outside-secret.jsonl");
     fs.writeFileSync(outsidePath, '{"type":"user/message","data":{"text":"secret"}}\n');

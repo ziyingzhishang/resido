@@ -262,10 +262,10 @@ try {
       return () => {};
     },
   };
-  const disposeAuto = applyDshPlugin(fakeAutoCtx, { bridgeDir });
+  const disposeAuto = applyDshPlugin(fakeAutoCtx, { bridgeDir, toolProfile: "full" });
   ok(autoTools.length === 7 && autoTools.includes("resido_status") && autoTools.includes("resido_recall") && autoTools.includes("resido_result"),
-    `主插件 apply() 零配置自动注册全部 7 个 resido_* 工具（实际 ${autoTools.length} 个）`);
-  const dupDispose = registerTools({ tools: toolSvc }, { bridgeDir });
+    `主插件 apply() 显式 toolProfile='full' 自动注册全部 7 个 resido_* 工具（实际 ${autoTools.length} 个）`);
+  const dupDispose = registerTools({ tools: toolSvc }, { bridgeDir, toolProfile: "full" });
   ok(autoTools.length === 7, "旧 preset 重复挂载 @resido/dsh/core 时幂等防重（不重复注册）");
   dupDispose();
   disposeAuto();

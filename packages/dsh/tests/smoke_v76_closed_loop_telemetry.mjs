@@ -68,7 +68,7 @@ try {
   // 1) Schema v12 migration & idempotency
   const dbPath = path.join(tmp, "ledger.db");
   const store1 = openStore(tmp, { dbPath, autoMigrate: false });
-  assert.equal(store1.getMeta("schema_version"), "12", "Schema should upgrade to v12");
+  assert.ok(Number(store1.getMeta("schema_version")) >= 12, "Schema should upgrade to v12+");
 
   const sid = "sess-v76-telemetry";
   const now = Date.now();
@@ -135,7 +135,7 @@ try {
 
   // Re-open same DB to verify Schema v12 idempotency
   const store2 = openStore(tmp, { dbPath, autoMigrate: false });
-  assert.equal(store2.getMeta("schema_version"), "12");
+  assert.ok(Number(store2.getMeta("schema_version")) >= 12);
   assert.equal(store2.getCheckpoint(ckPrune).reReadMisses, 1);
 
   // 5) Live pruner middleware test: real snrBefore/snrAfter + 3-step Re-read Miss detection

@@ -466,7 +466,7 @@ export function registerTools(ctx, config) {
     },
   };
 
-  const toolProfile = (config && config.toolProfile === "core") ? "core" : "full";
+  const toolProfile = (config && config.toolProfile === "full") ? "full" : "core";
   const selectedTools = toolProfile === "core"
     ? CORE_TOOL_NAMES.map((n) => tools[n]).filter(Boolean)
     : Object.values(tools);

@@ -1,16 +1,4 @@
-/** lib/snr.js — ContextLedger v2.1 信噪比（SNR）与冷启触发评估器（零 LLM 成本，O(N) <1ms）。
- *
- * 核心原则：
- *   1. 不按固定轮次（turns=6）触发，而按「可折叠区间 shadow 上的有效信噪比 + 可回收噪声绝对量 + 容量兜底」三维触发；
- *   2. SNR 严格计算在可折叠区间 shadow（selectShadowSpan）内，绝不把受保护的 system 与最近 N 轮原文混入分母；
- *   3. 拆解三类冷启边界：
- *      - 冷启 A（全新短会话）：keepRecentTurns=2 + 最小噪声/体量底线，防止小分母误折；
- *      - 冷启 B（重启加载已有长会话，SQLite 尚无换页基线）：首轮即按 live surface 真实噪声/体量引导建基；
- *      - 冷启 C（前 2 轮工具风暴）：第 1 轮已闭环且噪声 >= earlyTurnStormNoiseTokens 时，允许动态收缩 keepRecentTurns 2→1；
- *        仍在第 1 轮内部（realTurns <= 1）时绝不强切在途轮。
- *   4. 无状态滞回防抖：checkpoint 节点本身归为信号（非噪声），因此换页后新 shadow 内的 noiseTokens 与
- *      newFoldTokens 天然就是「上次换页后的新增量」，重启不漂移。
- */
+/** lib/snr.js — Resido Foldable-Span SNR & cold-start trigger evaluator (zero-LLM, O(N) <1ms). */
 import fs from "node:fs";
 import path from "node:path";
 import { resolveDataRoot } from "./paths.js";
@@ -18,6 +6,7 @@ import { SETTINGS_BOUNDS, readConfigSection, writeConfigSection } from "./config
 import { selectShadowSpan, selectSubTurnShadowSpan, isCheckpointEvent, isContextLedgerCheckpointEvent, isRealUserEvent } from "./compact.js";
 import { estimateTokens, computeKvRebuildCoef, evaluateKvMutationRoi } from "./tokens.js";
 import { inspectEventMedia } from "./media.js";
+import { resolveProviderKvProfile, computeTaskChangePoint, detectThrashingLoop, shouldDeferForProviderKv } from "./kv_profile.js";
 
 export const TOOL_SIGNAL_CAP_CHARS = 240;
 export const TOOL_CALL_ARGS_CAP_CHARS = 200;
@@ -577,18 +566,11 @@ function estimateInvalidatedTailTokens(arr, shadow, eventAt, prefixTok, totalFol
  */
 export function evaluateSnrTrigger(opts) {
   const {
-    nodes = [],
-    eventAt = () => undefined,
-    preserveSeqs = [],
-    hasPriorCheckpoint = false,
-    lastCheckpointAt = 0,
-    pressureTokens = null,
-    contextWindow = null,
-    cacheHitRatio = null,
-    now = Date.now(),
-    config = DEFAULT_SNR_CONFIG,
+    nodes = [], eventAt = () => undefined, preserveSeqs = [], hasPriorCheckpoint = false, lastCheckpointAt = 0,
+    pressureTokens = null, contextWindow = null, cacheHitRatio = null, model = null, provider = null,
+    changePointScore = null, now = Date.now(), config = DEFAULT_SNR_CONFIG,
   } = opts || {};
-
+  const provKv = resolveProviderKvProfile(model || provider);
   const cfg = { ...DEFAULT_SNR_CONFIG, ...(config || {}) };
   const arr = Array.isArray(nodes) ? nodes : [];
   let realTurns = 0;
@@ -788,11 +770,8 @@ export function evaluateSnrTrigger(opts) {
         const distillEstCold = Math.min(16000, Math.round(metrics.totalFoldTokens * 0.65)) + cpEstCold * 3;
         const retainedTailCold = estimateInvalidatedTailTokens(arr, shadow, eventAt, prefixTok, metrics.totalFoldTokens);
         const roiCold = evaluateKvMutationRoi({
-          invalidatedSuffixTokens: retainedTailCold + cpEstCold,
-          savedTokens: Math.max(1, metrics.totalFoldTokens - cpEstCold),
-          distillCostTokens: distillEstCold,
-          cacheHitRatio: effectiveCacheHitRatio,
-          isPrune: false,
+          invalidatedSuffixTokens: retainedTailCold + cpEstCold, savedTokens: Math.max(1, metrics.totalFoldTokens - cpEstCold),
+          distillCostTokens: distillEstCold, cacheHitRatio: effectiveCacheHitRatio, cacheWriteMultiplier: provKv.cacheWriteMult, isPrune: false,
         });
         return {
           breakEvenSteps: roiCold.breakEvenSteps,
@@ -820,13 +799,18 @@ export function evaluateSnrTrigger(opts) {
       ? (Math.min(16000, Math.round(metrics.totalFoldTokens * 0.65)) + cpEst * 3)
       : 0;
     const roi = evaluateKvMutationRoi({
-      invalidatedSuffixTokens: retainedTailTok + cpEst,
-      savedTokens: perTurnSavings,
-      distillCostTokens,
-      cacheHitRatio: effectiveCacheHitRatio,
-      isPrune: false,
+      invalidatedSuffixTokens: retainedTailTok + cpEst, savedTokens: perTurnSavings,
+      distillCostTokens, cacheHitRatio: effectiveCacheHitRatio, cacheWriteMultiplier: provKv.cacheWriteMult, isPrune: false,
     });
     const maxH = Math.max(1, Number(cfg.kvBreakEvenMaxTurns) || DEFAULT_SNR_CONFIG.kvBreakEvenMaxTurns);
+    if (provKv.highWritePenalty && effectiveCacheHitRatio !== null && effectiveCacheHitRatio >= 0.50) {
+      const evSample = arr.slice(-30).map((s) => eventAt(s)).filter(Boolean);
+      const cp = changePointScore != null ? Number(changePointScore) : computeTaskChangePoint(evSample);
+      const thrash = detectThrashingLoop(evSample);
+      if (shouldDeferForProviderKv({ profile: provKv, cacheHitRatio: effectiveCacheHitRatio, pressureRatio: pressureRatio ?? 0, changePointScore: cp, isThrashing: thrash.thrashing, hardCeiling: OFFICIAL_HARD_CEILING })) {
+        return { breakEvenSteps: roi.breakEvenSteps, rebuildPenalty: roi.rebuildPenalty, perTurnSavings, cacheHitRatio: effectiveCacheHitRatio, defer: true, changePointScore: cp };
+      }
+    }
     if (roi.breakEvenSteps > maxH) {
       return {
         breakEvenSteps: roi.breakEvenSteps,
@@ -839,6 +823,17 @@ export function evaluateSnrTrigger(opts) {
     return { breakEvenSteps: roi.breakEvenSteps, defer: false, cacheHitRatio: effectiveCacheHitRatio };
   };
 
+  const checkProvCpDefer = () => {
+    if (!provKv.highWritePenalty || hitCeilingCap || effectiveCacheHitRatio === null || effectiveCacheHitRatio < 0.50) return null;
+    if (pressureRatio !== null && pressureRatio >= OFFICIAL_HARD_CEILING) return null;
+    const evSample = arr.slice(-30).map((s) => eventAt(s)).filter(Boolean);
+    const cp = changePointScore != null ? Number(changePointScore) : computeTaskChangePoint(evSample);
+    const thrash = detectThrashingLoop(evSample);
+    if (shouldDeferForProviderKv({ profile: provKv, cacheHitRatio: effectiveCacheHitRatio, pressureRatio: pressureRatio ?? 0, changePointScore: cp, isThrashing: thrash.thrashing, hardCeiling: OFFICIAL_HARD_CEILING })) {
+      return { ...base, kvDeferred: true, metrics, shouldTrigger: false, triggerSource: null, triggerBasis: `cp-defer(cp=${cp}):` + basisTag, reason: "kv-changepoint-deferred" };
+    }
+    return null;
+  };
   // 臂 2（冷启 B 引导）：无 SQLite 换页基线且无表面 checkpoint，基于 live surface 实际噪声/体量/多图软帽立即建基
   if (coldStart) {
     if (metrics.noiseTokens >= effectiveThresholds.coldStartNoiseTokens || metrics.totalFoldTokens >= effectiveThresholds.coldStartFoldTokens
@@ -868,6 +863,8 @@ export function evaluateSnrTrigger(opts) {
           reason: "kv-roi-deferred",
         };
       }
+      const cpCold = checkProvCpDefer();
+      if (cpCold) return cpCold;
       return {
         ...base, metrics,
         shouldTrigger: true,
@@ -911,6 +908,8 @@ export function evaluateSnrTrigger(opts) {
         reason: "kv-roi-deferred",
       };
     }
+    const cpHit = checkProvCpDefer();
+    if (cpHit) return cpHit;
     return {
       ...base,
       kvBreakEvenSteps: kvCheck ? kvCheck.breakEvenSteps : null,
@@ -947,6 +946,8 @@ export function evaluateSnrTrigger(opts) {
         };
       }
     }
+    const cpCeil = checkProvCpDefer();
+    if (cpCeil) return cpCeil;
     return {
       ...base, metrics,
       shouldTrigger: true,
@@ -967,17 +968,11 @@ export function evaluateSnrTrigger(opts) {
  */
 export function evaluateSubTurnTrigger(opts) {
   const {
-    nodes,
-    eventAt,
-    step = 0,
-    config = DEFAULT_SNR_CONFIG,
-    contextWindow = null,
-    pressureTokens = null,
-    cacheHitRatio = null,
-    lastSubTurnAt = 0,
-    preserveSeqs = null,
-    now = Date.now(),
+    nodes, eventAt, step = 0, config = DEFAULT_SNR_CONFIG, contextWindow = null, pressureTokens = null,
+    cacheHitRatio = null, model = null, provider = null, changePointScore = null,
+    lastSubTurnAt = 0, preserveSeqs = null, now = Date.now(),
   } = opts || {};
+  const provKv = resolveProviderKvProfile(model || provider);
   const cfg = { ...DEFAULT_SNR_CONFIG, ...(config || {}) };
   if (!cfg.enabled || !cfg.subTurnEnabled) {
     return { shouldTrigger: false, reason: "subturn-disabled", shadow: null, metrics: null };
@@ -1031,14 +1026,18 @@ export function evaluateSubTurnTrigger(opts) {
     const cpEst = Math.min(2000, Math.max(400, Math.round(metrics.signalTokens * 0.6)));
     const distillCostTokens = Math.min(16000, Math.round(metrics.totalFoldTokens * 0.65)) + cpEst * 3;
     const roi = evaluateKvMutationRoi({
-      invalidatedSuffixTokens: retainedTailTok + cpEst,
-      savedTokens: Math.max(1, metrics.totalFoldTokens - cpEst),
-      distillCostTokens,
-      cacheHitRatio: effectiveCacheHitRatio,
-      isPrune: false,
+      invalidatedSuffixTokens: retainedTailTok + cpEst, savedTokens: Math.max(1, metrics.totalFoldTokens - cpEst),
+      distillCostTokens, cacheHitRatio: effectiveCacheHitRatio, cacheWriteMultiplier: provKv.cacheWriteMult, isPrune: false,
     });
     const maxH = Math.max(1, Number(cfg.kvBreakEvenMaxTurns) || DEFAULT_SNR_CONFIG.kvBreakEvenMaxTurns);
-    if (roi.breakEvenSteps > maxH) {
+    const evSample = (provKv.highWritePenalty && effectiveCacheHitRatio >= 0.50) ? arr.slice(-30).map((s) => eventAt(s)).filter(Boolean) : null;
+    const thrash = evSample ? detectThrashingLoop(evSample) : { thrashing: false };
+    const cpDef = evSample ? shouldDeferForProviderKv({
+      profile: provKv, cacheHitRatio: effectiveCacheHitRatio, pressureRatio: pressureRatio ?? 0,
+      changePointScore: changePointScore != null ? Number(changePointScore) : computeTaskChangePoint(evSample),
+      isThrashing: thrash.thrashing, hardCeiling: OFFICIAL_HARD_CEILING,
+    }) : false;
+    if (cpDef || roi.breakEvenSteps > maxH) {
       return {
         shouldTrigger: false,
         triggerSource: null,

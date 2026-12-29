@@ -42,6 +42,7 @@ import {
   ensureExecutionStateMaterialized,
 } from "../packages/core/src/execution.js";
 import { estimateTokens } from "../packages/core/src/tokens.js";
+import { resolveProviderKvProfile, computeTaskChangePoint, detectThrashingLoop, shouldDeferForProviderKv, shouldDeferWarmImageOffload } from "../packages/core/src/kv_profile.js";
 import {
   pruneConsumedToolResults,
   offloadConsumedToolImages,
@@ -54,7 +55,7 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const DEFAULT_FIXTURE = path.join(__dirname, "fixtures", "public_traces.json");
 const REPORT_DIR = path.join(__dirname, "reports");
 const SYSTEM_PROMPT_TOKENS = 800;
-const RESIDO_TOOL_SCHEMA_TOKENS = 750; // 7 default resido_* tool schemas (~320 tok with toolProfile:"core")
+const RESIDO_TOOL_SCHEMA_TOKENS = 280; // Wave 11 default toolProfile:"core" (3 core tools; ~750 tok with toolProfile:"full")
 const AVG_STEP_OUTPUT_TOKENS = 220;
 const VISION_TOKENS_PER_IMAGE = 1600;
 const OFFLOADED_IMAGE_TOKENS = 24;
@@ -575,10 +576,13 @@ function buildExtractiveSpanSummary(shadowedSeqs, eventAt, maxTokens = 260) {
   return `<compacted-summary>\n${picked.map((p) => p.line).join("\n")}\n</compacted-summary>`;
 }
 
-function runTraceWithArm(trace, arm) {
+function runTraceWithArm(trace, arm, providerModelId = null) {
   const session = new SimSession(`${trace.id}::${arm.id}`, {
     toolSchemaTokens: arm.structuredWorkset ? RESIDO_TOOL_SCHEMA_TOKENS : 0,
   });
+  const provKv = (arm.armId === "resido-v0.5" || arm.id === "resido-v0.5") && arm.kvElastic && providerModelId
+    ? resolveProviderKvProfile(providerModelId)
+    : null;
   const store = openStore(os.tmpdir(), { dbPath: ":memory:", autoMigrate: false });
   const sid = session.id;
   const ctxWin = Number(trace.contextWindow) || 200000;
@@ -823,14 +827,18 @@ function runTraceWithArm(trace, arm) {
       let prunedThisStep = false;
       if (pruneCooldownOk && arm.prunerMode === "semantic-waterline" && globalStep >= DEFAULT_PRUNER_CONFIG.minStep) {
         const obsKv = getObservedKvHitRatio();
-        const pRes = pruneConsumedToolResults(session, {
-          ...DEFAULT_PRUNER_CONFIG,
-          executionPlanProtect: arm.tier05,
-          pressureRatio: pressurePre,
-          contextWindow: ctxWin,
-          kvGateEnabled: arm.kvElastic,
-          ...(obsKv !== null ? { cacheHitRatio: obsKv } : {}),
-        });
+        const skipHighWritePrune = provKv && provKv.highWritePenalty && obsKv !== null && obsKv >= 0.50 && pressurePre < provKv.kvPressureBypassRatio;
+        const pRes = skipHighWritePrune
+          ? { pruned: false, count: 0, savedTokens: 0 }
+          : pruneConsumedToolResults(session, {
+            ...DEFAULT_PRUNER_CONFIG,
+            executionPlanProtect: arm.tier05,
+            pressureRatio: pressurePre,
+            contextWindow: ctxWin,
+            kvGateEnabled: arm.kvElastic,
+            ...(obsKv !== null ? { cacheHitRatio: obsKv } : {}),
+            ...(provKv ? { triggerNoiseTokens: Math.max(DEFAULT_PRUNER_CONFIG.triggerNoiseTokens, provKv.minPruneNoiseTokens), kvPressureBypassRatio: provKv.kvPressureBypassRatio } : {}),
+          });
         if (pRes.pruned) {
           prunedThisStep = true;
           prunePasses += 1;
@@ -851,11 +859,20 @@ function runTraceWithArm(trace, arm) {
       if (imgCooldownOk && arm.imageOffload && globalStep >= DEFAULT_PRUNER_CONFIG.minStep) {
         const hadUserImgBefore = session.hasUserImageOnSurface();
         const obsKvImg = getObservedKvHitRatio();
+        let activeToolImgs = 0;
+        if (provKv && provKv.skipWarmImageOffload) {
+          for (const ns of session.surface.nodes) {
+            const ev = session.eventAt(ns);
+            if (!ev || ev.type !== "tool/result") continue;
+            for (const b of ((ev.data && ev.data.message && ev.data.message.content) || [])) if (b && b.type === "image") activeToolImgs += 1;
+          }
+        }
+        const skipImgProv = provKv && shouldDeferWarmImageOffload({ profile: provKv, cacheHitRatio: obsKvImg, pressureRatio: pressurePre, activeImageCount: activeToolImgs });
         const warmImgWait = arm.kvElastic && !prunedThisStep && obsKvImg !== null && obsKvImg >= 0.50 && pressurePre < DEFAULT_PRUNER_CONFIG.kvPressureBypassRatio;
         const imgCfg = warmImgWait
           ? { ...DEFAULT_PRUNER_CONFIG, imageOffloadMinCount: Math.max(DEFAULT_PRUNER_CONFIG.imageOffloadMinCount, 4), imageOffloadMinTokens: Math.max(DEFAULT_PRUNER_CONFIG.imageOffloadMinTokens * 2, 6000) }
           : DEFAULT_PRUNER_CONFIG;
-        const imgRes = offloadConsumedToolImages(session, imgCfg);
+        const imgRes = skipImgProv ? { offloaded: false, imageCount: 0 } : offloadConsumedToolImages(session, imgCfg);
         if (imgRes.offloaded) {
           offloadedImages += imgRes.imageCount;
           lastImgOffloadAtMs = simTimeMs;
@@ -873,12 +890,14 @@ function runTraceWithArm(trace, arm) {
           contextWindow: ctxWin,
           pressureTokens: session.surfaceTokens(),
           ...(obsKvSub !== null ? { cacheHitRatio: obsKvSub } : {}),
+          ...(provKv ? { model: providerModelId } : {}),
           lastSubTurnAt: lastSubTurnAtMs,
           now: simTimeMs,
           config: {
             ...DEFAULT_SNR_CONFIG,
             elasticWindowEnabled: arm.kvElastic,
             kvRoiGateEnabled: arm.kvElastic,
+            ...(provKv ? { deadzoneNoiseCapTokens: provKv.deadzoneNoiseCapTokens, kvBreakEvenMaxTurns: provKv.kvBreakEvenMaxTurns } : {}),
           },
         });
         if (subEv && subEv.shouldTrigger && subEv.shadow) {
@@ -960,8 +979,11 @@ function runTraceWithArm(trace, arm) {
         pressureTokens: surfTokPost,
         contextWindow: ctxWin,
         cacheHitRatio: getObservedKvHitRatio(),
+        ...(provKv ? { model: providerModelId } : {}),
         now: simTimeMs,
-        config: DEFAULT_SNR_CONFIG,
+        config: provKv
+          ? { ...DEFAULT_SNR_CONFIG, deadzoneNoiseCapTokens: provKv.deadzoneNoiseCapTokens, kvBreakEvenMaxTurns: provKv.kvBreakEvenMaxTurns, pressureRatioCeiling: provKv.highWritePenalty ? OFFICIAL_HARD_CEILING : DEFAULT_SNR_CONFIG.pressureRatioCeiling }
+          : DEFAULT_SNR_CONFIG,
       });
       if (evTrig && evTrig.shouldTrigger && evTrig.shadow) {
         applyWorkingSetFold(evTrig.shadow, pressurePost);
@@ -1225,7 +1247,17 @@ function main() {
   const fixture = JSON.parse(fs.readFileSync(args.tracesPath, "utf8"));
   const arms = getArmConfigs(args.ablation);
   const armSummaries = arms.map((arm) => {
-    const traceResults = fixture.traces.map((tr) => runTraceWithArm(tr, arm));
+    if (arm.id === "resido-v0.5") {
+      const sonnetTrace = fixture.traces.map((tr) => runTraceWithArm(tr, arm, "claude-sonnet-4"));
+      const aggS = aggregateArm(arm, sonnetTrace, fixture.pricingModels);
+      for (const m of fixture.pricingModels) {
+        if (m.id === "claude-sonnet-4") continue;
+        const mTrace = fixture.traces.map((tr) => runTraceWithArm(tr, arm, m.id));
+        aggS.costsUsd[m.id] = aggregateArm(arm, mTrace, [m]).costsUsd[m.id];
+      }
+      return aggS;
+    }
+    const traceResults = fixture.traces.map((tr) => runTraceWithArm(tr, arm, null));
     return aggregateArm(arm, traceResults, fixture.pricingModels);
   });
 
@@ -1280,10 +1312,11 @@ function verifyPublicBenchAssertions(armSummaries) {
     ["Recall@4 === 100%", full.recallRate === 1, `got ${fmtPct(full.recallRate)}`],
     ["Re-read Misses === 0", full.reReadMisses === 0, `got ${full.reReadMisses}/${full.reReadChecks}`],
     ["User image preserved", full.userImagePreserved === true, `got ${full.userImagePreserved}`],
-    ["KV Hit Rate >= 60%", full.kvHitRate >= 0.60, `got ${fmtPct(full.kvHitRate)}`],
+    ["KV Hit Rate >= 70%", full.kvHitRate >= 0.70, `got ${fmtPct(full.kvHitRate)}`],
     ["Wall Hits < Raw", full.wallHits < raw.wallHits, `got ${full.wallHits} vs raw ${raw.wallHits}`],
     ["DeepSeek-V3 $ < Raw", full.costsUsd["deepseek-v3"] < raw.costsUsd["deepseek-v3"], `${fmtUsd(full.costsUsd["deepseek-v3"])} vs ${fmtUsd(raw.costsUsd["deepseek-v3"])}`],
     ["GPT-4.1 $ < Raw", full.costsUsd["gpt-4.1"] < raw.costsUsd["gpt-4.1"], `${fmtUsd(full.costsUsd["gpt-4.1"])} vs ${fmtUsd(raw.costsUsd["gpt-4.1"])}`],
+    ["Sonnet-4 $ < 8.35", full.costsUsd["claude-sonnet-4"] < 8.35, `${fmtUsd(full.costsUsd["claude-sonnet-4"])}`],
     ["Sonnet-4 $ < official-50%-wall", full.costsUsd["claude-sonnet-4"] < official.costsUsd["claude-sonnet-4"], `${fmtUsd(full.costsUsd["claude-sonnet-4"])} vs ${fmtUsd(official.costsUsd["claude-sonnet-4"])}`],
     ["Sonnet-4 $ < resido-v0.6-legacy", full.costsUsd["claude-sonnet-4"] < legacy.costsUsd["claude-sonnet-4"], `${fmtUsd(full.costsUsd["claude-sonnet-4"])} vs ${fmtUsd(legacy.costsUsd["claude-sonnet-4"])}`],
   ];

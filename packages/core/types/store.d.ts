@@ -14,3 +14,9 @@ export {
   looksLikeHardConstraint,
   detectMemoryConflict,
 } from "./index.d.ts";
+
+// Wave 11 G9 parity declarations
+export function effectiveV2Switch(...args: any[]): any;
+export function isEphemeralTurnDirective(...args: any[]): any;
+export function memorySimilarity(...args: any[]): any;
+export function normalizeTags(...args: any[]): any;

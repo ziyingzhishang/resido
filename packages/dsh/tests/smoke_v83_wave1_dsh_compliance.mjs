@@ -40,12 +40,12 @@ console.log("\n[1] W1-03: Exports, Standard Schema v1 Config & minimal inject");
     "Config implements Standard Schema v1");
 
   const defRes = Config["~standard"].validate(undefined);
-  ok(!defRes.issues && defRes.value.distillCheckpoint === true && defRes.value.toolProfile === "full",
-    "Config defaults missing input cleanly");
+  ok(!defRes.issues && defRes.value.distillCheckpoint === true && defRes.value.toolProfile === "core",
+    "Config defaults missing input cleanly (toolProfile='core')");
 
-  const okRes = Config["~standard"].validate({ bridgeDir: "/tmp/b", toolProfile: "core", distillCheckpoint: false });
-  ok(!okRes.issues && okRes.value.toolProfile === "core" && okRes.value.distillCheckpoint === false,
-    "Config passes valid overrides through");
+  const okRes = Config["~standard"].validate({ bridgeDir: "/tmp/b", toolProfile: "full", distillCheckpoint: false });
+  ok(!okRes.issues && okRes.value.toolProfile === "full" && okRes.value.distillCheckpoint === false,
+    "Config passes valid overrides through (toolProfile='full')");
 
   const bad1 = Config["~standard"].validate({ distillCheckpoint: "yes" });
   ok(Array.isArray(bad1.issues) && bad1.issues[0].path[0] === "distillCheckpoint",

@@ -7,3 +7,19 @@ export {
   evaluateKvMutationRoi,
   computeKvAwareRoi,
 } from "./index.d.ts";
+
+// Wave 11 G9 parity declarations
+export const AGED_GATE_FALLBACK_STEPS: number;
+export const DEFAULT_CACHE_DISCOUNT: number;
+export const DEFAULT_CACHE_HIT_RATE: number;
+export const DEFAULT_COUNTERFACTUAL_STEP_CAP: number;
+export const DEFAULT_PRUNE_STEP_CAP: number;
+export const KV_PAGE_PENALTY_COEF: number;
+export const KV_PRUNE_PENALTY_COEF: number;
+export const KV_REBUILD_BASE_COEF: number;
+export const KV_REBUILD_FALLBACK_COEF: number;
+export const KV_REBUILD_HIT_WEIGHT: number;
+export const KV_WARM_REBUILD_SLOPE: number;
+export function computeKvRebuildCoef(...args: any[]): any;
+export function computeMultiTurnEventRoi(...args: any[]): any;
+export function summarizeMultiTurnSavings(...args: any[]): any;

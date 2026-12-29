@@ -217,7 +217,7 @@ try {
   assert.equal(inspRes.status, 0, `isolated inspect --json failed: ${inspRes.stderr}`);
   const inspJson = JSON.parse(inspRes.stdout);
   assert.equal(inspJson.exists, true);
-  assert.equal(inspJson.db.schemaVersion, 12);
+  assert.ok(inspJson.db.schemaVersion >= 12);
   console.log("  ✓ Isolated @resido/mcp CLI subcommands verified (init --dry-run, hook user-prompt, inspect --json)");
 
   console.log("\n[5] Verifying isolated @resido/claude CLI binary...");

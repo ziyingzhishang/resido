@@ -1,6 +1,7 @@
-/** store_schema.js — SQLite DDL, idempotent Schema v1→v12 migrations, and legacy v1 resident migration. */
+/** store_schema.js — SQLite DDL, idempotent Schema v1→v13 migrations, and legacy v1 resident migration. */
 import fs from "node:fs";
 import path from "node:path";
+import { syncMemoryEntities } from "./memory_graph.js";
 
 export const SCHEMA_SQL = `
 CREATE TABLE IF NOT EXISTS meta (
@@ -20,9 +21,19 @@ CREATE TABLE IF NOT EXISTS memories (
   origin        TEXT NOT NULL DEFAULT 'llm',
   source_seqs   TEXT NOT NULL DEFAULT '[]',
   checkpoint_id TEXT,
+  event_time    TEXT,
+  valid_from    TEXT,
+  valid_to      TEXT,
+  fact_key      TEXT,
   created_at    INTEGER NOT NULL,
   updated_at    INTEGER NOT NULL
 );
+CREATE TABLE IF NOT EXISTS memory_entities (
+  memory_id  TEXT NOT NULL,
+  entity_key TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_memory_entities_key ON memory_entities(entity_key);
+CREATE INDEX IF NOT EXISTS idx_memory_entities_mem ON memory_entities(memory_id);
 CREATE INDEX IF NOT EXISTS idx_mem_session_active ON memories(session_id, status, slot);
 CREATE INDEX IF NOT EXISTS idx_mem_scope_active   ON memories(scope, status, user_locked);
 CREATE INDEX IF NOT EXISTS idx_mem_updated        ON memories(updated_at DESC);
@@ -246,6 +257,35 @@ export function applyStoreMigrations({ db, getMeta, setMeta, parseJsonSafe, look
     if (!ckCols12.has("re_read_misses")) db.exec("ALTER TABLE checkpoints ADD COLUMN re_read_misses INTEGER NOT NULL DEFAULT 0");
     if (!ckCols12.has("re_read_targets_json")) db.exec("ALTER TABLE checkpoints ADD COLUMN re_read_targets_json TEXT");
     setMeta("schema_version", "12");
+  }
+  // v0.7（Schema v13）：memories 增加双时间线列 event_time / valid_from / valid_to / fact_key 与 memory_entities 实体图索引表
+  if (Number(getMeta("schema_version") || 0) < 13) {
+    const mCols13 = new Set(db.prepare("PRAGMA table_info(memories)").all().map((c) => c.name));
+    if (!mCols13.has("event_time")) db.exec("ALTER TABLE memories ADD COLUMN event_time TEXT");
+    if (!mCols13.has("valid_from")) db.exec("ALTER TABLE memories ADD COLUMN valid_from TEXT");
+    if (!mCols13.has("valid_to")) db.exec("ALTER TABLE memories ADD COLUMN valid_to TEXT");
+    if (!mCols13.has("fact_key")) db.exec("ALTER TABLE memories ADD COLUMN fact_key TEXT");
+    db.exec(`
+      CREATE TABLE IF NOT EXISTS memory_entities (
+        memory_id  TEXT NOT NULL,
+        entity_key TEXT NOT NULL
+      );
+      CREATE INDEX IF NOT EXISTS idx_memory_entities_key ON memory_entities(entity_key);
+      CREATE INDEX IF NOT EXISTS idx_memory_entities_mem ON memory_entities(memory_id);
+      CREATE INDEX IF NOT EXISTS idx_memories_fact_key ON memories(session_id, fact_key, status);
+    `);
+    if (getMeta("backfilled_v13_entities") !== "1") {
+      try {
+        const rows = db.prepare("SELECT id, content, tags FROM memories WHERE status != 'deleted'").all();
+        for (const r of rows) {
+          syncMemoryEntities(db, r.id, r.content, r.tags || "");
+        }
+        setMeta("backfilled_v13_entities", "1");
+      } catch (_err) {
+        void _err;
+      }
+    }
+    setMeta("schema_version", "13");
   }
   // 幂等补齐 checkpoints.retained_tail_tokens（换页后未折叠保留尾窗 Token 数，用于精确核算 KV 重建折损与真实表面锯齿）
   const ckColsTail = new Set(db.prepare("PRAGMA table_info(checkpoints)").all().map((c) => c.name));

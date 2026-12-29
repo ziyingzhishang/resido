@@ -529,6 +529,7 @@
       const [manualModelOpen, setManualModelOpen] = useState(false);
       const [engAdvOpen, setEngAdvOpen] = useState(false);
       const [diffOpen, setDiffOpen] = useState(false);
+      const [advDrawerOpen, setAdvDrawerOpen] = useState(() => { try { return localStorage.getItem("resido-settings-adv-open") === "1"; } catch (_e) { void _e; return false; } });
       const [confirmPrune, setConfirmPrune] = useState(false);
       const [confirmSnapPrune, setConfirmSnapPrune] = useState(false);
       const [modelQ, setModelQ] = useState("");
@@ -1447,26 +1448,16 @@
         // 1. 顶部紧凑条：状态徽章 + 一键快捷预设
         h("header", { className: "clst-topbar" },
           h("div", { className: "clst-top-l" },
-            h("span", { className: "clv2-pill " + (cfg.pluginGate === "on" ? "ok" : "warn") },
-              t("st.topGate", { state: cfg.pluginGate === "on" ? t("common.on") : t("common.off") })),
+            h("span", { className: "clv2-pill " + (cfg.pluginGate === "on" ? "ok" : "warn") }, t("st.topGate", { state: cfg.pluginGate === "on" ? t("common.on") : t("common.off") })),
             h("span", { className: "clv2-pill acc" }, t("st.topEngine")),
             h("span", { className: "clv2-pill" }, t("st.topModules", { n: enabledCount }))),
           h("div", { className: "clst-top-r" },
             h("span", { className: "clst-top-lbl" }, t("st.topPresets")),
-            h("div", { className: "ck-seg" },
-              presetList.map((p) => h("button", {
-                key: p.key,
-                type: "button",
-                className: activePreset === p.key ? "on" : "",
-                title: p.title,
-                onClick: () => {
-                  setForm((prev) => ({ ...prev, ...(effectivePresets[p.key] || effectiveDefaults) }));
-                  onNotify("ok", t("st.presetApplied", { label: p.label }));
-                },
-              }, p.label))),
+            h("div", { className: "ck-seg" }, presetList.map((p) => h("button", { key: p.key, type: "button", className: activePreset === p.key ? "on" : "", title: p.title, onClick: () => { setForm((prev) => ({ ...prev, ...(effectivePresets[p.key] || effectiveDefaults) })); onNotify("ok", t("st.presetApplied", { label: p.label })); } }, p.label))),
             activePreset === "custom" ? h("span", { className: "clv2-pill warn" }, t("st.topCustom")) : null)),
         h(LegacyConfigBanner, { files: cfg.legacyConfigFiles, onMigrated: load, onNotify }),
-        // 2. 中部左导右切主工作区
+        h(SettingsPresetHero, { presetList, activePreset, onSelect: (p) => { setForm((prev) => ({ ...prev, ...(effectivePresets[p.key] || effectiveDefaults) })); onNotify("ok", t("st.presetApplied", { label: p.label })); } }),
+        h(AdvancedSettingsDrawer, { open: advDrawerOpen, changedCount: diffs.length, onToggle: () => setAdvDrawerOpen((v) => { const n = !v; try { localStorage.setItem("resido-settings-adv-open", n ? "1" : "0"); } catch (_e) { void _e; } return n; }) },
         h("div", { className: "clst-workspace" },
           h("aside", { className: "clst-rail", role: "tablist", "aria-label": t("st.rail.aria") },
             h("div", { className: "clst-rail-hd" },
@@ -1515,7 +1506,7 @@
               h("div", null, h("b", { style: { color: "var(--cl-ink2)" } }, t("st.rail.orderTitle"))),
               h("div", { style: { marginTop: 2 } }, t("st.rail.orderDesc")))),
 
-          h("main", { className: "clst-stage" }, renderActivePane())),
+          h("main", { className: "clst-stage" }, renderActivePane()))),
 
         // 3. 底部固定变更与保存栏
         h("div", { className: "clst-foot-wrap" },

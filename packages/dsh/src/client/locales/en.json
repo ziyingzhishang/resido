@@ -1363,5 +1363,16 @@
   "sc3.readyPct": "Ready {pct}%",
   "st.todoOld": "todo(old)",
   "st.loadFail": "Failed to load settings",
-  "st.retryBtn": "Retry"
+  "st.retryBtn": "Retry",
+  "st.presetHero.title": "Scenario Presets",
+  "st.presetHero.sub": "Pick a governance preset matching your workflow; expand Advanced Settings below to fine-tune individual knobs.",
+  "st.presetHero.active": "Active",
+  "st.presetHero.economyDesc": "More aggressive pruning and folding to minimize token usage and cost.",
+  "st.presetHero.balancedDesc": "Balances KV cache hit rate, SNR, and hard-constraint protection (recommended).",
+  "st.presetHero.qualityDesc": "Retains more verbatim context to prioritize constraint and plan continuity.",
+  "st.presetHero.conservativeDesc": "Retains more verbatim context to prioritize constraint and plan continuity.",
+  "st.presetHero.aggressiveDesc": "More aggressive pruning and folding to minimize token usage and cost.",
+  "st.advDrawer.title": "Advanced Settings",
+  "st.advDrawer.expand": "Show all 6 panes",
+  "st.advDrawer.collapse": "Collapse"
 }

@@ -19,6 +19,8 @@ import { SETTINGS_BOUNDS, readConfigSection, writeConfigSection } from "./config
 import { isRealUserEvent, isCheckpointEvent, isInternalSystemSession } from "./compact.js";
 import { memorySimilarity, redactSecrets } from "./store.js";
 import { estimateTokens } from "./tokens.js";
+import { detectTemporalIntent, fuseRrfRanks, cosineSimilarity, mergeEmbeddingRecallRrf } from "./memory_graph.js";
+export { fuseRrfRanks, cosineSimilarity };
 
 export const RECALL_OPEN_TAG = "<resido-recall>";
 export const RECALL_CLOSE_TAG = "</resido-recall>";
@@ -513,6 +515,23 @@ export function evaluatePushRecall({ store, session, sessionId, cue, config, foc
   );
 
   const runPass = (passCue, passMode) => {
+    // Bi-temporal shortcut for explicit historical/chronological queries (`before`, `after YYYY-MM-DD`, `previous`)
+    if (passMode === "direct" && typeof store.queryBiTemporalRecall === "function") {
+      const ti = detectTemporalIntent(passCue);
+      if (ti.asksBefore || ti.afterDate > 0 || ti.beforeDate > 0) {
+        const bt = store.queryBiTemporalRecall({ sessionId: sid, projectKey: sessCwd, query: passCue, limit: cfg.maxItems });
+        if (bt && bt.matched && Array.isArray(bt.items) && bt.items.length > 0) {
+          const picked = bt.items.slice(0, cfg.maxItems).map((m) => ({
+            id: m.id, slot: m.slot, scope: m.scope, status: m.status, content: m.content,
+            tags: m.tags || [], sourceSeqs: m.sourceSeqs || [], userLocked: !!m.userLocked,
+            score: 1.0, feedbackFactor: 1, recallHits: Number(m.recallHits) || 0, recallCites: Number(m.recallCites) || 0,
+            idHits: 0, gramHits: 0, tagHits: 0,
+          }));
+          const recallText = formatRecallBlock(picked);
+          return { injected: true, channel: "bitemporal", skipReason: null, candidateCount: picked.length, items: picked, recallText, injectedTokens: estimateTokens(recallText), suppressFactKeys: bt.suppressFactKeys || [] };
+        }
+      }
+    }
     const passTok = extractCueTokens(passCue);
     const minLen = passMode === "direct" ? 6 : 4;
     if (passCue.length < minLen || (passTok.identifiers.size === 0 && passTok.cjkBigrams.size < 2)) {
@@ -528,6 +547,15 @@ export function evaluatePushRecall({ store, session, sessionId, cue, config, foc
       includeActiveSession: hasSurface,
       limit: 64,
     });
+    // Merge 1-hop entity-graph recall candidates via RRF when available (direct channel)
+    let graphRows = [];
+    if (passMode === "direct" && typeof store.queryEntityGraphRecall === "function") {
+      graphRows = store.queryEntityGraphRecall({ sessionId: sid, projectKey: sessCwd, query: passCue, limit: 8 }) || [];
+      const seenCand = new Set(candidates.map((c) => c.id));
+      for (const gm of graphRows) {
+        if (gm && !seenCand.has(gm.id)) { candidates.push(gm); seenCand.add(gm.id); }
+      }
+    }
     if (!candidates.length) {
       return { injected: false, channel: passMode, skipReason: "empty-pool", candidateCount: 0, items: [], recallText: "", injectedTokens: 0 };
     }
@@ -543,11 +571,13 @@ export function evaluatePushRecall({ store, session, sessionId, cue, config, foc
 
     // W7-03: 先纯评分过滤与排序，仅对进入 Top 候选延迟执行表面扫描与相似度去重
     const scoredRaw = [];
+    const graphSet = new Set(graphRows.map((g) => g.id));
     for (const m of candidates) {
       const sc = scoreCandidate(m, passTok);
       // 辅助/工具发现通道硬要求强标识符精确命中（严守 FPR=0%）
       if (passMode !== "direct" && (!sc.strongId || sc.idHits < 1)) continue;
-      const finalScore = Number((sc.score * scoreScale).toFixed(4));
+      const gBoost = graphSet.has(m.id) ? 0.14 : 0;
+      const finalScore = Number((sc.score * scoreScale + gBoost).toFixed(4));
       if (finalScore < minScore) continue;
       scoredRaw.push({ m, sc, finalScore });
     }
@@ -694,6 +724,17 @@ export function countCitedItems(assistantText, recalledItems) {
   return findCitedItemIds(assistantText, recalledItems).length;
 }
 
+/** Async Push Recall with optional pluggable EmbeddingPort RRF fusion (fail-soft to sync path). */
+export async function evaluatePushRecallAsync(opts = {}) {
+  const base = evaluatePushRecall(opts);
+  const config = { ...DEFAULT_RECALL_CONFIG, ...(opts.config || {}) };
+  return mergeEmbeddingRecallRrf({
+    baseResult: base, store: opts.store, session: opts.session, sessionId: opts.sessionId,
+    cue: opts.cue, config, embeddingPort: opts.embeddingPort, signal: opts.signal,
+    formatRecallBlock, estimateTokensFn: estimateTokens,
+  });
+}
+
 export default {
   RECALL_OPEN_TAG,
   RECALL_CLOSE_TAG,
@@ -707,8 +748,11 @@ export default {
   buildFocusHint,
   extractToolDiscoveryCue,
   computeFeedbackMultiplier,
+  fuseRrfRanks,
+  cosineSimilarity,
   formatRecallBlock,
   evaluatePushRecall,
+  evaluatePushRecallAsync,
   buildRecallUserMessage,
   findCitedItemIds,
   countCitedItems,

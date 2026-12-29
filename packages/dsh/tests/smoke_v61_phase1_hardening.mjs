@@ -450,7 +450,7 @@ try {
     store.recordGateEvent({ sessionId: sidT, turn: 1, step: 1, verdict: "optimal", count: 3, checkMs: 1.2 });
     store.recordRecallEvent({ sessionId: sidT, turn: 1, cue: "foo", candidateCount: 2, hitCount: 2, injectedTokens: 120 });
     const regTools = new Map();
-    registerTools({ tools: { register: (t) => { regTools.set(t.name, t); return () => {}; } } }, { bridgeDir: bridge });
+    registerTools({ tools: { register: (t) => { regTools.set(t.name, t); return () => {}; } } }, { bridgeDir: bridge, toolProfile: "full" });
     const rep = await regTools.get("resido_report").execute({ session: sidT });
     ok(rep.text.includes("守门判定：3 次") && rep.text.includes("注入 1 次，命中条目 2 条"),
       `resido_report 准确输出非零守门与召回统计`);

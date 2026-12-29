@@ -69,6 +69,13 @@ export interface HostStatePort {
   delete?(key: string): void;
 }
 
+export interface EmbeddingPort {
+  isAvailable?(): boolean;
+  readonly dimensions?: number;
+  readonly modelId?: string;
+  embed(texts: ReadonlyArray<string>, opts?: { signal?: AbortSignal }): Promise<number[][]>;
+}
+
 export interface ResidoHostAdapter {
   readonly host: string;
   readonly capabilities: HostCapabilities;
@@ -80,6 +87,7 @@ export interface ResidoHostAdapter {
   readonly contextMutation: ContextMutationPort | null;
   readonly memoryStore: MemoryStorePort | null;
   readonly hostState: HostStatePort | null;
+  readonly embedding: EmbeddingPort | null;
 }
 
 export interface HostAdapterSpec {
@@ -93,6 +101,7 @@ export interface HostAdapterSpec {
   contextMutation?: ContextMutationPort | null;
   memoryStore?: MemoryStorePort | null;
   hostState?: HostStatePort | null;
+  embedding?: EmbeddingPort | null;
 }
 
 export const DEFAULT_HOST_CAPABILITIES: HostCapabilities;
@@ -100,3 +109,6 @@ export function createNoopTokenMeterPort(): TokenMeterPort;
 export function createNoopAuthoritySourcePort(): Required<AuthoritySourcePort>;
 export function validateHostAdapter(adapter: unknown): ResidoHostAdapter;
 export function createHostAdapter(spec: HostAdapterSpec): ResidoHostAdapter;
+
+// Wave 11 G9 parity declarations
+export function createNoopEmbeddingPort(): Required<EmbeddingPort>;

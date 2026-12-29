@@ -72,7 +72,7 @@ try {
   const pkgDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
   const built = buildClientSource(path.join(pkgDir, "src", "client"));
   const diskClient = fs.readFileSync(path.join(pkgDir, "client.js"), "utf8");
-  ok(built.files.length === 10, `src/client 共 10 个模块（实际 ${built.files.length}）`);
+  ok(built.files.length === 11, `src/client 共 11 个模块（实际 ${built.files.length}）`);
   ok(diskClient === built.code, "client.js 与 src/client/01..08.js（含 07a-legacy-banner.js）字节级完全同步");
   // Wave 3.1: Windows CRLF 检出场景下 buildClientSource 产出完全一致的 manifestHash 与 LF 代码
   const crlfDir = path.join(tmpDir, "crlf-client");
@@ -379,8 +379,8 @@ try {
     "全局右侧栏默认 TimelineView 完整数据水合渲染通过：覆盖 4 类事件卡、hasMore 游标与演化/回滚标签");
 
   const settingsTxt = await mountAndHydrate(mainEntry.comp, mainEntry.spec.inject(), { clickTitle: "策略与模型设置" });
-  ok(settingsTxt.includes("引擎：v2 原生 SQLite") && settingsTxt.includes("历史冷会话"),
-    "SettingsModal 策略浮窗点击打开并完整水合渲染通过：包含 v2 引擎徽章与冷会话导入列表");
+  ok(settingsTxt.includes("引擎：v2 原生 SQLite") && settingsTxt.includes("场景模式") && settingsTxt.includes("高级参数"),
+    "SettingsModal 策略浮窗点击打开并完整水合渲染通过：包含 v2 引擎徽章、场景预设主选卡与高级参数折叠抽屉");
 
   const wsTxt = await mountAndHydrate(convEntry.comp, convEntry.spec.inject("ses_render_test"), { forceSubTab: "workspace" });
   ok(wsTxt.includes("↪ 替代旧版") && wsTxt.includes("🛡️ 自动保护") && wsTxt.includes("🔒 已锁定") && wsTxt.includes("旧版：使用 Redis 单节点") && wsTxt.includes("记忆注入"),

@@ -170,7 +170,7 @@ ok(rb.ok === true && fs.readFileSync(sessPath, "utf8") === "original-session-v4-
 
 // 5. v2 core/tools.js（零 Python：resido_result / resido_recall / resido_live / resido_status / resido_workset）
 const regd = {};
-registerTools({ tools: { register: (t) => { regd[t.name] = t; return () => {}; } } }, { bridgeDir: bridge });
+registerTools({ tools: { register: (t) => { regd[t.name] = t; return () => {}; } } }, { bridgeDir: bridge, toolProfile: "full" });
 const rRes = await regd.resido_result.execute({ agent: "worker-1", result: "已完成 FTS5 中文子串索引压测" });
 ok(rRes.text.includes("worker-1") && rRes.text.includes("v2 记忆库"), "resido_result 直写 SQLite memories");
 const rRec = await regd.resido_recall.execute({ session: sessPath, cue: "FTS5 中文" });

@@ -28,6 +28,7 @@ import { gateState, sessionGateCheck } from "../core/tools.js";
 import { defaultSessionFile, resolveContextWindow } from "./distill.js";
 import { isInternalSystemSession } from "./compact.js";
 import { KV_WARM_HIT_THRESHOLD, evaluateKvMutationRoi, estimateTokens } from "./tokens.js";
+import { resolveProviderKvProfile, shouldDeferWarmImageOffload } from "@resido/core/kv-profile";
 import { measureSpanSnr, measureSurfaceUsage, DEFAULT_CONTEXT_WINDOW } from "./snr.js";
 import { selectOffloadableToolImagesFromEvents } from "./media.js";
 import { createCompatPressureFn } from "./dsh_token_meter.js";
@@ -365,8 +366,12 @@ export function createIntraTurnPruner(opts) {
         return next();
       }
 
+      const liveModel = (payload && payload.agent && payload.agent.model) || (session && session.header && session.header.model) || null;
+      const provKv = resolveProviderKvProfile(liveModel);
       let prunedThisStep = false;
-      if (cfg.enabled && !(cfg.minIntervalMs > 0 && lastAt > 0 && (tNow - lastAt) < cfg.minIntervalMs)) {
+      const skipWarmHighWritePrune = provKv.highWritePenalty && liveCacheHitRatio !== null && liveCacheHitRatio >= KV_WARM_HIT_THRESHOLD
+        && (livePressureRatio === null || livePressureRatio < provKv.kvPressureBypassRatio);
+      if (cfg.enabled && !skipWarmHighWritePrune && !(cfg.minIntervalMs > 0 && lastAt > 0 && (tNow - lastAt) < cfg.minIntervalMs)) {
         const exemptPaths = reReadExemptBySid.get(sid) || null;
         const pruneCfg = {
           ...cfg,
@@ -376,6 +381,7 @@ export function createIntraTurnPruner(opts) {
           ...(liveCacheHitRatio !== null ? { cacheHitRatio: liveCacheHitRatio } : {}),
           ...(livePressureRatio !== null ? { pressureRatio: livePressureRatio } : {}),
           ...(liveContextWindow > 0 ? { contextWindow: liveContextWindow } : {}),
+          ...(provKv.highWritePenalty ? { triggerNoiseTokens: Math.max(Number(cfg.triggerNoiseTokens) || 0, provKv.minPruneNoiseTokens), kvPressureBypassRatio: provKv.kvPressureBypassRatio } : {}),
         };
         const res = pruneConsumedToolResults(session, pruneCfg);
         if (res.pruned) {
@@ -471,10 +477,14 @@ export function createIntraTurnPruner(opts) {
               savedTokens: preselectedImg.reclaimableVisionTokens,
               distillCostTokens: 0,
               cacheHitRatio: liveCacheHitRatio,
+              cacheWriteMultiplier: provKv.cacheWriteMult,
               isPrune: true,
             });
             const maxImgBe = Math.max(1, Number(cfg.kvMaxBreakEvenSteps ?? DEFAULT_PRUNER_CONFIG.kvMaxBreakEvenSteps));
-            if (imgRoi.breakEvenSteps > maxImgBe) skipImgKv = true;
+            if (imgRoi.breakEvenSteps > maxImgBe || shouldDeferWarmImageOffload({
+              profile: provKv, cacheHitRatio: liveCacheHitRatio, pressureRatio: livePressureRatio ?? 0,
+              activeImageCount: preselectedImg.activeImageCount ?? preselectedImg.targets.length,
+            })) skipImgKv = true;
           }
         }
         const imgRes = skipImgKv

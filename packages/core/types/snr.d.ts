@@ -12,3 +12,11 @@ export {
   evaluateSubTurnTrigger,
   classifyContextHealthBand,
 } from "./index.d.ts";
+
+// Wave 11 G9 parity declarations
+export const HEALTH_BAND_ELEVATED_MAX: number;
+export const HEALTH_BAND_SWEET_MIN: number;
+export const TOOL_CALL_ARGS_CAP_CHARS: number;
+export const TOOL_SIGNAL_CAP_CHARS: number;
+export function computeWindowElasticScale(...args: any[]): any;
+export function resolveEffectiveCacheHitRatio(...args: any[]): any;

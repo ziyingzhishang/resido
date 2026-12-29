@@ -1363,5 +1363,16 @@
   "sc3.readyPct": "準備 {pct}%",
   "st.todoOld": "todo(旧)",
   "st.loadFail": "設定の読み込みに失敗しました",
-  "st.retryBtn": "再試行"
+  "st.retryBtn": "再試行",
+  "st.presetHero.title": "シナリオプリセット",
+  "st.presetHero.sub": "作業に合うガバナンス設定を選択してください。個別調整は下の詳細設定を開いてください。",
+  "st.presetHero.active": "適用中",
+  "st.presetHero.economyDesc": "積極的な削減と折畳みでトークン消費とコストを抑えます。",
+  "st.presetHero.balancedDesc": "KV キャッシュ命中率・SNR・制約保護のバランス型（推奨）。",
+  "st.presetHero.qualityDesc": "文脈をより多く保持し、制約と計画の継続性を最優先します。",
+  "st.presetHero.conservativeDesc": "文脈をより多く保持し、制約と計画の継続性を最優先します。",
+  "st.presetHero.aggressiveDesc": "積極的な削減と折畳みでトークン消費とコストを抑えます。",
+  "st.advDrawer.title": "詳細設定",
+  "st.advDrawer.expand": "全 6 パネルを展開",
+  "st.advDrawer.collapse": "折りたたむ"
 }

@@ -255,7 +255,7 @@ try {
   const toolMap = new Map();
   const disposeTools = registerTools(
     { tools: { register: (t) => { toolMap.set(t.name, t); return () => toolMap.delete(t.name); } } },
-    { bridgeDir: tmpRoot, store, sessionContextPort: scPort, sessionQuery: mockSessionQuery, sessionsRoot: nonexistentSessionsRoot },
+    { bridgeDir: tmpRoot, store, sessionContextPort: scPort, sessionQuery: mockSessionQuery, sessionsRoot: nonexistentSessionsRoot, toolProfile: "full" },
   );
   assert.equal(toolMap.size, ALL_TOOL_NAMES.length);
   for (const name of ALL_TOOL_NAMES) {
@@ -535,7 +535,7 @@ try {
   const capturedTools = [];
   const disposeAllTools = registerTools(
     { tools: { register: (def) => { capturedTools.push(def); return () => {}; } } },
-    { bridgeDir: tmpRoot, store, sessionContextPort: scPort },
+    { bridgeDir: tmpRoot, store, sessionContextPort: scPort, toolProfile: "full" },
   );
   assert.equal(capturedTools.length, ALL_TOOL_NAMES.length);
   for (const def of capturedTools) {

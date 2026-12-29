@@ -18,3 +18,6 @@ export * from "./llm_distill.js";
 export * from "./recall.js";
 export * from "./pruner.js";
 export * from "./transcript.js";
+export * from "./memory_graph.js";
+export * from "./kv_profile.js";
+export * from "./plan_parser.js";

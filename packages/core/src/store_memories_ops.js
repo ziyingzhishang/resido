@@ -16,22 +16,26 @@ export function createStoreMemoryOps(ctx) {
   const stmtPoolSession = db.prepare(
     `SELECT * FROM memories
      WHERE session_id = ? AND scope = 'session' AND status IN ('archived', 'resolved')
+       AND (valid_to IS NULL OR valid_to = '')
      ORDER BY updated_at DESC LIMIT 240`
   );
   const stmtPoolAll = db.prepare(
     `SELECT * FROM memories
      WHERE scope = 'session' AND status IN ('archived', 'resolved')
+       AND (valid_to IS NULL OR valid_to = '')
      ORDER BY updated_at DESC LIMIT 240`
   );
   // W9: Optional active-session recall pool so active memories dropped by workset slot caps remain recallable when surface dedupe is available
   const stmtPoolSessionWithActive = db.prepare(
     `SELECT * FROM memories
      WHERE session_id = ? AND scope = 'session' AND status IN ('active', 'archived', 'resolved')
+       AND (valid_to IS NULL OR valid_to = '')
      ORDER BY updated_at DESC LIMIT 240`
   );
   const stmtPoolAllWithActive = db.prepare(
     `SELECT * FROM memories
      WHERE scope = 'session' AND status IN ('active', 'archived', 'resolved')
+       AND (valid_to IS NULL OR valid_to = '')
      ORDER BY updated_at DESC LIMIT 240`
   );
 
@@ -54,8 +58,8 @@ export function createStoreMemoryOps(ctx) {
     // 候选池条件：当前会话的 archived/resolved（可选含被槽位帽截断的 active，排除已被活跃新记忆替代的过时规则），或跨会话 project/global 活跃记忆
     const sf = sharedScopeFilter("m", pk);
     const poolWhere = sid
-      ? `((m.session_id = ? AND m.scope = 'session' AND m.status IN ${sessionStatuses}) OR (${sf.sql} AND m.status = 'active'))`
-      : `((m.scope = 'session' AND m.status IN ${sessionStatuses}) OR (${sf.sql} AND m.status = 'active'))`;
+      ? `((m.session_id = ? AND m.scope = 'session' AND m.status IN ${sessionStatuses}) OR (${sf.sql} AND m.status = 'active')) AND (m.valid_to IS NULL OR m.valid_to = '')`
+      : `((m.scope = 'session' AND m.status IN ${sessionStatuses}) OR (${sf.sql} AND m.status = 'active')) AND (m.valid_to IS NULL OR m.valid_to = '')`;
     const poolParams = sid ? [sid, ...sf.params] : [...sf.params];
     const pushRows = (rows) => {
       for (const r of rows || []) {

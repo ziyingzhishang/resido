@@ -1363,5 +1363,16 @@
   "sc3.readyPct": "就緒 {pct}%",
   "st.todoOld": "todo(舊)",
   "st.loadFail": "設定載入失敗",
-  "st.retryBtn": "重試"
+  "st.retryBtn": "重試",
+  "st.presetHero.title": "場景模式",
+  "st.presetHero.sub": "選擇最貼合當前任務的治理預設；如需逐項微調，展開下方進階參數。",
+  "st.presetHero.active": "目前",
+  "st.presetHero.economyDesc": "更積極瘦身與摺疊，優先壓低 Token 與賬單成本。",
+  "st.presetHero.balancedDesc": "兼顧 KV 快取命中、上下文訊噪比與硬約束保護（推薦）。",
+  "st.presetHero.qualityDesc": "更保守保留上下文細節，優先守護約束與規劃連續性。",
+  "st.presetHero.conservativeDesc": "更保守保留上下文細節，優先守護約束與規劃連續性。",
+  "st.presetHero.aggressiveDesc": "更積極瘦身與摺疊，優先壓低 Token 與賬單成本。",
+  "st.advDrawer.title": "進階參數",
+  "st.advDrawer.expand": "展開全部 6 組旋鈕",
+  "st.advDrawer.collapse": "收起"
 }

@@ -4,6 +4,7 @@
  */
 import { normalizeSlotName } from "./workset.js";
 import { memorySimilarity, isEphemeralTurnDirective, looksLikeHardConstraint } from "./store_conflict.js";
+import { normalizeEventTimeIso, syncMemoryEntities, quarantineSupersededEchoes } from "./memory_graph.js";
 
 export function createStoreMemories(ctx) {
   const {
@@ -35,13 +36,18 @@ export function createStoreMemories(ctx) {
       : [];
     const id = (input && input.id) ? String(input.id) : makeId("mem");
     const supersedesId = (input && input.supersedesId) ? String(input.supersedesId) : null;
+    const eventTime = normalizeEventTimeIso(input && (input.eventTime ?? input.event_time));
+    const validFrom = normalizeEventTimeIso(input && (input.validFrom ?? input.valid_from)) || eventTime;
+    const validTo = normalizeEventTimeIso(input && (input.validTo ?? input.valid_to));
+    const factKey = (input && (input.factKey ?? input.fact_key)) ? String(input.factKey ?? input.fact_key).trim().slice(0, 96) : null;
     const now = Date.now();
     const rec = inTx(() => {
       db.prepare(
         `INSERT INTO memories
-         (id, session_id, scope, project_key, slot, content, tags, status, user_locked, origin, source_seqs, checkpoint_id, supersedes_id, created_at, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, 'active', ?, ?, ?, ?, ?, ?, ?)`
-      ).run(id, sessionId, scope, projectKey, slot, content, tagsStr, userLocked, origin, JSON.stringify(sourceSeqs), (input && input.checkpointId) || null, supersedesId, now, now);
+         (id, session_id, scope, project_key, slot, content, tags, status, user_locked, origin, source_seqs, checkpoint_id, supersedes_id, event_time, valid_from, valid_to, fact_key, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, 'active', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+      ).run(id, sessionId, scope, projectKey, slot, content, tagsStr, userLocked, origin, JSON.stringify(sourceSeqs), (input && input.checkpointId) || null, supersedesId, eventTime, validFrom, validTo, factKey, now, now);
+      syncMemoryEntities(db, id, content, tagsStr);
       const created = getMemory(id);
       if (origin === "user") logCuration(id, sessionId, "create", null, created);
       return created;
@@ -74,18 +80,33 @@ export function createStoreMemories(ctx) {
     ])].slice(-12);
     const newId = (input && input.id) ? String(input.id) : makeId("mem");
     const now = Date.now();
+    const eventTime = normalizeEventTimeIso(input && (input.eventTime ?? input.event_time)) || new Date(now).toISOString();
+    const validFrom = normalizeEventTimeIso(input && (input.validFrom ?? input.valid_from)) || eventTime;
+    const factKey = (input && (input.factKey ?? input.fact_key))
+      ? String(input.factKey ?? input.fact_key).trim().slice(0, 96)
+      : (old.factKey || null);
     return inTx(() => {
-      db.prepare("UPDATE memories SET status = 'archived', updated_at = ? WHERE id = ?").run(now, old.id);
+      db.prepare("UPDATE memories SET status = 'archived', valid_to = COALESCE(valid_to, ?), updated_at = ? WHERE id = ?").run(validFrom, now, old.id);
       db.prepare(
         `INSERT INTO memories
-         (id, session_id, scope, project_key, slot, content, tags, status, user_locked, auto_protected, survival_count, origin, source_seqs, checkpoint_id, supersedes_id, created_at, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, 'active', ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+         (id, session_id, scope, project_key, slot, content, tags, status, user_locked, auto_protected, survival_count, origin, source_seqs, checkpoint_id, supersedes_id, event_time, valid_from, fact_key, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, 'active', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
       ).run(
         newId, sessionId, scope, projectKey, slot, content, tagsStr,
         userLocked, autoProtected, survivalCount, origin,
         JSON.stringify(mergedSeqs), (input && input.checkpointId) || old.checkpointId || null,
-        old.id, now, now,
+        old.id, eventTime, validFrom, factKey, now, now,
       );
+      syncMemoryEntities(db, newId, content, tagsStr);
+      quarantineSupersededEchoes(db, {
+        sessionId,
+        oldId: old.id,
+        oldContent: old.content,
+        newContent: content,
+        newId,
+        factKey,
+        validTo: validFrom,
+      });
       const created = getMemory(newId);
       const superseded = getMemory(old.id);
       logCuration(newId, sessionId, "supersede", old, created);
@@ -168,12 +189,25 @@ export function createStoreMemories(ctx) {
     else if (p.scope !== undefined && nextScope !== cur.scope) op = "scope";
     else if (p.userLocked !== undefined && !contentEdited) op = p.userLocked ? "lock" : "unlock";
 
+    const nextEventTime = (p.eventTime !== undefined || p.event_time !== undefined)
+      ? normalizeEventTimeIso(p.eventTime !== undefined ? p.eventTime : p.event_time)
+      : (cur.eventTime || null);
+    const nextValidFrom = (p.validFrom !== undefined || p.valid_from !== undefined)
+      ? normalizeEventTimeIso(p.validFrom !== undefined ? p.validFrom : p.valid_from)
+      : (cur.validFrom || null);
+    const nextValidTo = (p.validTo !== undefined || p.valid_to !== undefined)
+      ? normalizeEventTimeIso(p.validTo !== undefined ? p.validTo : p.valid_to)
+      : (cur.validTo || null);
+    const nextFactKey = (p.factKey !== undefined || p.fact_key !== undefined)
+      ? ((p.factKey ?? p.fact_key) ? String(p.factKey ?? p.fact_key).trim().slice(0, 96) : null)
+      : (cur.factKey || null);
     return inTx(() => {
       db.prepare(
         `UPDATE memories
-         SET content = ?, tags = ?, slot = ?, scope = ?, project_key = ?, status = ?, user_locked = ?, auto_protected = ?, source_seqs = ?, updated_at = ?
+         SET content = ?, tags = ?, slot = ?, scope = ?, project_key = ?, status = ?, user_locked = ?, auto_protected = ?, source_seqs = ?, event_time = ?, valid_from = ?, valid_to = ?, fact_key = ?, updated_at = ?
          WHERE id = ?`
-      ).run(nextContent, nextTags, nextSlot, nextScope, nextProjectKey, nextStatus, nextLocked, nextAutoProtected, JSON.stringify(nextSeqs), now, cur.id);
+      ).run(nextContent, nextTags, nextSlot, nextScope, nextProjectKey, nextStatus, nextLocked, nextAutoProtected, JSON.stringify(nextSeqs), nextEventTime, nextValidFrom, nextValidTo, nextFactKey, now, cur.id);
+      if (contentEdited || p.tags !== undefined) syncMemoryEntities(db, cur.id, nextContent, nextTags);
       const after = getMemory(cur.id);
       if (p.recordLog !== false) logCuration(cur.id, cur.sessionId, op, cur, after);
       if (typeof bumpWriteSeq === "function") bumpWriteSeq();

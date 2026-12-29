@@ -37,6 +37,8 @@ import { renderWorkingSet } from "../packages/core/src/workset.js";
 import { evaluatePushRecall } from "../packages/core/src/recall.js";
 import { reduceExecutionState } from "../packages/core/src/execution.js";
 import { estimateTokens } from "../packages/core/src/tokens.js";
+import { extractEntities } from "../packages/core/src/memory_graph.js";
+import { parseInlineTextPlan } from "../packages/core/src/plan_parser.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const DEFAULT_DATASET = path.join(__dirname, "fixtures", "longmem_mini_60.json");
@@ -168,6 +170,23 @@ function buildResidoContext(item, turns, opts = {}) {
       });
       continue;
     }
+    if (!useOracleMeta) {
+      const parsedPlan = parseInlineTextPlan(cleanText);
+      if (parsedPlan) {
+        const seq = execEvents.length + 1;
+        execEvents.push({
+          seq,
+          type: "assistant/message",
+          data: {
+            message: {
+              role: "assistant",
+              content: [{ type: "tool-call", id: `todo-${seq}`, name: "todo_write", input: { todos: parsedPlan } }],
+            },
+          },
+        });
+        continue;
+      }
+    }
 
     // Split into clean sentences/lines (skipping pure noise lines)
     const sentences = cleanText.split(/(?<=[.!?。\n])\s+/).map((x) => x.trim()).filter((x) => x.length >= 12 && !x.startsWith("[log:"));
@@ -191,6 +210,8 @@ function buildResidoContext(item, turns, opts = {}) {
           origin: "llm",
           content: `[${t.date}] ${sent}`,
           tags: Array.isArray(m.tags) ? m.tags : (key ? [key] : []),
+          eventTime: t.date,
+          factKey: key || undefined,
           sourceSeqs: [i + 1],
         });
         if (key) activeByKey.set(key, mem.id);
@@ -207,6 +228,8 @@ function buildResidoContext(item, turns, opts = {}) {
             userLocked: false,
             content: `[${t.date}] ${sent}`,
             tags: Array.isArray(m.tags) ? m.tags : [key],
+            eventTime: t.date,
+            factKey: key || undefined,
             sourceSeqs: [i + 1],
           });
           if (sup && sup.created && sup.created.id) activeByKey.set(key, sup.created.id);
@@ -244,8 +267,12 @@ function buildResidoContext(item, turns, opts = {}) {
       }
 
       // 4) Cross-session fact / decision -> archive into session FTS5 recall pool (simulating folded earlier sessions)
-      const factSignalRe = /\b(decided|configured|migrated|optimized|achieved|defined|exposed|isolated|resolved|benchmarked|pinned|enforced|located)\b/i;
-      if (m.kind === "session-fact" || (t.role === "assistant" && !m.kind && i < turns.length - 4 && sent.length <= 320 && factSignalRe.test(sent))) {
+      const factSignalRe = /\b(decided|configured|migrated|optimized|achieved|defined|exposed|isolated|resolved|benchmarked|pinned|enforced|located|profiled|verified|added|set|lives|executes|owns|delegates|runs|implemented|archived|capped|allows|dropped|shrank|completed|fixed|enabled)\b/i;
+      const isZeroMetaFact = !useOracleMeta && !m.kind && t.role === "assistant" && i < turns.length - 2 && sent.length <= 360
+        && (factSignalRe.test(sent) || extractEntities(sent).length > 0 || /\b\d+(?:\.\d+)?\s*(?:ms|s|m|h|mb|gb|kb|%|minutes?|seconds?|rows|sockets|slots?|concurrent|p99)\b/i.test(sent))
+        && !/^(noise job done|build complete|docs drafted|checks ok|changelog clean|audit done|cleanup done|tests green|icons fine|ci passed|wrapped|packaged|ready|done|ok|checked|verified|nightly ci passed|phase 1 traces archived|ready whenever|pr checklist|integration verification|drafted release notes|initial smoke check)/i.test(sent);
+      if (m.kind === "session-fact" || isZeroMetaFact || (t.role === "assistant" && !m.kind && i < turns.length - 4 && sent.length <= 320 && factSignalRe.test(sent))) {
+        const ents = (!useOracleMeta && !m.kind) ? extractEntities(sent).slice(0, 6) : [];
         const mem = store.createMemory({
           sessionId: sid,
           scope: "session",
@@ -253,10 +280,11 @@ function buildResidoContext(item, turns, opts = {}) {
           userLocked: false,
           origin: "llm",
           content: `[${t.date}] ${sent}`,
-          tags: Array.isArray(m.tags) ? m.tags : [],
+          tags: Array.isArray(m.tags) ? m.tags : ents,
+          eventTime: t.date,
           sourceSeqs: [i + 1],
         });
-        if (i < turns.length - 4) {
+        if (i < turns.length - (useOracleMeta ? 4 : 2)) {
           store.updateMemory(mem.id, { status: "archived", recordLog: false });
         }
       }

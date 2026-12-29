@@ -436,11 +436,11 @@ try {
 
     const fullNames = [];
     const coreNames = [];
-    registerTools({ tools: { register: (t) => { fullNames.push(t.name); return () => {}; } } }, { bridgeDir: bridge, store });
-    registerTools({ tools: { register: (t) => { coreNames.push(t.name); return () => {}; } } }, { bridgeDir: bridge, store, toolProfile: "core" });
-    ok(fullNames.length === 7, `默认 toolProfile="full" 保持 7 工具兼容（actual=${fullNames.length}）`);
+    registerTools({ tools: { register: (t) => { coreNames.push(t.name); return () => {}; } } }, { bridgeDir: bridge, store });
+    registerTools({ tools: { register: (t) => { fullNames.push(t.name); return () => {}; } } }, { bridgeDir: bridge, store, toolProfile: "full" });
     ok(coreNames.length === 3 && coreNames.includes("resido_recall") && coreNames.includes("resido_live"),
-      `可选 toolProfile="core" 仅注册 3 个核心工具（actual=${coreNames.join(",")}）`);
+      `默认 toolProfile="core" 仅注册 3 个核心工具（actual=${coreNames.join(",")}）`);
+    ok(fullNames.length === 7, `显式 toolProfile="full" 保持 7 工具兼容（actual=${fullNames.length}）`);
 
     // 5b. 热重载 apply()/dispose() 竞态安全（旧实例 dispose 不得关断新实例 plugin_gate / MustKeepProvider / 工具注册）
     const hotDir = path.join(tmp, "hot-reload");
@@ -463,7 +463,7 @@ try {
     ok(gateAfterOldDispose === "on", `热重载旧 dispose 不得关闭新实例 plugin_gate（actual=${gateAfterOldDispose}）`);
     ok(getDefaultMustKeepProvider() === providerAfterB && providerAfterB !== null,
       "热重载旧 dispose 不得清空新实例 MustKeepProvider");
-    ok(regTools.size === 7, `热重载旧 dispose 不得卸载新实例工具（size=${regTools.size}）`);
+    ok(regTools.size === 3, `热重载旧 dispose 不得卸载新实例工具（size=${regTools.size}）`);
     disposeB();
     setDefaultMustKeepProvider(prevMk);
 

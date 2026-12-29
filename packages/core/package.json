@@ -89,6 +89,18 @@
       "types": "./types/transcript.d.ts",
       "default": "./src/transcript.js"
     },
+    "./memory-graph": {
+      "types": "./types/memory_graph.d.ts",
+      "default": "./src/memory_graph.js"
+    },
+    "./kv-profile": {
+      "types": "./types/kv_profile.d.ts",
+      "default": "./src/kv_profile.js"
+    },
+    "./plan-parser": {
+      "types": "./types/plan_parser.d.ts",
+      "default": "./src/plan_parser.js"
+    },
     "./package.json": "./package.json"
   },
   "files": [

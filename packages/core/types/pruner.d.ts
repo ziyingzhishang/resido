@@ -16,3 +16,8 @@ export {
   normalizeReReadPath,
   detectReReadMisses,
 } from "./index.d.ts";
+
+// Wave 11 G9 parity declarations
+export const CL_PRUNE_MARKER_PREFIX: string;
+export const LEGACY_PRUNE_MARKER_PREFIX: string;
+export const RESIDO_PRUNE_MARKER_PREFIX: string;

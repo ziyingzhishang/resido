@@ -7,3 +7,15 @@ export function writeLlmDistillConfig(bridgeDir: string, patch: Record<string, u
 export function buildDistillInput(shadow: Record<string, unknown>, eventAt: (seq: number) => unknown, maxInputChars?: number, extra?: Record<string, unknown> | null): Record<string, unknown>;
 export function parseDistillJson(rawText: string, validSeqs?: number[] | null): Record<string, unknown>;
 export function parseDeltaDistillJson(rawText: string, deltaCatalog?: unknown[], validSeqs?: number[] | null, deltaHidden?: unknown[]): Record<string, unknown>;
+
+// Wave 11 G9 parity declarations
+export const LLM_DISTILL_TAG: string;
+export const OFFICIAL_PRESERVED_TAG: string;
+export function buildOfficialEnhancedWorkingSet(...args: any[]): any;
+export function effectiveLlmDistillSwitch(...args: any[]): any;
+export function enrichParsedSeqs(...args: any[]): any;
+export function extractMustKeepSection(...args: any[]): any;
+export function listAvailableModels(...args: any[]): any;
+export function matchItemSeqs(...args: any[]): any;
+export function renderDistilledWorkingSet(...args: any[]): any;
+export function selectDistillControls(...args: any[]): any;

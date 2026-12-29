@@ -1,22 +1,10 @@
-/**
- * @resido/core/execution — First-class execution-state extraction, idempotent snapshot reduction,
- * and bounded Tier 0.5 rendering (`〔当前执行计划〕`) for long-running AI agents.
- *
- * Design principles (v0.7):
- *   1. Host-agnostic Channel A recognition for structured planning/todo tool calls & results
- *      (`todo_write`, `TodoWrite`, `update_plan`, `update_steps`, `task_write`, etc.).
- *   2. Conservative Channel B fallback for explicit plan-section markdown checklists when no
- *      Channel A state exists; Channel A always supersedes Channel B.
- *   3. Transitive multi-fold continuity: parses prior `〔当前执行计划〕` sections from surface
- *      checkpoints so execution state survives across consecutive folds even after original
- *      tool calls are shadowed, and auto-retires all-completed plans after one fold cycle.
- *   4. Hard token budget cap (`DEFAULT_EXECUTION_STATE_MAX_TOKENS = 600`) with deterministic
- *      priority ordering: `in_progress > blocked > pending > completed(summary)`.
- *   5. 100% pure-memory, zero-LLM, fail-soft (<1ms per surface scan).
- */
+/** @resido/core/execution — Tier 0.5 execution-state extraction, reduction & bounded rendering.
+ * Channel A: structured todo/plan tool calls; Channel B: explicit checklists / inline plans;
+ * transitive multi-fold continuity via checkpoints; hard budget cap <= 600 tok; zero-LLM <1ms. */
 import { isCheckpointEvent, SUMMARY_OPEN_TAG, SUMMARY_CLOSE_TAG } from "./compact.js";
 import { estimateTokens } from "./tokens.js";
 import { extractEventContent } from "./media.js";
+import { parseInlineTextPlan } from "./plan_parser.js";
 
 export const EXECUTION_STATE_HEADER = "〔当前执行计划〕";
 export const EXECUTION_ALL_DONE_TAG = "[all-completed]";
@@ -455,7 +443,10 @@ function extractChannelBChecklist(text) {
   const s = String(text || "");
   if (!s || s.length < 24) return null;
   const headMatch = PLAN_HEADING_RE.exec(s);
-  if (!headMatch) return null;
+  if (!headMatch) {
+    const inline = parseInlineTextPlan(s);
+    return inline ? inline.map((it) => ({ id: it.id, title: cleanLine(it.content, 160), status: it.status, priority: "" })) : null;
+  }
   const tail = s.slice(headMatch.index + headMatch[0].length, headMatch.index + headMatch[0].length + 4000);
   const lines = tail.split("\n");
   const items = [];

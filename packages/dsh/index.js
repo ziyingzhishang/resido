@@ -46,7 +46,7 @@ export const Config = Object.freeze({
     vendor: "resido",
     validate(input) {
       if (input === undefined || input === null) {
-        return { value: { distillCheckpoint: true, toolProfile: "full", llmDistill: true, executionPlanProtect: true } };
+        return { value: { distillCheckpoint: true, toolProfile: "core", llmDistill: true, executionPlanProtect: true } };
       }
       if (typeof input !== "object" || Array.isArray(input)) {
         return { issues: [{ message: "Config must be a plain object" }] };
@@ -65,7 +65,7 @@ export const Config = Object.freeze({
         issues.push({ path: ["distillCheckpoint"], message: "distillCheckpoint must be a boolean" });
       }
       if (input.toolProfile === undefined) {
-        out.toolProfile = "full";
+        out.toolProfile = "core";
       } else if (typeof input.toolProfile !== "string" || !VALID_TOOL_PROFILES.has(input.toolProfile)) {
         issues.push({ path: ["toolProfile"], message: "toolProfile must be 'full' or 'core'" });
       }

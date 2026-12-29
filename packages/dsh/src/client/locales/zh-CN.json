@@ -1363,5 +1363,16 @@
   "sc3.readyPct": "就绪 {pct}%",
   "st.todoOld": "todo(旧)",
   "st.loadFail": "配置加载失败",
-  "st.retryBtn": "重试"
+  "st.retryBtn": "重试",
+  "st.presetHero.title": "场景模式",
+  "st.presetHero.sub": "选择最贴合当前任务的治理预设；如需逐项微调，展开下方高级参数。",
+  "st.presetHero.active": "当前",
+  "st.presetHero.economyDesc": "更积极瘦身与折叠，优先压低 Token 与账单成本。",
+  "st.presetHero.balancedDesc": "兼顾 KV 缓存命中、上下文信噪比与硬约束保护（推荐）。",
+  "st.presetHero.qualityDesc": "更保守保留上下文细节，优先守护约束与规划连续性。",
+  "st.presetHero.conservativeDesc": "更保守保留上下文细节，优先守护约束与规划连续性。",
+  "st.presetHero.aggressiveDesc": "更积极瘦身与折叠，优先压低 Token 与账单成本。",
+  "st.advDrawer.title": "高级参数",
+  "st.advDrawer.expand": "展开全部 6 组旋钮",
+  "st.advDrawer.collapse": "收起"
 }

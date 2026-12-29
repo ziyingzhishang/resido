@@ -164,6 +164,7 @@ export function evaluateKvMutationRoi({
   distillCostTokens = 0,
   cacheHitRatio = null,
   cacheDiscount = DEFAULT_CACHE_DISCOUNT,
+  cacheWriteMultiplier = 1.0,
   isPrune = false,
 } = {}) {
   const suffix = Math.max(0, Number(invalidatedSuffixTokens) || 0);
@@ -174,6 +175,7 @@ export function evaluateKvMutationRoi({
   const discount = Number.isFinite(Number(cacheDiscount))
     ? Math.max(0.05, Math.min(0.50, Number(cacheDiscount)))
     : DEFAULT_CACHE_DISCOUNT;
+  const writeMult = Math.max(1.0, Number(cacheWriteMultiplier) || 1.0);
 
   if (hit !== null && hit < KV_COLD_HIT_THRESHOLD) {
     const be = saved > 0 ? Number((distillCost / saved).toFixed(2)) : Infinity;
@@ -186,7 +188,7 @@ export function evaluateKvMutationRoi({
   if (hit !== null && hit >= KV_WARM_HIT_THRESHOLD) {
     warmCache = true;
     cEff = Math.max(discount, 1 - hit * (1 - discount));
-    effectiveCoef = Number(((hit * (1 - discount)) / cEff).toFixed(4));
+    effectiveCoef = Number(((hit * (writeMult - discount)) / cEff).toFixed(4));
   } else {
     effectiveCoef = computeKvRebuildCoef(hit);
   }

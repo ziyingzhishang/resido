@@ -28,6 +28,7 @@ import { createStoreMaintenance } from "./store_maintenance.js";
 import { createStoreAnalytics } from "./store_analytics.js";
 import { createStoreMemories } from "./store_memories.js";
 import { createStoreMemoryOps } from "./store_memories_ops.js";
+import { queryEntityGraphRecall as _queryEntityGraphRecall, queryBiTemporalRecall as _queryBiTemporalRecall } from "./memory_graph.js";
 import { createStoreEvents } from "./store_events.js";
 import { SCHEMA_SQL, applyStoreMigrations, runMigrateFromV1 } from "./store_schema.js";
 
@@ -141,6 +142,10 @@ function hydrateMemory(row) {
     sourceSeqs: parseJsonSafe(row.source_seqs, []),
     checkpointId: row.checkpoint_id || null,
     supersedesId: row.supersedes_id || null,
+    eventTime: row.event_time || null,
+    validFrom: row.valid_from || null,
+    validTo: row.valid_to || null,
+    factKey: row.fact_key || null,
     recallHits: Number(row.recall_hits) || 0,
     recallCites: Number(row.recall_cites) || 0,
     lastRecalledAt: Number(row.last_recalled_at) || 0,
@@ -421,6 +426,15 @@ export function openStore(bridgeDir, opts = {}) {
     ...memOpsApi,
     ...eventsApi,
     getCockpitAnalytics,
+    queryEntityGraphRecall: (opts = {}) => {
+      const pk = normalizeProjectKey(opts.projectKey ?? opts.cwd) || "";
+      return _queryEntityGraphRecall(db, { sessionId: opts.sessionId, projectKey: pk, query: opts.query, limit: opts.limit }).map(hydrateMemory);
+    },
+    queryBiTemporalRecall: (opts = {}) => {
+      const pk = normalizeProjectKey(opts.projectKey ?? opts.cwd) || "";
+      const res = _queryBiTemporalRecall(db, { sessionId: opts.sessionId, projectKey: pk, query: opts.query, limit: opts.limit });
+      return { ...res, items: (res.rows || []).map(hydrateMemory) };
+    },
     previewMaintenance,
     pruneNoiseLogs,
     pruneRetention,

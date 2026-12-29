@@ -28,7 +28,18 @@ const PORT_METHOD_SPECS = Object.freeze({
   contextMutation: [],
   memoryStore: ["listMemories", "createMemory"],
   hostState: ["get", "set"],
+  embedding: ["embed"],
 });
+
+/** Create a no-op EmbeddingPort so Core runs zero-dep FTS5 + entity-graph recall by default. */
+export function createNoopEmbeddingPort() {
+  return Object.freeze({
+    isAvailable: () => false,
+    dimensions: 0,
+    modelId: "none",
+    embed: async () => [],
+  });
+}
 
 /** Create a no-op TokenMeterPort so Core falls back cleanly to built-in heuristics. */
 export function createNoopTokenMeterPort() {
@@ -126,6 +137,7 @@ export function createHostAdapter(spec) {
     contextMutation: spec.contextMutation ?? null,
     memoryStore: spec.memoryStore ?? null,
     hostState: spec.hostState ?? null,
+    embedding: spec.embedding ?? null,
   };
   validateHostAdapter(adapter);
   return Object.freeze(adapter);
@@ -135,6 +147,7 @@ export default {
   DEFAULT_HOST_CAPABILITIES,
   createNoopTokenMeterPort,
   createNoopAuthoritySourcePort,
+  createNoopEmbeddingPort,
   validateHostAdapter,
   createHostAdapter,
 };
