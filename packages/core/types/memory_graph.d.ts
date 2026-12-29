@@ -14,6 +14,7 @@ export interface BiTemporalRecallResult {
 
 export function normalizeDateKey(dateStr: string): number;
 export function normalizeEventTimeIso(val: string | number | null | undefined): string | null;
+export function normalizeFactKey(raw: string | null | undefined): string | null;
 export function extractEntities(text: string): string[];
 export function detectTemporalIntent(question: string): TemporalIntent;
 export function extractSupersededValueTokens(oldContent: string, newContent: string): string[];
@@ -45,6 +46,7 @@ export function mergeEmbeddingRecallRrf(opts: Record<string, any>): Promise<Reco
 declare const _default: {
   normalizeDateKey: typeof normalizeDateKey;
   normalizeEventTimeIso: typeof normalizeEventTimeIso;
+  normalizeFactKey: typeof normalizeFactKey;
   extractEntities: typeof extractEntities;
   detectTemporalIntent: typeof detectTemporalIntent;
   extractSupersededValueTokens: typeof extractSupersededValueTokens;

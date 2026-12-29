@@ -19,10 +19,16 @@ import {
   computeFeedbackMultiplier,
   formatRecallBlock,
   evaluatePushRecall,
+  evaluatePushRecallAsync,
   buildRecallUserMessage,
   findCitedItemIds,
   countCitedItems,
 } from "@resido/core/recall";
+import {
+  readEmbeddingConfig,
+  createHttpEmbeddingPort,
+  createCachedEmbeddingPort,
+} from "@resido/core/embedding-http";
 
 export {
   RECALL_OPEN_TAG,
@@ -53,11 +59,37 @@ export function createPushRecall(opts) {
   const {
     bridgeDir,
     store,
+    embeddingPort = null,
     gateStateFn = gateState,
     sessionGateFn = sessionGateCheck,
     sessionFileFn = defaultSessionFile,
     log = () => {},
   } = opts || {};
+
+  let resolvedEmbPort = embeddingPort;
+  let embResolvedAt = 0;
+  function getActiveEmbeddingPort() {
+    if (embeddingPort) return embeddingPort.isAvailable?.() ? embeddingPort : null;
+    const now = Date.now();
+    if (now - embResolvedAt > 30000) {
+      embResolvedAt = now;
+      try {
+        const eCfg = readEmbeddingConfig(bridgeDir);
+        if (eCfg.enabled && eCfg.baseUrl) {
+          const httpPort = createHttpEmbeddingPort(eCfg);
+          resolvedEmbPort = eCfg.cacheEnabled ? createCachedEmbeddingPort(httpPort, store) : httpPort;
+        } else {
+          resolvedEmbPort = null;
+        }
+      } catch (_err) {
+        void _err;
+        resolvedEmbPort = null;
+      }
+    }
+    return (resolvedEmbPort && typeof resolvedEmbPort.isAvailable === "function" && resolvedEmbPort.isAvailable())
+      ? resolvedEmbPort
+      : null;
+  }
 
   // sid -> { recallId, items, createdAt }（等待本轮后续 assistant/message 核验引用）
   const pendingCitations = new Map();
@@ -160,7 +192,10 @@ export function createPushRecall(opts) {
             : [];
           focusHint = buildFocusHint({ messages: decision.messages, lastUserIdx, activeMems, session });
         }
-        res = evaluatePushRecall({ store, session, sessionId: sid, cue: userCue, focusHint, config: cfg });
+        const activeEmb = getActiveEmbeddingPort();
+        res = activeEmb
+          ? await evaluatePushRecallAsync({ store, session, sessionId: sid, cue: userCue, focusHint, config: cfg, embeddingPort: activeEmb })
+          : evaluatePushRecall({ store, session, sessionId: sid, cue: userCue, focusHint, config: cfg });
       } else {
         // 通道 B（step 2..6）：首步未命中时，利用本轮已读写的强代码锚点尝试一次延迟发现召回（兼容 decision.messages 与真实 session.surface）
         const toolCue = extractToolDiscoveryCue(decision.messages, lastUserIdx, session);

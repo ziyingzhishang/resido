@@ -147,6 +147,7 @@ export function captureSessionSnapshot(session, opts = {}) {
       pressureTokens: info.pressureTokens,
       contextWindow: info.contextWindow,
       cacheHitRatio: info.cacheHitRatio,
+      model: info.model || undefined,
       config: cfg,
     });
   } catch { snrEval = null; }
@@ -233,6 +234,7 @@ export function createLivePulseCollector(opts = {}) {
           pressureTokens: info.pressureTokens,
           contextWindow: info.contextWindow,
           cacheHitRatio: info.cacheHitRatio,
+          model: info.model || undefined,
           config: cfg,
         });
         const m = snrEval && snrEval.metrics;

@@ -16,6 +16,9 @@ import { openStore } from "@resido/core/store";
 import { registerTools } from "../core/tools.js";
 import { registerResidoCommands } from "../lib/dsh_commands.js";
 import { createIntraTurnPruner } from "../lib/pruner.js";
+import { resolveSessionModel } from "../lib/distill_predistill.js";
+import { evaluateSnrTrigger } from "@resido/core/snr";
+import { createPushRecall } from "../lib/recall.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const DSH_ROOT = path.resolve(__dirname, "..");
@@ -60,9 +63,9 @@ try {
   ok(undoOk.kind === "success", "/resido undo restores last curated memory");
   const handoffOk = await cmdDef.handler({ rawInput: "handoff", sessionId: "ses-cmd", session: { id: "ses-cmd", header: { cwd: "/repo/app" } } });
   ok(handoffOk.kind === "success" && handoffOk.text.includes("Resido"), "/resido handoff emits Markdown handoff brief");
-  fs.writeFileSync(path.join(bridgeDir, "distill_status.json"), JSON.stringify({ lastSnrEval: { reason: "kv-changepoint-deferred", snr: 0.21, noiseTokens: 15000 } }), "utf8");
+  fs.writeFileSync(path.join(bridgeDir, "distill_status.json"), JSON.stringify({ lastSnrEval: { reason: "kv-changepoint-deferred", snr: 0.21, noiseTokens: 15000, kvProfile: "anthropic", changePointScore: 0.14, thrashingDetected: false } }), "utf8");
   const whyOk = await cmdDef.handler({ rawInput: "why", sessionId: "ses-cmd" });
-  ok(whyOk.kind === "success" && whyOk.text.includes("kv-changepoint-deferred"), "/resido why explains latest SNR/KV decision");
+  ok(whyOk.kind === "success" && whyOk.text.includes("kv-changepoint-deferred") && whyOk.text.includes("kvProfile=anthropic") && whyOk.text.includes("cp=0.14"), "/resido why explains latest SNR/KV profile & changePoint decision");
   disposeCmd();
 
   // [3] Provider-aware pruner middleware warm-cache guard
@@ -93,19 +96,51 @@ try {
       },
     };
   };
-  const pruner = createIntraTurnPruner({ bridgeDir, store, sessionFileFn: () => null, now: () => Date.now() });
+  const pruner = createIntraTurnPruner({ bridgeDir, store, gateStateFn: () => "on", sessionFileFn: () => null, now: () => Date.now() });
   const claudeSess = makeBigLogSession("ses-claude-warm");
   let nextCalled = false;
   await pruner.middleware({ agent: { session: claudeSess, model: "claude-sonnet-4", contextWindow: 1000000 }, step: 5 }, () => { nextCalled = true; });
   ok(nextCalled && store.listCheckpoints({ sessionId: "ses-claude-warm", limit: 5 }).length === 0, "Anthropic warm low-pressure skips mid-stream prune");
+  ok(store.getKvDeferSummary({ sessionId: "ses-claude-warm" }).pruner >= 1 && store.getCockpitAnalytics({ range: "24h" }).kvDeferred.total >= 1, "KV deferral recorded in kv_defer_events and surfaced in cockpit analytics");
 
-  // [4] client.js contains SettingsPresetHero & AdvancedSettingsDrawer + 5-locale parity
+  // [4] client.js contains SettingsPresetHero & AdvancedSettingsDrawer + scrollable .clst-scroll + 5-locale parity
   const clientSrc = fs.readFileSync(path.join(DSH_ROOT, "client.js"), "utf8");
   ok(clientSrc.includes("SettingsPresetHero") && clientSrc.includes("AdvancedSettingsDrawer"), "client.js bundles SettingsPresetHero & AdvancedSettingsDrawer");
+  ok(clientSrc.includes("clst-scroll") && clientSrc.includes("overflow-y: auto"), "client.js includes scrollable .clst-scroll wrapper for Settings modal");
+  ok(clientSrc.includes("ck3.kvGuard"), "client.js includes ck3.kvGuard telemetry display");
   const locDir = path.join(DSH_ROOT, "src", "client", "locales");
   const locNames = ["zh-CN.json", "en.json", "zh-HK.json", "zh-TW.json", "ja.json"];
   const keyCounts = locNames.map((n) => Object.keys(JSON.parse(fs.readFileSync(path.join(locDir, n), "utf8"))).length);
-  ok(keyCounts.every((c) => c === keyCounts[0] && c >= 1376), `all 5 locales in parity (${keyCounts.join("/")})`);
+  ok(keyCounts.every((c) => c === keyCounts[0] && c >= 1378), `all 5 locales in parity (${keyCounts.join("/")})`);
+
+  // [5] Wave 12: resolveSessionModel -> distinct provider kvProfile routing + PushRecall async embedding hook
+  const mAnth = resolveSessionModel({ requestContext: () => ({ model: "claude-sonnet-4" }) });
+  const mDeep = resolveSessionModel({ requestHeader: () => ({ config: { model: "deepseek-chat" } }) });
+  const mOai = resolveSessionModel({ header: { model: "gpt-4.1" } });
+  ok(mAnth === "claude-sonnet-4" && mDeep === "deepseek-chat" && mOai === "gpt-4.1", "resolveSessionModel resolves model from requestContext/requestHeader/header");
+  const evAnth = evaluateSnrTrigger({ nodes: [], eventAt: () => null, model: mAnth });
+  const evDeep = evaluateSnrTrigger({ nodes: [], eventAt: () => null, model: mDeep });
+  const evOai = evaluateSnrTrigger({ nodes: [], eventAt: () => null, model: mOai });
+  ok(evAnth.kvProfile?.id === "anthropic" && evDeep.kvProfile?.id === "deepseek" && evOai.kvProfile?.id === "openai", "evaluateSnrTrigger exposes distinct kvProfile per provider model");
+
+  let embCalls = 0;
+  const mockEmbPort = {
+    isAvailable: () => true,
+    modelId: "mock-w12",
+    embed: async (inputs) => {
+      embCalls += 1;
+      return inputs.map(() => [1, 0, 0]);
+    },
+  };
+  const recallDisabled = createPushRecall({ bridgeDir, store, gateStateFn: () => "on", sessionFileFn: () => null, embeddingPort: { isAvailable: () => false, embed: async () => { embCalls += 100; return []; } } });
+  const recallEnabled = createPushRecall({ bridgeDir, store, gateStateFn: () => "on", sessionFileFn: () => null, embeddingPort: mockEmbPort });
+  store.createMemory({ sessionId: "ses-rec-w12", scope: "session", slot: "decision", content: "Use WAL mode for concurrent reads", userLocked: true, origin: "user" });
+  const payloadW12 = { step: 1, turn: 1, agent: { session: { id: "ses-rec-w12", header: { cwd: "/repo/app" }, surface: { nodes: [] }, eventAt: () => null } } };
+  const nextDecision = () => ({ kind: "enter", messages: [{ role: "user", source: { kind: "user" }, content: [{ type: "text", text: "Check concurrent read settings" }] }] });
+  await recallDisabled.middleware(payloadW12, nextDecision);
+  ok(embCalls === 0, "disabled embeddingPort is never invoked (0 overhead)");
+  await recallEnabled.middleware(payloadW12, nextDecision);
+  ok(embCalls >= 1, "enabled embeddingPort executes async RRF recall path");
 
   store.close();
   console.log(`[smoke_v86_wave11_v07] PASS (${passed} assertions)`);

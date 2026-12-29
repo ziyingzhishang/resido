@@ -27,13 +27,13 @@
                 padding: "9px 11px",
                 borderRadius: 8,
                 border: on ? "1px solid var(--cl-acc)" : "1px solid var(--cl-line)",
-                background: on ? "var(--cl-acc-soft, rgba(79,114,255,0.08))" : "var(--cl-bg2)",
+                background: on ? "color-mix(in srgb, var(--cl-acc) 10%, var(--cl-card))" : "var(--cl-card)",
                 cursor: "pointer",
               },
               onClick: () => { if (typeof onSelect === "function") onSelect(p); },
             },
               h("div", { style: { display: "flex", alignItems: "center", justifyContent: "space-between", gap: 6 } },
-                h("span", { style: { fontWeight: 600, fontSize: 12.5, color: "var(--cl-ink1)" } }, p.label),
+                h("span", { style: { fontWeight: 600, fontSize: 12.5, color: "var(--cl-ink)" } }, p.label),
                 on ? h("span", { className: "clv2-pill acc", style: { fontSize: 10, padding: "1px 6px" } }, t("st.presetHero.active")) : null),
               h("div", { style: { fontSize: 11, color: "var(--cl-ink3)", marginTop: 4, lineHeight: 1.4 } },
                 dKey ? t(dKey) : (p.title || "")));
@@ -42,7 +42,7 @@
 
     function AdvancedSettingsDrawer(props) {
       const { open = false, onToggle, changedCount = 0, children } = props || {};
-      return h("div", { className: "clst-adv-drawer" },
+      return h("div", { className: "clst-adv-drawer" + (open ? " open" : ""), style: { flex: "none" } },
         h("button", {
           type: "button",
           className: "clst-adv-toggle",
@@ -55,10 +55,10 @@
             padding: "8px 12px",
             borderRadius: 8,
             border: "1px solid var(--cl-line)",
-            background: "var(--cl-bg2)",
+            background: "var(--cl-card)",
             cursor: "pointer",
             fontSize: 12,
-            color: "var(--cl-ink1)",
+            color: "var(--cl-ink)",
           },
           onClick: () => { if (typeof onToggle === "function") onToggle(); },
         },

@@ -1374,5 +1374,7 @@
   "st.presetHero.aggressiveDesc": "積極的な削減と折畳みでトークン消費とコストを抑えます。",
   "st.advDrawer.title": "詳細設定",
   "st.advDrawer.expand": "全 6 パネルを展開",
-  "st.advDrawer.collapse": "折りたたむ"
+  "st.advDrawer.collapse": "折りたたむ",
+  "ck3.kvGuard": "KV保護 {n}回",
+  "ck3.kvGuardTip": "KVキャッシュ保護による延期回数（圧縮 {p} · 折畳 {s} · 画像 {i}）"
 }

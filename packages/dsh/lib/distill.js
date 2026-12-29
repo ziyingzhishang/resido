@@ -37,7 +37,7 @@ import {
 } from "./distill_storage.js";
 import { createDistillRewriter } from "./distill_rewrite.js";
 import { createDistillPipeline } from "./distill_pipeline.js";
-import { createPreDistiller } from "./distill_predistill.js";
+import { createPreDistiller, resolveSessionModel, recordKvDeferThrottled } from "./distill_predistill.js";
 import { createAdoptAndRollback } from "./distill_adopt.js";
 
 import { createCompatPressureFn } from "./dsh_token_meter.js";
@@ -643,33 +643,28 @@ export function createDistiller(opts) {
           const envMinRaw = process.env && (process.env[SNAP_MIN_INTERVAL_ENV] ?? process.env[LEGACY_SNAP_MIN_INTERVAL_ENV]);
           const effectiveMinInterval = (envMinRaw !== undefined && envMinRaw !== "")
             ? snapMinIntervalSec() : trigCfg.minIntervalSec;
+          const sessModel = resolveSessionModel(session, snap0);
           const ev = evaluateSnrTrigger({
-            nodes,
-            eventAt,
-            hasPriorCheckpoint,
-            lastCheckpointAt: lastCkAt,
+            nodes, eventAt, hasPriorCheckpoint, lastCheckpointAt: lastCkAt, model: sessModel,
             pressureTokens: snap0.pressure && snap0.pressure.pressureTokens,
             contextWindow: snap0.pressure && snap0.pressure.contextWindow,
             cacheHitRatio: snap0.pressure && snap0.pressure.cacheHitRatio,
             config: { ...trigCfg, minIntervalSec: effectiveMinInterval },
           });
+          if (ev.kvDeferred && v2) recordKvDeferThrottled(getV2Store(), sid, "snr", ev.reason || "kv-roi-deferred", sessModel, (ev.metrics && ev.metrics.totalFoldTokens) || 0);
           writeStatus(bridgeDir, {
             triggerMode: "snr",
             lastSnrEval: {
-              at: new Date().toISOString(),
-              session: sid,
-              coldStart: ev.coldStart,
-              realTurns: ev.realTurns,
-              effectiveKeepTurns: ev.effectiveKeepTurns,
-              shouldTrigger: ev.shouldTrigger,
-              triggerSource: ev.triggerSource,
-              reason: ev.reason,
-              snr: ev.metrics && ev.metrics.snr,
-              noiseTokens: ev.metrics && ev.metrics.noiseTokens,
+              at: new Date().toISOString(), session: sid, coldStart: ev.coldStart, realTurns: ev.realTurns,
+              effectiveKeepTurns: ev.effectiveKeepTurns, shouldTrigger: ev.shouldTrigger,
+              triggerSource: ev.triggerSource, reason: ev.reason, model: sessModel || null,
+              kvProfile: (ev.kvProfile && (ev.kvProfile.id || ev.kvProfile.provider)) || null,
+              changePointScore: (ev.changePoint && ev.changePoint.score != null) ? ev.changePoint.score : null,
+              thrashingDetected: Boolean(ev.thrashing && ev.thrashing.detected),
+              snr: ev.metrics && ev.metrics.snr, noiseTokens: ev.metrics && ev.metrics.noiseTokens,
               mediaNoiseTokens: ev.metrics && ev.metrics.mediaNoiseTokens,
               activeImageCount: ev.metrics && ev.metrics.activeImageCount,
-              signalTokens: ev.metrics && ev.metrics.signalTokens,
-              totalFoldTokens: ev.metrics && ev.metrics.totalFoldTokens,
+              signalTokens: ev.metrics && ev.metrics.signalTokens, totalFoldTokens: ev.metrics && ev.metrics.totalFoldTokens,
             },
             cadence: cadenceState(),
           });

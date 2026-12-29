@@ -2,22 +2,25 @@
 /**
  * resido-claude-hook — Fail-soft CLI entrypoint for Claude Code lifecycle hooks.
  *
- * Subcommands: session-start | user-prompt | pre-compact | subagent-start | subagent-stop | status
+ * Subcommands: session-start | user-prompt | pre-compact | subagent-start | subagent-stop | status | pin | forget | handoff | statusline
  * Always exits with code 0 so hook failures never block Claude Code.
  */
 import fs from "node:fs";
 import { dispatchClaudeHook } from "../src/hooks.js";
 
 const MAX_STDIN_BYTES = 2 * 1024 * 1024;
+const TEXT_SUBCOMMANDS = new Set(["status", "pin", "lock", "forget", "handoff", "statusline"]);
 
 function parseArgs(argv) {
   const subcommand = String(argv[0] || "status").trim();
-  const opts = {};
+  const opts = { args: [] };
   for (let i = 1; i < argv.length; i++) {
     const a = argv[i];
     if (a === "--db" && argv[i + 1]) { opts.dbPath = argv[++i]; }
     else if (a === "--cwd" && argv[i + 1]) { opts.projectKey = argv[++i]; }
     else if (a === "--session" && argv[i + 1]) { opts.sessionId = argv[++i]; }
+    else if (a === "--project") { opts.projectScope = true; }
+    else { opts.args.push(a); }
   }
   return { subcommand, opts };
 }
@@ -36,10 +39,10 @@ function readStdinBounded() {
 
 try {
   const { subcommand, opts } = parseArgs(process.argv.slice(2));
-  const stdinText = readStdinBounded();
+  const stdinText = TEXT_SUBCOMMANDS.has(subcommand.toLowerCase()) ? "" : readStdinBounded();
   const res = dispatchClaudeHook(subcommand, { ...opts, stdinText });
-  if (subcommand === "status") {
-    if (res && typeof res.text === "string") {
+  if (TEXT_SUBCOMMANDS.has(subcommand.toLowerCase())) {
+    if (res && typeof res.text === "string" && res.text.length > 0) {
       process.stdout.write(res.text + "\n");
     }
   } else if (res && res.output) {

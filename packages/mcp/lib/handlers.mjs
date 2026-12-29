@@ -1,7 +1,7 @@
 /**
  * Resido MCP Tool, Resource, and Prompt Handlers.
  *
- * Directly backed by Resido's pure Node 24 + built-in node:sqlite (Schema v12)
+ * Directly backed by Resido's pure Node 24 + built-in node:sqlite (Schema v13)
  * attention-budget governance engine (`@resido/core`).
  */
 import crypto from "node:crypto";
@@ -19,6 +19,7 @@ import {
 } from "@resido/core/store";
 import { defaultDataRoot } from "@resido/core/paths";
 import { resolveMcpDbPath } from "./legacy_paths.mjs";
+import { summarizeMemoryV07, countMemoryEntities, runMcpGraphAndTemporalRecall } from "./v07_helpers.mjs";
 import {
   renderWorkingSet,
   normalizeSlotName,
@@ -108,6 +109,8 @@ export const TOOLS = Object.freeze([
         lock: { type: "boolean", description: "Pin as Tier-0a user_locked constitutional invariant (default: false)." },
         tags: { type: "array", items: { type: "string" }, description: "Optional semantic tags for zero-lexical-overlap recall." },
         source_seqs: { type: "array", items: { type: "integer" }, description: "Optional provenance message sequence indices." },
+        event_time: { type: "string", description: "Optional ISO date/timestamp when the fact occurred." },
+        fact_key: { type: "string", description: "Optional stable key for mutable facts (enables bi-temporal supersession)." },
         session_id: { type: "string", description: "Session identifier." },
         project_key: { type: "string", description: "Workspace path or project identifier." },
       },
@@ -154,6 +157,8 @@ export const TOOLS = Object.freeze([
         lock: { type: "boolean", description: "Whether the replacement memory should be user_locked." },
         tags: { type: "array", items: { type: "string" } },
         source_seqs: { type: "array", items: { type: "integer" } },
+        event_time: { type: "string", description: "Optional ISO date/timestamp when the replacement took effect." },
+        fact_key: { type: "string", description: "Optional stable key for mutable facts." },
         session_id: { type: "string" },
         project_key: { type: "string" },
       },
@@ -288,7 +293,7 @@ export const TOOLS = Object.freeze([
   {
     name: "resido_status",
     description:
-      "Inspect Resido SQLite database health, Schema v12 closed-loop telemetry (snrAfterStats, reReadMisses, auto_vacuum & freelist), " +
+      "Inspect Resido SQLite database health, Schema v13 closed-loop telemetry (snrAfterStats, reReadMisses, memoryEntitiesCount, auto_vacuum & freelist), " +
       "constitutional invariant counts, project isolation scope, latest checkpoint, recall summary, and KV-aware ROI metrics.",
     inputSchema: {
       type: "object",
@@ -376,22 +381,13 @@ function getSupersededIds(memories) {
 }
 
 function summarizeMemory(m) {
-  return {
-    id: m.id,
-    slot: m.slot,
-    scope: m.scope,
-    status: m.status,
-    content: m.content,
-    tags: m.tags || [],
-    userLocked: !!m.userLocked,
-    autoProtected: !!m.autoProtected,
-    survivalCount: m.survivalCount || 1,
-    projectKey: m.projectKey || null,
-    supersedesId: m.supersedesId || null,
-    sourceSeqs: m.sourceSeqs || [],
-    recallHits: m.recallHits || 0,
-    recallCites: m.recallCites || 0,
-  };
+  return summarizeMemoryV07({
+    id: m.id, slot: m.slot, scope: m.scope, status: m.status, content: m.content,
+    tags: m.tags || [], userLocked: !!m.userLocked, autoProtected: !!m.autoProtected,
+    survivalCount: m.survivalCount || 1, projectKey: m.projectKey || null,
+    supersedesId: m.supersedesId || null, sourceSeqs: m.sourceSeqs || [],
+    recallHits: m.recallHits || 0, recallCites: m.recallCites || 0,
+  }, m);
 }
 
 export function createResidoMcpHandlers(opts = {}) {
@@ -473,15 +469,11 @@ export function createResidoMcpHandlers(opts = {}) {
     const scope = VALID_SCOPES.has(args.scope) ? args.scope : "session";
     const lock = Boolean(args.lock);
     const created = store.createMemory({
-      sessionId,
-      projectKey,
-      slot,
-      scope,
-      content: safeContent,
+      sessionId, projectKey, slot, scope, content: safeContent,
       tags: Array.isArray(args.tags) ? args.tags : [],
       sourceSeqs: Array.isArray(args.source_seqs) ? args.source_seqs : [],
-      userLocked: lock,
-      origin: lock ? "user" : "mcp",
+      eventTime: args.event_time, factKey: args.fact_key,
+      userLocked: lock, origin: lock ? "user" : "mcp",
     });
     let finalMem = created;
     if (!lock && slot === "constraint" && looksLikeHardConstraint(safeContent)) {
@@ -579,38 +571,42 @@ export function createResidoMcpHandlers(opts = {}) {
     const poolHits = rawPoolHits.filter((m) => matchesQueryCue(m, cueTok));
 
     const byId = new Map();
+    const channelById = new Map();
+    const v07Recall = runMcpGraphAndTemporalRecall({
+      store, query: safeQuery, sessionId, projectKey, limit, supersededIds, isMemoryInScope,
+    });
+    for (const h of v07Recall.bitemporalHits) {
+      if (!byId.has(h.mem.id)) { byId.set(h.mem.id, h.mem); channelById.set(h.mem.id, h.channel); }
+    }
     for (const m of [...activeHits, ...poolHits]) {
       if (!m || byId.has(m.id) || supersededIds.has(m.id)) continue;
-      // Enforce strict session/project isolation on archived hits too
       if (m.scope === "project" && projectKey && m.projectKey && m.projectKey !== projectKey) continue;
       if (m.scope === "session" && m.sessionId !== sessionId) continue;
-      byId.set(m.id, m);
+      byId.set(m.id, m); channelById.set(m.id, "direct");
     }
-
+    for (const h of v07Recall.entityHits) {
+      if (!byId.has(h.mem.id)) { byId.set(h.mem.id, h.mem); channelById.set(h.mem.id, h.channel); }
+    }
     const now = Date.now();
     const ranked = [...byId.values()]
       .map((m) => {
         const fbRaw = computeFeedbackMultiplier(m, now);
         const fb = Number.isFinite(fbRaw) ? fbRaw : 1.0;
+        const ch = channelById.get(m.id) || "direct";
         const tierBoost = m.userLocked ? 1.5 : m.autoProtected ? 1.25 : 1.0;
         const statusBoost = m.status === "active" ? 1.1 : 1.0;
-        return { mem: m, score: Number((fb * tierBoost * statusBoost).toFixed(4)) };
+        const chBoost = ch === "bitemporal" ? 1.2 : 1.0;
+        return { mem: m, channel: ch, score: Number((fb * tierBoost * statusBoost * chBoost).toFixed(4)) };
       })
-      .sort((a, b) => b.score - a.score)
-      .slice(0, limit);
-
+      .sort((a, b) => b.score - a.score).slice(0, limit);
     const hitIds = ranked.map((r) => r.mem.id);
-    if (hitIds.length) {
-      store.recordMemoryRecallOutcome({ hitIds, now });
-    }
-
+    if (hitIds.length) store.recordMemoryRecallOutcome({ hitIds, now });
     return {
-      query: safeQuery,
-      queryRedacted: safeQuery !== rawQuery,
-      sessionId,
-      projectKey,
+      query: safeQuery, queryRedacted: safeQuery !== rawQuery, sessionId, projectKey,
       count: ranked.length,
-      items: ranked.map((r) => ({ ...summarizeMemory(r.mem), score: r.score })),
+      bitemporalCount: v07Recall.bitemporalHits.length,
+      entityHitsCount: v07Recall.entityHits.length,
+      items: ranked.map((r) => ({ ...summarizeMemory(r.mem), channel: r.channel, score: r.score })),
     };
   }
 
@@ -649,8 +645,8 @@ export function createResidoMcpHandlers(opts = {}) {
       projectKey,
       tags: Array.isArray(args.tags) ? args.tags : undefined,
       sourceSeqs: Array.isArray(args.source_seqs) ? args.source_seqs : undefined,
-      userLocked: args.lock,
-      origin: args.lock ? "user" : "mcp",
+      eventTime: args.event_time, factKey: args.fact_key,
+      userLocked: args.lock, origin: args.lock ? "user" : "mcp",
     });
     return {
       mode: "supersede",
@@ -934,6 +930,7 @@ export function createResidoMcpHandlers(opts = {}) {
       engine: "resido-mcp",
       version: MCP_VERSION,
       schemaVersion: dbStats.schemaVersion,
+      memoryEntitiesCount: countMemoryEntities(store),
       dbPath,
       sessionId,
       projectKey,

@@ -648,41 +648,23 @@ export function evaluateSnrTrigger(opts) {
   const effectiveCacheHitRatio = explicitHit !== null ? explicitHit : detectedHit;
 
   const base = {
-    coldStart,
-    hasOfficialCheckpointOnly,
-    realTurns,
-    checkpointsOnSurface,
-    clCheckpointsOnSurface,
-    officialCheckpointsOnSurface,
-    effectiveKeepTurns,
-    dynamicTailApplied,
-    contractedEarlyTurn,
-    pressureTokens: Number(pressureTokens) || null,
-    contextWindow: Number(contextWindow) || null,
-    pressureRatio,
-    cacheHitRatio: effectiveCacheHitRatio,
-    elasticScale,
-    deadzoneSuppressed: false,
-    kvDeferred: false,
-    kvBreakEvenSteps: null,
-    effectiveThresholds,
+    coldStart, hasOfficialCheckpointOnly, realTurns, checkpointsOnSurface, clCheckpointsOnSurface,
+    officialCheckpointsOnSurface, effectiveKeepTurns, dynamicTailApplied, contractedEarlyTurn,
+    pressureTokens: Number(pressureTokens) || null, contextWindow: Number(contextWindow) || null,
+    pressureRatio, cacheHitRatio: effectiveCacheHitRatio, elasticScale, deadzoneSuppressed: false,
+    kvDeferred: false, kvBreakEvenSteps: null, kvProfile: provKv,
+    changePoint: changePointScore != null ? { score: Number(changePointScore) } : null,
+    thrashing: null, effectiveThresholds,
     hasFoldableSpan: !!(shadow && !shadow.skipped),
     shadow: (shadow && !shadow.skipped) ? shadow : null,
     thresholds: {
-      snrThreshold: cfg.snrThreshold,
-      minNoiseTokens: cfg.minNoiseTokens,
-      coldStartNoiseTokens: cfg.coldStartNoiseTokens,
-      coldStartFoldTokens: cfg.coldStartFoldTokens,
-      maxFoldTokens: cfg.maxFoldTokens,
-      pressureRatioCeiling: cfg.pressureRatioCeiling,
-      minDeltaNoiseTokens: cfg.minDeltaNoiseTokens,
-      minDeltaFoldTokens: cfg.minDeltaFoldTokens,
-      minIntervalSec: cfg.minIntervalSec,
-      earlyTurnStormNoiseTokens: cfg.earlyTurnStormNoiseTokens,
-      keepRecentTurns: cfg.keepRecentTurns,
-      maxShadowImages: cfg.maxShadowImages,
-      protectUserTurnImages: cfg.protectUserTurnImages,
-      elasticWindowEnabled: cfg.elasticWindowEnabled !== false,
+      snrThreshold: cfg.snrThreshold, minNoiseTokens: cfg.minNoiseTokens,
+      coldStartNoiseTokens: cfg.coldStartNoiseTokens, coldStartFoldTokens: cfg.coldStartFoldTokens,
+      maxFoldTokens: cfg.maxFoldTokens, pressureRatioCeiling: cfg.pressureRatioCeiling,
+      minDeltaNoiseTokens: cfg.minDeltaNoiseTokens, minDeltaFoldTokens: cfg.minDeltaFoldTokens,
+      minIntervalSec: cfg.minIntervalSec, earlyTurnStormNoiseTokens: cfg.earlyTurnStormNoiseTokens,
+      keepRecentTurns: cfg.keepRecentTurns, maxShadowImages: cfg.maxShadowImages,
+      protectUserTurnImages: cfg.protectUserTurnImages, elasticWindowEnabled: cfg.elasticWindowEnabled !== false,
       lowPressureDeadzoneRatio: effectiveThresholds.lowPressureDeadzoneRatio,
       deadzoneNoiseCapTokens: cfg.deadzoneNoiseCapTokens,
     },
@@ -807,6 +789,8 @@ export function evaluateSnrTrigger(opts) {
       const evSample = arr.slice(-30).map((s) => eventAt(s)).filter(Boolean);
       const cp = changePointScore != null ? Number(changePointScore) : computeTaskChangePoint(evSample);
       const thrash = detectThrashingLoop(evSample);
+      base.changePoint = { score: cp };
+      base.thrashing = { detected: !!thrash.thrashing };
       if (shouldDeferForProviderKv({ profile: provKv, cacheHitRatio: effectiveCacheHitRatio, pressureRatio: pressureRatio ?? 0, changePointScore: cp, isThrashing: thrash.thrashing, hardCeiling: OFFICIAL_HARD_CEILING })) {
         return { breakEvenSteps: roi.breakEvenSteps, rebuildPenalty: roi.rebuildPenalty, perTurnSavings, cacheHitRatio: effectiveCacheHitRatio, defer: true, changePointScore: cp };
       }
@@ -829,6 +813,8 @@ export function evaluateSnrTrigger(opts) {
     const evSample = arr.slice(-30).map((s) => eventAt(s)).filter(Boolean);
     const cp = changePointScore != null ? Number(changePointScore) : computeTaskChangePoint(evSample);
     const thrash = detectThrashingLoop(evSample);
+    base.changePoint = { score: cp };
+    base.thrashing = { detected: !!thrash.thrashing };
     if (shouldDeferForProviderKv({ profile: provKv, cacheHitRatio: effectiveCacheHitRatio, pressureRatio: pressureRatio ?? 0, changePointScore: cp, isThrashing: thrash.thrashing, hardCeiling: OFFICIAL_HARD_CEILING })) {
       return { ...base, kvDeferred: true, metrics, shouldTrigger: false, triggerSource: null, triggerBasis: `cp-defer(cp=${cp}):` + basisTag, reason: "kv-changepoint-deferred" };
     }
@@ -1032,23 +1018,17 @@ export function evaluateSubTurnTrigger(opts) {
     const maxH = Math.max(1, Number(cfg.kvBreakEvenMaxTurns) || DEFAULT_SNR_CONFIG.kvBreakEvenMaxTurns);
     const evSample = (provKv.highWritePenalty && effectiveCacheHitRatio >= 0.50) ? arr.slice(-30).map((s) => eventAt(s)).filter(Boolean) : null;
     const thrash = evSample ? detectThrashingLoop(evSample) : { thrashing: false };
+    const cpScore = evSample ? (changePointScore != null ? Number(changePointScore) : computeTaskChangePoint(evSample)) : null;
     const cpDef = evSample ? shouldDeferForProviderKv({
       profile: provKv, cacheHitRatio: effectiveCacheHitRatio, pressureRatio: pressureRatio ?? 0,
-      changePointScore: changePointScore != null ? Number(changePointScore) : computeTaskChangePoint(evSample),
-      isThrashing: thrash.thrashing, hardCeiling: OFFICIAL_HARD_CEILING,
+      changePointScore: cpScore, isThrashing: thrash.thrashing, hardCeiling: OFFICIAL_HARD_CEILING,
     }) : false;
     if (cpDef || roi.breakEvenSteps > maxH) {
       return {
-        shouldTrigger: false,
-        triggerSource: null,
-        kvDeferred: true,
-        kvBreakEvenSteps: roi.breakEvenSteps,
-        triggerBasis: `kv-defer-subturn(H=${roi.breakEvenSteps}):` + basisTag,
-        reason: "subturn-kv-roi-deferred",
-        shadow: null,
-        metrics,
-        pressureRatio,
-        elasticScale,
+        shouldTrigger: false, triggerSource: null, kvDeferred: true, kvBreakEvenSteps: roi.breakEvenSteps,
+        kvProfile: provKv, changePoint: cpScore != null ? { score: cpScore } : null, thrashing: { detected: !!thrash.thrashing },
+        triggerBasis: `kv-defer-subturn(H=${roi.breakEvenSteps}):` + basisTag, reason: "subturn-kv-roi-deferred",
+        shadow: null, metrics, pressureRatio, elasticScale,
       };
     }
     return null;
@@ -1062,14 +1042,9 @@ export function evaluateSubTurnTrigger(opts) {
       const deferred = maybeDeferSubTurnKv();
       if (deferred) return deferred;
       return {
-        shouldTrigger: true,
-        triggerSource: "sub-turn",
-        triggerBasis: basisTag,
+        shouldTrigger: true, triggerSource: "sub-turn", triggerBasis: basisTag, kvProfile: provKv,
         reason: hitCeiling ? "subturn-capacity-ceiling" : "subturn-early-storm",
-        shadow,
-        metrics,
-        pressureRatio,
-        elasticScale,
+        shadow, metrics, pressureRatio, elasticScale,
       };
     }
     return {
@@ -1092,25 +1067,14 @@ export function evaluateSubTurnTrigger(opts) {
     const deferred = maybeDeferSubTurnKv();
     if (deferred) return deferred;
     return {
-      shouldTrigger: true,
-      triggerSource: "sub-turn",
-      triggerBasis: basisTag,
+      shouldTrigger: true, triggerSource: "sub-turn", triggerBasis: basisTag, kvProfile: provKv,
       reason: hitCeiling ? "subturn-capacity-ceiling" : (noiseHit ? "subturn-noise" : "subturn-volume"),
-      shadow,
-      metrics,
-      pressureRatio,
-      elasticScale,
+      shadow, metrics, pressureRatio, elasticScale,
     };
   }
   return {
-    shouldTrigger: false,
-    triggerSource: null,
-    triggerBasis: basisTag,
-    reason: "subturn-healthy",
-    shadow,
-    metrics,
-    pressureRatio,
-    elasticScale,
+    shouldTrigger: false, triggerSource: null, triggerBasis: basisTag, kvProfile: provKv,
+    reason: "subturn-healthy", shadow, metrics, pressureRatio, elasticScale,
   };
 }
 

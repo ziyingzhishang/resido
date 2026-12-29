@@ -101,6 +101,10 @@
       "types": "./types/plan_parser.d.ts",
       "default": "./src/plan_parser.js"
     },
+    "./embedding-http": {
+      "types": "./types/embedding_http.d.ts",
+      "default": "./src/embedding_http.js"
+    },
     "./package.json": "./package.json"
   },
   "files": [

@@ -29,6 +29,7 @@ import { defaultSessionFile, resolveContextWindow } from "./distill.js";
 import { isInternalSystemSession } from "./compact.js";
 import { KV_WARM_HIT_THRESHOLD, evaluateKvMutationRoi, estimateTokens } from "./tokens.js";
 import { resolveProviderKvProfile, shouldDeferWarmImageOffload } from "@resido/core/kv-profile";
+import { boundMap } from "@resido/core/config";
 import { measureSpanSnr, measureSurfaceUsage, DEFAULT_CONTEXT_WINDOW } from "./snr.js";
 import { selectOffloadableToolImagesFromEvents } from "./media.js";
 import { createCompatPressureFn } from "./dsh_token_meter.js";
@@ -274,8 +275,17 @@ export function createIntraTurnPruner(opts) {
 
   const lastPruneAtBySid = new Map();
   const lastImgOffloadAtBySid = new Map();
+  const lastKvDeferAt = new Map();
   const recentPrunesBySid = new Map();
   const reReadExemptBySid = new Map();
+  const recordKvDefer = (sid, kind, reason, model, savedEst = 0, tNow = Date.now()) => {
+    if (!store || typeof store.recordKvDeferral !== "function" || !sid) return;
+    const key = `${sid}:${kind}`;
+    const prev = lastKvDeferAt.get(key) || 0;
+    if (prev > 0 && (tNow - prev) < 60000) return;
+    boundMap(lastKvDeferAt, key, tNow, 512);
+    store.recordKvDeferral({ sessionId: sid, kind, reason, model: model || null, savedEst, now: tNow });
+  };
 
   async function middleware(payload, next) {
     try {
@@ -371,6 +381,9 @@ export function createIntraTurnPruner(opts) {
       let prunedThisStep = false;
       const skipWarmHighWritePrune = provKv.highWritePenalty && liveCacheHitRatio !== null && liveCacheHitRatio >= KV_WARM_HIT_THRESHOLD
         && (livePressureRatio === null || livePressureRatio < provKv.kvPressureBypassRatio);
+      if (cfg.enabled && skipWarmHighWritePrune) {
+        recordKvDefer(sid, "pruner", "kv-warm-high-write", liveModel, 0, tNow);
+      }
       if (cfg.enabled && !skipWarmHighWritePrune && !(cfg.minIntervalMs > 0 && lastAt > 0 && (tNow - lastAt) < cfg.minIntervalMs)) {
         const exemptPaths = reReadExemptBySid.get(sid) || null;
         const pruneCfg = {
@@ -384,6 +397,9 @@ export function createIntraTurnPruner(opts) {
           ...(provKv.highWritePenalty ? { triggerNoiseTokens: Math.max(Number(cfg.triggerNoiseTokens) || 0, provKv.minPruneNoiseTokens), kvPressureBypassRatio: provKv.kvPressureBypassRatio } : {}),
         };
         const res = pruneConsumedToolResults(session, pruneCfg);
+        if (!res.pruned && res.kvDeferred) {
+          recordKvDefer(sid, "pruner", res.reason || "kv-prefix-deferred", liveModel, res.reclaimableTokens || 0, tNow);
+        }
         if (res.pruned) {
           prunedThisStep = true;
           const snrBeforePrune = res.snrBefore ?? null;
@@ -486,6 +502,9 @@ export function createIntraTurnPruner(opts) {
               activeImageCount: preselectedImg.activeImageCount ?? preselectedImg.targets.length,
             })) skipImgKv = true;
           }
+        }
+        if (skipImgKv) {
+          recordKvDefer(sid, "image-offload", "kv-image-deferred", liveModel, (preselectedImg && preselectedImg.reclaimableVisionTokens) || 0, tNow);
         }
         const imgRes = skipImgKv
           ? { offloaded: false, reason: "kv-prefix-deferred", imageCount: 0, targetCount: 0, savedTokens: 0, seqs: [], durationMs: 0 }

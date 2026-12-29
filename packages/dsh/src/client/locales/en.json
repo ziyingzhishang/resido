@@ -1374,5 +1374,7 @@
   "st.presetHero.aggressiveDesc": "More aggressive pruning and folding to minimize token usage and cost.",
   "st.advDrawer.title": "Advanced Settings",
   "st.advDrawer.expand": "Show all 6 panes",
-  "st.advDrawer.collapse": "Collapse"
+  "st.advDrawer.collapse": "Collapse",
+  "ck3.kvGuard": "KV guard {n}",
+  "ck3.kvGuardTip": "KV-cache deferrals (prune {p} · fold {s} · img {i})"
 }

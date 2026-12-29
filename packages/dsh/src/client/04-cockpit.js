@@ -1198,15 +1198,15 @@
                         h("div", { className: "ck2-bar-fill", style: { width: `${Math.max(6, Math.round((tr.savedTokens / trigMax) * 100))}%`, background: trigColors[i % trigColors.length] } }))))),
               (() => {
                 const snrAfter = (data && data.snrAfterStats) || {};
-                const snrDeltaStr = snrAfter.avgDelta != null
-                  ? `${snrAfter.avgDelta >= 0 ? "+" : ""}${Math.round(Number(snrAfter.avgDelta) * 100)}pp`
-                  : "—";
+                const snrDeltaStr = snrAfter.avgDelta != null ? `${snrAfter.avgDelta >= 0 ? "+" : ""}${Math.round(Number(snrAfter.avgDelta) * 100)}pp` : "—";
                 const rrGlobal = Number(ck.reReadMisses) || 0;
+                const kvDef = (data && data.kvDeferred) || {};
+                const kvDefN = Number(kvDef.total) || 0;
                 return h("div", { className: "ck2-diag-ft" },
                   h("span", null, "Delta ", h("b", { style: { color: "var(--cl-ink)" } }, `${deltaPct}%`)),
                   h("span", { title: t("ck2.snrLiftLabel") }, t("ck2.snrLiftLabel") + " ", h("b", { className: "ck-mono", style: { color: snrAfter.avgDelta != null && snrAfter.avgDelta > 0 ? "var(--cl-ok)" : "var(--cl-ink)" } }, snrDeltaStr)),
-                  rrGlobal > 0
-                    ? h("span", { style: { color: "var(--cl-warn)" } }, `⚠ ${t("sc.reReadMissPill", { n: rrGlobal })}`)
+                  rrGlobal > 0 ? h("span", { style: { color: "var(--cl-warn)" } }, `⚠ ${t("sc.reReadMissPill", { n: rrGlobal })}`)
+                    : kvDefN > 0 ? h("span", { style: { color: "var(--cl-acc)" }, title: t("ck3.kvGuardTip", { p: kvDef.pruner || 0, s: (kvDef.snr || 0) + (kvDef.subTurn || 0), i: kvDef.imageOffload || 0 }) }, t("ck3.kvGuard", { n: fmtNum(kvDefN) }))
                     : h("span", null, t("ui.skip"), h("b", { style: { color: "var(--cl-ink)" } }, fmtNum(ck.skipped || 0))));
               })()),
 

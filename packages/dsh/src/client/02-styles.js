@@ -876,21 +876,15 @@
       .clv2 .clst-top-l, .clv2 .clst-top-r { display: inline-flex; align-items: center; gap: 7px; flex-wrap: wrap; }
       .clv2 .clst-top-lbl { font-size: 11px; color: var(--cl-ink3); white-space: nowrap; }
 
-      .clv2 .clst-workspace {
-        flex: 1; min-height: 0; border: 1px solid var(--cl-line); border-radius: 10px;
-        background: var(--cl-card); overflow: hidden;
-        display: grid; grid-template-columns: 242px minmax(0, 1fr);
-      }
+      .clv2 .clst-scroll { flex: 1 1 0; min-height: 0; width: 100%; overflow-y: auto; overflow-x: hidden; display: flex; flex-direction: column; gap: 9px; padding-right: 2px; container-type: inline-size; container-name: cockpit; }
+      .clv2 .clst-adv-drawer, .clv2 .clst-adv-body { flex: none; display: flex; flex-direction: column; }
+      .clv2 .clst-workspace { flex: 0 0 auto; border: 1px solid var(--cl-line); border-radius: 10px; background: var(--cl-card); overflow: hidden; display: grid; grid-template-columns: 242px minmax(0, 1fr); }
       @container cockpit (max-width: 820px) {
         .clv2 .clst-workspace { grid-template-columns: 1fr; grid-template-rows: auto minmax(0, 1fr); }
       }
 
       /* 左侧模块切换栏 */
-      .clv2 .clst-rail {
-        border-right: 1px solid var(--cl-line);
-        background: color-mix(in srgb, var(--cl-card2) 45%, var(--cl-card));
-        padding: 9px 8px; display: flex; flex-direction: column; gap: 3px; overflow-y: auto;
-      }
+      .clv2 .clst-rail { border-right: 1px solid var(--cl-line); background: color-mix(in srgb, var(--cl-card2) 45%, var(--cl-card)); padding: 9px 8px; display: flex; flex-direction: column; gap: 3px; overflow-y: visible; }
       .clv2 .clst-rail-hd {
         font-size: 10px; font-weight: 700; color: var(--cl-ink3);
         padding: 3px 8px; letter-spacing: 0.04em;
@@ -954,11 +948,8 @@
       }
 
       /* 右侧局部详情舞台 */
-      .clv2 .clst-stage { min-width: 0; min-height: 0; display: flex; flex-direction: column; overflow: hidden; }
-      .clv2 .clst-pane {
-        flex: 1; min-width: 0; min-height: 0; display: flex; flex-direction: column;
-        background: var(--cl-card); overflow: hidden;
-      }
+      .clv2 .clst-stage { min-width: 0; flex: 0 0 auto; display: flex; flex-direction: column; overflow: visible; }
+      .clv2 .clst-pane { flex: 0 0 auto; min-width: 0; display: flex; flex-direction: column; background: var(--cl-card); overflow: visible; }
       .clv2 .clst-pane-hd {
         flex: none; padding: 10px 15px; border-bottom: 1px solid var(--cl-line);
         display: flex; align-items: flex-start; justify-content: space-between; gap: 12px;
@@ -975,10 +966,7 @@
       }
       .clv2 .clst-pane-d { font-size: 11.5px; color: var(--cl-ink3); }
       .clv2 .clst-pane-hd-r { display: inline-flex; align-items: center; gap: 8px; flex: none; padding-top: 2px; }
-      .clv2 .clst-pane-bd {
-        flex: 1; min-height: 0; overflow-y: auto; padding: 12px 15px;
-        display: flex; flex-direction: column; gap: 10px;
-      }
+      .clv2 .clst-pane-bd { flex: 0 0 auto; overflow: visible; padding: 12px 15px; display: flex; flex-direction: column; gap: 10px; }
       .clv2 .clst-off-dim { display: flex; flex-direction: column; gap: 10px; transition: opacity .15s; }
       .clv2 .clst-pane-bd.is-off .clst-off-dim { opacity: .44; pointer-events: none; filter: grayscale(0.25); }
       .clv2 .clst-off-notice {

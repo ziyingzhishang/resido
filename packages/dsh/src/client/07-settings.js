@@ -1455,9 +1455,10 @@
             h("span", { className: "clst-top-lbl" }, t("st.topPresets")),
             h("div", { className: "ck-seg" }, presetList.map((p) => h("button", { key: p.key, type: "button", className: activePreset === p.key ? "on" : "", title: p.title, onClick: () => { setForm((prev) => ({ ...prev, ...(effectivePresets[p.key] || effectiveDefaults) })); onNotify("ok", t("st.presetApplied", { label: p.label })); } }, p.label))),
             activePreset === "custom" ? h("span", { className: "clv2-pill warn" }, t("st.topCustom")) : null)),
-        h(LegacyConfigBanner, { files: cfg.legacyConfigFiles, onMigrated: load, onNotify }),
-        h(SettingsPresetHero, { presetList, activePreset, onSelect: (p) => { setForm((prev) => ({ ...prev, ...(effectivePresets[p.key] || effectiveDefaults) })); onNotify("ok", t("st.presetApplied", { label: p.label })); } }),
-        h(AdvancedSettingsDrawer, { open: advDrawerOpen, changedCount: diffs.length, onToggle: () => setAdvDrawerOpen((v) => { const n = !v; try { localStorage.setItem("resido-settings-adv-open", n ? "1" : "0"); } catch (_e) { void _e; } return n; }) },
+        h("div", { className: "clst-scroll" },
+          h(LegacyConfigBanner, { files: cfg.legacyConfigFiles, onMigrated: load, onNotify }),
+          h(SettingsPresetHero, { presetList, activePreset, onSelect: (p) => { setForm((prev) => ({ ...prev, ...(effectivePresets[p.key] || effectiveDefaults) })); onNotify("ok", t("st.presetApplied", { label: p.label })); } }),
+          h(AdvancedSettingsDrawer, { open: advDrawerOpen, changedCount: diffs.length, onToggle: () => setAdvDrawerOpen((v) => { const n = !v; try { localStorage.setItem("resido-settings-adv-open", n ? "1" : "0"); } catch (_e) { void _e; } return n; }) },
         h("div", { className: "clst-workspace" },
           h("aside", { className: "clst-rail", role: "tablist", "aria-label": t("st.rail.aria") },
             h("div", { className: "clst-rail-hd" },
@@ -1506,7 +1507,7 @@
               h("div", null, h("b", { style: { color: "var(--cl-ink2)" } }, t("st.rail.orderTitle"))),
               h("div", { style: { marginTop: 2 } }, t("st.rail.orderDesc")))),
 
-          h("main", { className: "clst-stage" }, renderActivePane()))),
+          h("main", { className: "clst-stage" }, renderActivePane())))),
 
         // 3. 底部固定变更与保存栏
         h("div", { className: "clst-foot-wrap" },

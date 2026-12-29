@@ -400,6 +400,39 @@ export function openStore(bridgeDir, opts = {}) {
     DEFAULT_RETENTION_CONFIG,
   });
 
+  const getKvDeferSummary = ({ sinceMs = 0, sessionId = null } = {}) => {
+    const out = { total: 0, pruner: 0, imageOffload: 0, snr: 0, subTurn: 0, savedEst: 0 };
+    try {
+      const sql = sessionId
+        ? "SELECT kind, COUNT(*) AS n, COALESCE(SUM(saved_est), 0) AS saved FROM kv_defer_events WHERE created_at >= ? AND session_id = ? GROUP BY kind"
+        : "SELECT kind, COUNT(*) AS n, COALESCE(SUM(saved_est), 0) AS saved FROM kv_defer_events WHERE created_at >= ? GROUP BY kind";
+      const rows = sessionId ? db.prepare(sql).all(Number(sinceMs) || 0, String(sessionId)) : db.prepare(sql).all(Number(sinceMs) || 0);
+      for (const r of rows) {
+        const n = Number(r && r.n) || 0;
+        out.total += n;
+        out.savedEst += Number(r && r.saved) || 0;
+        if (r.kind === "pruner") out.pruner += n;
+        else if (r.kind === "image-offload") out.imageOffload += n;
+        else if (r.kind === "snr") out.snr += n;
+        else if (r.kind === "sub-turn") out.subTurn += n;
+      }
+    } catch (_err) { void _err; }
+    return out;
+  };
+  const recordKvDeferral = ({ sessionId, kind, reason, model = null, savedEst = 0, now = Date.now() } = {}) => {
+    if (!sessionId || !kind) return false;
+    try {
+      db.exec("CREATE TABLE IF NOT EXISTS kv_defer_events (id INTEGER PRIMARY KEY AUTOINCREMENT, session_id TEXT NOT NULL, kind TEXT NOT NULL, reason TEXT NOT NULL, model TEXT, saved_est INTEGER DEFAULT 0, created_at INTEGER NOT NULL); CREATE INDEX IF NOT EXISTS idx_kv_defer_ts ON kv_defer_events(created_at DESC);");
+      const info = db.prepare("INSERT INTO kv_defer_events (session_id, kind, reason, model, saved_est, created_at) VALUES (?, ?, ?, ?, ?, ?)")
+        .run(String(sessionId), String(kind), String(reason || "kv-deferred"), model ? String(model) : null, Math.max(0, Math.round(Number(savedEst) || 0)), Number(now) || Date.now());
+      const lid = Number(info && info.lastInsertRowid) || 0;
+      if (lid > 0 && lid % 200 === 0) {
+        db.prepare("DELETE FROM kv_defer_events WHERE id NOT IN (SELECT id FROM kv_defer_events ORDER BY id DESC LIMIT 5000)").run();
+      }
+      return true;
+    } catch (_err) { void _err; return false; }
+  };
+
   const { getCockpitAnalytics } = createStoreAnalytics({
     db,
     retentionConfig: DEFAULT_RETENTION_CONFIG,
@@ -408,6 +441,7 @@ export function openStore(bridgeDir, opts = {}) {
     getSessionProjectKey: memOpsApi.getSessionProjectKey,
     sharedScopeFilter,
     stats: eventsApi.stats,
+    getKvDeferSummary,
   });
 
   function close() {
@@ -426,6 +460,8 @@ export function openStore(bridgeDir, opts = {}) {
     ...memOpsApi,
     ...eventsApi,
     getCockpitAnalytics,
+    recordKvDeferral,
+    getKvDeferSummary,
     queryEntityGraphRecall: (opts = {}) => {
       const pk = normalizeProjectKey(opts.projectKey ?? opts.cwd) || "";
       return _queryEntityGraphRecall(db, { sessionId: opts.sessionId, projectKey: pk, query: opts.query, limit: opts.limit }).map(hydrateMemory);
@@ -434,6 +470,32 @@ export function openStore(bridgeDir, opts = {}) {
       const pk = normalizeProjectKey(opts.projectKey ?? opts.cwd) || "";
       const res = _queryBiTemporalRecall(db, { sessionId: opts.sessionId, projectKey: pk, query: opts.query, limit: opts.limit });
       return { ...res, items: (res.rows || []).map(hydrateMemory) };
+    },
+    countMemoryEntities: () => {
+      try {
+        const r = db.prepare("SELECT COUNT(*) AS n FROM memory_entities").get();
+        return Number((r && r.n) || 0);
+      } catch (_err) { void _err; return 0; }
+    },
+    getCachedEmbedding: (modelId, contentHash) => {
+      try {
+        const row = db.prepare("SELECT vec_json FROM memory_embeddings WHERE model_id = ? AND content_hash = ? LIMIT 1").get(String(modelId || ""), String(contentHash || ""));
+        if (!row || !row.vec_json) return null;
+        const parsed = JSON.parse(row.vec_json);
+        return Array.isArray(parsed) ? parsed : null;
+      } catch (_err) { void _err; return null; }
+    },
+    putCachedEmbedding: (cacheKey, modelId, contentHash, vec) => {
+      if (!Array.isArray(vec) || !vec.length) return false;
+      try {
+        db.exec("CREATE TABLE IF NOT EXISTS memory_embeddings (memory_id TEXT NOT NULL, model_id TEXT NOT NULL, content_hash TEXT NOT NULL, vec_json TEXT NOT NULL, updated_at INTEGER NOT NULL, PRIMARY KEY (memory_id, model_id))");
+        db.prepare(
+          `INSERT INTO memory_embeddings (memory_id, model_id, content_hash, vec_json, updated_at)
+           VALUES (?, ?, ?, ?, ?)
+           ON CONFLICT(memory_id, model_id) DO UPDATE SET content_hash = excluded.content_hash, vec_json = excluded.vec_json, updated_at = excluded.updated_at`
+        ).run(String(cacheKey || ""), String(modelId || ""), String(contentHash || ""), JSON.stringify(vec), Date.now());
+        return true;
+      } catch (_err) { void _err; return false; }
     },
     previewMaintenance,
     pruneNoiseLogs,

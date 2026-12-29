@@ -212,10 +212,21 @@ export function registerResidoCommands(ctx, opts = {}) {
                   const st = JSON.parse(fs.readFileSync(sp, "utf8"));
                   if (st.lastSnrEval) {
                     const se = st.lastSnrEval;
-                    lines.push(`• 最近 SNR 评估：reason=${se.reason || "-"}, snr=${se.snr ?? "-"}, noise=${se.noiseTokens ?? "-"} tok`);
+                    const kvParts = [];
+                    if (se.kvProfile) kvParts.push(`kvProfile=${se.kvProfile}`);
+                    if (se.changePointScore != null) kvParts.push(`cp=${se.changePointScore}`);
+                    if (se.thrashingDetected) kvParts.push("thrashing=true");
+                    const kvSuffix = kvParts.length ? `, ${kvParts.join(", ")}` : "";
+                    lines.push(`• 最近 SNR 评估：reason=${se.reason || "-"}, snr=${se.snr ?? "-"}, noise=${se.noiseTokens ?? "-"} tok${kvSuffix}`);
                   }
                   if (st.lastSubTurn) {
-                    lines.push(`• 最近 sub-turn：decision=${st.lastSubTurn.decision || "-"}, basis=${st.lastSubTurn.triggerBasis || "-"}`);
+                    const lt = st.lastSubTurn;
+                    const ltParts = [];
+                    if (lt.kvProfile) ltParts.push(`kvProfile=${lt.kvProfile}`);
+                    if (lt.changePointScore != null) ltParts.push(`cp=${lt.changePointScore}`);
+                    if (lt.thrashingDetected) ltParts.push("thrashing=true");
+                    const ltSuffix = ltParts.length ? `, ${ltParts.join(", ")}` : "";
+                    lines.push(`• 最近 sub-turn：decision=${lt.decision || "-"}, basis=${lt.triggerBasis || "-"}${ltSuffix}`);
                   }
                   if (st.lastGateCheck) {
                     lines.push(`• 最近守门：verdict=${st.lastGateCheck.verdict || "-"}, checkMs=${st.lastGateCheck.checkMs ?? "-"}ms`);

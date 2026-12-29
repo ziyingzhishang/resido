@@ -27,8 +27,9 @@ import {
 import { executeWorkset, executeResult, executeStatus } from "@resido/core/tools";
 import { extractEventPlainText } from "@resido/core/transcript";
 import { resolveClaudeDbPath } from "./adapter.js";
-import { readClaudeMdRules } from "./authority.js";
+import { readClaudeMdRules, readAuthorityRuleTexts } from "./authority.js";
 import { readClaudeTranscriptTail, extractClaudeTranscriptSnapshot } from "./transcript.js";
+import { handleClaudePin, handleClaudeForget, handleClaudeHandoff, handleClaudeStatusline } from "./cli_commands.js";
 
 function parseStdinJson(stdinText) {
   const raw = String(stdinText || "").trim();
@@ -255,6 +256,8 @@ export function handlePreCompact(opts = {}) {
     }
 
     let persistedConstraints = 0;
+    let skippedAuthorityDupes = 0;
+    const authorityRules = readAuthorityRuleTexts({ cwd, homeDir });
     try {
       const existing = store.listMemories({
         sessionId,
@@ -266,6 +269,10 @@ export function handlePreCompact(opts = {}) {
 
       if (hasTranscriptWrites && snap.constraints.length > 0) {
         for (const content of snap.constraints) {
+          if (authorityRules.some((r) => memorySimilarity(r, content).nearDup)) {
+            skippedAuthorityDupes += 1;
+            continue;
+          }
           if (existing.some((m) => m.slot === "constraint" && memorySimilarity(m.content, content).nearDup)) {
             continue;
           }
@@ -341,6 +348,7 @@ export function handlePreCompact(opts = {}) {
         ok: true,
         injected: true,
         persistedConstraints,
+        skippedAuthorityDupes,
         hasExecutionPlan: Boolean(executionState && executionState.shouldRender),
         output: hookOutput("PreCompact", guardrail),
       };
@@ -489,6 +497,15 @@ export function dispatchClaudeHook(eventName, opts = {}) {
       return handleSubagentStop(opts);
     case "status":
       return handleStatus(opts);
+    case "pin":
+    case "lock":
+      return handleClaudePin(opts, { resolveContextMeta, openReadWrite });
+    case "forget":
+      return handleClaudeForget(opts, { resolveContextMeta, openReadOnlyIfExists, openReadWrite });
+    case "handoff":
+      return handleClaudeHandoff(opts, { resolveContextMeta, openReadOnlyIfExists });
+    case "statusline":
+      return handleClaudeStatusline(opts, { resolveContextMeta, openReadOnlyIfExists });
     default:
       return { ok: true, injected: false, reason: `unknown-event:${key}`, output: null };
   }

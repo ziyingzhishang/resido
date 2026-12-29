@@ -4,7 +4,7 @@
  */
 import { normalizeSlotName } from "./workset.js";
 import { memorySimilarity, isEphemeralTurnDirective, looksLikeHardConstraint } from "./store_conflict.js";
-import { normalizeEventTimeIso, syncMemoryEntities, quarantineSupersededEchoes } from "./memory_graph.js";
+import { normalizeEventTimeIso, normalizeFactKey, syncMemoryEntities, quarantineSupersededEchoes } from "./memory_graph.js";
 
 export function createStoreMemories(ctx) {
   const {
@@ -474,28 +474,30 @@ export function createStoreMemories(ctx) {
     const now = Date.now();
 
     const incoming = [];
-    const pushItem = (slot, text, seqs, tags) => {
+    const pushItem = (slot, text, seqs, tags, meta) => {
       const c = redactSecrets(cleanContent(text, 300));
       if (!c) return;
       incoming.push({
-        slot,
-        content: c,
-        key: slot + ":" + normKey(c),
+        slot, content: c, key: slot + ":" + normKey(c),
         sourceSeqs: Array.isArray(seqs) && seqs.length ? seqs : defaultSeqs.slice(-6),
         tags: normalizeTags(tags, 8),
+        factKey: normalizeFactKey(meta && (meta.factKey ?? meta.fact_key)),
+        eventTime: normalizeEventTimeIso(meta && (meta.eventTime ?? meta.event_time)),
       });
     };
     const p = parsed || {};
     const iseq = (p.itemSeqs && typeof p.itemSeqs === "object") ? p.itemSeqs : {};
     const itag = (p.itemTags && typeof p.itemTags === "object") ? p.itemTags : {};
-    if (p.goal) pushItem("goal", p.goal, p.goal_seqs || iseq.goal, p.goal_tags || itag.goal);
+    const imeta = (p.itemMeta && typeof p.itemMeta === "object") ? p.itemMeta : {};
+    if (p.goal) pushItem("goal", p.goal, p.goal_seqs || iseq.goal, p.goal_tags || itag.goal, imeta.goal);
     const pushList = (slot, field) => {
       const arr = Array.isArray(p[field]) ? p[field] : [];
       const seqArr = Array.isArray(iseq[field]) ? iseq[field] : [];
       const tagArr = Array.isArray(itag[field]) ? itag[field] : [];
+      const metaArr = Array.isArray(imeta[field]) ? imeta[field] : [];
       arr.forEach((x, idx) => {
-        if (typeof x === "string") pushItem(slot, x, seqArr[idx], tagArr[idx]);
-        else if (x && x.text) pushItem(slot, x.text, x.seqs || seqArr[idx], x.tags || tagArr[idx]);
+        if (typeof x === "string") pushItem(slot, x, seqArr[idx], tagArr[idx], metaArr[idx]);
+        else if (x && x.text) pushItem(slot, x.text, x.seqs || seqArr[idx], x.tags || tagArr[idx], x);
       });
     };
     pushList("constraint", "constraints");
@@ -533,21 +535,12 @@ export function createStoreMemories(ctx) {
       const bumpSurvival = opts.bumpSurvival !== false;
       const archiveMissing = opts.archiveMissing !== false;
       const applyReplacements = opts.applyReplacements !== undefined ? !!opts.applyReplacements : archiveMissing;
-      const diff = {
-        added: [],
-        updated: [],
-        replaced: [],
-        retired: [],
-        removed: [],
-        kept: [],
-        promoted: [],
-        lockedKept: locked.map((m) => ({ id: m.id, slot: m.slot, content: m.content })),
-      };
+  const diff = { added: [], updated: [], replaced: [], retired: [], removed: [], kept: [], promoted: [], lockedKept: locked.map((m) => ({ id: m.id, slot: m.slot, content: m.content })) };
 
       const ins = db.prepare(
         `INSERT INTO memories
-         (id, session_id, scope, project_key, slot, content, tags, status, user_locked, auto_protected, survival_count, origin, source_seqs, checkpoint_id, supersedes_id, created_at, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, 'active', 0, ?, ?, ?, ?, ?, ?, ?, ?)`
+         (id, session_id, scope, project_key, slot, content, tags, status, user_locked, auto_protected, survival_count, origin, source_seqs, checkpoint_id, supersedes_id, event_time, valid_from, valid_to, fact_key, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, 'active', 0, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?, ?)`
       );
       const updKeep = db.prepare(
         "UPDATE memories SET tags = ?, scope = ?, project_key = ?, auto_protected = ?, survival_count = ?, checkpoint_id = ?, source_seqs = ?, updated_at = ? WHERE id = ?"
@@ -562,7 +555,7 @@ export function createStoreMemories(ctx) {
       //    支持安全演进非人工锁定的旧记忆（含 auto_protected=1），归档旧项并建立 supersedes_id 血缘链，根治新旧矛盾记忆并存。
       const rawReplacements = applyReplacements && Array.isArray(p.replacements) ? p.replacements : [];
       if (rawReplacements.length) {
-        const archReplaced = db.prepare("UPDATE memories SET status = 'archived', updated_at = ? WHERE id = ?");
+        const archReplaced = db.prepare("UPDATE memories SET status = 'archived', valid_to = COALESCE(valid_to, ?), updated_at = ? WHERE id = ?");
         for (const rep of rawReplacements) {
           if (!rep || !rep.oldId) continue;
           const old = getMemory(rep.oldId);
@@ -588,28 +581,24 @@ export function createStoreMemories(ctx) {
           const nextAutoProt = (old.autoProtected || (targetSlot === "constraint" && looksLikeHardConstraint(newContent))) ? 1 : 0;
           const nextScope = old.scope === "project" ? "project" : "session";
           const nextPk = projKey || old.projectKey || null;
+          const repEt = normalizeEventTimeIso(rep.eventTime ?? rep.event_time) || new Date(now).toISOString();
+          const repFk = normalizeFactKey(rep.factKey ?? rep.fact_key ?? old.factKey);
           const newId = makeId("mem");
 
-          archReplaced.run(now, old.id);
+          archReplaced.run(repEt, now, old.id);
           ins.run(
             newId, sid, nextScope, nextPk, targetSlot, newContent, mergedTags,
             nextAutoProt, nextSurv, itemOrigin, JSON.stringify(mergedSeqs),
-            checkpointId, old.id, now, now,
+            checkpointId, old.id, repEt, repEt, repFk, now, now,
           );
+          syncMemoryEntities(db, newId, newContent, mergedTags);
+          quarantineSupersededEchoes(db, { sessionId: sid, oldId: old.id, oldContent: old.content, newContent, newId, factKey: repFk, validTo: repEt });
           const created = getMemory(newId);
           logCuration(newId, sid, "supersede", old, created);
 
           keptIds.add(old.id);
           seenIn.add(newKey);
-          diff.replaced.push({
-            id: newId,
-            supersedesId: old.id,
-            slot: targetSlot,
-            scope: nextScope,
-            before: old.content,
-            content: newContent,
-            autoProtected: !!nextAutoProt,
-          });
+          diff.replaced.push({ id: newId, supersedesId: old.id, slot: targetSlot, scope: nextScope, before: old.content, content: newContent, autoProtected: !!nextAutoProt });
         }
       }
 
@@ -628,13 +617,7 @@ export function createStoreMemories(ctx) {
           const after = { ...old, status: "archived", updatedAt: now, retireReason: ret.reason || "retired-by-delta" };
           logCuration(old.id, sid, "retire", old, after);
           keptIds.add(old.id);
-          diff.retired.push({
-            id: old.id,
-            slot: old.slot,
-            scope: old.scope,
-            content: old.content,
-            reason: ret.reason || "retired-by-delta",
-          });
+          diff.retired.push({ id: old.id, slot: old.slot, scope: old.scope, content: old.content, reason: ret.reason || "retired-by-delta" });
         }
       }
 
@@ -704,8 +687,21 @@ export function createStoreMemories(ctx) {
             }
           }
           const id = makeId("mem");
+          const itEt = it.eventTime || new Date(now).toISOString();
+          let fkSupersededId = null;
+          if (it.factKey) {
+            const fkOld = prevSession.find((m) => !keptIds.has(m.id) && m.factKey === it.factKey && normKey(m.content) !== nk);
+            if (fkOld) {
+              db.prepare("UPDATE memories SET status = 'archived', valid_to = COALESCE(valid_to, ?), updated_at = ? WHERE id = ?").run(itEt, now, fkOld.id);
+              keptIds.add(fkOld.id); fkSupersededId = fkOld.id;
+              quarantineSupersededEchoes(db, { sessionId: sid, oldId: fkOld.id, oldContent: fkOld.content, newContent: it.content, newId: id, factKey: it.factKey, validTo: itEt });
+              diff.replaced.push({ id, supersedesId: fkOld.id, slot: it.slot, scope: "session", before: fkOld.content, content: it.content, factKey: it.factKey });
+            }
+          }
           const initAutoProt = (it.slot === "constraint" && looksLikeHardConstraint(it.content)) ? 1 : 0;
-          ins.run(id, sid, "session", projKey, it.slot, it.content, serializeTags(it.tags), initAutoProt, 1, itemOrigin, JSON.stringify(it.sourceSeqs), checkpointId, null, now, now);
+          const tagsStr = serializeTags(it.tags);
+          ins.run(id, sid, "session", projKey, it.slot, it.content, tagsStr, initAutoProt, 1, itemOrigin, JSON.stringify(it.sourceSeqs), checkpointId, fkSupersededId, it.eventTime || null, itEt, it.factKey || null, now, now);
+          syncMemoryEntities(db, id, it.content, tagsStr);
           diff.added.push({ id, slot: it.slot, content: it.content, autoProtected: !!initAutoProt });
         }
       }

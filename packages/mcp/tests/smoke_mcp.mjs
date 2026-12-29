@@ -598,6 +598,44 @@ try {
      && typeof projPortNew.conflictHint === "string" && projPortNew.conflictHint.includes("resido_evolve"),
     "resido_remember surfaces non-destructive cross-session conflictCandidates + conflictHint");
 
+  // Wave 12: Schema v13 fact_key / event_time + entity-graph / bi-temporal resido_recall + memoryEntitiesCount
+  const btOld = await client.callTool("resido_remember", {
+    session_id: "ses_mcp_w12_bt",
+    project_key: projA,
+    slot: "decision",
+    content: "Billing gateway endpoint uses checkout_gateway.ts in eu-central-1",
+    fact_key: "billing_region",
+    event_time: "2026-10-01",
+  });
+  ok(btOld.memory.factKey === "billing_region" && btOld.memory.eventTime === "2026-10-01", "resido_remember persists fact_key & event_time");
+  const btNew = await client.callTool("resido_evolve", {
+    mode: "supersede",
+    memory_id: btOld.memory.id,
+    session_id: "ses_mcp_w12_bt",
+    project_key: projA,
+    content: "Billing gateway endpoint uses checkout_gateway.ts in ap-northeast-1",
+    fact_key: "billing_region",
+    event_time: "2026-11-15",
+  });
+  ok(btNew.created.factKey === "billing_region" && btNew.superseded.validTo === "2026-11-15", "resido_evolve closes predecessor validTo and carries factKey");
+  const btRec = await client.callTool("resido_recall", {
+    session_id: "ses_mcp_w12_bt",
+    project_key: projA,
+    query: "What was billing_region before 2026-11-01?",
+  });
+  ok(btRec.count >= 1 && btRec.items.some((it) => it.channel === "bitemporal" || it.content.includes("eu-central-1")),
+    `resido_recall surfaces bi-temporal historical hit (bitemporalCount=${btRec.bitemporalCount})`);
+  const entRec = await client.callTool("resido_recall", {
+    session_id: "ses_mcp_w12_bt",
+    project_key: projA,
+    query: "checkout_gateway.ts",
+  });
+  ok(entRec.count >= 1 && entRec.items.every((it) => typeof it.channel === "string"),
+    `resido_recall attaches channel metadata (entityHitsCount=${entRec.entityHitsCount})`);
+  const stV13 = await client.callTool("resido_status", {});
+  ok(stV13.schemaVersion === 13 && typeof stV13.memoryEntitiesCount === "number" && stV13.memoryEntitiesCount >= 1,
+    `resido_status reports Schema v13 & memoryEntitiesCount=${stV13.memoryEntitiesCount}`);
+
   const stderrOut = await client.close();
   ok(stderrOut.trim() === "", `MCP server kept stderr clean with zero unexpected errors`);
 

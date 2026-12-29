@@ -1374,5 +1374,7 @@
   "st.presetHero.aggressiveDesc": "更積極瘦身與折疊，優先壓低 Token 與帳單成本。",
   "st.advDrawer.title": "進階參數",
   "st.advDrawer.expand": "展開全部 6 組旋鈕",
-  "st.advDrawer.collapse": "收起"
+  "st.advDrawer.collapse": "收起",
+  "ck3.kvGuard": "KV護欄 {n}次",
+  "ck3.kvGuardTip": "KV 前綴保護延後次數（瘦身 {p} · 換頁 {s} · 截圖 {i}）"
 }

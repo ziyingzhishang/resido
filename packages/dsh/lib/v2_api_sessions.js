@@ -13,6 +13,7 @@ import { readPrunerConfig } from "./pruner.js";
 import { discoverColdSessionsAsync } from "./cold_sessions.js";
 import { readSessionEventsNative } from "./dsh_session_context.js";
 import { liveSessionsList, getLiveSession, inspectLiveSession, isMainLiveSession } from "./v2_pulse.js";
+import { resolveSessionModel } from "./distill_predistill.js";
 
 export function registerV2SessionRoutes(deps) {
   const {
@@ -247,6 +248,7 @@ export function registerV2SessionRoutes(deps) {
             const trigCfg = readTriggerConfig(bridgeDir, { defaultMode: "snr" });
             const nodes = Array.from((liveSess.surface && liveSess.surface.nodes) || []);
             const eventAt = (seq) => { try { return liveSess.eventAt(seq); } catch { return undefined; } };
+            const sessModel = liveInfo.model || resolveSessionModel(liveSess) || undefined;
             const ev = evaluateSnrTrigger({
               nodes,
               eventAt,
@@ -255,6 +257,7 @@ export function registerV2SessionRoutes(deps) {
               pressureTokens: liveInfo.pressureTokens,
               contextWindow: liveInfo.contextWindow,
               cacheHitRatio: liveInfo.cacheHitRatio,
+              model: sessModel,
               config: trigCfg,
             });
             const healthBand = classifyContextHealthBand({
@@ -281,6 +284,10 @@ export function registerV2SessionRoutes(deps) {
               pressureRatio: ev.pressureRatio,
               pressureBasis: liveInfo.pressureBasis || null,
               cacheHitRatio: ev.cacheHitRatio ?? liveInfo.cacheHitRatio ?? null,
+              model: sessModel || null,
+              kvProfile: (ev.kvProfile && (ev.kvProfile.id || ev.kvProfile.provider)) || null,
+              changePointScore: (ev.changePoint && ev.changePoint.score != null) ? ev.changePoint.score : null,
+              thrashingDetected: Boolean(ev.thrashing && ev.thrashing.detected),
               healthBand,
               elasticScale: ev.elasticScale ?? 1,
               deadzoneSuppressed: !!ev.deadzoneSuppressed,

@@ -128,6 +128,7 @@ export function readClaudeMdRules(opts = {}) {
   if (cwd) {
     candidates.push({ file: path.join(cwd, "CLAUDE.md"), source: "project" });
     candidates.push({ file: path.join(cwd, ".claude", "CLAUDE.md"), source: "project-dotdir" });
+    candidates.push({ file: path.join(cwd, "AGENTS.md"), source: "agents-md" });
   }
   if (homeDir) {
     candidates.push({ file: path.join(homeDir, ".claude", "CLAUDE.md"), source: "user" });
@@ -193,6 +194,12 @@ export function createClaudeAuthoritySourcePort(defaultOpts = {}) {
   });
 }
 
+/** Return deduplicated rule strings from `CLAUDE.md` and `AGENTS.md` (read-only). */
+export function readAuthorityRuleTexts(opts = {}) {
+  const env = readClaudeMdRules(opts);
+  return env.status === "ok" ? env.items.map((it) => it.title).filter(Boolean) : [];
+}
+
 export function clearClaudeAuthorityCache() {
   _fileCache.clear();
 }
@@ -200,6 +207,7 @@ export function clearClaudeAuthorityCache() {
 export default {
   CLAUDE_MUSTKEEP_HEADER,
   readClaudeMdRules,
+  readAuthorityRuleTexts,
   createClaudeAuthoritySourcePort,
   clearClaudeAuthorityCache,
 };

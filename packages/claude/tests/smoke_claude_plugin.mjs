@@ -271,6 +271,49 @@ try {
   assert.equal(stProc.status, 0, stProc.stderr);
   assert.match(stProc.stdout, /活跃记忆/);
 
+  // Wave 12: statusline (cold zero-write vs warm compact line), pin, handoff, forget
+  const coldLineDb = path.join(tmpRoot, "never-created-statusline.db");
+  const slCold = spawnSync(process.execPath, [binPath, "statusline", "--db", coldLineDb, "--cwd", projDir], { input: "", encoding: "utf8" });
+  assert.equal(slCold.status, 0);
+  assert.equal(slCold.stdout.trim(), "", "statusline emits empty string when DB does not exist");
+  assert.equal(fs.existsSync(coldLineDb), false, "statusline must never create DB on cold start");
+
+  const pinProc = spawnSync(process.execPath, [binPath, "pin", "--db", dbPath, "--cwd", projDir, "project", "Always", "keep", "WAL", "enabled"], { input: "", encoding: "utf8" });
+  assert.equal(pinProc.status, 0);
+  assert.match(pinProc.stdout, /Pinned \(project,/);
+
+  const slWarm = spawnSync(process.execPath, [binPath, "statusline", "--db", dbPath, "--cwd", projDir], { input: "", encoding: "utf8" });
+  assert.equal(slWarm.status, 0);
+  assert.match(slWarm.stdout.trim(), /^Resido: \d+ locked · \d+ mem · v\d+$/);
+
+  const hoProc = spawnSync(process.execPath, [binPath, "handoff", "--db", dbPath, "--cwd", projDir], { input: "", encoding: "utf8" });
+  assert.equal(hoProc.status, 0);
+  assert.match(hoProc.stdout, /### Resido Handoff/);
+
+  const fgProc = spawnSync(process.execPath, [binPath, "forget", "--db", dbPath, "--cwd", projDir, "Always keep WAL enabled"], { input: "", encoding: "utf8" });
+  assert.equal(fgProc.status, 0);
+  assert.match(fgProc.stdout, /Archived \(id=/);
+
+  // Wave 12: PreCompact deduplicates rules already declared in CLAUDE.md / AGENTS.md
+  const dedupProj = path.join(tmpRoot, "dedup-proj");
+  fs.mkdirSync(dedupProj, { recursive: true });
+  fs.writeFileSync(path.join(dedupProj, "AGENTS.md"), "# Rules\n- Never commit production API keys to git repository.\n", "utf8");
+  const dedupTranscript = path.join(dedupProj, "transcript.jsonl");
+  fs.writeFileSync(dedupTranscript, JSON.stringify({
+    type: "user",
+    message: { role: "user", content: "必须遵守: Never commit production API keys to git repository." },
+  }) + "\n", "utf8");
+  const dedupDb = path.join(tmpRoot, "dedup.db");
+  const dedupRes = dispatchClaudeHook("PreCompact", {
+    dbPath: dedupDb,
+    projectKey: dedupProj,
+    sessionId: "cc-dedup-1",
+    stdinText: JSON.stringify({ session_id: "cc-dedup-1", cwd: dedupProj, transcript_path: dedupTranscript }),
+  });
+  assert.equal(dedupRes.ok, true);
+  assert.equal(dedupRes.persistedConstraints, 0, "PreCompact must skip constraints already covered by AGENTS.md");
+  assert.ok((dedupRes.skippedAuthorityDupes || 0) >= 1, "skippedAuthorityDupes reports dedup count");
+
   // =========================================================================
   // W5-03: 5-level cross-host SQLite DB auto-discovery
   // =========================================================================

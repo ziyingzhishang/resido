@@ -9,6 +9,34 @@ import { readRecentSettledTasks } from "./mustkeep.js";
 import { reduceExecutionState } from "./execution.js";
 import { readTriggerConfig, evaluateSnrTrigger, evaluateSubTurnTrigger, measureSpanSnr, computeWindowElasticScale } from "./snr.js";
 
+/** Resolve active model identifier from snapshot or live session header (never throws). */
+export function resolveSessionModel(session, snap = null) {
+  try {
+    const direct = (snap && snap.model) || (snap && snap.pressure && snap.pressure.model);
+    if (typeof direct === "string" && direct.trim()) return direct.trim();
+    const rc = session && typeof session.requestContext === "function" ? session.requestContext() : null;
+    if (rc && typeof rc.model === "string" && rc.model.trim()) return rc.model.trim();
+    const hdr = session && typeof session.requestHeader === "function" ? session.requestHeader() : null;
+    const hModel = hdr && hdr.config && hdr.config.model;
+    if (typeof hModel === "string" && hModel.trim()) return hModel.trim();
+    const sModel = (session && session.header && session.header.model) || (session && session.model);
+    if (typeof sModel === "string" && sModel.trim()) return sModel.trim();
+  } catch (_err) { void _err; }
+  return undefined;
+}
+
+const _lastKvDeferAt = new Map();
+/** Throttled (60s per session+kind) fail-soft recorder for KV-cache deferral telemetry. */
+export function recordKvDeferThrottled(store, sid, kind, reason, model, savedEst = 0) {
+  if (!store || typeof store.recordKvDeferral !== "function" || !sid) return;
+  const now = Date.now();
+  const key = `${sid}:${kind}`;
+  const prev = _lastKvDeferAt.get(key) || 0;
+  if (prev > 0 && (now - prev) < 60000) return;
+  boundMap(_lastKvDeferAt, key, now, 512);
+  store.recordKvDeferral({ sessionId: sid, kind, reason, model: model || null, savedEst, now });
+}
+
 export function createPreDistiller(deps) {
   const {
     bridgeDir, config, gateStateFn, sessionGateFn, sessionFileFn, pressureFn,
@@ -106,6 +134,7 @@ const SUBTURN_COOLDOWN_TAIL_PREHEAT_SEC = 25;
         pressureTokens: snap0.pressure && snap0.pressure.pressureTokens,
         contextWindow: snap0.pressure && snap0.pressure.contextWindow,
         cacheHitRatio: snap0.pressure && snap0.pressure.cacheHitRatio,
+        model: resolveSessionModel(session, snap0),
         config: { ...trigCfg, keepRecentTurns: lookaheadKeep, minIntervalSec: 0 },
       });
       let shadow = (ev.shouldTrigger && ev.shadow && !ev.shadow.skipped) ? ev.shadow : null;
@@ -412,6 +441,7 @@ const SUBTURN_COOLDOWN_TAIL_PREHEAT_SEC = 25;
       try { nodes = Array.from((session.surface && session.surface.nodes) || []); } catch { nodes = []; }
       const eventAt = (seq) => { try { return session.eventAt(seq); } catch { return undefined; } };
       const snap0 = collectSnapshot(session, { seq: null, data: {} }, {}, pressureFn);
+      const subTurnModel = resolveSessionModel(session, snap0);
       const ev = evaluateSubTurnTrigger({
         nodes,
         eventAt,
@@ -420,9 +450,13 @@ const SUBTURN_COOLDOWN_TAIL_PREHEAT_SEC = 25;
         contextWindow: snap0.pressure && snap0.pressure.contextWindow,
         pressureTokens: snap0.pressure && snap0.pressure.pressureTokens,
         cacheHitRatio: snap0.pressure && snap0.pressure.cacheHitRatio,
+        model: subTurnModel,
         lastSubTurnAt: lastSubTurnAtBySid.get(sid) || 0,
       });
       if (!ev.shouldTrigger || !ev.shadow) {
+        if (ev.kvDeferred && isV2Mode()) {
+          recordKvDeferThrottled(getV2Store(), sid, "sub-turn", ev.reason || "subturn-kv-roi-deferred", subTurnModel, (ev.metrics && ev.metrics.totalFoldTokens) || 0);
+        }
         // v0.5 Iter 1 + W7-02：未达正式分段线时（含冷却尾窗 ≤25s，排除 KV 延迟态），静默触发后台预蒸馏
         if (trigCfg.preDistillEnabled && (ev.reason === "subturn-healthy" || ev.reason === "below-min-step" || ev.reason === "subturn-cooldown")) {
           maybeSubTurnPreDistill(session, { step, nodes, eventAt, trigCfg, snap0 });
@@ -448,6 +482,10 @@ const SUBTURN_COOLDOWN_TAIL_PREHEAT_SEC = 25;
             at: new Date().toISOString(),
             session: sid,
             step,
+            model: subTurnModel || null,
+            kvProfile: (ev.kvProfile && (ev.kvProfile.id || ev.kvProfile.provider)) || null,
+            changePointScore: (ev.changePoint && ev.changePoint.score != null) ? ev.changePoint.score : null,
+            thrashingDetected: Boolean(ev.thrashing && ev.thrashing.detected),
             triggerBasis: ev.triggerBasis,
             decision: r && r.applied ? "applied" : ("skip:" + (r && r.reason)),
           },

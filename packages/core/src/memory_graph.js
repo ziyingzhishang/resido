@@ -49,6 +49,13 @@ export function normalizeEventTimeIso(val) {
   return s;
 }
 
+/** Normalize an optional mutable-fact key (trimmed, lowercase, snake_case, capped at 96 chars). */
+export function normalizeFactKey(raw) {
+  if (raw == null || raw === "") return null;
+  const s = String(raw).trim().toLowerCase().replace(/\s+/g, "_").replace(/[^a-z0-9_.:/-]/g, "").slice(0, 96);
+  return s || null;
+}
+
 /**
  * Extract general-purpose normalized entity keys from text:
  *   file paths (+ basename), ticket IDs, snake_case, kebab-case, camelCase, and filenames.
@@ -442,6 +449,7 @@ export async function mergeEmbeddingRecallRrf({
 export default {
   normalizeDateKey,
   normalizeEventTimeIso,
+  normalizeFactKey,
   extractEntities,
   detectTemporalIntent,
   extractSupersededValueTokens,

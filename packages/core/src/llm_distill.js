@@ -19,6 +19,7 @@ import { estimateTokens, extractStreamUsage } from "./tokens.js";
 import { formatEventTextWithMedia } from "./media.js";
 import { normalizeSlotName } from "./workset.js";
 import { formatExecutionToolCallsSummary, formatExecutionStateSection } from "./execution.js";
+import { normalizeEventTimeIso, normalizeFactKey } from "./memory_graph.js";
 
 export const LLM_DISTILL_TAG = "✨llm";
 export const OFFICIAL_PRESERVED_TAG = "✨official+mk";
@@ -45,8 +46,8 @@ const DISTILL_DELTA_SYSTEM_PROMPT = [
   '  "keep": ["M1", "M2"],',
   '  "drop": ["M8"],',
   '  "retire": [{"id": "M4", "reason": "该里程碑已结束，旧状态/临时决策已过时"}],',
-  '  "replace": [{"old": "M3", "text": "修订/推翻后的新结论（≤70字，保留路径/符号/精确数值）", "seqs": [48], "tags": ["同义词"]}],',
-  '  "add": [{"slot": "verified_state|decision|constraint|open_questions", "text": "新增关键结论（≤70字，保留路径/符号/精确数值）", "seqs": [42], "tags": ["同义词"]}],',
+  '  "replace": [{"old": "M3", "text": "修订/推翻后的新结论（≤70字，保留路径/符号/精确数值）", "seqs": [48], "tags": ["同义词"], "fact_key": "可选稳定键", "event_time": "可选ISO日期"}],',
+  '  "add": [{"slot": "verified_state|decision|constraint|open_questions", "text": "新增关键结论（≤70字，保留路径/符号/精确数值）", "seqs": [42], "tags": ["同义词"], "fact_key": "可选稳定键", "event_time": "可选ISO日期"}],',
   '  "goal": "当前核心任务目标（1句，有变化时更新，无变化可省略但勿清空）",',
   '  "next_action": "紧接最近进展的唯一明确下一步（≤1句，无变化可省略）"',
   "}",
@@ -55,7 +56,7 @@ const DISTILL_DELTA_SYSTEM_PROMPT = [
   "2. 未变化且仍有效的旧记忆直接把编号放入 keep；已解决或过时的普通旧项放入 drop；",
   "3. 若某条旧决策/旧进展（含带 🛡️ 的自动保护项，但不含人工锁定约束）对应的旧里程碑已完结且不再指导后续工作，请写入 retire（提供 id 与简短 reason）退役归档，杜绝僵尸条目；",
   "4. 若新对话推翻或修订了某条已有记忆 M#，必须写入 replace（old:\"M#\" + 新 text），严禁新旧矛盾并存；",
-  "5. add 最多 6 条、每条 ≤70 字（极精炼要点，禁止散文）；路径/符号/报错保留英文；含 [图片: ... ref=...] 时提炼关键视觉结论并保留 ref；seqs 仅填新片段真实出现的 1~3 个 [seq=N]；tags 选填 2~3 个简短同义检索词；",
+  "5. add 最多 6 条、每条 ≤70 字（极精炼要点，禁止散文）；路径/符号/报错保留英文；含 [图片: ... ref=...] 时提炼关键视觉结论并保留 ref；seqs 仅填新片段真实出现的 1~3 个 [seq=N]；tags 选填 2~3 个简短同义检索词；仅当涉及会随状态/时间变更的事实或带明确日期时选填 fact_key（稳定 snake_case，如 deploy_region）与 event_time（ISO 日期）；",
   "6. 直接输出单个紧凑 JSON 对象，不做长篇推演或反复验算，不要附加解释，不要调用任何工具。",
 ].join("\n");
 
@@ -687,34 +688,14 @@ export function parseDeltaDistillJson(rawText, deltaCatalog = [], validSeqs = nu
   const dropSet = new Set((Array.isArray(obj.drop) ? obj.drop : []).map(normMid).filter(Boolean));
   const hasExplicitKeep = keepSet.size > 0;
 
-  const buckets = {
-    constraints: { texts: [], seqLists: [], tagLists: [], protFlags: [] },
-    decisions: { texts: [], seqLists: [], tagLists: [], protFlags: [] },
-    progress: { texts: [], seqLists: [], tagLists: [], protFlags: [] },
-    open_issues: { texts: [], seqLists: [], tagLists: [], protFlags: [] },
-    notes: { texts: [], seqLists: [], tagLists: [], protFlags: [] },
-  };
-  const seenByBucket = {
-    constraints: new Set(),
-    decisions: new Set(),
-    progress: new Set(),
-    open_issues: new Set(),
-    notes: new Set(),
-  };
+  const mkBkt = () => ({ texts: [], seqLists: [], tagLists: [], metaLists: [], protFlags: [] });
+  const buckets = { constraints: mkBkt(), decisions: mkBkt(), progress: mkBkt(), open_issues: mkBkt(), notes: mkBkt() };
+  const seenByBucket = { constraints: new Set(), decisions: new Set(), progress: new Set(), open_issues: new Set(), notes: new Set() };
   const slotToField = {
-    constraint: "constraints",
-    constraints: "constraints",
-    decision: "decisions",
-    decisions: "decisions",
-    progress: "progress",
-    verified_state: "progress",
-    verified: "progress",
-    open_issue: "open_issues",
-    open_issues: "open_issues",
-    open_question: "open_issues",
-    open_questions: "open_issues",
-    note: "notes",
-    notes: "notes",
+    constraint: "constraints", constraints: "constraints", decision: "decisions", decisions: "decisions",
+    progress: "progress", verified_state: "progress", verified: "progress",
+    open_issue: "open_issues", open_issues: "open_issues", open_question: "open_issues", open_questions: "open_issues",
+    note: "notes", notes: "notes",
   };
   const caps = { constraints: 8, decisions: 6, progress: 6, open_issues: 6, notes: 4 };
 
@@ -738,21 +719,16 @@ export function parseDeltaDistillJson(rawText, deltaCatalog = [], validSeqs = nu
         const evictIdx = b.protFlags.findIndex((p) => !p);
         if (evictIdx >= 0) {
           seenByBucket[field].delete(b.texts[evictIdx]);
-          b.texts.splice(evictIdx, 1);
-          b.seqLists.splice(evictIdx, 1);
-          b.tagLists.splice(evictIdx, 1);
-          b.protFlags.splice(evictIdx, 1);
-        } else {
-          return false;
-        }
-      } else {
-        return false;
-      }
+          b.texts.splice(evictIdx, 1); b.seqLists.splice(evictIdx, 1);
+          b.tagLists.splice(evictIdx, 1); b.metaLists.splice(evictIdx, 1); b.protFlags.splice(evictIdx, 1);
+        } else return false;
+      } else return false;
     }
     seenByBucket[field].add(clean);
     b.texts.push(clean);
     b.seqLists.push(Array.isArray(seqs) ? seqs : []);
     b.tagLists.push(Array.isArray(tags) ? tags : []);
+    b.metaLists.push(opts.meta || null);
     b.protFlags.push(isProtected);
     return true;
   };
@@ -799,17 +775,14 @@ export function parseDeltaDistillJson(rawText, deltaCatalog = [], validSeqs = nu
     const oldTags = Array.isArray(oldMem.tags) ? oldMem.tags.slice(0, 6) : [];
     const mergedTags = [...new Set([...oldTags, ...repTags])].slice(0, 6);
 
+    const repFk = normalizeFactKey(rep.fact_key ?? rep.factKey ?? oldMem.factKey);
+    const repEt = normalizeEventTimeIso(rep.event_time ?? rep.eventTime);
+    const repMeta = (repFk || repEt) ? { factKey: repFk, eventTime: repEt } : null;
     replacedMids.add(oldMid);
     replacements.push({
-      oldId: oldMem.id,
-      oldMid,
-      oldSlot: oldMem.slot,
-      oldContent: oldMem.content,
-      slot: targetSlot,
-      content: newText,
-      sourceSeqs: mergedSeqs,
-      tags: mergedTags,
-      inheritAutoProtected: !!oldMem.autoProtected,
+      oldId: oldMem.id, oldMid, oldSlot: oldMem.slot, oldContent: oldMem.content,
+      slot: targetSlot, content: newText, sourceSeqs: mergedSeqs, tags: mergedTags,
+      factKey: repFk, eventTime: repEt, inheritAutoProtected: !!oldMem.autoProtected,
     });
 
     if (targetSlot === "goal") {
@@ -818,7 +791,7 @@ export function parseDeltaDistillJson(rawText, deltaCatalog = [], validSeqs = nu
       nextText = newText; nextSeqs = mergedSeqs; nextTags = mergedTags;
     } else {
       const f = slotToField[targetSlot] || slotToField[oldMem.slot] || "decisions";
-      pushEntry(f, newText, mergedSeqs, mergedTags, { protected: !!oldMem.autoProtected, preferEvictOld: true });
+      pushEntry(f, newText, mergedSeqs, mergedTags, { protected: !!oldMem.autoProtected, preferEvictOld: true, meta: repMeta });
     }
   }
 
@@ -854,7 +827,8 @@ export function parseDeltaDistillJson(rawText, deltaCatalog = [], validSeqs = nu
       if (!nextText) { nextText = cleanStr(m.content, 300); nextSeqs = seqs; nextTags = tags; }
     } else {
       const f = slotToField[m.slot];
-      if (f) pushEntry(f, m.content, seqs, tags, { protected: isProtected });
+      const mMeta = (m.factKey || m.eventTime) ? { factKey: m.factKey || null, eventTime: m.eventTime || null } : null;
+      if (f) pushEntry(f, m.content, seqs, tags, { protected: isProtected, meta: mMeta });
     }
   };
   for (const entry of deltaCatalog || []) {
@@ -884,13 +858,16 @@ export function parseDeltaDistillJson(rawText, deltaCatalog = [], validSeqs = nu
     if (!txt) continue;
     const seqs = cleanSeqs(item.seqs);
     const tags = cleanTags(item.tags);
+    const itemFk = normalizeFactKey(item.fact_key ?? item.factKey);
+    const itemEt = normalizeEventTimeIso(item.event_time ?? item.eventTime);
+    const itemMeta = (itemFk || itemEt) ? { factKey: itemFk, eventTime: itemEt } : null;
     if (slotRaw === "goal") {
       goalText = txt; goalSeqs = seqs; goalTags = tags; addedCount += 1;
     } else if (slotRaw === "next_step") {
       nextText = txt; nextSeqs = seqs; nextTags = tags; addedCount += 1;
     } else {
       const f = slotToField[slotRaw] || "progress";
-      if (pushEntry(f, txt, seqs, tags, { preferEvictOld: true })) addedCount += 1;
+      if (pushEntry(f, txt, seqs, tags, { preferEvictOld: true, meta: itemMeta })) addedCount += 1;
     }
   }
   const newGoal = (obj.goal && typeof obj.goal === "object") ? cleanStr(obj.goal.text, 400) : cleanStr(obj.goal, 400);
@@ -945,13 +922,14 @@ export function parseDeltaDistillJson(rawText, deltaCatalog = [], validSeqs = nu
       next_step: nextSeqs,
     },
     itemTags: {
-      goal: goalTags,
-      constraints: buckets.constraints.tagLists,
-      decisions: buckets.decisions.tagLists,
-      progress: buckets.progress.tagLists,
-      open_issues: buckets.open_issues.tagLists,
-      notes: buckets.notes.tagLists,
-      next_step: nextTags,
+      goal: goalTags, constraints: buckets.constraints.tagLists, decisions: buckets.decisions.tagLists,
+      progress: buckets.progress.tagLists, open_issues: buckets.open_issues.tagLists,
+      notes: buckets.notes.tagLists, next_step: nextTags,
+    },
+    itemMeta: {
+      constraints: buckets.constraints.metaLists, decisions: buckets.decisions.metaLists,
+      progress: buckets.progress.metaLists, open_issues: buckets.open_issues.metaLists,
+      notes: buckets.notes.metaLists,
     },
     replacements,
     retirements,
