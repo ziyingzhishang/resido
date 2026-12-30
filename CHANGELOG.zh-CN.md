@@ -8,9 +8,9 @@
 
 ---
 
-## [0.7.0] - 2026-12-29
+## [0.7.0] - 2026-12-30
 
-收口 Wave 11~15 全部迭代：SQLite Schema v13 实体图谱与双时态召回、零依赖可选 HTTP `EmbeddingPort` + RRF 混合召回（含设置页 UI 与召回通道遥测）、Provider 感知 KV 画像与切换点门控 + `kvDeferred` 遥测、默认 `toolProfile: "core"`、预设优先可滚动设置页、跨宿主 `@resido/mcp` / `@resido/claude` 齐平、统一只读诊断 `resido doctor`、G9 `.d.ts` 覆盖率门禁、存量超大文件无损拆分、记忆卫生治理与实体索引 GC，以及 `sub-turn` 滚动预蒸馏刷新。
+收口 Wave 11~16 全部迭代：SQLite Schema v13 实体图谱与双时态召回、零依赖可选 HTTP `EmbeddingPort` + RRF 混合召回（含设置页 UI 与召回通道遥测）、Provider 感知 KV 画像与切换点门控 + `kvDeferred` 遥测、默认 `toolProfile: "core"`、预设优先可滚动设置页、跨宿主 `@resido/mcp` / `@resido/claude` 齐平、统一只读诊断 `resido doctor`、G9 `.d.ts` 覆盖率与零 `any` 棘轮、存量超大文件无损拆分、记忆卫生治理与实体索引 GC、`sub-turn` 滚动预蒸馏刷新、死 v1 分支清理，以及热路径空 `catch {}` 分级可观测治理。
 
 ### 新增（Added）
 - **Schema v13 实体图谱、双时态召回与回声隔离（`@resido/core/memory-graph`、`@resido/core/plan-parser`）**：
@@ -46,6 +46,9 @@
   - `07-settings.js` → `06b-settings-controls.js`（`519`）+ `07-settings.js`（`731`）+ `07c-settings-panes.js`（`322`）。
   - `packages/mcp/lib/handlers.mjs` → `handlers.mjs`（`793`）+ `schemas.mjs`（`286`）。
   - `.check-ratchet.json` `fileLineCeilings` 由 **15 个收紧至 11 个**；前端 16 模块由 `build-client.mjs` 自动组装。
+- **后端模块化拆分、空 `catch` 分级治理与 `.d.ts` 清零 `any`（Wave 16A / 16B）**：
+  - **W16A**：移除 `packages/dsh/lib/distill*.js` 死 `isV2Mode` / `!v2` / `"rules"` 分支与死导入（`distill.js` `810 → 796`），并保持具名/`default` 导出 100% 不变地拆分 4 个超大 `@resido/core` 模块（`store_events.js` + `store_sessions.js`、`store_analytics.js` + 纯内存 `store_analytics_roi.js`、`llm_distill.js` + `llm_distill_parse.js` + `llm_distill_input.js`、`snr.js` + `snr_metrics.js`）；`.check-ratchet.json` `fileLineCeilings` 由 **11 个进一步收紧至 6 个**。
+  - **W16B**：对 10 个核心后端文件空 `catch {}` 执行 A/B 分级治理（真故障保留 fail-soft 并接入脱敏/节流告警，合法防御降级显式标注原因；`maxEmptyCatches` **`188 → 102`**）；清零 14 个 `packages/core/types/*.d.ts` 中全部 **162 处 `any` 占位声明**（`tsc --noEmit --strict` 零错误），并在 G9 新增 **`maxDtsAny: 0`** 棘轮。
 
 ### 修复（Fixed）
 - 修复设置页展开「高级参数」时缺少垂直滚动条的问题，并修正预设卡与折叠按钮中未定义的 `--cl-bg2`/`--cl-ink1` 样式变量。

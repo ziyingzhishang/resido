@@ -8,9 +8,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ---
 
-## [0.7.0] - 2026-12-29
+## [0.7.0] - 2026-12-30
 
-Delivers Waves 11–15: SQLite Schema v13 entity graph & bi-temporal recall, optional zero-dep HTTP `EmbeddingPort` + RRF hybrid recall (with Settings UI & recall channel telemetry), provider-aware KV Cache + change-point gating with `kvDeferred` telemetry, default `toolProfile: "core"`, preset-first scrollable Settings UI, cross-host `@resido/mcp` / `@resido/claude` parity, unified `resido doctor`, G9 `.d.ts` coverage gate, modular splitting of oversized files, memory hygiene governance & entity GC, and sub-turn rolling pre-distill refresh.
+Delivers Waves 11–16: SQLite Schema v13 entity graph & bi-temporal recall, optional zero-dep HTTP `EmbeddingPort` + RRF hybrid recall (with Settings UI & recall channel telemetry), provider-aware KV Cache + change-point gating with `kvDeferred` telemetry, default `toolProfile: "core"`, preset-first scrollable Settings UI, cross-host `@resido/mcp` / `@resido/claude` parity, unified `resido doctor`, G9 `.d.ts` coverage & zero-`any` gates, modular splitting of oversized files, memory hygiene governance & entity GC, sub-turn rolling pre-distill refresh, dead v1 branch removal, and graded hot-path catch observability.
 
 ### Added
 - **Schema v13 Entity Graph, Bi-Temporal Recall & Echo Quarantine (`@resido/core/memory-graph`, `@resido/core/plan-parser`)**:
@@ -46,6 +46,9 @@ Delivers Waves 11–15: SQLite Schema v13 entity graph & bi-temporal recall, opt
   - Split `07-settings.js` → `06b-settings-controls.js` (`519`) + `07-settings.js` (`731`) + `07c-settings-panes.js` (`322`).
   - Split `packages/mcp/lib/handlers.mjs` → `handlers.mjs` (`793`) + `schemas.mjs` (`286`).
   - Tightened `.check-ratchet.json` `fileLineCeilings` from **15 → 11 files**; all 16 client modules rebuild cleanly via `build-client.mjs`.
+- **Backend Modularization, Catch Grading & Zero-`any` Declarations (Wave 16A / 16B)**:
+  - **W16A**: Removed dead `isV2Mode` / `!v2` / `"rules"` branches and unused imports across `packages/dsh/lib/distill*.js` (`distill.js` `810 → 796`), and split 4 oversized `@resido/core` modules with 100% identical named/default exports (`store_events.js` + `store_sessions.js`, `store_analytics.js` + pure-JS `store_analytics_roi.js`, `llm_distill.js` + `llm_distill_parse.js` + `llm_distill_input.js`, `snr.js` + `snr_metrics.js`). Tightened `.check-ratchet.json` `fileLineCeilings` from **11 → 6 files**.
+  - **W16B**: Graded empty `catch {}` blocks across 10 core backend files (fail-soft with throttled/sanitized diagnostics for real failures, explicit reasoned degradation elsewhere; `maxEmptyCatches` **`188 → 102`**). Replaced all **162 `any` placeholders** across 14 `packages/core/types/*.d.ts` files with explicit types (`tsc --noEmit --strict`: 0 errors) and added G9 **`maxDtsAny: 0`** ratchet in `scripts/check-all.mjs`.
 
 ### Fixed
 - Fixed Settings modal missing vertical scrollbar when expanding Advanced Settings and undefined `--cl-bg2`/`--cl-ink1` CSS tokens in preset cards.
