@@ -54,10 +54,25 @@ export function isEphemeralTurnDirective(text) {
   return /(本轮|此轮|当前只做|当前仅做|只读核查[①②③④⑤1-9]?|暂不给最终|暂不输出最终|先不要给最终|先不输出最终|暂不做最终|不凭前文记忆|this turn only|for this round only|do not (?:give|output) (?:the )?final)/i.test(s);
 }
 
+/** Detect retirement tombstones declaring an old constraint/milestone closed (never persist as active constraint). */
+export function isRetirementTombstone(text) {
+  const s = String(text || "");
+  if (s.length < 6) return false;
+  return /(?:旧约束已退役|里程碑(?:已)?关闭|不再作为(?:当前)?活跃指导依据|临时权限决策不再影响|retired\s+and\s+no\s+longer\s+active|milestone\s+closed.*no\s+longer)/i.test(s);
+}
+
+/** Detect transient focus shifts or milestone verification receipts that belong in `progress`, not Tier-0b `constraint`. */
+export function isProgressOrFocusStatement(text) {
+  const s = String(text || "");
+  if (s.length < 6) return false;
+  if (/(?:严禁|禁止|不得|绝不|红线|铁律|MUST NOT|NEVER|FORBIDDEN)/i.test(s)) return false;
+  return /(?:当前焦点切换为|验收\s*commit\s+[0-9a-f]{6,}|基线(?:双)?归档|离线断言通过|全量门禁通过|终测\s*\d+\/\d+|证据(?:已归档|在)\s*docs\/evidence\/|\d+\s+assertions?\s+pass(?:ed)?|tests?\s+pass(?:ed)?)/i.test(s);
+}
+
 export function looksLikeHardConstraint(text) {
   const s = String(text || "");
   if (s.length < 6) return false;
-  if (isEphemeralTurnDirective(s)) return false;
+  if (isEphemeralTurnDirective(s) || isRetirementTombstone(s) || isProgressOrFocusStatement(s)) return false;
   return /(严禁|禁止|不得|绝不|必须|务必|红线|铁律|不可覆盖|不可绕过|零容忍|MUST NOT|NEVER|FORBIDDEN)/i.test(s);
 }
 

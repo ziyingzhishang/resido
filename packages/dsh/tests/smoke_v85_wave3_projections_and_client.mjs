@@ -235,7 +235,7 @@ try {
     enablePulseTimer: false,
   });
 
-  assert.equal(V2_ROUTE_MANIFEST.length, 12);
+  assert.equal(V2_ROUTE_MANIFEST.length, 13);
   for (const entry of V2_ROUTE_MANIFEST) {
     assert.ok(routes.has(entry.path), `missing canonical route ${entry.path}`);
     assert.ok(routes.has(entry.legacyPath), `missing legacy alias ${entry.legacyPath}`);

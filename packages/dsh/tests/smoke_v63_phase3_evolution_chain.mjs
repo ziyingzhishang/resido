@@ -211,8 +211,8 @@ try {
   registerV2Routes(fakeCtx, { bridgeDir: dataDir, store });
   const primaryRoutes = [...routes.keys()].filter((p) => p.startsWith("/api/resido/v2/"));
   const legacyRoutes = [...routes.keys()].filter((p) => p.startsWith("/api/contextledger/v2/"));
-  ok(primaryRoutes.length === 12 && legacyRoutes.length === 12 && routes.size === 24,
-    `v2_api 注册 12 条 /api/resido/v2/* 主路由 + 12 条兼容别名（实际 ${routes.size}）`);
+  ok(primaryRoutes.length === 13 && legacyRoutes.length === 13 && routes.size === 26,
+    `v2_api 注册 13 条 /api/resido/v2/* 主路由 + 13 条兼容别名（实际 ${routes.size}）`);
 
   async function call(method, p, body = null) {
     const [pathname] = p.split("?");

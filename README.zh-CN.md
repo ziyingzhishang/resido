@@ -31,16 +31,19 @@ dsh plugin --profile desktop add @resido/dsh
 
 **0.5.0 新增**：清理后可回看实测 ΔSNR 与回读误杀线索；改前缀前，先按 KV 缓存成本判断值不值；公开零 PII 基准可自行复跑。命令、样本量与边界见[实测数据汇总](./docs/benchmarks.zh-CN.md)。
 
+**0.7.0**：上线 SQLite **Schema v13** 实体图谱与双时态召回（`LongMemEval --zero-meta` Clean Accuracy `55.0% → 95.0%`，`Stale = 0/15`）；新增零依赖可选 HTTP `EmbeddingPort`（`@resido/core/embedding-http`）+ 惰性向量缓存与 RRF 混合召回；落地 Provider 感知 KV 画像 + 切换点门控（`@resido/core/kv-profile`）与 5 语言 `kvDeferred`（`KV护栏`）遥测（每语种 `1,378` 键）；DSH 默认切换为 `toolProfile: "core"`（3 工具降税 >60%）；新增 `/resido pin | forget | undo | why | handoff` 与预设优先可滚动设置页；补齐 `@resido/mcp` 与 `@resido/claude` 跨宿主能力（含 `pin`/`forget`/`handoff`/`statusline` 及 `CLAUDE.md`/`AGENTS.md` 去重）；上线 G9 `.d.ts` 导出覆盖率门禁并无损拆分 4 个存量超大文件。
+
 **0.6.0**：完成 `@resido/dsh` 对 DSH 官方规范的全面对齐（`@resido/core/ports` 六边形架构、响应式 `ctx.inject`、`ctx.systemPrompt.context`、`ctx.sessionProjections`、`ctx.storageDomain` `resido_runtime` 表契约、`compactionScope` 真实遥测与 `verify:dsh` 10 组 ASAR 契约门禁）；新增原生 Claude Code 插件 **`@resido/claude`**（含 `verify:claude` 与 5 级跨宿主单库自动发现）；落地 Phase 2 统一配置收口与 UI/CLI 一键归档；完成 FTS5 `CROSS JOIN` 召回 7–15× 提速与溢出活跃记忆召回修复；升级 12–15 阶段多模型诚实基准；并将前端剩余 155 行硬编码中文全部抽离至 5 语言包（每语种 `1,365` 键）。
 
 **0.5.1 是仅文档与元数据订正的重发版**：npm 包内 README、DSH 5 语言插件卡片描述、中英文演示封面与脱敏截图均已与 0.5.0 实际功能对齐；运行时代码与行为没有变化。
 
 ## 它守住了什么（可复现）
 
-| 指标 | Resido 0.5.x | 常见对照 |
+| 指标 | Resido 0.7.0 | 常见对照 |
 |---|---:|---|
 | 约束存活率（CSR） | **100.0%** | 官方 50% 压缩墙 `70.8%` · 固定 6 轮 `83.3%` |
 | 跨轮召回（Recall@4） | **100.0%** | 官方 50% 压缩墙 `20.0%` · 固定 6 轮 `20.0%` |
+| LongMemEval `zero-meta` 洁净准确率 | **95.0%** | `oracle-meta` `100.0%` · 全量上下文 `75.0%` |
 | 过期事实污染（知识更新题） | **0 / 15** | 全量上下文 `15 / 15` |
 
 > 数据来自 8 条零 PII 工程轨迹与 LongMemEval 兼容 60 题（`--offline-oracle`），均为离线确定性回放，无需 API Key。克隆仓库后运行 `npm run bench:public` 与 `npm run bench:longmem` 约 2 秒即可复现；完整消融、KV 计费对照及私有会话历史回放见 [docs/benchmarks.zh-CN.md](./docs/benchmarks.zh-CN.md)。

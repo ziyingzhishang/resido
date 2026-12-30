@@ -25,6 +25,11 @@ import {
   detectMemoryConflict,
 } from "./store_conflict.js";
 import { createStoreMaintenance } from "./store_maintenance.js";
+import {
+  isSingleSessionTaskDirective,
+  diagnoseMemoryHygiene as _diagnoseMemoryHygiene,
+  applyMemoryHygiene as _applyMemoryHygiene,
+} from "./store_hygiene.js";
 import { createStoreAnalytics } from "./store_analytics.js";
 import { createStoreMemories } from "./store_memories.js";
 import { createStoreMemoryOps } from "./store_memories_ops.js";
@@ -32,7 +37,15 @@ import { queryEntityGraphRecall as _queryEntityGraphRecall, queryBiTemporalRecal
 import { createStoreEvents } from "./store_events.js";
 import { SCHEMA_SQL, applyStoreMigrations, runMigrateFromV1 } from "./store_schema.js";
 
-export { memorySimilarity, isEphemeralTurnDirective, looksLikeHardConstraint, detectMemoryConflict };
+export {
+  memorySimilarity,
+  isEphemeralTurnDirective,
+  looksLikeHardConstraint,
+  detectMemoryConflict,
+  isSingleSessionTaskDirective,
+  _diagnoseMemoryHygiene as diagnoseMemoryHygiene,
+  _applyMemoryHygiene as applyMemoryHygiene,
+};
 
 export const VALID_SLOTS = new Set(["goal", "constraint", "decision", "progress", "open_issue", "next_step", "note"]);
 export const VALID_SCOPES = new Set(["session", "project", "global"]);
@@ -372,6 +385,7 @@ export function openStore(bridgeDir, opts = {}) {
     previewMaintenance,
     pruneNoiseLogs,
     pruneRetention,
+    pruneArchivedEntities,
     compactDatabase,
   } = createStoreMaintenance({
     db,
@@ -422,9 +436,17 @@ export function openStore(bridgeDir, opts = {}) {
   const recordKvDeferral = ({ sessionId, kind, reason, model = null, savedEst = 0, now = Date.now() } = {}) => {
     if (!sessionId || !kind) return false;
     try {
+      let cleanModel = null;
+      if (typeof model === "string") {
+        const s = model.trim();
+        cleanModel = (s && s !== "[object Object]") ? s : null;
+      } else if (model && typeof model === "object") {
+        const m = model.id || model.model || model.modelId || model.name;
+        if (typeof m === "string" && m.trim() && m.trim() !== "[object Object]") cleanModel = m.trim();
+      }
       db.exec("CREATE TABLE IF NOT EXISTS kv_defer_events (id INTEGER PRIMARY KEY AUTOINCREMENT, session_id TEXT NOT NULL, kind TEXT NOT NULL, reason TEXT NOT NULL, model TEXT, saved_est INTEGER DEFAULT 0, created_at INTEGER NOT NULL); CREATE INDEX IF NOT EXISTS idx_kv_defer_ts ON kv_defer_events(created_at DESC);");
       const info = db.prepare("INSERT INTO kv_defer_events (session_id, kind, reason, model, saved_est, created_at) VALUES (?, ?, ?, ?, ?, ?)")
-        .run(String(sessionId), String(kind), String(reason || "kv-deferred"), model ? String(model) : null, Math.max(0, Math.round(Number(savedEst) || 0)), Number(now) || Date.now());
+        .run(String(sessionId), String(kind), String(reason || "kv-deferred"), cleanModel, Math.max(0, Math.round(Number(savedEst) || 0)), Number(now) || Date.now());
       const lid = Number(info && info.lastInsertRowid) || 0;
       if (lid > 0 && lid % 200 === 0) {
         db.prepare("DELETE FROM kv_defer_events WHERE id NOT IN (SELECT id FROM kv_defer_events ORDER BY id DESC LIMIT 5000)").run();
@@ -500,9 +522,32 @@ export function openStore(bridgeDir, opts = {}) {
     previewMaintenance,
     pruneNoiseLogs,
     pruneRetention,
+    pruneArchivedEntities,
     compactDatabase,
     walCheckpoint,
     maybeAutoMaintain,
+    stats: () => {
+      const base = eventsApi.stats();
+      let memoryEntitiesActive = 0;
+      let memoryEntitiesArchived = 0;
+      try {
+        memoryEntitiesActive = Number(db.prepare(
+          "SELECT COUNT(*) AS n FROM memory_entities me JOIN memories m ON m.id = me.memory_id WHERE m.status = 'active'"
+        ).get()?.n || 0);
+        memoryEntitiesArchived = Number(db.prepare(
+          "SELECT COUNT(*) AS n FROM memory_entities me JOIN memories m ON m.id = me.memory_id WHERE m.status = 'archived'"
+        ).get()?.n || 0);
+      } catch (_err) { void _err; }
+      return { ...base, memoryEntitiesActive, memoryEntitiesArchived };
+    },
+    diagnoseMemoryHygiene: (o = {}) => _diagnoseMemoryHygiene(db, {
+      ...o,
+      projectKey: o && o.projectKey !== undefined ? normalizeProjectKey(o.projectKey) : undefined,
+    }),
+    applyMemoryHygiene: (o = {}) => _applyMemoryHygiene(db, {
+      ...o,
+      projectKey: o && o.projectKey !== undefined ? normalizeProjectKey(o.projectKey) : undefined,
+    }, { inTx, getMemory: memApi.getMemory, logCuration, bumpWriteSeq }),
     close,
   };
 

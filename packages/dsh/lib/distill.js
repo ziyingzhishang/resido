@@ -460,6 +460,7 @@ export function createDistiller(opts) {
   const PRE_DISTILL_TTL_MS = 30 * 60 * 1000;
   const SUBTURN_PRE_TTL_MS = 5 * 60 * 1000;
   let _refreshPipelineRef = null;
+  let _noteRollingRefreshRef = null;
   const getRefreshPipeline = () => _refreshPipelineRef;
 
   const { spanMatchesPre, matchSubTurnPre, maybePreDistill, maybeSubTurnPreDistill, maybeSubTurnRefresh } = createPreDistiller({
@@ -469,7 +470,7 @@ export function createDistiller(opts) {
     subTurnPreCache, subTurnPreInflight, lastSubTurnAtBySid,
     PRE_DISTILL_TTL_MS, SUBTURN_PRE_TTL_MS,
     sessionIdOf, collectSnapshot, isExecutionPlanProtectEnabled, readToolClassOverrides,
-    writeStatus, getRefreshPipeline, log,
+    writeStatus, getRefreshPipeline, onSubTurnRollingRefresh: () => _noteRollingRefreshRef?.(), log,
   });
 
   // 节奏自证（WI-150 断点定位）：双信号计数——轮起点(user/message)已实证送达；
@@ -524,7 +525,7 @@ export function createDistiller(opts) {
   /** Iter 6：助手答复完成（无未决 tool-call）后，利用用户阅读空窗在后台只读预蒸馏下一轮的可折叠区间，
    *  不改动 session.surface（零 KV Cache 扰动、零并发冲突），待下轮真人输入到达时实现 <15ms 零等待换页。 */
 
-  const { refreshPipeline } = createDistillPipeline({
+  const { refreshPipeline, noteSubTurnRollingRefresh } = createDistillPipeline({
     bridgeDir, config, gateStateFn, sessionGateFn, sessionFileFn, llm, llmDistillFn,
     mustKeepFn, resolveSessionCwd, beforeFoldFlushFn, isV2Mode, getV2Store,
     isInComp, activeSessions, mine, preDistillCache, preDistillInflight,
@@ -535,6 +536,7 @@ export function createDistiller(opts) {
     estimateTokens, watermarkLine, writeStatus, audit, scheduleDeferred, log,
   });
   _refreshPipelineRef = refreshPipeline;
+  _noteRollingRefreshRef = noteSubTurnRollingRefresh;
 
   function trackInflight(promise) {
     inflight.add(promise);

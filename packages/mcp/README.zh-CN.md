@@ -1,7 +1,7 @@
 # `@resido/mcp`
 
 > **零外部依赖的 Model Context Protocol（MCP）服务端，接入 Resido 上下文运行时。**<br>
-> 由 `@resido/core`（**Node.js ≥ 24 + 内置 `node:sqlite`**，`Schema v12`，`WAL + FTS5`）直接驱动。  
+> 由 `@resido/core`（**Node.js ≥ 24 + 内置 `node:sqlite`**，`Schema v13`，`WAL + FTS5`）直接驱动。  
 > [English README](./README.md) · [项目主页](https://github.com/ziyingzhishang/resido/blob/main/README.zh-CN.md) · [Core (`@resido/core`)](https://www.npmjs.com/package/@resido/core) · [DSH (`@resido/dsh`)](https://www.npmjs.com/package/@resido/dsh)
 
 ---
@@ -104,7 +104,7 @@ npx -y @resido/mcp init --client cursor --apply
 | `resido_govern` | 锁定/解锁/解除自动保护/已解决/归档/删除/恢复、`undo` 上次修订或 `rollback_checkpoint` 原子回滚（保留换页后人工锁定项并返回逻辑 `preFoldSeq` 与 `rollbackKind`）。 |
 | `resido_snr_check` | 在纯文本或**多模态**对话轨迹（兼容 OpenAI / Anthropic / MCP / DSH 图片块）上运行 `<1 ms` 零 LLM 的可折叠区间 SNR 与冷启探测，支持传入 `cache_hit_ratio` 输出唯一真源 `kvMutationRoi` 回本建议、提取 Tier 0.5 `executionState`，并输出历史工具截图的 `mediaOffload` 卸载建议。 |
 | `resido_fold` | 原子提交结构化 Delta/槽位换页点，自动留存换页前可逆快照、可选逻辑 `pre_fold_seq`（`rollbackKind="logical"`，零宿主日志拷贝）与 KV Cache ROI 核算。 |
-| `resido_status` | 查看 Schema v12 数据库健康度、闭环遥测（`snrAfterStats`、`reReadMisses`、`reReadMissRate`）、受保护条目计数、最近换页与召回汇总。 |
+| `resido_status` | 查看 Schema v13 数据库健康度、闭环遥测（`snrAfterStats`、`reReadMisses`、`reReadMissRate`、`memoryEntitiesCount`）、受保护条目计数、最近换页与召回汇总。 |
 
 ### 生命周期钩子与 `init` 一键接入子命令（零外部依赖、严格 Fail-Soft）
 

@@ -57,6 +57,24 @@ export function normalizeFactKey(raw) {
 }
 
 /**
+ * Validate an LLM-emitted `event_time` against `sourceText` to eliminate hallucinated dates.
+ * When `sourceText` is omitted/null, returns the normalized value unchanged (backward compatible).
+ */
+export function groundEventTime(rawEventTime, sourceText = null) {
+  const norm = normalizeEventTimeIso(rawEventTime);
+  if (!norm) return null;
+  if (sourceText == null) return norm;
+  const targetKey = normalizeDateKey(norm);
+  if (!targetKey) return null;
+  const srcKeys = new Set();
+  for (const m of String(sourceText).matchAll(/(\d{4})[-/](\d{1,2})[-/](\d{1,2})/g)) {
+    const k = Number(m[1]) * 10000 + Number(m[2]) * 100 + Number(m[3]);
+    if (k > 0) srcKeys.add(k);
+  }
+  return srcKeys.has(targetKey) ? norm : null;
+}
+
+/**
  * Extract general-purpose normalized entity keys from text:
  *   file paths (+ basename), ticket IDs, snake_case, kebab-case, camelCase, and filenames.
  */
@@ -270,14 +288,39 @@ export function queryEntityGraphRecall(db, { sessionId, projectKey = "", query =
 
     const seedArr = [...seedEnts].slice(0, 24);
     const sp = seedArr.map(() => "?").join(",");
+    // W14-02: Prefer strictly active memories for DF/IDF so archived clones never skew mega-hub thresholds;
+    // fall back to active + non-superseded archived when a store has zero active entity rows (e.g. cold recall).
+    const activeTotRow = db.prepare(
+      "SELECT COUNT(DISTINCT me.memory_id) AS n FROM memory_entities me JOIN memories m ON m.id = me.memory_id WHERE m.status = 'active'"
+    ).get();
+    const activeTotal = Number((activeTotRow && activeTotRow.n) || 0);
+    const dfWhere = activeTotal > 0
+      ? "m.status = 'active'"
+      : "m.status IN ('active', 'archived') AND (m.valid_to IS NULL OR m.valid_to = '')";
+    const totalMems = activeTotal > 0
+      ? activeTotal
+      : Math.max(1, Number((db.prepare(
+        `SELECT COUNT(DISTINCT me.memory_id) AS n FROM memory_entities me JOIN memories m ON m.id = me.memory_id WHERE ${dfWhere}`
+      ).get() || {}).n || 1));
+    const hubCap = Math.max(25, Math.floor(totalMems * 0.05));
+    const seedDfRows = db.prepare(
+      `SELECT me.entity_key, COUNT(DISTINCT me.memory_id) AS df
+       FROM memory_entities me JOIN memories m ON m.id = me.memory_id
+       WHERE ${dfWhere} AND me.entity_key IN (${sp})
+       GROUP BY me.entity_key`
+    ).all(...seedArr);
+    const seedDf = new Map(seedDfRows.map((r) => [r.entity_key, Number(r.df) || 1]));
+    const nonHubSeeds = seedArr.filter((k) => (seedDf.get(k) || 1) <= hubCap);
+    const bridgeSeeds = nonHubSeeds.length > 0 ? nonHubSeeds : seedArr;
+    const bp = bridgeSeeds.map(() => "?").join(",");
     const hop0 = db.prepare(
       `SELECT DISTINCT me.memory_id
        FROM memory_entities me
        JOIN memories m ON m.id = me.memory_id
-       WHERE ${scope.sql} AND me.entity_key IN (${sp})
+       WHERE ${scope.sql} AND me.entity_key IN (${bp})
          AND m.status IN ('active', 'archived') AND (m.valid_to IS NULL OR m.valid_to = '')
        LIMIT 24`
-    ).all(...scope.params, ...seedArr);
+    ).all(...scope.params, ...bridgeSeeds);
 
     const neighborEnts = new Set(seedArr);
     if (hop0.length > 0) {
@@ -291,16 +334,39 @@ export function queryEntityGraphRecall(db, { sessionId, projectKey = "", query =
 
     const nbArr = [...neighborEnts].slice(0, 64);
     const np = nbArr.map(() => "?").join(",");
-    return db.prepare(
-      `SELECT m.*, COUNT(DISTINCT me.entity_key) AS entity_overlap
+    const dfRows = db.prepare(
+      `SELECT me.entity_key, COUNT(DISTINCT me.memory_id) AS df
+       FROM memory_entities me JOIN memories m ON m.id = me.memory_id
+       WHERE ${dfWhere} AND me.entity_key IN (${np})
+       GROUP BY me.entity_key`
+    ).all(...nbArr);
+    const idfMap = new Map(dfRows.map((r) => [r.entity_key, 1 / (1 + Math.log(1 + (Number(r.df) || 1)))]));
+    const matchedRows = db.prepare(
+      `SELECT m.*, me.entity_key
        FROM memory_entities me
        JOIN memories m ON m.id = me.memory_id
        WHERE ${scope.sql} AND me.entity_key IN (${np})
          AND m.status IN ('active', 'archived') AND (m.valid_to IS NULL OR m.valid_to = '')
-       GROUP BY m.id
-       ORDER BY entity_overlap DESC, COALESCE(m.event_time, '') DESC, m.updated_at DESC
-       LIMIT ?`
-    ).all(...scope.params, ...nbArr, lim);
+       LIMIT 400`
+    ).all(...scope.params, ...nbArr);
+    const byId = new Map();
+    for (const r of matchedRows) {
+      const w = idfMap.get(r.entity_key) || 0.2;
+      let cur = byId.get(r.id);
+      if (!cur) {
+        cur = { row: r, score: 0, hits: 0 };
+        byId.set(r.id, cur);
+      }
+      cur.score += w;
+      cur.hits += 1;
+    }
+    return [...byId.values()]
+      .sort((a, b) => (b.score - a.score)
+        || ((b.row.status === "active" ? 1 : 0) - (a.row.status === "active" ? 1 : 0))
+        || String(b.row.event_time || "").localeCompare(String(a.row.event_time || ""))
+        || ((Number(b.row.updated_at) || 0) - (Number(a.row.updated_at) || 0)))
+      .slice(0, lim)
+      .map((x) => ({ ...x.row, entity_overlap: x.hits, idf_score: Number(x.score.toFixed(4)) }));
   } catch (_err) {
     void _err;
     return [];
@@ -450,6 +516,7 @@ export default {
   normalizeDateKey,
   normalizeEventTimeIso,
   normalizeFactKey,
+  groundEventTime,
   extractEntities,
   detectTemporalIntent,
   extractSupersededValueTokens,

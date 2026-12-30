@@ -231,6 +231,9 @@ export function collectInspectSnapshot(opts = {}) {
       },
       invariants,
       conflicts,
+      hygieneSummary: typeof store.diagnoseMemoryHygiene === "function"
+        ? store.diagnoseMemoryHygiene({ projectKey, summaryOnly: false, limit: 50 })
+        : null,
       activeMemories: enrichedMemories,
       checkpoints,
       sessions,
@@ -640,6 +643,42 @@ export function runMigrateConfigCommand(opts = {}) {
     migrated: res.migrated,
     archived: res.archived,
   };
+}
+
+export function runHygieneCommand(opts = {}) {
+  const dbPath = resolveMcpDbPath({ dbPath: opts.dbPath, dataRoot: opts.dataRoot });
+  const rawProject = opts.projectKey !== undefined ? opts.projectKey : null;
+  const projectKey = rawProject ? normalizeProjectKey(rawProject) : null;
+  if (dbPath !== ":memory:" && !fs.existsSync(dbPath)) {
+    return {
+      ok: true,
+      exists: false,
+      dryRun: !opts.apply,
+      applied: false,
+      dbPath,
+      totalIssues: 0,
+      byCategory: { tombstone: 0, progressInConstraint: 0, singleSessionDirective: 0, ungroundedEventTime: 0, orphanProjectScope: 0 },
+      findings: [],
+      message: `No Resido database found at ${dbPath}.`,
+    };
+  }
+  if (!opts.apply) {
+    const ro = openReadStore(dbPath);
+    try {
+      const res = ro.diagnoseMemoryHygiene({ projectKey, limit: Number(opts.limit) || 100 });
+      return { ...res, exists: true, applied: false, dbPath };
+    } finally {
+      try { ro.close(); } catch (_err) { void _err; }
+    }
+  }
+  const dataRoot = dbPath === ":memory:" ? os.tmpdir() : path.dirname(path.resolve(dbPath));
+  const rw = openStore(null, { dataRoot, dbPath, autoMigrate: false, readOnly: false });
+  try {
+    const res = rw.applyMemoryHygiene({ projectKey, apply: true, limit: Number(opts.limit) || 500 });
+    return { ...res, exists: true, dbPath };
+  } finally {
+    try { rw.close(); } catch (_err) { void _err; }
+  }
 }
 
 export { escapeHtml };

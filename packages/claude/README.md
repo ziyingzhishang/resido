@@ -8,7 +8,7 @@ Native Claude Code plugin adapter for **Resido**, built on `@resido/core` (zero 
 - `hooks/hooks.json` — Lifecycle hook routing using `${CLAUDE_PLUGIN_ROOT}` for `SessionStart`, `UserPromptSubmit`, `PreCompact`, `SubagentStart`, and `SubagentStop`.
 - `.mcp.json` — Bundled stdio MCP server configuration pointing to `@resido/mcp`.
 - `skills/resido/SKILL.md` — Workflow guidance for working-set memory and compaction safety.
-- `bin/resido-claude-hook.mjs` — Fail-soft hook CLI (`exit 0` on all paths).
+- `bin/resido-claude-hook.mjs` — Fail-soft hook & CLI (`exit 0` on all paths): lifecycle hooks plus `pin [project] <rule>`, `forget <id|keyword>`, `handoff`, and read-only `statusline`. `PreCompact` automatically deduplicates rules already present in `CLAUDE.md` / `AGENTS.md`.
 
 ## Shared SQLite Database
 

@@ -224,7 +224,26 @@ export function registerV2MemoryRoutes(deps) {
   });
 
 
-  // 8. POST /api/contextledger/v2/actions — distill-now / apply-memories / rollback / prune / prune-noise
+  // 7b. GET /api/resido/v2/hygiene — pure read-only memory hygiene diagnostics (dry-run)
+  reg({
+    path: "/api/resido/v2/hygiene",
+    methods: ["GET", "HEAD"],
+    fetch: async (request) => {
+      try {
+        const u = new URL(request.url, "http://127.0.0.1");
+        const projectKey = u.searchParams.get("projectKey") || undefined;
+        const limit = Math.max(1, Math.min(200, Number(u.searchParams.get("limit")) || 80));
+        const res = typeof store.diagnoseMemoryHygiene === "function"
+          ? store.diagnoseMemoryHygiene({ projectKey, limit })
+          : { ok: true, dryRun: true, totalIssues: 0, byCategory: {}, findings: [] };
+        return json(res);
+      } catch (e) {
+        return json({ ok: false, error: String((e && e.message) || e) }, 500);
+      }
+    },
+  });
+
+  // 8. POST /api/contextledger/v2/actions — distill-now / apply-memories / rollback / prune / prune-noise / run-hygiene
   reg({
     path: "/api/resido/v2/actions",
     methods: ["POST"],
@@ -279,6 +298,21 @@ export function registerV2MemoryRoutes(deps) {
             maintenance: typeof store.previewMaintenance === "function" ? store.previewMaintenance() : null,
             dbStats: store.stats(),
           });
+        }
+        if (action === "run-hygiene") {
+          const projectKey = body && body.projectKey ? String(body.projectKey).trim() : undefined;
+          const wantApply = Boolean(body && body.apply === true);
+          if (!wantApply) {
+            const diag = typeof store.diagnoseMemoryHygiene === "function"
+              ? store.diagnoseMemoryHygiene({ projectKey, limit: 100 })
+              : { ok: true, dryRun: true, totalIssues: 0, byCategory: {}, findings: [] };
+            return json({ ...diag, applied: false, dbStats: store.stats() });
+          }
+          const res = typeof store.applyMemoryHygiene === "function"
+            ? store.applyMemoryHygiene({ projectKey, apply: true, limit: 500 })
+            : { ok: true, dryRun: false, applied: true, appliedCount: 0, byCategory: {}, changes: [], remaining: { totalIssues: 0 } };
+          cockpitCache.clear();
+          return json({ ...res, dbStats: store.stats() });
         }
         if (action === "prune-snapshots") {
           const res = pruneSnapshotsNative(bridgeDir);

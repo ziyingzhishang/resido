@@ -99,7 +99,7 @@ try {
   const pruner = createIntraTurnPruner({ bridgeDir, store, gateStateFn: () => "on", sessionFileFn: () => null, now: () => Date.now() });
   const claudeSess = makeBigLogSession("ses-claude-warm");
   let nextCalled = false;
-  await pruner.middleware({ agent: { session: claudeSess, model: "claude-sonnet-4", contextWindow: 1000000 }, step: 5 }, () => { nextCalled = true; });
+  await pruner.middleware({ agent: { session: claudeSess, model: { id: "claude-sonnet-4" }, contextWindow: 1000000 }, step: 5 }, () => { nextCalled = true; });
   ok(nextCalled && store.listCheckpoints({ sessionId: "ses-claude-warm", limit: 5 }).length === 0, "Anthropic warm low-pressure skips mid-stream prune");
   ok(store.getKvDeferSummary({ sessionId: "ses-claude-warm" }).pruner >= 1 && store.getCockpitAnalytics({ range: "24h" }).kvDeferred.total >= 1, "KV deferral recorded in kv_defer_events and surfaced in cockpit analytics");
 
@@ -117,11 +117,18 @@ try {
   const mAnth = resolveSessionModel({ requestContext: () => ({ model: "claude-sonnet-4" }) });
   const mDeep = resolveSessionModel({ requestHeader: () => ({ config: { model: "deepseek-chat" } }) });
   const mOai = resolveSessionModel({ header: { model: "gpt-4.1" } });
-  ok(mAnth === "claude-sonnet-4" && mDeep === "deepseek-chat" && mOai === "gpt-4.1", "resolveSessionModel resolves model from requestContext/requestHeader/header");
+  const mObj = resolveSessionModel({}, null, { model: { id: "claude-sonnet-4" } });
+  ok(mAnth === "claude-sonnet-4" && mDeep === "deepseek-chat" && mOai === "gpt-4.1" && mObj === "claude-sonnet-4", "resolveSessionModel resolves strings and DSH model objects (never [object Object])");
   const evAnth = evaluateSnrTrigger({ nodes: [], eventAt: () => null, model: mAnth });
   const evDeep = evaluateSnrTrigger({ nodes: [], eventAt: () => null, model: mDeep });
   const evOai = evaluateSnrTrigger({ nodes: [], eventAt: () => null, model: mOai });
   ok(evAnth.kvProfile?.id === "anthropic" && evDeep.kvProfile?.id === "deepseek" && evOai.kvProfile?.id === "openai", "evaluateSnrTrigger exposes distinct kvProfile per provider model");
+  // Wave 13.5: non-Anthropic sessions still emit changePoint & thrashing telemetry
+  const evDeepCp = evaluateSnrTrigger({ nodes: claudeSess.surface.nodes, eventAt: claudeSess.eventAt, model: "deepseek-v4-flash" });
+  const cpNodes = Array.from({ length: 8 }, (_, i) => i + 1);
+  const cpEvs = (s) => ({ seq: s, type: "assistant/message", data: { message: { role: "assistant", content: [{ type: "tool-call", name: "bash", input: { cmd: `step-${s}` } }] } } });
+  const evDeepTool = evaluateSnrTrigger({ nodes: cpNodes, eventAt: cpEvs, model: "deepseek-v4-flash" });
+  ok(evDeepCp.kvProfile?.id === "deepseek" && evDeepTool.changePoint && typeof evDeepTool.changePoint.score === "number" && evDeepTool.thrashing && typeof evDeepTool.thrashing.detected === "boolean", "DeepSeek emits real changePoint & thrashing telemetry");
 
   let embCalls = 0;
   const mockEmbPort = {

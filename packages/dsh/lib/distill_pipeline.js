@@ -29,7 +29,11 @@ export function createDistillPipeline(deps) {
     estimateTokens, watermarkLine, writeStatus, audit, scheduleDeferred, log,
   } = deps;
 
-  const subTurnPreStats = { hits: 0, misses: 0, lastMissReason: null };
+  const subTurnPreStats = { hits: 0, misses: 0, rollingRefreshes: 0, lastMissReason: null };
+  const noteSubTurnRollingRefresh = () => {
+    subTurnPreStats.rollingRefreshes += 1;
+    writeStatus(bridgeDir, { subTurnPreStats: { ...subTurnPreStats } });
+  };
   const diagnoseSubTurnMiss = (rec, targetShadow, curMemVersion, targetNoise) => {
     if (!rec) return "no-cache";
     if (rec.startSeq !== targetShadow.startSeq) return "start-seq-mismatch";
@@ -205,6 +209,32 @@ export function createDistillPipeline(deps) {
       let pendingLlmDr = null;
       const runLlmDistill = llmDistillFn || distillWithLlm;
 
+      const originTurnSeq = (extraOpts && Number.isFinite(Number(extraOpts.originTurnSeq)))
+        ? Number(extraOpts.originTurnSeq) : null;
+      const checkSurfaceIntact = () => {
+        const curNodes = Array.from((session.surface && session.surface.nodes) || []);
+        const sIdx = curNodes.indexOf(shadow.startSeq);
+        const eIdx = curNodes.indexOf(shadow.endSeq);
+        return sIdx >= 0 && eIdx >= sIdx
+          && (eIdx - sIdx + 1) === shadow.shadowedSeqs.length
+          && shadow.shadowedSeqs.every((sq, idx) => curNodes[sIdx + idx] === sq);
+      };
+      const hasActiveTurnProgressed = () => {
+        if (originTurnSeq === null || shadow.subTurn || forceApplyMemories || snap.triggerSource === "panel") {
+          return false;
+        }
+        const curNodes = Array.from((session.surface && session.surface.nodes) || []);
+        for (let i = curNodes.length - 1; i >= 0; i--) {
+          const sq = Number(curNodes[i]);
+          if (!Number.isFinite(sq) || sq <= originTurnSeq) break;
+          const ev = eventAt(curNodes[i]);
+          if (ev && (ev.type === "assistant/message" || ev.type === "tool/result")) {
+            return true;
+          }
+        }
+        return false;
+      };
+
       if (v2 && forceApplyMemories) {
         const rendered = renderWorkingSet({ mustKeep: v2Mk, memories: v2PrevMems, executionState: checkpointExecState });
         chosenWs = rendered.text || buildFallbackWorkingSet({ mustKeep: v2Mk, memories: v2PrevMems, executionState: checkpointExecState, shadow, eventAt }).text;
@@ -229,6 +259,13 @@ export function createDistillPipeline(deps) {
             }
           }
           if (!dr) {
+            // W14-03: Pre-LLM race guard — skip stale snr-degraded calls at 0ms before burning 11.5s LLM call.
+            // Note: gate-deferred intentionally runs LLM to persist distilled memories non-destructively even when a turn progressed.
+            if (abortSignal && abortSignal.aborted) return skip("aborted", { distillMode: "llm" });
+            if (!shadow.subTurn && !forceApplyMemories && snap.triggerSource === "snr-degraded") {
+              if (!checkSurfaceIntact()) return skip("surface-changed-pre-llm", { distillMode: "llm" });
+              if (hasActiveTurnProgressed()) return skip("turn-progressed-pre-llm", { distillMode: "llm" });
+            }
             let settledTasksText = "";
             try {
               settledTasksText = readRecentSettledTasks({ sessionId: sid, parentSessionId }).text || "";
@@ -330,32 +367,6 @@ export function createDistillPipeline(deps) {
       // 先校验 abort/deadline/inComp/surface-changed，再决定提交方式：
       //   - abort/deadline/inComp：零写 SQLite 直接跳过；
       //   - surface-changed：仅做非破坏性增量落库（不归档旧记忆、不重复累加 survivalCount、不提前晋升），既不白烧 15s LLM 又不撕裂状态。
-      const checkSurfaceIntact = () => {
-        const curNodes = Array.from((session.surface && session.surface.nodes) || []);
-        const sIdx = curNodes.indexOf(shadow.startSeq);
-        const eIdx = curNodes.indexOf(shadow.endSeq);
-        return sIdx >= 0 && eIdx >= sIdx
-          && (eIdx - sIdx + 1) === shadow.shadowedSeqs.length
-          && shadow.shadowedSeqs.every((sq, idx) => curNodes[sIdx + idx] === sq);
-      };
-
-      const originTurnSeq = (extraOpts && Number.isFinite(Number(extraOpts.originTurnSeq)))
-        ? Number(extraOpts.originTurnSeq) : null;
-      const hasActiveTurnProgressed = () => {
-        if (originTurnSeq === null || shadow.subTurn || forceApplyMemories || snap.triggerSource === "panel") {
-          return false;
-        }
-        const curNodes = Array.from((session.surface && session.surface.nodes) || []);
-        for (let i = curNodes.length - 1; i >= 0; i--) {
-          const sq = Number(curNodes[i]);
-          if (!Number.isFinite(sq) || sq <= originTurnSeq) break;
-          const ev = eventAt(curNodes[i]);
-          if (ev && (ev.type === "assistant/message" || ev.type === "tool/result")) {
-            return true;
-          }
-        }
-        return false;
-      };
       const persistMemoriesNonDestructive = () => {
         let nonDestructiveDiff = null;
         let savedWs = chosenWs || null;
@@ -614,5 +625,5 @@ export function createDistillPipeline(deps) {
   }
 
 
-  return { refreshPipeline };
+  return { refreshPipeline, noteSubTurnRollingRefresh };
 }

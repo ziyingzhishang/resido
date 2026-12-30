@@ -23,6 +23,7 @@ import {
 } from "@resido/core/embedding-http";
 import { parseDeltaDistillJson } from "@resido/core/llm-distill";
 import { evaluatePushRecallAsync } from "@resido/core/recall";
+import { groundEventTime } from "@resido/core/memory-graph";
 
 let passed = 0;
 function ok(cond, msg) {
@@ -202,6 +203,121 @@ try {
     add: [{ slot: "verified_state", text: "Legacy format without temporal keys" }],
   }), []);
   ok(legacyParsed.progress.length === 1 && legacyParsed.itemMeta.progress[0] === null, "legacy Delta JSON without fact_key/event_time stays backward compatible");
+
+  // [6] Wave 13.5: grounded event_time, constraint anti-pollution & tombstone guard, entity-graph IDF dampening
+  ok(groundEventTime("2024-05-20", "Deployed build on 2026-12-29") === null, "hallucinated event_time stripped when absent from sourceText");
+  ok(groundEventTime("2026-12-29", "Deployed build on 2026-12-29") === "2026-12-29", "grounded event_time preserved when present in sourceText");
+  const w135Delta = parseDeltaDistillJson(JSON.stringify({
+    mode: "delta",
+    add: [
+      { slot: "constraint", text: "macOS Seatbelt 旧约束已退役，不再作为当前活跃指导依据", event_time: "2024-05-20" },
+      { slot: "constraint", text: "M6c 重构与 R4-5a 基线双归档：47 项离线断言通过，证据在 docs/evidence/r4-5a/", event_time: "2024-05-01" },
+      { slot: "constraint", text: "严禁在生产环境关闭 WAL 校验机制", event_time: "2026-12-29" },
+    ],
+  }), [], null, [], { sourceText: "Release verified on 2026-12-29." });
+  const w135Sid = "ses-w135-guard";
+  store.applyDistilledSlots(w135Sid, w135Delta, { archiveMissing: false });
+  const w135Mems = store.listMemories({ sessionId: w135Sid, status: "active", limit: 20 });
+  ok(!w135Mems.some((m) => m.content.includes("旧约束已退役")), "retirement tombstone blocked from active memories");
+  const rerouted = w135Mems.find((m) => m.content.includes("47 项离线断言通过"));
+  ok(rerouted && rerouted.slot === "progress" && !rerouted.autoProtected && rerouted.eventTime === null, "milestone receipt rerouted to progress without auto_protected and hallucinated date stripped");
+  const keptRule = w135Mems.find((m) => m.content.includes("严禁在生产环境关闭"));
+  ok(keptRule && keptRule.slot === "constraint" && keptRule.autoProtected && keptRule.eventTime === "2026-12-29", "genuine hard constraint kept with auto_protected and grounded date");
+
+  // Entity-graph IDF dampening: rare entity outranks mega-hub entity
+  const gSid = "ses-w135-idf";
+  for (let i = 0; i < 28; i += 1) {
+    store.createMemory({ sessionId: gSid, scope: "session", slot: "note", content: `Generic change ${i} in client.js unrelated`, origin: "llm" });
+  }
+  const rareTarget = store.createMemory({ sessionId: gSid, scope: "session", slot: "decision", content: "Updated client.js with focus_trap_guard fix", origin: "llm" });
+  const idfHits = store.queryEntityGraphRecall({ sessionId: gSid, query: "client.js focus_trap_guard", limit: 3 });
+  ok(idfHits.length >= 1 && idfHits[0].id === rareTarget.id, `IDF dampening ranks rare entity above mega-hub (top=${idfHits[0]?.id})`);
+
+  // [7] Post-W13.5 cross-path regression guards:
+  // (A) Historical project-scope constraint rerouted to progress must NOT be cloned into session scope
+  const projKey = "/tmp/w135-proj";
+  const focusOldText = "当前焦点切换为 R4-5a 修复批次：实施 P1 写回确认栏焦点/ARIA 修复";
+  store.createMemory({
+    sessionId: "ses-w135-old-origin",
+    scope: "project",
+    projectKey: projKey,
+    slot: "constraint",
+    content: focusOldText,
+    factKey: "current_focus",
+    eventTime: "2024-05-20",
+    origin: "llm",
+  });
+  const rerouteSid = "ses-w135-reroute-dedup";
+  store.applyDistilledSlots(
+    rerouteSid,
+    {
+      constraints: [{ text: focusOldText, fact_key: "current_focus", event_time: "2024-05-20" }],
+    },
+    { cwd: projKey, archiveMissing: false },
+  );
+  const clonedSessionMems = store.listMemories({ sessionId: rerouteSid, status: "active", includeShared: false, limit: 20 });
+  ok(clonedSessionMems.length === 0, `rerouted project constraint not cloned into session (got ${clonedSessionMems.length})`);
+
+  // (B) Same-tx replace(fact_key) + echoed old entry in incoming must NOT resurrect duplicate active fact_key
+  const echoSid = "ses-w135-replace-echo";
+  const oldFocusMem = store.createMemory({
+    sessionId: echoSid,
+    scope: "session",
+    slot: "progress",
+    content: focusOldText,
+    factKey: "current_focus",
+    eventTime: "2024-05-20",
+    origin: "llm",
+  });
+  const newFocusText = "已切换至共享案台 Not found 修复批次并完成门禁更新";
+  store.applyDistilledSlots(
+    echoSid,
+    {
+      replacements: [{ oldId: oldFocusMem.id, slot: "progress", content: newFocusText, factKey: "current_focus", eventTime: "2026-12-30" }],
+      constraints: [{ text: focusOldText, fact_key: "current_focus", event_time: "2024-05-20" }],
+      progress: [{ text: focusOldText, fact_key: "current_focus", event_time: "2024-05-20" }],
+    },
+    { archiveMissing: false, applyReplacements: true },
+  );
+  const activeFocus = store.listMemories({ sessionId: echoSid, status: "active", includeShared: false, limit: 20 })
+    .filter((m) => m.factKey === "current_focus");
+  ok(
+    activeFocus.length === 1 && activeFocus[0].content === newFocusText && activeFocus[0].eventTime === "2026-12-30",
+    `same-tx replace blocks stale fact_key resurrection (count=${activeFocus.length}, et=${activeFocus[0]?.eventTime})`,
+  );
+
+  // (C1) Option A: single-session high-survival constraint must NOT auto-promote to project scope
+  const auditProj = "/tmp/w135-audit-proj";
+  const auditSid = "ses-audit-once";
+  const auditRule = "禁止修改源码，仅读取与生成报告";
+  let auditPromotedTotal = 0;
+  for (let round = 0; round < 4; round += 1) {
+    const r = store.applyDistilledSlots(auditSid, { constraints: [auditRule] }, { projectKey: auditProj, archiveMissing: false });
+    auditPromotedTotal += (r.diff && Array.isArray(r.diff.promoted)) ? r.diff.promoted.length : 0;
+  }
+  const auditMem = store.listMemories({ sessionId: auditSid, projectKey: auditProj, status: "active", includeShared: false, limit: 20 })
+    .find((m) => m.content === auditRule);
+  ok(
+    auditMem && auditMem.survivalCount === 4 && auditMem.scope === "session" && auditMem.autoProtected === true && auditPromotedTotal === 0,
+    `Option A blocks single-session auto-promotion (surv=${auditMem?.survivalCount}, scope=${auditMem?.scope}, promoted=${auditPromotedTotal})`,
+  );
+
+  // (C2) Option A: sessions without projectKey must NEVER auto-promote across sessions
+  const noPkRule = "严禁跳过数据库事务回滚校验";
+  let noPkPromotedTotal = 0;
+  for (const r of [1, 2]) {
+    const res = store.applyDistilledSlots("ses-nopk-1", { constraints: [noPkRule] }, { archiveMissing: false });
+    noPkPromotedTotal += (res.diff && Array.isArray(res.diff.promoted)) ? res.diff.promoted.length : 0;
+    void r;
+  }
+  const resNoPk2 = store.applyDistilledSlots("ses-nopk-2", { constraints: [noPkRule] }, { archiveMissing: false });
+  noPkPromotedTotal += (resNoPk2.diff && Array.isArray(resNoPk2.diff.promoted)) ? resNoPk2.diff.promoted.length : 0;
+  const noPk1Mem = store.listMemories({ sessionId: "ses-nopk-1", status: "active", includeShared: false, limit: 20 }).find((m) => m.content === noPkRule);
+  const noPk2Mem = store.listMemories({ sessionId: "ses-nopk-2", status: "active", includeShared: false, limit: 20 }).find((m) => m.content === noPkRule);
+  ok(
+    noPk1Mem?.scope === "session" && noPk2Mem?.scope === "session" && noPkPromotedTotal === 0,
+    `Option A blocks orphan promotion without projectKey (s1=${noPk1Mem?.scope}, s2=${noPk2Mem?.scope}, promoted=${noPkPromotedTotal})`,
+  );
 
   store.close();
   console.log(`[smoke_core_v07_w12_wiring] PASS (${passed} assertions)`);

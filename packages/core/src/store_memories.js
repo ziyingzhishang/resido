@@ -3,7 +3,7 @@
  * Split from store.js (Wave D) with zero circular imports.
  */
 import { normalizeSlotName } from "./workset.js";
-import { memorySimilarity, isEphemeralTurnDirective, looksLikeHardConstraint } from "./store_conflict.js";
+import { memorySimilarity, isEphemeralTurnDirective, isRetirementTombstone, isProgressOrFocusStatement, looksLikeHardConstraint } from "./store_conflict.js";
 import { normalizeEventTimeIso, normalizeFactKey, syncMemoryEntities, quarantineSupersededEchoes } from "./memory_graph.js";
 
 export function createStoreMemories(ctx) {
@@ -477,8 +477,10 @@ export function createStoreMemories(ctx) {
     const pushItem = (slot, text, seqs, tags, meta) => {
       const c = redactSecrets(cleanContent(text, 300));
       if (!c) return;
+      if (itemOrigin !== "user" && isRetirementTombstone(c)) return;
+      const effSlot = (itemOrigin !== "user" && slot === "constraint" && isProgressOrFocusStatement(c)) ? "progress" : slot;
       incoming.push({
-        slot, content: c, key: slot + ":" + normKey(c),
+        slot: effSlot, content: c, key: effSlot + ":" + normKey(c),
         sourceSeqs: Array.isArray(seqs) && seqs.length ? seqs : defaultSeqs.slice(-6),
         tags: normalizeTags(tags, 8),
         factKey: normalizeFactKey(meta && (meta.factKey ?? meta.fact_key)),
@@ -550,6 +552,13 @@ export function createStoreMemories(ctx) {
       );
 
       const seenIn = new Set();
+      const replacedFactKeys = new Set();
+      const replacedOldKeys = new Set();
+      const canCrossSessionPromote = (content, pk) => {
+        if (!autoPromote || !bumpSurvival || !pk || !looksLikeHardConstraint(content)) return false;
+        const peers = db.prepare("SELECT content FROM memories WHERE project_key = ? AND session_id != ? AND slot = 'constraint' AND auto_protected = 1 AND survival_count >= 2 AND status IN ('active', 'archived') ORDER BY updated_at DESC LIMIT 40").all(pk, sid);
+        return peers.some((r) => memorySimilarity(r.content, content).nearDup);
+      };
 
       // 0) Phase 3 Delta v2 显式替代演化（replace + supersedes_id）：
       //    支持安全演进非人工锁定的旧记忆（含 auto_protected=1），归档旧项并建立 supersedes_id 血缘链，根治新旧矛盾记忆并存。
@@ -581,23 +590,27 @@ export function createStoreMemories(ctx) {
           const nextAutoProt = (old.autoProtected || (targetSlot === "constraint" && looksLikeHardConstraint(newContent))) ? 1 : 0;
           const nextScope = old.scope === "project" ? "project" : "session";
           const nextPk = projKey || old.projectKey || null;
-          const repEt = normalizeEventTimeIso(rep.eventTime ?? rep.event_time) || new Date(now).toISOString();
+          const repExplicitEt = normalizeEventTimeIso(rep.eventTime ?? rep.event_time) || null;
+          const repValidFrom = repExplicitEt || new Date(now).toISOString();
           const repFk = normalizeFactKey(rep.factKey ?? rep.fact_key ?? old.factKey);
           const newId = makeId("mem");
 
-          archReplaced.run(repEt, now, old.id);
+          archReplaced.run(repValidFrom, now, old.id);
           ins.run(
             newId, sid, nextScope, nextPk, targetSlot, newContent, mergedTags,
             nextAutoProt, nextSurv, itemOrigin, JSON.stringify(mergedSeqs),
-            checkpointId, old.id, repEt, repEt, repFk, now, now,
+            checkpointId, old.id, repExplicitEt, repValidFrom, repFk, now, now,
           );
           syncMemoryEntities(db, newId, newContent, mergedTags);
-          quarantineSupersededEchoes(db, { sessionId: sid, oldId: old.id, oldContent: old.content, newContent, newId, factKey: repFk, validTo: repEt });
+          quarantineSupersededEchoes(db, { sessionId: sid, oldId: old.id, oldContent: old.content, newContent, newId, factKey: repFk, validTo: repValidFrom });
           const created = getMemory(newId);
           logCuration(newId, sid, "supersede", old, created);
 
           keptIds.add(old.id);
           seenIn.add(newKey);
+          if (repFk) replacedFactKeys.add(repFk);
+          if (old.factKey) replacedFactKeys.add(old.factKey);
+          replacedOldKeys.add(normKey(old.content));
           diff.replaced.push({ id: newId, supersedesId: old.id, slot: targetSlot, scope: nextScope, before: old.content, content: newContent, autoProtected: !!nextAutoProt });
         }
       }
@@ -609,7 +622,7 @@ export function createStoreMemories(ctx) {
         for (const ret of rawRetirements) {
           if (!ret || !ret.id) continue;
           const old = getMemory(ret.id);
-          if (!old || old.status !== "active" || old.userLocked || old.slot === "constraint") continue;
+          if (!old || old.status !== "active" || old.userLocked || (old.slot === "constraint" && looksLikeHardConstraint(old.content))) continue;
           const sameSession = old.scope === "session" && old.sessionId === sid;
           const sameProject = old.scope === "project" && (!projKey || old.projectKey === projKey);
           if (!sameSession && !sameProject) continue;
@@ -624,10 +637,11 @@ export function createStoreMemories(ctx) {
       for (const it of incoming) {
         if (seenIn.has(it.key)) continue;
         seenIn.add(it.key);
-        // 已被人工锁定条目或已提升为同项目 project/global 共享记忆覆盖的项不再重复插入
+        // 已被人工锁定条目、本事务已替换旧事实/同 factKey，或已提升为同项目 project/global 共享记忆覆盖的项不再重复插入
         const nk = normKey(it.content);
+        if (replacedOldKeys.has(nk) || (it.factKey && replacedFactKeys.has(it.factKey))) continue;
         if (lockedKeys.has(nk) || locked.some((lm) => memorySimilarity(lm.content, it.content).nearDup)) continue;
-        if (sharedActive.some((sm) => !keptIds.has(sm.id) && sm.slot === it.slot && memorySimilarity(sm.content, it.content).nearDup)) continue;
+        if (sharedActive.some((sm) => !keptIds.has(sm.id) && (sm.slot === it.slot || (sm.slot === "constraint" && it.slot === "progress")) && memorySimilarity(sm.content, it.content).nearDup)) continue;
 
         const exist = prevByKey.get(it.key);
         if (exist && !keptIds.has(exist.id)) {
@@ -639,9 +653,9 @@ export function createStoreMemories(ctx) {
           const nextAutoProt = (exist.autoProtected
             || (canAutoProt && bumpSurvival && exist.slot === "constraint" && (nextSurv >= 2 || looksLikeHardConstraint(exist.content)))
             || (canAutoProt && bumpSurvival && exist.slot === "decision" && nextSurv >= 2 && looksLikeHardConstraint(exist.content))) ? 1 : 0;
-          const shouldPromote = autoPromote && bumpSurvival && exist.scope === "session" && exist.slot === "constraint" && nextAutoProt === 1 && nextSurv >= 3;
-          const nextScope = shouldPromote ? "project" : exist.scope;
           const nextPk = projKey || exist.projectKey || null;
+          const shouldPromote = exist.scope === "session" && exist.slot === "constraint" && nextAutoProt === 1 && canCrossSessionPromote(exist.content, nextPk);
+          const nextScope = shouldPromote ? "project" : exist.scope;
           updKeep.run(mergedTags, nextScope, nextPk, nextAutoProt, nextSurv, checkpointId, JSON.stringify(mergedSeqs), now, exist.id);
           if (shouldPromote) diff.promoted.push({ id: exist.id, slot: exist.slot, scope: nextScope, projectKey: nextPk, content: exist.content });
           diff.kept.push({ id: exist.id, slot: exist.slot, content: exist.content, autoProtected: !!nextAutoProt, survivalCount: nextSurv });
@@ -667,9 +681,9 @@ export function createStoreMemories(ctx) {
           const nextAutoProt = (bestOld.autoProtected
             || (canAutoProt && bumpSurvival && bestOld.slot === "constraint" && (nextSurv >= 2 || looksLikeHardConstraint(it.content)))
             || (canAutoProt && bumpSurvival && bestOld.slot === "decision" && nextSurv >= 2 && looksLikeHardConstraint(it.content))) ? 1 : 0;
-          const shouldPromote = autoPromote && bumpSurvival && bestOld.scope === "session" && bestOld.slot === "constraint" && nextAutoProt === 1 && nextSurv >= 3;
-          const nextScope = shouldPromote ? "project" : bestOld.scope;
           const nextPk = projKey || bestOld.projectKey || null;
+          const shouldPromote = bestOld.scope === "session" && bestOld.slot === "constraint" && nextAutoProt === 1 && canCrossSessionPromote(it.content, nextPk);
+          const nextScope = shouldPromote ? "project" : bestOld.scope;
           updEvolve.run(it.content, mergedTags, nextScope, nextPk, nextAutoProt, nextSurv, checkpointId, JSON.stringify(mergedSeqs), now, bestOld.id);
           if (shouldPromote) diff.promoted.push({ id: bestOld.id, slot: bestOld.slot, scope: nextScope, projectKey: nextPk, content: it.content });
           diff.updated.push({ id: bestOld.id, slot: bestOld.slot, before: bestOld.content, content: it.content });
@@ -699,9 +713,12 @@ export function createStoreMemories(ctx) {
             }
           }
           const initAutoProt = (it.slot === "constraint" && looksLikeHardConstraint(it.content)) ? 1 : 0;
+          const initPromote = initAutoProt === 1 && it.slot === "constraint" && canCrossSessionPromote(it.content, projKey);
+          const initScope = initPromote ? "project" : "session";
           const tagsStr = serializeTags(it.tags);
-          ins.run(id, sid, "session", projKey, it.slot, it.content, tagsStr, initAutoProt, 1, itemOrigin, JSON.stringify(it.sourceSeqs), checkpointId, fkSupersededId, it.eventTime || null, itEt, it.factKey || null, now, now);
+          ins.run(id, sid, initScope, projKey, it.slot, it.content, tagsStr, initAutoProt, 1, itemOrigin, JSON.stringify(it.sourceSeqs), checkpointId, fkSupersededId, it.eventTime || null, itEt, it.factKey || null, now, now);
           syncMemoryEntities(db, id, it.content, tagsStr);
+          if (initPromote) diff.promoted.push({ id, slot: it.slot, scope: initScope, projectKey: projKey, content: it.content });
           diff.added.push({ id, slot: it.slot, content: it.content, autoProtected: !!initAutoProt });
         }
       }
@@ -746,7 +763,7 @@ export function createStoreMemories(ctx) {
           `UPDATE memories SET status = 'archived', updated_at = ?
            WHERE id IN (
              SELECT id FROM (
-               SELECT id, ROW_NUMBER() OVER (ORDER BY survival_count DESC, recall_cites DESC, updated_at DESC, id DESC) AS rn
+               SELECT id, ROW_NUMBER() OVER (ORDER BY recall_cites DESC, updated_at DESC, survival_count DESC, id DESC) AS rn
                FROM memories
                WHERE scope = 'project' AND project_key = ? AND status = 'active' AND user_locked = 0
              ) WHERE rn > ?

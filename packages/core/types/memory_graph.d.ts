@@ -15,6 +15,7 @@ export interface BiTemporalRecallResult {
 export function normalizeDateKey(dateStr: string): number;
 export function normalizeEventTimeIso(val: string | number | null | undefined): string | null;
 export function normalizeFactKey(raw: string | null | undefined): string | null;
+export function groundEventTime(rawEventTime: string | number | null | undefined, sourceText?: string | null): string | null;
 export function extractEntities(text: string): string[];
 export function detectTemporalIntent(question: string): TemporalIntent;
 export function extractSupersededValueTokens(oldContent: string, newContent: string): string[];
@@ -47,6 +48,7 @@ declare const _default: {
   normalizeDateKey: typeof normalizeDateKey;
   normalizeEventTimeIso: typeof normalizeEventTimeIso;
   normalizeFactKey: typeof normalizeFactKey;
+  groundEventTime: typeof groundEventTime;
   extractEntities: typeof extractEntities;
   detectTemporalIntent: typeof detectTemporalIntent;
   extractSupersededValueTokens: typeof extractSupersededValueTokens;

@@ -31,16 +31,19 @@ Then **restart DeepSeek Harness** and turn **Resido** on in **Settings → Plugi
 
 **New in 0.5.0**: after a cleanup, inspect the measured ΔSNR and re-read-miss signals; before rewriting the prompt prefix, check that it pays off against KV-cache cost; rerun the public zero-PII benchmarks yourself (see [Empirical Benchmarks](./docs/benchmarks.md) for commands, sample sizes, and limits).
 
+**0.7.0**: introduces SQLite **Schema v13** entity co-occurrence graph & bi-temporal recall (`LongMemEval --zero-meta` Clean Accuracy `55.0% → 95.0%`, `Stale = 0/15`), optional zero-dep HTTP `EmbeddingPort` (`@resido/core/embedding-http`) with lazy vector caching and RRF hybrid recall, provider-aware KV Cache + change-point gating (`@resido/core/kv-profile`) with `kvDeferred` telemetry across 5 locales (`1,378` keys/locale), default `toolProfile: "core"` (3 tools, cutting short-session schema tax >60%), `/resido pin | forget | undo | why | handoff`, preset-first scrollable Settings UI, cross-host `@resido/mcp` & `@resido/claude` parity (incl. `pin`/`forget`/`handoff`/`statusline` & `CLAUDE.md`/`AGENTS.md` dedup), G9 `.d.ts` export coverage gate, and modular splitting of 4 oversized files.
+
 **0.6.0**: aligns `@resido/dsh` with official DSH plugin contracts (Ports & Adapters via `@resido/core/ports`, reactive `ctx.inject`, `ctx.systemPrompt.context`, `ctx.sessionProjections`, `ctx.storageDomain` `resido_runtime` table contract, `compactionScope` telemetry, and `verify:dsh` 10-group ASAR contract gate), adds the native **`@resido/claude`** Claude Code plugin with `verify:claude` and 5-level cross-host SQLite DB discovery, switches Phase 2 unified config writes to `settings.json` only with UI/CLI migration, accelerates recall 7–15× via FTS5 `CROSS JOIN` + active-overflow recall fix, upgrades `e2e_drift_eval` to 12–15 stages, and zeroes out all remaining 155 UI hardcoded CJK strings across 5 locales (`1,365` keys/locale).
 
 **0.5.1 is a documentation & metadata-only republish**: the npm package READMEs, 5-language DSH plugin card descriptions, demo covers/redacted stills, and package docs are aligned with 0.5.0; runtime code and behavior are unchanged.
 
 ## What it preserves (reproducible)
 
-| Metric | Resido 0.5.x | Common baselines |
+| Metric | Resido 0.7.0 | Common baselines |
 |---|---:|---|
 | Constraint survival (CSR) | **100.0%** | Official 50% wall `70.8%` · Fixed every 6 turns `83.3%` |
 | Cross-turn recall (Recall@4) | **100.0%** | Official 50% wall `20.0%` · Fixed every 6 turns `20.0%` |
+| LongMemEval `zero-meta` Clean Acc | **95.0%** | `oracle-meta` `100.0%` · Full context `75.0%` |
 | Stale-fact exposure (update Qs) | **0 / 15** | Full context `15 / 15` |
 
 > Measured on 8 zero-PII engineering traces and a 60-question LongMemEval-compatible suite (`--offline-oracle`). Both are deterministic offline replays requiring no API key—run `npm run bench:public` and `npm run bench:longmem` (~2 s) to reproduce. Full ablations, KV-billing comparisons, and private-trace history live in [docs/benchmarks.md](./docs/benchmarks.md).

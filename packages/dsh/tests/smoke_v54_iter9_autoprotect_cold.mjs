@@ -49,6 +49,7 @@ console.log("\n[1] Schema v6 自动保护与跨轮自动晋升 scope=project");
   ok(looksLikeHardConstraint("今天天气不错") === false, "普通陈述不误判为硬约束");
 
   const sid = "session-iter9-auto";
+  const projKey = "/tmp/iter9-proj";
   // 第 1 次蒸馏：1 条硬约束 + 1 条普通决策 + 1 条硬约束决策 + 1 条临时进度
   store.applyDistilledSlots(sid, {
     constraints: ["严禁直接修改用户原始会话日志文件"],
@@ -57,8 +58,8 @@ console.log("\n[1] Schema v6 自动保护与跨轮自动晋升 scope=project");
       "架构决策：严禁在生产主线程调用同步 IO",
     ],
     progress: ["完成第一阶段验证"],
-  });
-  let mems = store.listMemories({ sessionId: sid, status: "active", includeShared: true });
+  }, { projectKey: projKey });
+  let mems = store.listMemories({ sessionId: sid, projectKey: projKey, status: "active", includeShared: true });
   const c1 = mems.find((m) => m.slot === "constraint");
   const d1 = mems.find((m) => m.slot === "decision" && m.content.includes("WAL 模式"));
   const dh1 = mems.find((m) => m.slot === "decision" && m.content.includes("同步 IO"));
@@ -79,8 +80,8 @@ console.log("\n[1] Schema v6 自动保护与跨轮自动晋升 scope=project");
       "架构决策：严禁在生产主线程调用同步 IO",
     ],
     progress: ["完成第二阶段测试"],
-  });
-  mems = store.listMemories({ sessionId: sid, status: "active", includeShared: true });
+  }, { projectKey: projKey });
+  mems = store.listMemories({ sessionId: sid, projectKey: projKey, status: "active", includeShared: true });
   const c2 = mems.find((m) => m.slot === "constraint");
   const d2 = mems.find((m) => m.slot === "decision" && m.content.includes("WAL 模式"));
   const dh2 = mems.find((m) => m.slot === "decision" && m.content.includes("同步 IO"));
@@ -91,7 +92,7 @@ console.log("\n[1] Schema v6 自动保护与跨轮自动晋升 scope=project");
   ok(dh2 && dh2.survivalCount === 2 && dh2.autoProtected === true,
     `第 2 轮（W7-01）：含硬约束语义的决策正常晋升 autoProtected=true`);
 
-  // 第 3 次蒸馏：硬约束跨 3 轮存活 → 自动晋升 scope='project' 跨会话共享
+  // 第 3 次蒸馏（同一单会话）：选项 A 止血——单会话内即使存活 3 轮也不得自动晋升 scope='project'
   const res3 = store.applyDistilledSlots(sid, {
     constraints: ["严禁直接修改用户原始会话日志文件"],
     decisions: [
@@ -99,24 +100,37 @@ console.log("\n[1] Schema v6 自动保护与跨轮自动晋升 scope=project");
       "架构决策：严禁在生产主线程调用同步 IO",
     ],
     progress: ["进入第三阶段"],
-  });
-  mems = store.listMemories({ sessionId: sid, status: "active", includeShared: true });
+  }, { projectKey: projKey });
+  mems = store.listMemories({ sessionId: sid, projectKey: projKey, status: "active", includeShared: true });
   const c3 = mems.find((m) => m.slot === "constraint");
-  ok(c3 && c3.survivalCount === 3 && c3.scope === "project" && c3.autoProtected === true,
-    `第 3 轮：硬约束跨 3 轮存活自动晋升 scope='project' (survival=${c3 && c3.survivalCount}, scope=${c3 && c3.scope})`);
-  ok(Array.isArray(res3.diff && res3.diff.promoted) && res3.diff.promoted.length === 1,
-    `diff.promoted 精确记录自动晋升事件（count=${res3.diff && res3.diff.promoted && res3.diff.promoted.length}）`);
+  ok(c3 && c3.survivalCount === 3 && c3.scope === "session" && c3.autoProtected === true,
+    `第 3 轮（选项 A）：单会话硬约束保持 scope='session' 不擅自污染项目域 (survival=${c3 && c3.survivalCount}, scope=${c3 && c3.scope})`);
+  ok(Array.isArray(res3.diff && res3.diff.promoted) && res3.diff.promoted.length === 0,
+    `第 3 轮（选项 A）：单会话 diff.promoted 为空（count=${res3.diff && res3.diff.promoted && res3.diff.promoted.length}）`);
 
-  // 第 4 次蒸馏（换到全新会话 sid2）：因为 c3 已在 project 域，蒸馏到相同约束不应在 sid2 重复建条！
+  // 第 4 次蒸馏（同项目第 2 个独立兄弟会话 sid2）：跨 ≥2 独立会话共现后正常自动晋升 scope='project'
   const sid2 = "session-iter9-sibling";
-  store.applyDistilledSlots(sid2, {
+  const res4 = store.applyDistilledSlots(sid2, {
     constraints: ["严禁直接修改用户原始会话日志文件"],
     progress: ["兄弟会话启动"],
-  });
-  const sid2Constraints = store.listMemories({ sessionId: sid2, status: "active", includeShared: true })
+  }, { projectKey: projKey });
+  ok(Array.isArray(res4.diff && res4.diff.promoted) && res4.diff.promoted.length === 1,
+    `跨会话共现：兄弟会话 diff.promoted 精确记录自动晋升事件（count=${res4.diff && res4.diff.promoted && res4.diff.promoted.length}）`);
+  const sid2Constraints = store.listMemories({ sessionId: sid2, projectKey: projKey, status: "active", includeShared: true })
     .filter((m) => m.slot === "constraint");
   ok(sid2Constraints.length === 1 && sid2Constraints[0].scope === "project",
-    `兄弟会话自动共享已晋升的 project 约束且零重复插入（count=${sid2Constraints.length}）`);
+    `兄弟会话跨会话共现自动晋升 scope='project'（count=${sid2Constraints.length}, scope=${sid2Constraints[0] && sid2Constraints[0].scope}）`);
+
+  // 第 5 次蒸馏（同项目第 3 个独立兄弟会话 sid3）：已晋升为 project 域后零重复插入
+  const sid3 = "session-iter9-sibling-3";
+  store.applyDistilledSlots(sid3, {
+    constraints: ["严禁直接修改用户原始会话日志文件"],
+    progress: ["第三会话启动"],
+  }, { projectKey: projKey });
+  const sid3Constraints = store.listMemories({ sessionId: sid3, projectKey: projKey, status: "active", includeShared: true })
+    .filter((m) => m.slot === "constraint");
+  ok(sid3Constraints.length === 1 && sid3Constraints[0].scope === "project",
+    `第三会话自动共享已晋升的 project 约束且零重复插入（count=${sid3Constraints.length}）`);
 }
 
 // =========================================================================

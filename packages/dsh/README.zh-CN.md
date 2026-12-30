@@ -1,7 +1,7 @@
 # `@resido/dsh`
 
-> **Resido 0.6.0 的 DeepSeek Harness（DSH）插件 —— 让你的 AI 在长任务里保持专注，附四视图 5 语言工作台。**<br>
-> 纯 **Node.js ≥ 24** + 内置 **`node:sqlite`**（`Schema v12`，`WAL + FTS5`）· **零 Python 子进程、零外部 npm 运行时依赖**。<br>
+> **Resido 0.7.0 的 DeepSeek Harness（DSH）插件 —— 让你的 AI 在长任务里保持专注，附四视图 5 语言工作台。**<br>
+> 纯 **Node.js ≥ 24** + 内置 **`node:sqlite`**（`Schema v13`，`WAL + FTS5`）· **零 Python 子进程、零外部 npm 运行时依赖**。<br>
 > [English README](./README.md) · [30 秒演示](https://github.com/ziyingzhishang/resido/blob/main/docs/demo-0.5.1.zh-CN.md) · [DSH 完整指南](https://github.com/ziyingzhishang/resido/blob/main/docs/dsh-guide.zh-CN.md) · [项目主页](https://github.com/ziyingzhishang/resido/blob/main/README.zh-CN.md) · [Core (`@resido/core`)](https://www.npmjs.com/package/@resido/core) · [MCP (`@resido/mcp`)](https://www.npmjs.com/package/@resido/mcp) · [Claude Code (`@resido/claude`)](https://www.npmjs.com/package/@resido/claude)
 
 ---
@@ -78,7 +78,7 @@ dsh plugin --profile desktop update @resido/dsh@latest
 
 ## 迭代路线图
 
-- **跨模型 KV-ROI 自动标定**：基于 Schema v12 实测 `usage` 数据，按不同模型厂商的 Prompt Cache 策略自动微调单轮分段换页冷却与阈值。
+- **跨模型 KV-ROI 自动标定**：基于 Schema v13 实测 `usage` 与 Provider KV 画像（`@resido/core/kv-profile`），按不同模型厂商的 Prompt Cache 策略自动微调单轮分段换页冷却与阈值。
 - **跨端工作集一键交接导出**：将当前会话的宪法约束与活跃工作集一键导出至 `@resido/mcp` 或 Markdown 交接简报。
 - **快捷键与无障碍增强**：为 4 视图工作台补齐键盘快捷操作与自动化可访问性检查。
 - **解耦宿主适配层**：抽象 DSH 专属 Cordis 绑定，方便社区扩展至更多桌面 Agent 宿主。

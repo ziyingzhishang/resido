@@ -202,6 +202,50 @@ export function createStoreMaintenance({ db, dbPath, inTx, retentionConfig, isCl
     return { deletedGate, deletedLegacyTimeout, deletedSkippedCk, totalDeleted: deletedGate + deletedSkippedCk };
   }
 
+  /** W14-02: Reclaim stale/orphaned `memory_entities` rows while keeping 100% of active & recent un-expired rows. */
+  function pruneArchivedEntities(opts = {}) {
+    const now = Number(opts && opts.now) || Date.now();
+    const maxDays = Math.max(1, Number(opts && opts.maxArchivedAgeDays) || 14);
+    const cutoff = now - maxDays * 24 * 3600 * 1000;
+    const runBody = () => {
+      const rOrphan = db.prepare(
+        "DELETE FROM memory_entities WHERE memory_id NOT IN (SELECT id FROM memories WHERE status != 'deleted')"
+      ).run();
+      const rExpired = db.prepare(
+        `DELETE FROM memory_entities WHERE memory_id IN (
+           SELECT id FROM memories WHERE status = 'archived' AND valid_to IS NOT NULL AND TRIM(valid_to) != ''
+         )`
+      ).run();
+      const rOldArch = db.prepare(
+        `DELETE FROM memory_entities WHERE memory_id IN (
+           SELECT id FROM memories WHERE status = 'archived' AND updated_at < ?
+         )`
+      ).run(cutoff);
+      return (Number(rOrphan && rOrphan.changes) || 0)
+        + (Number(rExpired && rExpired.changes) || 0)
+        + (Number(rOldArch && rOldArch.changes) || 0);
+    };
+    let deletedEntities = 0;
+    try {
+      deletedEntities = opts && opts.inExistingTx ? runBody() : inTx(runBody);
+    } catch (_err) {
+      void _err;
+      return { deletedEntities: 0, activeEntities: 0, archivedEntities: 0 };
+    }
+    let activeEntities = 0;
+    let archivedEntities = 0;
+    try {
+      activeEntities = Number(db.prepare(
+        "SELECT COUNT(*) AS n FROM memory_entities me JOIN memories m ON m.id = me.memory_id WHERE m.status = 'active'"
+      ).get()?.n || 0);
+      archivedEntities = Number(db.prepare(
+        "SELECT COUNT(*) AS n FROM memory_entities me JOIN memories m ON m.id = me.memory_id WHERE m.status = 'archived'"
+      ).get()?.n || 0);
+    } catch (_err) { void _err; }
+    if (deletedEntities > 0 && !opts.inExistingTx && typeof onMutate === "function") onMutate();
+    return { deletedEntities, activeEntities, archivedEntities };
+  }
+
   /** 四层有界滚动保留清理（防止 SQLite 单调递增无控制增长；100% 豁免 user_locked=1 人工锁定记忆）。 */
   function pruneRetention(opts = {}) {
     const cfg = { ...DEFAULT_RETENTION_CONFIG, ...(opts && typeof opts === "object" ? opts : {}) };
@@ -237,6 +281,7 @@ export function createStoreMaintenance({ db, dbPath, inTx, retentionConfig, isCl
       archivedStaleSessionMemories: 0,
       archivedOverflowProjectMemories: 0,
       deletedMemories: 0,
+      deletedArchivedEntities: 0,
       deletedCurationLog: 0,
       incrementalVacuumRan: false,
     };
@@ -324,7 +369,7 @@ export function createStoreMaintenance({ db, dbPath, inTx, retentionConfig, isCl
            SELECT id FROM (
              SELECT id, ROW_NUMBER() OVER (
                PARTITION BY COALESCE(project_key, '')
-               ORDER BY survival_count DESC, recall_cites DESC, updated_at DESC, id DESC
+               ORDER BY recall_cites DESC, updated_at DESC, survival_count DESC, id DESC
              ) AS rn
              FROM memories
              WHERE scope = 'project' AND status = 'active' AND user_locked = 0
@@ -346,6 +391,14 @@ export function createStoreMaintenance({ db, dbPath, inTx, retentionConfig, isCl
         `DELETE FROM session_snapshots WHERE sampled_at < ?
          AND session_id NOT IN (SELECT session_id FROM session_snapshots ORDER BY sampled_at DESC LIMIT 500)`
       ).run(cutoff30d);
+
+      // 7b) W14-02: 清理失效/超龄归档记忆关联的 memory_entities 索引行（100% 保留活跃记忆实体）
+      const entRes = pruneArchivedEntities({
+        now,
+        maxArchivedAgeDays: Number(cfg.entityArchivedMaxAgeDays) || 14,
+        inExistingTx: true,
+      });
+      summary.deletedArchivedEntities = entRes.deletedEntities;
     });
 
     // 8) 非阻塞增量物理页回收（仅在 auto_vacuum = INCREMENTAL (2) 时生效，零卡顿）
@@ -393,6 +446,7 @@ export function createStoreMaintenance({ db, dbPath, inTx, retentionConfig, isCl
     previewMaintenance,
     pruneNoiseLogs,
     pruneRetention,
+    pruneArchivedEntities,
     compactDatabase,
   };
 }

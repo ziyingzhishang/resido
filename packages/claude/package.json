@@ -1,6 +1,6 @@
 {
   "name": "@resido/claude",
-  "version": "0.6.0",
+  "version": "0.7.0",
   "description": "Resido attention-budget context governance plugin for Claude Code: SessionStart restore, UserPromptSubmit FTS5 recall, transcript-aware PreCompact guardrails, and subagent workset sync.",
   "type": "module",
   "license": "MIT",

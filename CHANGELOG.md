@@ -8,6 +8,57 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ---
 
+## [0.7.0] - 2026-12-29
+
+Delivers Waves 11–14: SQLite Schema v13 entity graph & bi-temporal recall, optional zero-dep HTTP `EmbeddingPort` + RRF hybrid recall, provider-aware KV Cache + change-point gating with `kvDeferred` telemetry, default `toolProfile: "core"`, preset-first scrollable Settings UI, cross-host `@resido/mcp` / `@resido/claude` parity, G9 `.d.ts` coverage gate, modular splitting of 4 oversized files, memory hygiene governance & entity GC, and sub-turn rolling pre-distill refresh.
+
+### Added
+- **Schema v13 Entity Graph, Bi-Temporal Recall & Echo Quarantine (`@resido/core/memory-graph`, `@resido/core/plan-parser`)**:
+  - Idempotent Schema v13 migration adding `event_time`, `valid_from`, `valid_to`, and `fact_key` to `memories`, plus the `memory_entities` co-occurrence index with automatic backfill on existing DBs.
+  - Added `quarantineSupersededEchoes()`, `queryEntityGraphRecall()`, `queryBiTemporalRecall()`, `normalizeFactKey()`, and plain-text execution-plan parsing wired into `execution.js` — lifting `LongMemEval --zero-meta` Clean Accuracy from **`55.0%` → `95.0%`** (`Stale = 0/15`; `oracle-meta = 100.0%`).
+  - Wired optional `fact_key` and `event_time` through Delta v2 distillation (`llm_distill.js`) and `applyDistilledSlots()` (`store_memories.js`), automatically closing `valid_to`, indexing entities, and quarantining stale echoes on `replace` and matching-`fact_key` `add` while keeping `retainMem` metadata intact.
+- **Zero-Dependency Optional HTTP `EmbeddingPort` & Lazy Vector Cache (`@resido/core/embedding-http`)**:
+  - Added OpenAI-compatible `/v1/embeddings` adapter using Node 24 built-in `fetch` + bounded timeout (`2500ms`), default `enabled: false`, strictly fail-soft, stripping raw `apiKey` from `settings.json`, and lazily creating `memory_embeddings` only on first enabled call (no Schema v14 bump).
+  - Wired optional async RRF hybrid recall (`evaluatePushRecallAsync`) into `@resido/dsh/lib/recall.js` (zero-overhead synchronous fast path when disabled).
+- **Provider-Aware KV Profiles, Change-Point Gate & `kvDeferred` Telemetry (`@resido/core/kv-profile`)**:
+  - Added provider KV pricing/gating profiles (`anthropic`, `deepseek`, `openai`, `default`), O(N) sliding-window task change-point detector, and periodic thrashing detector paired with `shouldDeferForProviderKv()` and `shouldDeferWarmImageOffload()`.
+  - Propagated real session `model` into all 6 DSH `evaluateSnrTrigger`/`evaluateSubTurnTrigger` call sites and surfaced `kvProfile`, `changePointScore`, and `thrashingDetected` in `distill_status.json`, `/api/resido/v2/sessions/:id`, and `/resido why`.
+  - Added lazy `kv_defer_events` storage (`recordKvDeferral`, `getKvDeferSummary`) with 60s-throttled DSH recording (`pruner`, `image-offload`, `snr`, `sub-turn`) and Cockpit Layer 3.1 `KV guard` footer display across all 5 locales (`1,378` keys/locale).
+- **Native UX & Cross-Host Parity (`@resido/dsh`, `@resido/mcp`, `@resido/claude`)**:
+  - Added `/resido pin [project] | forget | undo | why | handoff` in `@resido/dsh`.
+  - Added Schema v13 `event_time`/`fact_key` on `resido_remember`/`resido_evolve`, entity-graph & bi-temporal recall (`channel`) on `resido_recall`, and `schemaVersion: 13` + `memoryEntitiesCount` on `resido_status` in `@resido/mcp`.
+  - Added `pin | forget | handoff | statusline` CLI subcommands (cold-start read-only safe) and `CLAUDE.md`/`AGENTS.md` authority-rule deduplication on `PreCompact` in `@resido/claude`.
+- **G9 `.d.ts` Export Coverage Gate (`scripts/check-all.mjs`)**:
+  - Automated static verification ensuring every named export across all 20 `@resido/core` subpaths is declared in `packages/core/types/*.d.ts` (`0` missing exports).
+- **Memory Hygiene Governance & Entity GC (Wave 14)**:
+  - Added read-only `diagnoseMemoryHygiene()` (`dry-run` default) and explicit reversible `applyMemoryHygiene({ apply: true })` (`@resido/core/store`) strictly exempting `user_locked=1` rows; wired across `resido-mcp hygiene`, `resido-claude-hook hygiene` (cold-start zero-write safe), DSH `GET /api/resido/v2/hygiene` / `POST /api/resido/v2/actions { action: "run-hygiene" }`, and the Settings `MemoryHygieneBanner` across all 5 locales.
+  - Added `pruneArchivedEntities()` + active-only DF/IDF scoring in `memory_graph.js`, switched `projectActiveMaxPerKey` eviction to citation-first order (`recall_cites DESC, updated_at DESC, survival_count DESC`), and allowed Delta `retirements` to retire non-locked non-hard-constraint pseudo-constraints.
+
+### Changed
+- **Default DSH `toolProfile: "core"`**: Registers 3 essential tools (`resido_recall`, `resido_remember`, `resido_status`) by default to cut short-session schema token tax by >60% (`toolProfile: "full"` preserves all 7 tools).
+- **Preset-First Scrollable Settings UI**: Added `SettingsPresetHero` + collapsible `AdvancedSettingsDrawer` wrapped inside `.clst-scroll` (pinned top status bar and bottom save bar with smooth single vertical scrolling across light/dark themes).
+- **Modular Splitting of 4 Oversized Files (Wave 13)**:
+  - Split `03-utils.js` → `03-utils.js` (`541`) + `03b-canvas-stock.js` (`735`) + `03c-canvas-charts.js` (`546`).
+  - Split `04-cockpit.js` → `04-cockpit.js` (`702`) + `04a-cockpit-widgets.js` (`719`).
+  - Split `07-settings.js` → `06b-settings-controls.js` (`519`) + `07-settings.js` (`731`) + `07c-settings-panes.js` (`322`).
+  - Split `packages/mcp/lib/handlers.mjs` → `handlers.mjs` (`793`) + `schemas.mjs` (`286`).
+  - Tightened `.check-ratchet.json` `fileLineCeilings` from **15 → 11 files**; all 16 client modules rebuild cleanly via `build-client.mjs`.
+
+### Fixed
+- Fixed Settings modal missing vertical scrollbar when expanding Advanced Settings and undefined `--cl-bg2`/`--cl-ink1` CSS tokens in preset cards.
+- Cross-session constraint auto-promotion guard (eliminates single-session project pollution) & same-transaction `fact_key` echo dedup (`store_memories.js`).
+- Sub-turn rolling pre-distill refresh (refreshes stale low-coverage `<65%` cache to cut `low-coverage` sync stalls, with `subTurnPreStats.rollingRefreshes` telemetry) & `snr-degraded` pre-LLM race guard (skips stale surface/turn-progressed calls at `0ms` without blocking `gate-deferred` persistence).
+- Fixed `evaluateSnrTrigger`/`evaluateSubTurnTrigger` omitting `kvProfile`/`changePoint`/`thrashing` return metadata and reading `.provider` instead of `.id`.
+- Fixed encapsulated store access in `embedding_http.js` and `v07_helpers.mjs` (added `countMemoryEntities`, `getCachedEmbedding`, `putCachedEmbedding` to `@resido/core/store`), plus `asksHistorical` checking `intent.beforeDate > 0`.
+- Fixed `smoke_v86_wave11_v07.mjs` test fixture missing `gateStateFn: () => "on"` so the Anthropic warm high-write KV guard and `kvDeferred` recording are genuinely exercised.
+- **Wave 13.5 real-data hardening**:
+  - Unwrapped DSH object `payload.agent.model` in `resolveSessionModel` / `pruner.js` and sanitized `store.recordKvDeferral` to eliminate `"[object Object]"` breaking provider KV routing.
+  - Added deterministic `groundEventTime(raw, sourceText)` validation in `memory_graph.js` + `llm_distill.js` (and stopped defaulting `event_time` to `now` on replacements in `store_memories.js`) so hallucinated LLM dates never pollute bi-temporal indexes.
+  - Added `isRetirementTombstone()` and `isProgressOrFocusStatement()` guards in `store_conflict.js` + `store_memories.js` to block retired-constraint tombstones and reroute milestone receipts from Tier-0b `constraint` to `progress`.
+  - Added mega-hub document-frequency filtering & IDF scoring to `queryEntityGraphRecall`, and emitted `changePoint`/`thrashing` telemetry across all providers (not only `highWritePenalty`).
+
+---
+
 ## [0.6.0] - 2026-12-28
 
 Consolidates the previously unreleased `0.5.2` doc/asset polish and `0.5.3` alignment work (Waves 1–6 & Phase 0) with Waves 7–10.

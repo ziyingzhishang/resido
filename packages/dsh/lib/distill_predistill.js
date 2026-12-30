@@ -9,18 +9,38 @@ import { readRecentSettledTasks } from "./mustkeep.js";
 import { reduceExecutionState } from "./execution.js";
 import { readTriggerConfig, evaluateSnrTrigger, evaluateSubTurnTrigger, measureSpanSnr, computeWindowElasticScale } from "./snr.js";
 
-/** Resolve active model identifier from snapshot or live session header (never throws). */
-export function resolveSessionModel(session, snap = null) {
+/** Extract a clean model ID string from a string or DSH model descriptor object (never "[object Object]"). */
+function extractModelString(val) {
+  if (!val) return "";
+  if (typeof val === "string") {
+    const s = val.trim();
+    return (!s || s === "[object Object]") ? "" : s;
+  }
+  if (typeof val === "object") {
+    for (const k of ["id", "model", "modelId", "name"]) {
+      if (typeof val[k] === "string" && val[k].trim() && val[k].trim() !== "[object Object]") {
+        return val[k].trim();
+      }
+    }
+  }
+  return "";
+}
+
+/** Resolve active model identifier from agent, snapshot, or live session header (never throws). */
+export function resolveSessionModel(session, snap = null, agent = null) {
   try {
-    const direct = (snap && snap.model) || (snap && snap.pressure && snap.pressure.model);
-    if (typeof direct === "string" && direct.trim()) return direct.trim();
+    const fromAgent = extractModelString(agent && agent.model);
+    if (fromAgent) return fromAgent;
+    const direct = extractModelString(snap && snap.model) || extractModelString(snap && snap.pressure && snap.pressure.model);
+    if (direct) return direct;
     const rc = session && typeof session.requestContext === "function" ? session.requestContext() : null;
-    if (rc && typeof rc.model === "string" && rc.model.trim()) return rc.model.trim();
+    const fromRc = extractModelString(rc && rc.model);
+    if (fromRc) return fromRc;
     const hdr = session && typeof session.requestHeader === "function" ? session.requestHeader() : null;
-    const hModel = hdr && hdr.config && hdr.config.model;
-    if (typeof hModel === "string" && hModel.trim()) return hModel.trim();
-    const sModel = (session && session.header && session.header.model) || (session && session.model);
-    if (typeof sModel === "string" && sModel.trim()) return sModel.trim();
+    const fromHdr = extractModelString(hdr && hdr.config && hdr.config.model);
+    if (fromHdr) return fromHdr;
+    const fromSess = extractModelString(session && session.header && session.header.model) || extractModelString(session && session.model);
+    if (fromSess) return fromSess;
   } catch (_err) { void _err; }
   return undefined;
 }
@@ -335,10 +355,22 @@ const SUBTURN_COOLDOWN_TAIL_PREHEAT_SEC = 25;
         ? v2Store.getMemoryVersion(sid, { projectKey: preCwd })
         : null;
       const curCached = subTurnPreCache.get(sid);
+      let isRollingRefresh = false;
       if (curCached && curCached.startSeq === preShadow.startSeq
           && (preMemVersion == null || curCached.memVersion == null || curCached.memVersion === preMemVersion)
           && (Date.now() - curCached.createdAt) < SUBTURN_PRE_TTL_MS) {
-        return { started: false, reason: "already-cached" };
+        const cachedSeqRatio = (Number(curCached.seqCount) || 0) / Math.max(1, preShadow.shadowedSeqs.length);
+        const cachedNoiseRatio = (preMetrics.noiseTokens > 0 && Number(curCached.noiseTokens) > 0)
+          ? (Number(curCached.noiseTokens) / preMetrics.noiseTokens)
+          : 1;
+        const minAgeMs = opts.rollingRefreshMinAgeMs != null ? Number(opts.rollingRefreshMinAgeMs) : 15000;
+        const ageMs = Date.now() - (Number(curCached.createdAt) || 0);
+        if (cachedSeqRatio < 0.65 && cachedNoiseRatio < 0.65 && ageMs >= minAgeMs) {
+          isRollingRefresh = true;
+          if (typeof deps.onSubTurnRollingRefresh === "function") deps.onSubTurnRollingRefresh();
+        } else {
+          return { started: false, reason: "already-cached" };
+        }
       }
       const curInflight = subTurnPreInflight.get(sid);
       if (curInflight && curInflight.startSeq === preShadow.startSeq
@@ -385,6 +417,7 @@ const SUBTURN_COOLDOWN_TAIL_PREHEAT_SEC = 25;
                 session: sid,
                 kind: "sub-turn",
                 status: "ready",
+                ...(isRollingRefresh ? { rollingRefresh: true } : {}),
                 ms: dr.ms || 0,
                 span: [preShadow.startSeq, preShadow.endSeq],
               },
@@ -410,7 +443,7 @@ const SUBTURN_COOLDOWN_TAIL_PREHEAT_SEC = 25;
       });
       inflight.add(promise);
       promise.finally(() => inflight.delete(promise));
-      return { started: true, startSeq: preShadow.startSeq, endSeq: preShadow.endSeq, noiseTokens: preMetrics.noiseTokens, promise };
+      return { started: true, startSeq: preShadow.startSeq, endSeq: preShadow.endSeq, noiseTokens: preMetrics.noiseTokens, rollingRefresh: isRollingRefresh, promise };
     } catch {
       return { started: false, reason: "error" };
     }

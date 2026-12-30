@@ -30,6 +30,7 @@ import { isInternalSystemSession } from "./compact.js";
 import { KV_WARM_HIT_THRESHOLD, evaluateKvMutationRoi, estimateTokens } from "./tokens.js";
 import { resolveProviderKvProfile, shouldDeferWarmImageOffload } from "@resido/core/kv-profile";
 import { boundMap } from "@resido/core/config";
+import { resolveSessionModel } from "./distill_predistill.js";
 import { measureSpanSnr, measureSurfaceUsage, DEFAULT_CONTEXT_WINDOW } from "./snr.js";
 import { selectOffloadableToolImagesFromEvents } from "./media.js";
 import { createCompatPressureFn } from "./dsh_token_meter.js";
@@ -376,7 +377,7 @@ export function createIntraTurnPruner(opts) {
         return next();
       }
 
-      const liveModel = (payload && payload.agent && payload.agent.model) || (session && session.header && session.header.model) || null;
+      const liveModel = resolveSessionModel(session, null, payload && payload.agent) || null;
       const provKv = resolveProviderKvProfile(liveModel);
       let prunedThisStep = false;
       const skipWarmHighWritePrune = provKv.highWritePenalty && liveCacheHitRatio !== null && liveCacheHitRatio >= KV_WARM_HIT_THRESHOLD

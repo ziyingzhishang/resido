@@ -1,7 +1,7 @@
 # `@resido/core`
 
 > **Resido's host-agnostic context runtime: a deterministic working set and structured memory for long-running AI agents.**<br>
-> Pure **Node.js ≥ 24** + built-in **`node:sqlite`** (`Schema v12`, `WAL + FTS5`) · **Zero external runtime dependencies**.<br>
+> Pure **Node.js ≥ 24** + built-in **`node:sqlite`** (`Schema v13`, `WAL + FTS5`) · **Zero external runtime dependencies**.<br>
 > [Main Docs](https://github.com/ziyingzhishang/resido#readme) · [简体中文 README](./README.zh-CN.md) · [Architecture](https://github.com/ziyingzhishang/resido/blob/main/docs/architecture.md) · [MCP Server (`@resido/mcp`)](https://www.npmjs.com/package/@resido/mcp) · [DSH Plugin (`@resido/dsh`)](https://www.npmjs.com/package/@resido/dsh) · [Claude Code (`@resido/claude`)](https://www.npmjs.com/package/@resido/claude)
 
 ---
@@ -25,7 +25,11 @@ Every subsystem is exported both from `@resido/core` and as a focused subpath im
 | Subpath | Responsibility |
 |---|---|
 | `@resido/core/config` | Unified `settings.json` (`schemaVersion: 1`) registry, `SETTINGS_BOUNDS` SSOT (27 bounds), legacy flat-file bridge & migration (`detectLegacyConfigFiles`, `migrateLegacyConfigs`), and hot-path primitives (`statSig`, `atomicWriteFileSync`, `readCachedJson`, `boundMap`, `boundSet`). |
-| `@resido/core/store` | Single-file SQLite WAL + FTS5 engine (`Schema v12`): typed slots (`goal`, `constraint`, `decision`, `progress`, `open_issue`, `next_step`, `note`), `project_key` workspace isolation, Tier-0a (`user_locked`) & Tier-0b (`auto_protected`), Delta v2 `supersedes_id` lineage, logical rollback anchors (`pre_fold_seq`, `rollback_kind`), reversible pre-fold snapshots (`memories_snapshot_json`), secret redaction (`[REDACTED]`). |
+| `@resido/core/store` | Single-file SQLite WAL + FTS5 engine (`Schema v13`): typed slots (`goal`, `constraint`, `decision`, `progress`, `open_issue`, `next_step`, `note`), `project_key` workspace isolation, Tier-0a (`user_locked`) & Tier-0b (`auto_protected`), Delta v2 `supersedes_id` lineage, bi-temporal columns & `memory_entities`, logical rollback anchors (`pre_fold_seq`, `rollback_kind`), reversible pre-fold snapshots (`memories_snapshot_json`), secret redaction (`[REDACTED]`), and lazy `kv_defer_events` telemetry. |
+| `@resido/core/memory-graph` | Schema v13 entity co-occurrence graph, bi-temporal recall, `normalizeFactKey()`, `quarantineSupersededEchoes()`, and RRF fusion. |
+| `@resido/core/kv-profile` | Provider-aware KV Cache pricing profiles (`anthropic`, `deepseek`, `openai`, `default`), O(N) change-point & thrashing detectors, and paired deferral gating. |
+| `@resido/core/embedding-http` | Optional zero-dep OpenAI-compatible HTTP `EmbeddingPort` (default disabled, fail-soft, secret-stripped config, lazy SQLite `memory_embeddings` cache). |
+| `@resido/core/plan-parser` | Plain-text execution-plan parser feeding Tier 0.5 state reduction. |
 | `@resido/core/media` | Cross-LLM multimodal image normalizer supporting DSH (`attachment`), Anthropic (`source`), OpenAI (`image_url` / `input_image`), and MCP (`mimeType`/`data`) blocks with `offloaded` idempotency, 512×512 tile vision-token estimation, provenance placeholders, and batched tool-screenshot offload selection. |
 | `@resido/core/execution` | Tier 0.5 execution-control state reducer & bounded renderer (`≤600 tok`): recognizes structured planning tools (`todo_write`, `TodoWrite`, `update_plan`, `update_steps`, `task_write`) with conservative checklist fallback, transitive multi-fold continuity, and 1-cycle auto-retirement after completion. |
 | `@resido/core/snr` | Zero-LLM (`<1 ms`) Foldable-Span SNR probe (including `mediaNoiseTokens` & `maxShadowImages=4` cap) and 3-arm cold-start trigger (`snr-degraded`, `snr-coldstart`, `capacity-ceiling`) with 3 cold-start regimes. |

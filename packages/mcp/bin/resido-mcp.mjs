@@ -27,7 +27,7 @@ const [
   { createResidoMcpServer, SERVER_INFO },
   { DEFAULT_DB_PATH },
   { runUserPromptHook, runPreCompactHook, runInitCommand },
-  { collectInspectSnapshot, formatInspectTerminal, startInspectWebServer, runMigrateConfigCommand },
+  { collectInspectSnapshot, formatInspectTerminal, startInspectWebServer, runMigrateConfigCommand, runHygieneCommand },
 ] = await Promise.all([
   import("../lib/server.mjs"),
   import("../lib/handlers.mjs"),
@@ -143,7 +143,8 @@ function formatHelp() {
     `  resido-mcp hook pre-compact [options]                 Claude Code PreCompact Tier 0/0.5 guardrail hook (fail-soft)\n` +
     `  resido-mcp init --client <claude-code|cursor> [opts]  Preview (--dry-run, default) or --apply client hook/rule setup\n` +
     `  resido-mcp inspect [options]                          Inspect local SQLite DB (CLI summary, --json, or --web on 127.0.0.1)\n` +
-    `  resido-mcp migrate-config [options]                   Migrate legacy flat policy files to settings.json (--dry-run default)\n\n` +
+    `  resido-mcp migrate-config [options]                   Migrate legacy flat policy files to settings.json (--dry-run default)\n` +
+    `  resido-mcp hygiene [options]                          Diagnose/clean polluted memories (--dry-run default, --apply to fix)\n\n` +
     `Options:\n` +
     `  --db <path>       SQLite database path (default: $RESIDO_DB or ${DEFAULT_DB_PATH})\n` +
     `  --project <dir>   Project workspace key for strict isolation (default: $RESIDO_PROJECT or cwd)\n` +
@@ -152,7 +153,7 @@ function formatHelp() {
     `  --client <name>   Client target for init: claude-code | cursor\n` +
     `  --cwd <dir>       Target workspace directory for init (default: current directory)\n` +
     `  --dry-run         Preview init output without writing files (default)\n` +
-    `  --apply           Atomically merge/write client config during init or migrate-config\n` +
+    `  --apply           Atomically merge/write client config during init, migrate-config, or hygiene\n` +
     `  --web             Launch read-only local browser viewer (127.0.0.1 only) for inspect\n` +
     `  --port <n>        Local port for inspect --web (default: 0 = auto-assign)\n` +
     `  --json            Emit structured JSON result for init / inspect / migrate-config\n` +
@@ -283,6 +284,37 @@ if (opts.version) {
     }
   } catch (err) {
     writeAndExit(process.stderr, `[resido-mcp migrate-config] ${String((err && err.message) || err)}\n`, 1);
+  }
+} else if (cmd === "hygiene") {
+  // ── Subcommand: hygiene [--db <path>] [--project <dir>] [--dry-run|--apply] [--json] ──
+  try {
+    const res = runHygieneCommand({
+      dbPath: opts.dbPath,
+      projectKey: opts.projectKey,
+      apply: Boolean(opts.apply),
+    });
+    if (opts.json) {
+      writeAndExit(process.stdout, JSON.stringify(res, null, 2) + "\n", res.ok ? 0 : 1);
+    } else if (!res.exists) {
+      writeAndExit(process.stdout, `[resido-mcp hygiene] ${res.message}\n`, 0);
+    } else if (!res.applied) {
+      const bc = res.byCategory || {};
+      const lines = [
+        `[resido-mcp hygiene] Dry-run (${res.dbPath}): ${res.totalIssues} issue(s)`,
+        `  tombstone=${bc.tombstone || 0} | progress-in-constraint=${bc.progressInConstraint || 0} | single-session-directive=${bc.singleSessionDirective || 0} | ungrounded-event-time=${bc.ungroundedEventTime || 0} | orphan-project=${bc.orphanProjectScope || 0}`,
+      ];
+      for (const f of (res.findings || []).slice(0, 20)) {
+        lines.push(`  - [${f.category} -> ${f.recommendedAction}] (${f.id}) ${f.contentPreview}`);
+      }
+      if (res.totalIssues > 0) lines.push("  Pass --apply to remediate (user_locked=1 rows are 100% exempt and reversible via undo).");
+      writeAndExit(process.stdout, lines.join("\n") + "\n", 0);
+    } else {
+      const rem = (res.remaining && res.remaining.totalIssues) || 0;
+      const msg = `[resido-mcp hygiene] Applied (${res.dbPath}): remediated=${res.appliedCount}, remaining=${rem}\n`;
+      writeAndExit(process.stdout, msg, 0);
+    }
+  } catch (err) {
+    writeAndExit(process.stderr, `[resido-mcp hygiene] ${String((err && err.message) || err)}\n`, 1);
   }
 } else if (cmd) {
   writeAndExit(

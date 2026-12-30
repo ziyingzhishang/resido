@@ -9,7 +9,7 @@ import fs from "node:fs";
 import { dispatchClaudeHook } from "../src/hooks.js";
 
 const MAX_STDIN_BYTES = 2 * 1024 * 1024;
-const TEXT_SUBCOMMANDS = new Set(["status", "pin", "lock", "forget", "handoff", "statusline"]);
+const TEXT_SUBCOMMANDS = new Set(["status", "pin", "lock", "forget", "handoff", "statusline", "hygiene"]);
 
 function parseArgs(argv) {
   const subcommand = String(argv[0] || "status").trim();
@@ -20,6 +20,9 @@ function parseArgs(argv) {
     else if (a === "--cwd" && argv[i + 1]) { opts.projectKey = argv[++i]; }
     else if (a === "--session" && argv[i + 1]) { opts.sessionId = argv[++i]; }
     else if (a === "--project") { opts.projectScope = true; }
+    else if (a === "--apply") { opts.apply = true; }
+    else if (a === "--dry-run") { opts.apply = false; }
+    else if (a === "--json") { opts.json = true; }
     else { opts.args.push(a); }
   }
   return { subcommand, opts };

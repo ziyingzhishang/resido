@@ -20,3 +20,8 @@ export function effectiveV2Switch(...args: any[]): any;
 export function isEphemeralTurnDirective(...args: any[]): any;
 export function memorySimilarity(...args: any[]): any;
 export function normalizeTags(...args: any[]): any;
+
+// Wave 14 hygiene declarations
+export function isSingleSessionTaskDirective(text: string): boolean;
+export function diagnoseMemoryHygiene(...args: any[]): any;
+export function applyMemoryHygiene(...args: any[]): any;

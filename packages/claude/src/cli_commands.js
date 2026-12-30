@@ -146,9 +146,61 @@ export function handleClaudeStatusline(opts, deps) {
   }
 }
 
+/** `hygiene [--dry-run|--apply] [--json]` — Read-only by default; strictly exempts user_locked=1. */
+export function handleClaudeHygiene(opts, deps) {
+  const { resolveContextMeta, openReadOnlyIfExists, openReadWrite } = deps;
+  const { dbPath, projectKey } = resolveContextMeta(opts, {});
+  const wantApply = Boolean(opts && opts.apply === true);
+  const wantJson = Boolean(opts && opts.json === true);
+  const ro = openReadOnlyIfExists(dbPath);
+  if (!ro) {
+    const res = {
+      ok: true,
+      dbExists: false,
+      dryRun: !wantApply,
+      applied: false,
+      totalIssues: 0,
+      byCategory: { tombstone: 0, progressInConstraint: 0, singleSessionDirective: 0, ungroundedEventTime: 0, orphanProjectScope: 0 },
+      findings: [],
+    };
+    return {
+      ...res,
+      text: wantJson ? JSON.stringify(res) : `No Resido database found at ${dbPath}`,
+    };
+  }
+  if (!wantApply) {
+    try {
+      const diag = ro.diagnoseMemoryHygiene({ projectKey, limit: 100 });
+      const res = { ...diag, dbExists: true, applied: false, dbPath };
+      const bc = res.byCategory || {};
+      const lines = [
+        `Resido hygiene dry-run: ${res.totalIssues} issue(s) (tombstone=${bc.tombstone || 0}, progress=${bc.progressInConstraint || 0}, directive=${bc.singleSessionDirective || 0}, event_time=${bc.ungroundedEventTime || 0}, orphan=${bc.orphanProjectScope || 0})`,
+        ...((res.findings || []).slice(0, 10).map((f) => `- [${f.category} -> ${f.recommendedAction}] (${f.id}) ${f.contentPreview}`)),
+      ];
+      return { ...res, text: wantJson ? JSON.stringify(res) : lines.join("\n") };
+    } finally {
+      try { ro.close(); } catch (_err) { void _err; }
+    }
+  }
+  try { ro.close(); } catch (_err) { void _err; }
+  const rw = openReadWrite(dbPath);
+  try {
+    const applied = rw.applyMemoryHygiene({ projectKey, apply: true, limit: 500 });
+    const res = { ...applied, dbExists: true, dbPath };
+    const rem = (res.remaining && res.remaining.totalIssues) || 0;
+    return {
+      ...res,
+      text: wantJson ? JSON.stringify(res) : `Resido hygiene applied: remediated=${res.appliedCount}, remaining=${rem}`,
+    };
+  } finally {
+    try { rw.close(); } catch (_err) { void _err; }
+  }
+}
+
 export default {
   handleClaudePin,
   handleClaudeForget,
   handleClaudeHandoff,
   handleClaudeStatusline,
+  handleClaudeHygiene,
 };

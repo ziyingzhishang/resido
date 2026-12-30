@@ -8,6 +8,57 @@
 
 ---
 
+## [0.7.0] - 2026-12-29
+
+收口 Wave 11~14 全部迭代：SQLite Schema v13 实体图谱与双时态召回、零依赖可选 HTTP `EmbeddingPort` + RRF 混合召回、Provider 感知 KV 画像与切换点门控 + `kvDeferred` 遥测、默认 `toolProfile: "core"`、预设优先可滚动设置页、跨宿主 `@resido/mcp` / `@resido/claude` 齐平、G9 `.d.ts` 覆盖率门禁、4 个存量超大文件无损拆分、记忆卫生治理与实体索引 GC，以及 `sub-turn` 滚动预蒸馏刷新。
+
+### 新增（Added）
+- **Schema v13 实体图谱、双时态召回与回声隔离（`@resido/core/memory-graph`、`@resido/core/plan-parser`）**：
+  - 幂等 Schema v13 迁移：为 `memories` 增加 `event_time`、`valid_from`、`valid_to`、`fact_key`，新增 `memory_entities` 共现图谱表并自动回填存量数据。
+  - 新增 `quarantineSupersededEchoes()`、`queryEntityGraphRecall()`、`queryBiTemporalRecall()`、`normalizeFactKey()` 与纯文本执行计划解析器 —— 将 **`LongMemEval --zero-meta`** Clean Accuracy 从 **`55.0%` 提升至 `95.0%`**（`Stale = 0/15`；`oracle-meta = 100.0%`）。
+  - Delta v2 蒸馏（`llm_distill.js`）与 `applyDistilledSlots()`（`store_memories.js`）打通可选 `fact_key` / `event_time`，在 `replace` 与同 `fact_key` `add` 时自动封口 `valid_to`、建立实体索引并隔离旧值回声（`retainMem` 同步无损保留既有元信息）。
+- **零依赖可选 HTTP `EmbeddingPort` 与惰性向量缓存（`@resido/core/embedding-http`）**：
+  - 新增 OpenAI 兼容 `/v1/embeddings` 适配器（Node 24 内置 `fetch`、默认关闭、超时 `2500ms` 严格 fail-soft、写配置自动剥离 `apiKey`），仅在首次启用时惰性建表 `memory_embeddings`（不升 Schema v14）。
+  - `@resido/dsh/lib/recall.js` 接入可选异步 RRF 混合召回（`evaluatePushRecallAsync`），未启用时保持同步快路径零额外开销。
+- **Provider 感知 KV 画像、切换点门控与 `kvDeferred` 遥测（`@resido/core/kv-profile`）**：
+  - 新增 `anthropic` / `deepseek` / `openai` / `default` KV 计费画像、O(N) 滑动窗口任务切换点检测与周期震荡检测，成对驱动 `shouldDeferForProviderKv()` 与 `shouldDeferWarmImageOffload()`。
+  - DSH 全部 6 处 `evaluateSnrTrigger`/`evaluateSubTurnTrigger` 调用点透传真实 `model`，在 `distill_status.json`、`/api/resido/v2/sessions/:id` 与 `/resido why` 中如实展示 `kvProfile`、`changePointScore` 与 `thrashingDetected`。
+  - 新增惰性 `kv_defer_events` 表（`recordKvDeferral`、`getKvDeferSummary`）与 60s 节流上报（`pruner`、`image-offload`、`snr`、`sub-turn`），在驾驶舱 3.1 卡片页脚展示 `KV护栏` 真实次数并同步 5 套语言包（每语种 `1,378` 键）。
+- **原生交互与跨宿主齐平（`@resido/dsh`、`@resido/mcp`、`@resido/claude`）**：
+  - `@resido/dsh` 新增 `/resido pin [project] | forget | undo | why | handoff` 命令。
+  - `@resido/mcp`：`resido_remember`/`resido_evolve` 支持 `event_time`/`fact_key`，`resido_recall` 接入双时态与 1-hop 实体图谱并附带 `channel`，`resido_status` 修正为 `Schema v13` 并返回 `memoryEntitiesCount`。
+  - `@resido/claude`：新增 `pin | forget | handoff | statusline` 子命令（保持冷启动只读零写入），`PreCompact` 新增 `CLAUDE.md`/`AGENTS.md` 权威规则去重。
+- **G9 `.d.ts` 导出覆盖率门禁（`scripts/check-all.mjs`）**：
+  - 自动校验 `@resido/core` 全部 20 个子路径的具名导出是否完整声明于 `packages/core/types/*.d.ts`（零遗漏）。
+- **记忆卫生治理与实体索引 GC（Wave 14）**：
+  - 新增纯只读 `diagnoseMemoryHygiene()`（默认 `dry-run`）与显式可撤销 `applyMemoryHygiene({ apply: true })`（`@resido/core/store`），100% 豁免 `user_locked=1`；全链路接入 `resido-mcp hygiene`、`resido-claude-hook hygiene`（冷启动只读零建库）、DSH `GET /api/resido/v2/hygiene` / `POST /api/resido/v2/actions { action: "run-hygiene" }` 及设置页 `MemoryHygieneBanner`（5 套语言包同步）。
+  - 新增 `pruneArchivedEntities()` 与严格活跃口径 DF/IDF（`memory_graph.js`），将 `projectActiveMaxPerKey` 淘汰排序改为引用优先（`recall_cites DESC, updated_at DESC, survival_count DESC`），并允许 Delta `retirements` 退役非锁定、非硬约束的历史伪约束。
+
+### 变更（Changed）
+- **DSH 默认 `toolProfile: "core"`**：默认仅注册 3 个高频工具（`resido_recall`、`resido_remember`、`resido_status`），显著降低短会话 Schema Token 税（`toolProfile: "full"` 保留全部 7 工具）。
+- **预设优先可滚动设置页**：上线 `SettingsPresetHero` 与默认折叠的 `AdvancedSettingsDrawer`，外层 `.clst-scroll` 统一垂直滚动并固定顶部状态条与底部保存栏。
+- **4 个存量超大文件无损拆分（Wave 13）**：
+  - `03-utils.js` → `03-utils.js`（`541`）+ `03b-canvas-stock.js`（`735`）+ `03c-canvas-charts.js`（`546`）。
+  - `04-cockpit.js` → `04-cockpit.js`（`702`）+ `04a-cockpit-widgets.js`（`719`）。
+  - `07-settings.js` → `06b-settings-controls.js`（`519`）+ `07-settings.js`（`731`）+ `07c-settings-panes.js`（`322`）。
+  - `packages/mcp/lib/handlers.mjs` → `handlers.mjs`（`793`）+ `schemas.mjs`（`286`）。
+  - `.check-ratchet.json` `fileLineCeilings` 由 **15 个收紧至 11 个**；前端 16 模块由 `build-client.mjs` 自动组装。
+
+### 修复（Fixed）
+- 修复设置页展开「高级参数」时缺少垂直滚动条的问题，并修正预设卡与折叠按钮中未定义的 `--cl-bg2`/`--cl-ink1` 样式变量。
+- 跨会话硬约束晋升门控（阻断单会话规则污染项目域）与同事务 `fact_key` 回声去重（`store_memories.js`）。
+- `sub-turn` 低覆盖滚动预蒸馏刷新（覆盖率 `<65%` 时后台刷新旧缓存并上报 `subTurnPreStats.rollingRefreshes`）与 `snr-degraded` 前置竞态门控（`0ms` 跳过过期请求，不影响 `gate-deferred` 记忆落库）。
+- 修复 `evaluateSnrTrigger`/`evaluateSubTurnTrigger` 未返回 `kvProfile`/`changePoint`/`thrashing` 以及误读 `.provider`（应为 `.id`）的问题。
+- 在 `@resido/core/store` 补充封装方法（`countMemoryEntities`、`getCachedEmbedding`、`putCachedEmbedding`）替代裸 `store.db` 访问，并修复 `v07_helpers.mjs` 中 `asksHistorical` 漏判 `intent.beforeDate > 0`。
+- 修复 `smoke_v86_wave11_v07.mjs` 未传 `gateStateFn: () => "on"` 导致的测试假绿，真正验证 Anthropic 热缓存拦截与 `kvDeferred` 入库。
+- **Wave 13.5 真实数据加固补丁**：
+  - 修复 `pruner.js` 直接读取 `payload.agent.model` 对象导致 `kv_defer_events.model = "[object Object]"` 破坏 KV 画像分流的问题（`resolveSessionModel` 与 `recordKvDeferral` 统一安全解包）。
+  - 新增 `groundEventTime(raw, sourceText)` 原文日期溯源校验（`memory_graph.js` + `llm_distill.js`），并在 `store_memories.js` 替代路径仅保留显式 `event_time`，杜绝小模型幻觉伪造历史日期污染双时态索引。
+  - 新增 `isRetirementTombstone()` 与 `isProgressOrFocusStatement()` 确定性护栏：拦截退役墓碑入库，并将里程碑验收单/瞬态焦点从 Tier-0b `constraint` 自动降级至 `progress`。
+  - `queryEntityGraphRecall` 增加高频枢纽实体（mega-hub）文档频率过滤与 IDF 降权；`evaluateSnrTrigger`/`evaluateSubTurnTrigger` 对全模型统一输出 `changePoint`/`thrashing` 轻量观测信号。
+
+---
+
 ## [0.6.0] - 2026-12-28
 
 合并未发布的 `0.5.2` 文档/素材订正及 `0.5.3`（Wave 1~6 与阶段 0）、Wave 7~10 全部变更。

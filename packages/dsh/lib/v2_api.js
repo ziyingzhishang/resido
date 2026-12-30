@@ -75,6 +75,7 @@ export const V2_ROUTE_MANIFEST = Object.freeze([
   Object.freeze({ path: "/api/resido/v2/memories", legacyPath: "/api/contextledger/v2/memories", methods: Object.freeze(["POST"]) }),
   Object.freeze({ path: "/api/resido/v2/memories/act", legacyPath: "/api/contextledger/v2/memories/act", methods: Object.freeze(["POST"]) }),
   Object.freeze({ path: "/api/resido/v2/memories/undo", legacyPath: "/api/contextledger/v2/memories/undo", methods: Object.freeze(["POST"]) }),
+  Object.freeze({ path: "/api/resido/v2/hygiene", legacyPath: "/api/contextledger/v2/hygiene", methods: Object.freeze(["GET", "HEAD"]) }),
   Object.freeze({ path: "/api/resido/v2/actions", legacyPath: "/api/contextledger/v2/actions", methods: Object.freeze(["POST"]) }),
 ]);
 

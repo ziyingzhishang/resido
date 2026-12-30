@@ -71,6 +71,14 @@ export function registerV2SettingsRoutes(deps) {
           } catch (_err) {
             void _err;
           }
+          let hygieneSummary = null;
+          try {
+            if (typeof store.diagnoseMemoryHygiene === "function") {
+              hygieneSummary = store.diagnoseMemoryHygiene({ summaryOnly: false, limit: 20 });
+            }
+          } catch (_err) {
+            void _err;
+          }
           return json({
             ok: true,
             pluginGate: gateState(bridgeDir),
@@ -99,6 +107,7 @@ export function registerV2SettingsRoutes(deps) {
             observeMode: observeMode(bridgeDir),
             sessionRules: readSessionsAllowFile(bridgeDir),
             legacyConfigFiles,
+            hygieneSummary,
             dbStats: store.stats(),
           });
         }

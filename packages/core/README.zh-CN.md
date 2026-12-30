@@ -1,7 +1,7 @@
 # `@resido/core`
 
 > **Resido 的宿主无关上下文运行时：面向长会话 AI Agent 的确定性工作集与结构化记忆。**<br>
-> 纯 **Node.js ≥ 24** + 内置 **`node:sqlite`**（`Schema v12`，`WAL + FTS5`）· **零外部 npm 运行时依赖**。<br>
+> 纯 **Node.js ≥ 24** + 内置 **`node:sqlite`**（`Schema v13`，`WAL + FTS5`）· **零外部 npm 运行时依赖**。<br>
 > [English README](./README.md) · [项目主页](https://github.com/ziyingzhishang/resido/blob/main/README.zh-CN.md) · [架构导读](https://github.com/ziyingzhishang/resido/blob/main/docs/architecture.zh-CN.md) · [MCP (`@resido/mcp`)](https://www.npmjs.com/package/@resido/mcp) · [DSH (`@resido/dsh`)](https://www.npmjs.com/package/@resido/dsh) · [Claude Code (`@resido/claude`)](https://www.npmjs.com/package/@resido/claude)
 
 ---
@@ -25,7 +25,11 @@
 | 子路径 | 核心职责 |
 |---|---|
 | `@resido/core/config` | 统一 `settings.json`（`schemaVersion: 1`）配置注册表、`SETTINGS_BOUNDS` 27 项边界唯一真源、旧独立配置文件兼容桥与迁移（`detectLegacyConfigFiles` / `migrateLegacyConfigs`），以及热路径原语（`statSig` / `atomicWriteFileSync` / `readCachedJson` / `boundMap` / `boundSet`）。 |
-| `@resido/core/store` | 单库 SQLite WAL + FTS5 存储引擎（`Schema v12`）：7 语义槽位、`project_key` 项目隔离、Tier-0a/0b 保护、Delta v2 `supersedes_id` 演化链、逻辑回滚锚点（`pre_fold_seq` / `rollback_kind`）、换页前可逆快照（`memories_snapshot_json`）与自动密钥脱敏（`[REDACTED]`）。 |
+| `@resido/core/store` | 单库 SQLite WAL + FTS5 存储引擎（`Schema v13`）：7 语义槽位、`project_key` 项目隔离、Tier-0a/0b 保护、Delta v2 `supersedes_id` 演化链、双时态列与 `memory_entities`、逻辑回滚锚点（`pre_fold_seq` / `rollback_kind`）、换页前可逆快照（`memories_snapshot_json`）、自动密钥脱敏（`[REDACTED]`）与惰性 `kv_defer_events` 遥测。 |
+| `@resido/core/memory-graph` | Schema v13 实体共现图谱、双时态召回、`normalizeFactKey()`、`quarantineSupersededEchoes()` 与 RRF 融合。 |
+| `@resido/core/kv-profile` | Provider 感知 KV Cache 计费画像（`anthropic` / `deepseek` / `openai` / `default`）、O(N) 切换点与震荡检测及成对延迟门控。 |
+| `@resido/core/embedding-http` | 零依赖可选 OpenAI 兼容 HTTP `EmbeddingPort`（默认关闭、fail-soft、写配置剥离 `apiKey`、惰性 `memory_embeddings` 缓存）。 |
+| `@resido/core/plan-parser` | 纯文本执行计划解析器（驱动 Tier 0.5 状态归约）。 |
 | `@resido/core/media` | 跨 LLM 多模态图片归一化器：统一兼容 DSH（`attachment`）、Anthropic（`source`）、OpenAI（`image_url` / `input_image`）与 MCP（`mimeType`/`data`）四类图片块，支持 `offloaded` 幂等识别、512×512 瓦片视觉 Token 估算、溯源占位符与轮内工具截图批量卸载筛选。 |
 | `@resido/core/execution` | Tier 0.5 执行状态归约与有界渲染器（`≤600 tok`）：识别多宿主规划工具（`todo_write`、`TodoWrite`、`update_plan`、`update_steps`、`task_write`）并提供保守清单兜底、跨折叠延续与全完成 1 周期自动退役。 |
 | `@resido/core/snr` | 零 LLM（`<1 ms`）可折叠区间 SNR 探针（计入 `mediaNoiseTokens` 与 `maxShadowImages=4` 活跃图片上限）与三臂触发器（`snr-degraded` / `snr-coldstart` / `capacity-ceiling`），覆盖三类冷启治理。 |
@@ -63,7 +67,7 @@ import {
   evaluatePushRecall,
 } from "@resido/core";
 
-// 1. 打开单文件 SQLite 记忆库（WAL + FTS5，Schema v12）
+// 1. 打开单文件 SQLite 记忆库（WAL + FTS5，Schema v13）
 const store = openStore(null, {
   dataRoot: "/tmp/resido-demo",
   dbPath: "/tmp/resido-demo/resido.db",

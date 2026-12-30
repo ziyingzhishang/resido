@@ -47,21 +47,32 @@ console.log("\n[1] Schema v7 与 normalizeProjectKey");
   ok(normalizeProjectKey("") === null && normalizeProjectKey(null) === null, "空路径返回 null");
 }
 
-console.log("\n[2] 跨 3 轮自动晋升绑定 projectKey + 跨项目彻底隔离");
+console.log("\n[2] 跨 >=2 独立会话共现晋升绑定 projectKey + 跨项目彻底隔离");
 {
   const sidA1 = "session-alpha-1";
+  const sidA1b = "session-alpha-1b";
   const sidA2 = "session-alpha-2";
   const sidB1 = "session-beta-1";
 
-  for (let i = 0; i < 3; i++) {
+  // 单会话内 2 轮存活仅获得 session 级自动保护，不自动晋升 project
+  for (let i = 0; i < 2; i++) {
     store.applyDistilledSlots(sidA1, {
       constraints: ["严禁绕过 Alpha 项目的 billing_guard 校验网关"],
     }, { projectKey: PROJ_A });
   }
-  const memsA1 = store.listMemories({ sessionId: sidA1, projectKey: PROJ_A, status: "active", includeShared: true });
+  const singleOnly = store.listMemories({ sessionId: sidA1, projectKey: PROJ_A, status: "active", includeShared: false })
+    .find((m) => m.content.includes("billing_guard"));
+  ok(singleOnly && singleOnly.scope === "session" && singleOnly.autoProtected === true && singleOnly.survivalCount === 2,
+    `选项 A：单会话 A1 存活 2 轮保持 scope='session' (scope=${singleOnly && singleOnly.scope}, surv=${singleOnly && singleOnly.survivalCount})`);
+
+  // 同项目第 2 个独立会话 A1b 共现该硬约束后，正式晋升为 scope='project'
+  store.applyDistilledSlots(sidA1b, {
+    constraints: ["严禁绕过 Alpha 项目的 billing_guard 校验网关"],
+  }, { projectKey: PROJ_A });
+  const memsA1 = store.listMemories({ sessionId: sidA1b, projectKey: PROJ_A, status: "active", includeShared: true });
   const promoted = memsA1.find((m) => m.content.includes("billing_guard"));
   ok(promoted && promoted.scope === "project" && promoted.projectKey === PROJ_A,
-    `项目 A 硬约束跨 3 轮晋升为 scope='project' 且绑定 projectKey=${promoted && promoted.projectKey}`);
+    `项目 A 硬约束跨 2 独立会话共现晋升为 scope='project' 且绑定 projectKey=${promoted && promoted.projectKey}`);
 
   // 插入一条 global 记忆验证全局穿透
   store.createMemory({

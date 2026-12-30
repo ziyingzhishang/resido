@@ -11,12 +11,8 @@
     "packages/dsh/lib/distill.js": 815,
     "packages/dsh/lib/gate.js": 920,
     "packages/dsh/src/client/02-styles.js": 2034,
-    "packages/dsh/src/client/03-utils.js": 1823,
-    "packages/dsh/src/client/04-cockpit.js": 1422,
     "packages/dsh/src/client/04-session-cockpit.js": 887,
-    "packages/dsh/src/client/05-workspace.js": 881,
-    "packages/dsh/src/client/07-settings.js": 1572,
-    "packages/mcp/lib/handlers.mjs": 1092
+    "packages/dsh/src/client/05-workspace.js": 881
   },
   "clientHardcodedCjkLines": {
     "packages/dsh/src/client/01-constants.js": 20

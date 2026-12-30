@@ -76,8 +76,8 @@ try {
     const v2SettingsSrc = fs.readFileSync(path.resolve(import.meta.dirname, "../../dsh/lib/v2_api_settings.js"), "utf8");
     assert.ok(v2SettingsSrc.includes("SETTINGS_BOUNDS"), "v2_api_settings.js must consume SETTINGS_BOUNDS directly");
     assert.ok(v2SettingsSrc.includes("bounds: SETTINGS_BOUNDS"), "GET /settings must emit SETTINGS_BOUNDS directly");
-    const uiSettingsSrc = fs.readFileSync(path.resolve(import.meta.dirname, "../../dsh/src/client/07-settings.js"), "utf8");
-    assert.ok(uiSettingsSrc.includes("maxShadowImages: 4"), "07-settings.js offline default must match DEFAULT_SNR_CONFIG");
+    const uiSettingsSrc = fs.readFileSync(path.resolve(import.meta.dirname, "../../dsh/src/client/06b-settings-controls.js"), "utf8");
+    assert.ok(uiSettingsSrc.includes("maxShadowImages: 4"), "06b-settings-controls.js offline default must match DEFAULT_SNR_CONFIG");
   });
 
   // 2. Unified settings.json write/read + legacy mtimeNs override + migration

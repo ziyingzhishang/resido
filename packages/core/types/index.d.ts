@@ -1,5 +1,5 @@
 /**
- * TypeScript declarations for @resido/core (v0.6.0).
+ * TypeScript declarations for @resido/core (v0.7.0).
  * Pure Node.js >= 24 + built-in node:sqlite (Schema v12, WAL + FTS5), zero external runtime dependencies.
  */
 
@@ -100,6 +100,9 @@ export interface ResidoStore {
   getGateSummary(sessionId?: string | null): Record<string, unknown>;
   getRecallSummary(sessionId?: string | null): Record<string, unknown>;
   stats(): Record<string, unknown>;
+  pruneArchivedEntities?(opts?: { now?: number; maxArchivedAgeDays?: number }): { deletedEntities: number; activeEntities: number; archivedEntities: number };
+  diagnoseMemoryHygiene?(opts?: { projectKey?: string | null; limit?: number; summaryOnly?: boolean }): Record<string, unknown>;
+  applyMemoryHygiene?(opts?: { projectKey?: string | null; apply?: boolean; limit?: number; now?: number }): Record<string, unknown>;
   walCheckpoint(mode?: "PASSIVE" | "FULL" | "RESTART" | "TRUNCATE"): { ok: boolean; mode?: string; error?: string };
   close(): void;
 }
