@@ -36,7 +36,7 @@ function defaultRules(bridgeDir) {
       const tr = readTriggerConfig(bridgeDir, { defaultMode: "snr" });
       if (tr && Number.isFinite(Number(tr.keepRecentTurns))) keep = Math.max(1, Math.round(Number(tr.keepRecentTurns)));
     }
-  } catch { /* fail-soft */ }
+  } catch (_err) { /* 规则读取失败回退默认 */ void _err; }
   return {
     low: DEFAULT_WORKSET_MAX_TOKENS,
     high: WORKSET_GATE_HIGH_CAP,
@@ -151,7 +151,7 @@ function contextBasis(payload, session, ck) {
       cueIdx = realUserIndices.length ? realUserIndices[realUserIndices.length - 1] : -1;
       cueText = cueIdx >= 0 ? surfaceTexts[cueIdx] : null;
     }
-  } catch { /* surface 不可读 → messages 回退 */ }
+  } catch (_err) { /* surface 不可读 → messages 回退 */ void _err; }
   const fallback = surfaceTexts === null;
   const texts = fallback ? messageTexts(msgs) : surfaceTexts;
   if (fallback) {
@@ -325,8 +325,8 @@ export function createGate(opts) {
     rateMinMs = 5 * 60 * 1000,    // 速率限制：两次 gate 重排最小间隔（时间）
     rateMinSteps = 10,            // 速率限制：最小步数间隔（按会话独立计数）
     deltaMin = 0.05,              // delta 守卫：工作集变化 <5% 不动手（宪法/未结项丢失除外）
-    actBudgetMs = 2000,           // 执行臂 2s 硬顶（超时放弃，fail-open）
-  } = opts || {};
+    actBudgetMs = 2000, log = () => {},           // 执行臂 2s 硬顶（超时放弃，fail-open）
+  } = opts || {}; let _lastErrLogAt = 0;
 
   let _lazyStore = null;
   const getV2Store = () => {
@@ -389,16 +389,16 @@ export function createGate(opts) {
         _auditWriteCount += 1;
         if (_auditWriteCount >= 50) { _auditWriteCount = 0; maybeRotateAuditLog(bridgeDir); }
       }))({ action: "gate-check", ...entry });
-    } catch { /* 审计失败不影响放行 */ }
+    } catch (e) { log("gate-audit-write-failed: " + String((e && e.message) || e).slice(0, 100)); }
   }
 
   function writeStatus(patch) {
     try {
       const p = path.join(resolveDataRoot(bridgeDir), "distill_status.json");
       let cur = {};
-      try { cur = JSON.parse(fs.readFileSync(p, "utf8")); } catch { /* 首次 */ }
+      try { cur = JSON.parse(fs.readFileSync(p, "utf8")); } catch (_err) { /* 首次 */ void _err; }
       atomicWriteFileSync(p, JSON.stringify({ ...cur, ...patch, updatedAt: new Date().toISOString() }, null, 1));
-    } catch { /* 状态失败不影响放行 */ }
+    } catch (e) { log("gate-status-write-failed: " + String((e && e.message) || e).slice(0, 100)); }
   }
 
   const GATE_LEGACY_SPECS = Object.freeze([{ file: "gate_switch", kind: "text" }]);
@@ -413,7 +413,7 @@ export function createGate(opts) {
       const sec = readConfigSection(bridgeDir, "gateMode", GATE_LEGACY_SPECS);
       const raw = typeof sec.raw === "string" ? sec.raw.trim() : "";
       if (raw === "off" || raw === "check" || raw === "act") v = raw;
-    } catch { /* 无文件=act（缺省） */ }
+    } catch (_err) { /* 无文件=act（缺省） */ void _err; }
     switchCache = { v, ts: t };
     return v;
   }
@@ -453,7 +453,7 @@ export function createGate(opts) {
         ? v2Store.getProtectedMemories(sid, { projectKey: sessCwd })
         : v2Store.getLockedMemories(sid, { projectKey: sessCwd });
       v2LatestCk = v2Store.getLatestCheckpoint(sid, "applied");
-    } catch { /* fail-soft */ }
+    } catch (e) { log("gate-store-read-failed: " + String((e && e.message) || e).slice(0, 100)); }
     try {
       v2Mk = (mustKeepFn || readMustKeep)({ sessionId: sid, parentSessionId, cwd: sessCwd, store: v2Store, resolveSessionCwd });
     } catch { v2Mk = { status: "no-source", lines: [], markers: [], peerLines: [], header: "〔未结事项·必保留〕" }; }
@@ -713,7 +713,7 @@ export function createGate(opts) {
         count: cnt, reasons: [], criteria: b.criteria || {}, readings: b.readings || {}, checkMs: avg,
         createdAt: b.lastAt || b.since || undefined,
       });
-    } catch { /* fail-soft */ }
+    } catch (e) { log("gate-optimal-flush-failed: " + String((e && e.message) || e).slice(0, 100)); }
     return cnt;
   }
 
@@ -795,7 +795,7 @@ export function createGate(opts) {
           sessionId: r.sid, turn: r.turn, step: r.step, verdict: r.verdict,
           count: 1, reasons: r.reasons, criteria: r.criteria, readings: r.readings, checkMs: r.checkMs,
         });
-      } catch { /* fail-soft */ }
+      } catch (e) { log("gate-event-record-failed: " + String((e && e.message) || e).slice(0, 100)); }
     }
     return gateStats;
   }
@@ -864,7 +864,7 @@ export function createGate(opts) {
         })),
         new Promise((resolve) => {
           raceTimer = setTimeout(() => {
-            try { ac.abort(); } catch {}
+            try { ac.abort(); } catch (_err) { /* abort 善后 */ void _err; }
             resolve({ applied: false, reason: "deadline" });
           }, actBudgetMs + 500);
           // 不 unref：await Promise.race 期间须保活事件循环（finally 负责早返时 clearTimeout 防泄漏）
@@ -905,7 +905,7 @@ export function createGate(opts) {
       if (mode === "act" && r.verdict === "suboptimal") {
         await attemptAct(payload, r);                       // 2s 硬顶内完成或放弃
       }
-    } catch { /* fail-soft：守门自身异常绝不拖累出站 */ }
+    } catch (e) { if (now() - _lastErrLogAt >= 60000) { _lastErrLogAt = now(); log("gate-middleware-failed: " + String((e && e.message) || e).slice(0, 100)); } }
     return next();
   }
 

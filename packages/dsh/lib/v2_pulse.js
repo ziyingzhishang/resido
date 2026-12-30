@@ -33,7 +33,7 @@ export function getLiveSession(ctx, sid) {
     if (typeof svc.list === "function") {
       return (svc.list() || []).find((s) => s && String(s.id || s.sessionId) === String(sid)) || null;
     }
-  } catch { /* ignore */ }
+  } catch (_err) { /* 会话服务不可用回退 null */ void _err; }
   return null;
 }
 
@@ -71,7 +71,7 @@ export function inspectLiveSession(session, pressureFn) {
       provider = rc.provider || null;
       model = rc.model || null;
     }
-  } catch { /* ignore */ }
+  } catch (_err) { /* 可选 requestContext 读取 */ void _err; }
   try {
     const hdr = typeof session.requestHeader === "function" ? session.requestHeader() : null;
     const cfg = hdr && hdr.config;
@@ -79,7 +79,7 @@ export function inspectLiveSession(session, pressureFn) {
       if (!provider) provider = cfg.provider || null;
       if (!model) model = cfg.model || null;
     }
-  } catch { /* ignore */ }
+  } catch (_err) { /* 可选 requestHeader 读取 */ void _err; }
   if (typeof pressureFn === "function") {
     try {
       const p = pressureFn(session) || {};
@@ -88,7 +88,7 @@ export function inspectLiveSession(session, pressureFn) {
         pressureBasis = typeof p.basis === "string" && p.basis ? p.basis : "tokenMeter";
       }
       if (Number(p.contextWindow) > 0) contextWindow = Number(p.contextWindow);
-    } catch { /* ignore */ }
+    } catch (_err) { /* 可选 pressureFn 探测 */ void _err; }
   }
   return {
     sessionId: sid,
@@ -186,7 +186,7 @@ export function captureSessionSnapshot(session, opts = {}) {
     sampledAt: now,
   };
   if (store && typeof store.upsertSessionSnapshot === "function") {
-    try { store.upsertSessionSnapshot(snap); } catch { /* fail-soft */ }
+    try { store.upsertSessionSnapshot(snap); } catch (e) { (opts.log || (() => {}))("snapshot-upsert-failed: " + String((e && e.message) || e).slice(0, 100)); }
   }
   return { info, snap };
 }
@@ -211,8 +211,10 @@ export function createLivePulseCollector(opts = {}) {
   let lastCumSaved = 0;
   let lastActiveMeta = { activeCount: 0, maxPressure: 0, avgPressure: 0 };
   let lastSampleAt = 0;
+  let lastErrLogAt = 0;
   let pulseSeq = 0;
   let timer = null;
+  const logWarn = typeof opts.log === "function" ? opts.log : (() => {});
 
   /** 轻量提取活会话真实 SNR 与噪声 Token（仅在压力变动/事件落点时评估，fail-soft 回退 SQLite 快照或前序读数）。 */
   const evalLiveSignal = (session, info, prevPt = null) => {
@@ -247,7 +249,7 @@ export function createLivePulseCollector(opts = {}) {
           if (Number.isFinite(nt) && nt >= 0) noiseTokens = Math.round(nt);
         }
       }
-    } catch { /* fail-soft */ }
+    } catch (_err) { /* 活体 SNR 可选评估回退快照 */ void _err; }
     if (snr == null && storeRef && typeof storeRef.getSessionSnapshot === "function" && info && info.sessionId) {
       try {
         const sn = storeRef.getSessionSnapshot(info.sessionId);
@@ -258,7 +260,7 @@ export function createLivePulseCollector(opts = {}) {
             noiseTokens = Math.max(0, Math.round((Number(nb.tool) || 0) + (Number(nb.host) || 0) + (Number(nb.dup) || 0) + (Number(nb.media) || 0)));
           }
         }
-      } catch { /* fail-soft */ }
+      } catch (_err) { /* SQLite 快照可选回退 */ void _err; }
     }
     if (snr == null && prevPt && prevPt.snr != null) snr = prevPt.snr;
     if (noiseTokens == null && prevPt && prevPt.noiseTokens != null) noiseTokens = prevPt.noiseTokens;
@@ -388,7 +390,7 @@ export function createLivePulseCollector(opts = {}) {
             deltaTokens: 0,
           });
         }
-      } catch { /* fail-soft */ }
+      } catch (e) { if (Date.now() - lastErrLogAt >= 60000) { lastErrLogAt = Date.now(); logWarn("sample-live-failed: " + String((e && e.message) || e).slice(0, 100)); } }
     }
     if (cnt > 0) {
       const avgP = Number((sumP / cnt).toFixed(4));
@@ -483,7 +485,7 @@ export function createLivePulseCollector(opts = {}) {
         pruneEvt: isPrune ? 1 : 0,
         turnEvt: evKind === "step" ? 1 : 0,
       });
-    } catch { /* fail-soft */ }
+    } catch (e) { if (Date.now() - lastErrLogAt >= 60000) { lastErrLogAt = Date.now(); logWarn("record-event-failed: " + String((e && e.message) || e).slice(0, 100)); } }
   };
 
   const seedFromStore = (store, now = Date.now()) => {
@@ -647,13 +649,13 @@ export function createLivePulseCollector(opts = {}) {
           turnEvt: (Number(b.gateChecks) || 0) + (Number(b.recallInj) || 0),
         });
       }
-    } catch { /* fail-soft */ }
+    } catch (e) { logWarn("seed-from-store-failed: " + String((e && e.message) || e).slice(0, 100)); }
   };
 
   const startTimer = (ctx, intervalMs = 3000) => {
     if (timer) return;
     timer = setInterval(() => {
-      try { sampleLiveSessions(ctx); } catch { /* fail-soft */ }
+      try { sampleLiveSessions(ctx); } catch (e) { if (Date.now() - lastErrLogAt >= 60000) { lastErrLogAt = Date.now(); logWarn("pulse-timer-failed: " + String((e && e.message) || e).slice(0, 100)); } }
     }, Math.max(1000, Number(intervalMs) || 3000));
     if (timer && typeof timer.unref === "function") timer.unref();
   };

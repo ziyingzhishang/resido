@@ -1,3 +1,5 @@
+import type { ResidoStore } from "./index.d.ts";
+
 export interface EmbeddingConfig {
   enabled: boolean;
   baseUrl: string;
@@ -24,9 +26,9 @@ export interface HttpEmbeddingPort {
 export const DEFAULT_EMBEDDING_CONFIG: Readonly<EmbeddingConfig>;
 export function readEmbeddingConfig(bridgeDir?: string | null): EmbeddingConfig;
 export function writeEmbeddingConfig(bridgeDir: string | null | undefined, patch?: Partial<EmbeddingConfig>): EmbeddingConfig;
-export function ensureEmbeddingCacheTable(db: any): boolean;
+export function ensureEmbeddingCacheTable(db: unknown): boolean;
 export function createHttpEmbeddingPort(options?: Partial<EmbeddingConfig> & { apiKey?: string; dimensions?: number; fetchFn?: typeof fetch }): HttpEmbeddingPort;
-export function createCachedEmbeddingPort(innerPort: HttpEmbeddingPort, store: any, opts?: { db?: any }): HttpEmbeddingPort;
+export function createCachedEmbeddingPort(innerPort: HttpEmbeddingPort, store: ResidoStore | null | undefined, opts?: { db?: unknown }): HttpEmbeddingPort;
 
 declare const _default: {
   DEFAULT_EMBEDDING_CONFIG: typeof DEFAULT_EMBEDDING_CONFIG;

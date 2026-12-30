@@ -202,7 +202,7 @@ export function writeLlmDistillConfig(bridgeDir, patch) {
         timeoutMs: next.timeoutMs,
         maxTokens: next.maxTokens,
       }) + "\n");
-  } catch { /* 审计失败不阻断保存 */ }
+  } catch (_err) { /* 审计失败不阻断保存（core 禁刷 stdout/MCP 管道） */ void _err; }
   return next;
 }
 
@@ -236,7 +236,7 @@ function resolveTargetModel(cfg, session) {
     if (hc && hc.provider && hc.model) {
       return { provider: String(hc.provider), model: String(hc.model), source: "session" };
     }
-  } catch { /* 无 header */ }
+  } catch (_err) { /* 无 header */ void _err; }
   return null;
 }
 
@@ -415,7 +415,7 @@ export async function distillWithLlm(opts) {
         const first = avail.models[0];
         target = { provider: first.provider, model: first.model, source: "host-default" };
       }
-    } catch { /* ignore */ }
+    } catch (_err) { /* 模型列表可选探测 */ void _err; }
   }
   if (!target && completeFn) {
     target = {
@@ -450,7 +450,7 @@ export async function distillWithLlm(opts) {
     ? (completeFn ? Number(timeoutMsOverride) : Math.max(cfg.timeoutMs, Number(timeoutMsOverride)))
     : cfg.timeoutMs;
   const timeoutMs = deadline ? Math.min(baseTimeout, Math.max(3000, deadline - Date.now() - 500)) : baseTimeout;
-  const timer = setTimeout(() => { try { ac.abort(); } catch {} }, timeoutMs);
+  const timer = setTimeout(() => { try { ac.abort(); } catch (_err) { /* abort 善后 */ void _err; } }, timeoutMs);
   if (!completeFn) timer.unref?.();
   try {
     let raw = "";

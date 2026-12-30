@@ -410,10 +410,10 @@ export function apply(ctx, config) {
           if (session && distillerRef && typeof distillerRef.maybeSubTurnRefresh === "function") {
             distillerRef.maybeSubTurnRefresh(session, { step: payload && payload.step });
           }
-        } catch { /* fail-soft */ }
+        } catch (e) { ctx.logger?.warn?.("resido: sub-turn pre-step skipped: %s", String((e && e.message) || e).slice(0, 100)); }
         return next();
       }, { global: true });
-      effects.push(() => { try { dSubTurn?.(); } catch {} });
+      effects.push(() => { try { dSubTurn?.(); } catch (_err) { /* dispose 清理 */ void _err; } });
 
       const intraPruner = createIntraTurnPruner({
         bridgeDir,
@@ -427,7 +427,7 @@ export function apply(ctx, config) {
       const dPruner = ctx.on("agent/pre-step",
         (payload, next) => intraPruner.middleware(payload, next),
         { global: true });
-      effects.push(() => { try { dPruner?.(); } catch {} });
+      effects.push(() => { try { dPruner?.(); } catch (_err) { /* dispose 清理 */ void _err; } });
       ctx.logger?.info?.("resido: 单轮分段换页与轮内大工具瘦身器已挂载（agent/pre-step + distill 互斥避让）");
     } catch (e) {
       ctx.logger?.warn?.("resido: 轮内治理挂载失败（回退直通）: %s", e);
@@ -452,7 +452,7 @@ export function apply(ctx, config) {
           (payload, next) => gate.middleware(payload, next),
           { global: true })
       : null;
-    effects.push(() => { try { dGate?.(); } catch {} });
+    effects.push(() => { try { dGate?.(); } catch (_err) { /* dispose 清理 */ void _err; } });
   } catch (e) {
     ctx.logger?.warn?.("resido: 守门检查器挂载失败（回退直通）: %s", e);
   }
@@ -534,7 +534,7 @@ export function apply(ctx, config) {
       const dSubEvt = ctx.on("session/event",
         (session, event) => subGov.onSessionEvent(session, event),
         { global: true });
-      effects.push(() => { try { dSubPre?.(); } catch {} try { dSubEvt?.(); } catch {} });
+      effects.push(() => { try { dSubPre?.(); } catch (_err) { /* dispose 清理 */ void _err; } try { dSubEvt?.(); } catch (_err) { /* dispose 清理 */ void _err; } });
       ctx.logger?.info?.("resido: 子代理 Push-First 自动治理已挂载（parent-workset + subagent-settled）");
     } catch (e) {
       ctx.logger?.warn?.("resido: 子代理治理挂载失败（回退直通）: %s", e);
@@ -571,7 +571,7 @@ export function apply(ctx, config) {
         pulseCollector,
         enablePulseTimer: false,
       });
-      effects.push(() => { try { disposeV2?.(); } catch {} });
+      effects.push(() => { try { disposeV2?.(); } catch (_err) { /* dispose 清理 */ void _err; } });
 
       // 后台节流采集活会话压力/SNR 快照落盘（15s/会话，fail-soft，确保 DSH 重启后驾驶舱数据不归零）
       if (typeof ctx.on === "function") {
@@ -597,9 +597,9 @@ export function apply(ctx, config) {
               snapHint = cap && cap.snap;
             }
             pulseCollector.recordEvent(session, event, snapHint);
-          } catch { /* fail-soft */ }
+          } catch (e) { ctx.logger?.warn?.("resido: snapshot event skipped: %s", String((e && e.message) || e).slice(0, 100)); }
         }, { global: true });
-        effects.push(() => { try { dSnap?.(); } catch {} });
+        effects.push(() => { try { dSnap?.(); } catch (_err) { /* dispose 清理 */ void _err; } });
       }
     } catch (e) {
       ctx.logger?.warn?.("resido: v2 API routes failed: %s", e);

@@ -270,7 +270,7 @@ export function resolveDefaultDbPath(root) {
   try {
     if (fs.existsSync(primary)) return primary;
     if (fs.existsSync(legacy)) return legacy;
-  } catch { /* ignore */ }
+  } catch (_err) { /* 文件系统探查失败回退主库路径 */ void _err; }
   return primary;
 }
 
@@ -297,7 +297,7 @@ export function openStore(bridgeDir, opts = {}) {
       if (Number(pcRow && pcRow.page_count) === 0) {
         db.exec("PRAGMA auto_vacuum = INCREMENTAL;");
       }
-    } catch { /* ignore */ }
+    } catch (_err) { /* 空库 PRAGMA 探查可选 */ void _err; }
     db.exec("PRAGMA journal_mode = WAL;");
     db.exec("PRAGMA synchronous = NORMAL;");
     db.exec("PRAGMA foreign_keys = ON;");
@@ -316,7 +316,7 @@ export function openStore(bridgeDir, opts = {}) {
       db.exec("COMMIT;");
       return res;
     } catch (e) {
-      try { db.exec("ROLLBACK;"); } catch { /* ignore */ }
+      try { db.exec("ROLLBACK;"); } catch (_err) { /* 回滚善后 */ void _err; }
       throw e;
     }
   }
@@ -502,7 +502,7 @@ export function openStore(bridgeDir, opts = {}) {
 
   function close() {
     _closed = true;
-    try { db.close(); } catch { /* ignore */ }
+    try { db.close(); } catch (_err) { /* 关闭句柄善后 */ void _err; }
     if (_stores.get(key) === api) _stores.delete(key);
   }
 

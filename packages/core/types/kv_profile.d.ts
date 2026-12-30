@@ -13,8 +13,8 @@ export interface ProviderKvProfile {
 export const PROVIDER_KV_PROFILES: Readonly<Record<"anthropic" | "deepseek" | "openai" | "default", ProviderKvProfile>>;
 
 export function resolveProviderKvProfile(modelOrProvider?: string | null): ProviderKvProfile;
-export function computeTaskChangePoint(events: any[]): number;
-export function detectThrashingLoop(events: any[]): { thrashing: boolean; signature: string | null; repeats: number };
+export function computeTaskChangePoint(events: unknown[]): number;
+export function detectThrashingLoop(events: unknown[]): { thrashing: boolean; signature: string | null; repeats: number };
 export function shouldDeferForProviderKv(opts?: {
   profile?: ProviderKvProfile | null;
   cacheHitRatio?: number | null;

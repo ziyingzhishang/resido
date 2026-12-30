@@ -84,7 +84,7 @@ export function createDistillPipeline(deps) {
           snrBefore: snrVal,
           pressureRatioBefore: pRatio,
         });
-      } catch { /* 留痕失败不阻断 */ }
+      } catch (e) { log("checkpoint-skip-record-failed: " + String((e && e.message) || e).slice(0, 100)); }
       return { applied: false, reason, memoriesPersisted: !!ex.memoriesPersisted };
     };
     if (abortSignal && abortSignal.aborted) return skip("aborted");
@@ -107,7 +107,7 @@ export function createDistillPipeline(deps) {
         try {
           const prevCk = getV2Store().getLatestCheckpoint(sid, "applied");
           if (prevCk && prevCk.createdAt > lastTs) lastTs = prevCk.createdAt;
-        } catch { /* ignore */ }
+        } catch (_err) { /* 间隔探查异常按无基线继续 */ void _err; }
         const gapMs = Date.now() - lastTs;
         if (gapMs >= 0 && gapMs < minGapSec * 1000) return skip("min-interval");
       }
@@ -245,7 +245,7 @@ export function createDistillPipeline(deps) {
           if (!dr && !shadow.subTurn) {
             const inflightPre = preDistillInflight.get(sid);
             if (inflightPre && spanMatchesPre(inflightPre, shadow, curMemVersion)) {
-              try { await inflightPre.promise; } catch { /* 预蒸馏异常回退现算 */ }
+              try { await inflightPre.promise; } catch (e) { log("predistill-await-failed: " + String((e && e.message) || e).slice(0, 100)); }
             }
             const cachedPre = preDistillCache.get(sid);
             if (cachedPre && spanMatchesPre(cachedPre, shadow, curMemVersion) && (Date.now() - cachedPre.createdAt) < PRE_DISTILL_TTL_MS) {
@@ -265,7 +265,7 @@ export function createDistillPipeline(deps) {
             let settledTasksText = "";
             try {
               settledTasksText = readRecentSettledTasks({ sessionId: sid, parentSessionId }).text || "";
-            } catch { /* fail-soft */ }
+            } catch (_err) { /* 已结工单可选读取 */ void _err; }
             dr = await runLlmDistill({
               llm, session, shadow, eventAt, ck, bridgeDir, config, deadline,
               existingMemories: unlockedMems, lockedMemories: lockedMems, settledTasksText,
@@ -373,7 +373,7 @@ export function createDistillPipeline(deps) {
             });
             nonDestructiveDiff = applied.diff;
             savedWs = renderWorkingSet({ mustKeep: v2Mk, memories: applied.memories, executionState: checkpointExecState }).text || pendingLlmDr.workingSet || savedWs;
-          } catch { /* fail-soft */ }
+          } catch (e) { log("nondestructive-persist-failed: " + String((e && e.message) || e).slice(0, 100)); }
         }
         return { nonDestructiveDiff, savedWs };
       };
@@ -485,7 +485,7 @@ export function createDistillPipeline(deps) {
       }) + "\n" + chosenWs;
 
       if (typeof beforeFoldFlushFn === "function") {
-        try { beforeFoldFlushFn(sid); } catch { /* fail-soft */ }
+        try { beforeFoldFlushFn(sid); } catch (e) { log("before-fold-flush-failed: " + String((e && e.message) || e).slice(0, 100)); }
       }
       const r = applyContextRefresh(session, {
         compactionId,
@@ -503,7 +503,7 @@ export function createDistillPipeline(deps) {
         // Phase 3D 原子补偿：若 surface 提交失败，立即用换页前快照还原 SQLite，避免台账与表面分裂
         if (v2Store && preMemoriesSnapshot && typeof v2Store.restoreMemoriesFromSnapshotJson === "function") {
           try { v2Store.restoreMemoriesFromSnapshotJson(sid, preMemoriesSnapshot, compactionId, { recordCuration: false }); }
-          catch { /* ignore */ }
+          catch (e) { log("rollback-compensate-failed: " + String((e && e.message) || e).slice(0, 100)); }
         }
         return skip("apply-failed", { error: r && r.error, distillMode, llmMeta });
       }
@@ -523,7 +523,7 @@ export function createDistillPipeline(deps) {
               const evAt = (seq) => { try { return session.eventAt(seq); } catch { return undefined; } };
               const m = measureSpanSnr(shadow.shadowedSeqs, evAt);
               if (m && Number.isFinite(Number(m.snr))) snrBefore = Number(m.snr);
-            } catch { /* ignore */ }
+            } catch (_err) { /* 折前 SNR 可选遥测 */ void _err; }
           }
           let snrAfter = null;
           try {
@@ -533,7 +533,7 @@ export function createDistillPipeline(deps) {
               const mAfter = measureSpanSnr(postNodes, evAtPost);
               if (mAfter && Number.isFinite(Number(mAfter.snr))) snrAfter = Number(mAfter.snr);
             }
-          } catch { /* ignore */ }
+          } catch (_err) { /* 折后 SNR 可选遥测 */ void _err; }
           const pInfo = snap && snap.pressure;
           const pressureRatioBefore = (pInfo && Number(pInfo.contextWindow) > 0 && Number.isFinite(Number(pInfo.pressureTokens)))
             ? Number(pInfo.pressureTokens) / Number(pInfo.contextWindow) : null;
@@ -568,7 +568,7 @@ export function createDistillPipeline(deps) {
             usageSource: (llmMeta && llmMeta.usage && llmMeta.usage.source) || null,
             memoriesSnapshotJson: preMemoriesSnapshot,
           });
-        } catch { /* 留痕失败不阻断 */ }
+        } catch (e) { log("checkpoint-applied-record-failed: " + String((e && e.message) || e).slice(0, 100)); }
       }
 
       audit({

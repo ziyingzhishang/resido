@@ -9,7 +9,7 @@ export function resolveDynamicKeepTurns(
   opts?: Record<string, unknown>,
 ): { keepTurns: number; dynamicApplied: boolean; tailTokens: number };
 
-// Wave 11 G9 parity declarations
+// Wave 11 G9 parity declarations (strictly typed, zero any)
 export const CHECKPOINT_PREAMBLE: string;
 export const DISTILL_PROVIDER: string;
 export const LEGACY_DISTILL_PROVIDER: string;
@@ -17,11 +17,17 @@ export const RESIDO_META_PREFIX: string;
 export const RESIDO_META_SUFFIX: string;
 export const SUMMARY_CLOSE_TAG: string;
 export const SUMMARY_OPEN_TAG: string;
-export function buildCheckpointContent(...args: any[]): any;
-export function buildCheckpointMessage(...args: any[]): any;
-export function buildSummaryBlocks(...args: any[]): any;
-export function formatResidoMetaComment(...args: any[]): any;
-export function isContextLedgerCheckpointEvent(...args: any[]): any;
-export function isResidoCheckpointEvent(...args: any[]): any;
-export function makeCompactionId(...args: any[]): any;
-export function parseResidoMetaComment(...args: any[]): any;
+export function buildCheckpointContent(workingSet: string): string;
+export function buildCheckpointMessage(
+  compactionId: string,
+  workingSet: string,
+  msgId: string,
+  focusId?: string | null,
+  residoMeta?: Record<string, unknown> | null,
+): Record<string, unknown>;
+export function buildSummaryBlocks(workingSet: string): Array<{ type: string; text: string }>;
+export function formatResidoMetaComment(meta: Record<string, unknown> | null | undefined): string;
+export function isContextLedgerCheckpointEvent(ev: unknown): boolean;
+export function isResidoCheckpointEvent(ev: unknown): boolean;
+export function makeCompactionId(): string;
+export function parseResidoMetaComment(text: string): Record<string, unknown> | null;

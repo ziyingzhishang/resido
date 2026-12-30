@@ -67,7 +67,7 @@ export function isZstdFile(filePath) {
     return false;
   } finally {
     if (fd !== undefined) {
-      try { fs.closeSync(fd); } catch { /* ignore */ }
+      try { fs.closeSync(fd); } catch (_err) { /* 关闭句柄善后 */ void _err; }
     }
   }
 }
@@ -165,7 +165,7 @@ export function inspectSnapshotsUsage(bridgeDir) {
   try {
     const ap = auditLogPath(bridgeDir);
     if (fs.existsSync(ap)) out.auditBytes = fs.statSync(ap).size;
-  } catch { /* ignore */ }
+  } catch (_err) { /* 审计文件可选 */ void _err; }
   if (fs.existsSync(snapDir)) {
     for (const name of fs.readdirSync(snapDir)) {
       const full = path.join(snapDir, name);
@@ -212,7 +212,7 @@ export function inspectSnapshotsUsage(bridgeDir) {
           out.legacyFilesCount += 1;
           out.legacyBytes += st.size;
         }
-      } catch { /* ignore */ }
+      } catch (_err) { /* 并发移除忽略 */ void _err; }
     }
   }
   out.totalFiles = out.fullSnapshots.count + out.tailBackups.count + out.orphanMetaCount + out.legacyFilesCount;
@@ -307,7 +307,7 @@ export function pruneSnapshotsNative(bridgeDir, opts = {}) {
           deleted += 1;
           if (expired.has(f)) legacyExpiredDeleted += 1;
           freedBytes += f.size;
-        } catch { /* ignore */ }
+        } catch (_err) { /* 快照删除失败跳过 */ void _err; }
       }
       keptCount = files.length - deleted;
     }
@@ -331,14 +331,14 @@ export function pruneSnapshotsNative(bridgeDir, opts = {}) {
             fs.unlinkSync(full);
             orphansDeleted += 1;
             freedBytes += st.size;
-          } catch { /* ignore */ }
+          } catch (_err) { /* 孤儿指针清理失败跳过 */ void _err; }
         }
       } else if (name.startsWith("resident-merge-") && name.endsWith(".json")) {
         try {
           fs.unlinkSync(full);
           legacyDeleted += 1;
           freedBytes += st.size;
-        } catch { /* ignore */ }
+        } catch (_err) { /* 遗留文件清理失败跳过 */ void _err; }
       }
     }
   }
@@ -378,7 +378,7 @@ export function pruneSnapshotsNative(bridgeDir, opts = {}) {
         const m = JSON.parse(fs.readFileSync(metaPath, "utf8"));
         if (m && m.sessionId) sid = String(m.sessionId);
         if (m && Number(m.createdAt) > 0) ts = Number(m.createdAt);
-      } catch { /* ignore */ }
+      } catch (_err) { /* 元数据缺失回退文件名解析 */ void _err; }
       tailFiles.push({ name, full, metaPath, sid, ts, size: st.size, mtimeMs: st.mtimeMs });
     }
     const bySid = new Map();
@@ -410,14 +410,14 @@ export function pruneSnapshotsNative(bridgeDir, opts = {}) {
         fs.unlinkSync(f.full);
         tailsDeleted += 1;
         freedBytes += f.size;
-      } catch { /* ignore */ }
+      } catch (_err) { /* 尾备份删除失败跳过 */ void _err; }
       try {
         if (fs.existsSync(f.metaPath)) {
           const mst = fs.statSync(f.metaPath);
           fs.unlinkSync(f.metaPath);
           freedBytes += mst.size;
         }
-      } catch { /* ignore */ }
+      } catch (_err) { /* 尾备份元信息删除失败跳过 */ void _err; }
     }
     // 清理没有配对 .tail.zstd 的孤儿 .meta.json
     for (const name of fs.readdirSync(tailsDir)) {
@@ -430,7 +430,7 @@ export function pruneSnapshotsNative(bridgeDir, opts = {}) {
           fs.unlinkSync(full);
           orphansDeleted += 1;
           freedBytes += st.size;
-        } catch { /* ignore */ }
+        } catch (_err) { /* 孤儿 meta 删除失败跳过 */ void _err; }
       }
     }
   }
@@ -460,7 +460,7 @@ export function maybeAutoPrune(bridgeDir, opts = {}) {
     const statePath = path.join(dataDir, ".auto-prune.json");
     const now = Date.now();
     let last = 0;
-    try { last = Number(JSON.parse(fs.readFileSync(statePath, "utf8")).at || 0); } catch { /* 首次 */ }
+    try { last = Number(JSON.parse(fs.readFileSync(statePath, "utf8")).at || 0); } catch (_err) { /* 首次无节流状态 */ void _err; }
     if (!opts.force && now - last < AUTO_PRUNE_MIN_MS) return { ok: true, throttled: true };
     fs.mkdirSync(dataDir, { recursive: true });
     fs.writeFileSync(statePath, JSON.stringify({ at: now }));
@@ -506,7 +506,7 @@ export async function snapshotSessionAsync(bridgeDir, sid, sessionPath, opts = {
           cloned = true;
         } catch {
           if (forbidLargeDeepCopy && sz > maxDeepCopyBytes) {
-            try { if (fs.existsSync(bak)) fs.unlinkSync(bak); } catch { /* ignore */ }
+            try { if (fs.existsSync(bak)) fs.unlinkSync(bak); } catch (_err) { /* 半成品备份清理善后 */ void _err; }
             return { id: String(sid), ts, file: sessionPath, backup: null, clone: false, skippedLargeCopy: true, size: sz };
           }
           await fs.promises.copyFile(sessionPath, bak);
@@ -651,6 +651,6 @@ export function readCompactions(bridgeDir) {
         },
       });
     }
-  } catch { /* 无审计=空 */ }
+  } catch (_err) { /* 无审计文件返回空 */ void _err; }
   return out;
 }

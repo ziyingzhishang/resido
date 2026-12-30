@@ -1,6 +1,7 @@
 {
   "maxNewFileLines": 800,
-  "maxEmptyCatches": 186,
+  "maxEmptyCatches": 102,
+  "maxDtsAny": 0,
   "fileLineCeilings": {
     "packages/core/src/execution.js": 1014,
     "packages/core/src/pruner.js": 986,

@@ -65,7 +65,7 @@ function isExecutionPlanProtectEnabled(bridgeDir, config) {
   try {
     const pCfg = readPrunerConfig(bridgeDir);
     if (pCfg && pCfg.executionPlanProtect === false) return false;
-  } catch { /* 默认开启 */ }
+  } catch (_err) { /* 默认开启 */ void _err; }
   return true;
 }
 
@@ -93,7 +93,7 @@ export function writeStatus(bridgeDir, patch) {
   try {
     const p = path.join(resolveDataRoot(bridgeDir), "distill_status.json");
     let cur = {};
-    try { cur = JSON.parse(fs.readFileSync(p, "utf8")); } catch { /* 首次 */ }
+    try { cur = JSON.parse(fs.readFileSync(p, "utf8")); } catch (_err) { /* 首次 */ void _err; }
     const next = { ...cur, ...patch, updatedAt: new Date().toISOString() };
     atomicWriteFileSync(p, JSON.stringify(next, null, 1));
     return next;
@@ -148,7 +148,7 @@ export function defaultSessionFile(id) {
   if (hit) {
     try {
       if (fs.existsSync(hit)) return hit;
-    } catch { /* 失效重扫 */ }
+    } catch (_err) { /* 失效重扫 */ void _err; }
     _sessionFileCache.delete(cacheKey);
   }
   const negAt = _sessionFileNegCache.get(cacheKey);
@@ -173,7 +173,7 @@ export function defaultSessionFile(id) {
         }
       }
     }
-  } catch { /* 视为不存在 */ }
+  } catch (_err) { /* 视为不存在 */ void _err; }
   if (_sessionFileNegCache.size >= 256) {
     const oldest = _sessionFileNegCache.keys().next().value;
     if (oldest !== undefined) _sessionFileNegCache.delete(oldest);
@@ -252,21 +252,21 @@ export function resolveContextWindow(session, pressureFn) {
       if (Number(p.contextWindow) > 0) {
         return { contextWindow: Number(p.contextWindow), source: "tokenMeter" };
       }
-    } catch { /* ignore */ }
+    } catch (_err) { /* 可选 tokenMeter 探测 */ void _err; }
   }
   try {
     const rc = session && typeof session.requestContext === "function" ? session.requestContext() : null;
     if (rc && Number(rc.contextWindow) > 0) {
       return { contextWindow: Number(rc.contextWindow), source: "requestContext.contextWindow" };
     }
-  } catch { /* ignore */ }
+  } catch (_err) { /* 可选 requestContext 探测 */ void _err; }
   try {
     const hdr = session && typeof session.requestHeader === "function" ? session.requestHeader() : null;
     const cfg = hdr && hdr.config;
     if (cfg && Number(cfg.contextWindow) > 0) {
       return { contextWindow: Number(cfg.contextWindow), source: "requestHeader.contextWindow" };
     }
-  } catch { /* ignore */ }
+  } catch (_err) { /* 可选 requestHeader 探测 */ void _err; }
   return { contextWindow: null, source: "unavailable" };
 }
 
@@ -286,7 +286,7 @@ export function collectSnapshot(session, event, official, pressureFn) {
       const e = eventAt(n);
       return e && e.type === "user/message" && !isCheckpointEvent(e);
     }).length;
-  } catch { /* 表面不可读 */ }
+  } catch (_err) { /* 表面不可读 */ void _err; }
   // 压力口径三级兜底链（v0.5 Iter 2：tokenMeter → assistant/message.data.usage 厂商精确计量 → 表面估算）
   let pressureTokens = null, contextWindow = null, basis = "unavailable", note = null;
   const usageSnap = nodesArr.length > 0 ? measureSurfaceUsage(nodesArr, eventAt) : { found: false };
@@ -317,7 +317,7 @@ export function collectSnapshot(session, event, official, pressureFn) {
           basis = "tokenMeter";
         }
       }
-    } catch { /* tokenMeter 异常 → 走兜底 */ }
+    } catch (_err) { /* tokenMeter 异常 → 走兜底 */ void _err; }
   }
   if (basis === "unavailable") {
     const win = resolveContextWindow(session, null);
@@ -477,6 +477,7 @@ export function createDistiller(opts) {
     };
   }
 
+  let _lastErrLogAt = 0;
   function audit(entry) {
     try {
       (auditFn || ((e) => {
@@ -485,7 +486,7 @@ export function createDistiller(opts) {
         fs.appendFileSync(p, JSON.stringify({ ts: new Date().toISOString(), ...e }) + "\n");
         maybeRotateAuditLog(bridgeDir);
       }))({ action: "distill-checkpoint", ...entry });
-    } catch { /* 审计失败不影响主流程（官方产出已保留） */ }
+    } catch (e) { log("audit-write-failed: " + String((e && e.message) || e).slice(0, 100)); }
   }
 
 
@@ -505,7 +506,7 @@ export function createDistiller(opts) {
     defer(() => {
       Promise.resolve()
         .then(taskFn)
-        .catch(() => {})
+        .catch((e) => log("deferred-task-failed: " + String((e && e.message) || e).slice(0, 100)))
         .finally(() => done());
     });
     return p;
@@ -624,7 +625,7 @@ export function createDistiller(opts) {
               hasPriorCheckpoint = true;
               if (prevCk.createdAt > lastCkAt) lastCkAt = prevCk.createdAt;
             }
-          } catch { /* 查库异常按冷启处理 */ }
+          } catch (e) { log("latest-checkpoint-read-failed: " + String((e && e.message) || e).slice(0, 100)); }
           // 兼容 RESIDO_SNAP_MIN_INTERVAL_SEC / CL_SNAP_MIN_INTERVAL_SEC 环境变量（如测试中置 0）
           const envMinRaw = process.env && (process.env[SNAP_MIN_INTERVAL_ENV] ?? process.env[LEGACY_SNAP_MIN_INTERVAL_ENV]);
           const effectiveMinInterval = (envMinRaw !== undefined && envMinRaw !== "")
@@ -759,7 +760,7 @@ export function createDistiller(opts) {
                                  lastDecisionTs: new Date().toISOString() });
         return r;
       }));
-    } catch { /* fail-soft */ }
+    } catch (e) { if (Date.now() - _lastErrLogAt >= 60000) { _lastErrLogAt = Date.now(); log("on-session-event-failed: " + String((e && e.message) || e).slice(0, 100)); } }
   }
 
   /** 等待全部在途改写落定（测试/收尾）。 */

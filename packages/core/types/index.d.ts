@@ -116,7 +116,7 @@ export const VALID_STATUSES: Set<MemoryStatus>;
 export const DEFAULT_RETENTION_CONFIG: Readonly<Record<string, number>>;
 export function resolveDefaultDbPath(root: string): string;
 export function openStore(bridgeDir?: string | null, opts?: OpenStoreOptions): ResidoStore;
-export function createMemoryStorePort(store: ResidoStore): Record<string, (...args: any[]) => any>;
+export function createMemoryStorePort(store: ResidoStore): Record<string, (...args: unknown[]) => unknown>;
 export function closeAllStores(): void;
 export function redactSecrets(text: string): string;
 export function normalizeProjectKey(raw?: string | null): string | null;

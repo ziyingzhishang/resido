@@ -85,7 +85,7 @@ export function createStoreMaintenance({ db, dbPath, inTx, retentionConfig, isCl
         pruneRetention();
         walCheckpoint("PASSIVE");
         if (typeof onMutate === "function") onMutate();
-      } catch { /* fail-soft */ }
+      } catch (_err) { /* 后台维护 fail-soft */ void _err; }
     });
     timer.unref?.();
     return { ran: false, scheduled: true };
@@ -409,7 +409,7 @@ export function createStoreMaintenance({ db, dbPath, inTx, retentionConfig, isCl
           db.exec(`PRAGMA incremental_vacuum(${incPages});`);
           summary.incrementalVacuumRan = true;
         }
-      } catch { /* ignore */ }
+      } catch (_err) { /* 增量物理回收可选 */ void _err; }
     }
     if (typeof onMutate === "function") onMutate();
     return summary;
@@ -419,7 +419,7 @@ export function createStoreMaintenance({ db, dbPath, inTx, retentionConfig, isCl
   function compactDatabase() {
     if (dbPath === ":memory:") return { ok: true, skipped: "memory", autoVacuum: 2, beforeBytes: 0, afterBytes: 0 };
     let beforeBytes = 0;
-    try { beforeBytes = fs.statSync(dbPath).size; } catch { /* ignore */ }
+    try { beforeBytes = fs.statSync(dbPath).size; } catch (_err) { /* 紧缩前尺寸可选 */ void _err; }
     try {
       const avBefore = Number(db.prepare("PRAGMA auto_vacuum;").get()?.auto_vacuum || 0);
       if (avBefore !== 2) {
@@ -431,7 +431,7 @@ export function createStoreMaintenance({ db, dbPath, inTx, retentionConfig, isCl
       const wal = walCheckpoint("TRUNCATE");
       const avAfter = Number(db.prepare("PRAGMA auto_vacuum;").get()?.auto_vacuum || 0);
       let afterBytes = 0;
-      try { afterBytes = fs.statSync(dbPath).size; } catch { /* ignore */ }
+      try { afterBytes = fs.statSync(dbPath).size; } catch (_err) { /* 紧缩后尺寸可选 */ void _err; }
       if (typeof onMutate === "function") onMutate();
       return { ok: true, beforeBytes, afterBytes, reclaimedBytes: Math.max(0, beforeBytes - afterBytes), autoVacuum: avAfter, wal };
     } catch (e) {

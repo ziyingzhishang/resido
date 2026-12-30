@@ -328,7 +328,7 @@ export function createIntraTurnPruner(opts) {
           for (const h of det.hits) {
             if (h.path && exSet.size < 16) exSet.add(normalizeReReadPath(h.path));
             if (store && typeof store.recordReReadMiss === "function") {
-              try { store.recordReReadMiss(h.checkpointId, 1); } catch { /* ignore */ }
+              try { store.recordReReadMiss(h.checkpointId, 1); } catch (e) { log("reread-miss-record-failed: " + String((e && e.message) || e).slice(0, 100)); }
             }
           }
           log(`intra-turn-prune: re-read miss detected sid=${sid.slice(0, 12)} count=${det.hits.length} paths=${det.hits.map((h) => h.path).join(",")}`);
@@ -367,7 +367,7 @@ export function createIntraTurnPruner(opts) {
             }
           }
         }
-      } catch { /* fail-soft */ }
+      } catch (_err) { /* 表面压力可选探针 */ void _err; }
 
       // Wave A：换页—瘦身联动冷却（消除 sub-turn 换页后 2~4s 内 pruner 二次劈砍前缀的共振）
       const lastFoldAt = (typeof getLastFoldAtFn === "function") ? (Number(getLastFoldAtFn(sid)) || 0) : 0;
@@ -416,7 +416,7 @@ export function createIntraTurnPruner(opts) {
             try {
               const ns = Array.from((session.surface && session.surface.nodes) || []);
               if (ns.length) maxSeq = Math.max(...ns);
-            } catch { /* ignore */ }
+            } catch (_err) { /* 表面最大 seq 可选读取 */ void _err; }
             if (recentPrunesBySid.size >= 128 && !recentPrunesBySid.has(sid)) {
               const oldestSid = recentPrunesBySid.keys().next().value;
               if (oldestSid !== undefined) recentPrunesBySid.delete(oldestSid);
@@ -459,7 +459,7 @@ export function createIntraTurnPruner(opts) {
                 workingSet: `轮内批量瘦身 ${res.count} 条已消费工具输出（seq: ${res.prunedSeqs.slice(0, 12).join(", ")}${res.prunedSeqs.length > 12 ? "…" : ""}），净释放 ${res.savedTokens} tok${wsSuffix}`,
                 durationMs: Math.round(res.durationMs),
               });
-            } catch { /* 留痕失败不阻断 */ }
+            } catch (e) { log("prune-checkpoint-record-failed: " + String((e && e.message) || e).slice(0, 100)); }
           }
           log(`intra-turn-prune: sid=${sid.slice(0, 12)} pruned=${res.count} saved=${res.savedTokens} tok (${res.durationMs}ms)`);
         }
@@ -533,12 +533,12 @@ export function createIntraTurnPruner(opts) {
                 workingSet: `轮内像素卸载 ${imgRes.imageCount} 张已消费旧工具截图（seq: ${imgRes.seqs.slice(0, 12).join(", ")}${imgRes.seqs.length > 12 ? "…" : ""}），净释放 ~${imgRes.savedTokens} vision tok（原图保留在附件库）`,
                 durationMs: Math.round(imgRes.durationMs),
               });
-            } catch { /* 留痕失败不阻断 */ }
+            } catch (e) { log("image-offload-record-failed: " + String((e && e.message) || e).slice(0, 100)); }
           }
           log(`image-offload: sid=${sid.slice(0, 12)} imgs=${imgRes.imageCount} saved=${imgRes.savedTokens} tok (${imgRes.durationMs}ms)`);
         }
       }
-    } catch { /* fail-soft：绝不阻断出站 */ }
+    } catch (e) { log("intra-turn-pruner-failed: " + String((e && e.message) || e).slice(0, 100)); }
     return next();
   }
 

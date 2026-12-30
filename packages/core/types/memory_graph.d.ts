@@ -8,7 +8,7 @@ export interface TemporalIntent {
 export interface BiTemporalRecallResult {
   intent: TemporalIntent;
   matched: boolean;
-  rows: Record<string, any>[];
+  rows: Record<string, unknown>[];
   suppressFactKeys: string[];
 }
 
@@ -19,9 +19,9 @@ export function groundEventTime(rawEventTime: string | number | null | undefined
 export function extractEntities(text: string): string[];
 export function detectTemporalIntent(question: string): TemporalIntent;
 export function extractSupersededValueTokens(oldContent: string, newContent: string): string[];
-export function syncMemoryEntities(db: any, memoryId: string, content: string, tags?: string | string[]): number;
+export function syncMemoryEntities(db: unknown, memoryId: string, content: string, tags?: string | string[]): number;
 export function quarantineSupersededEchoes(
-  db: any,
+  db: unknown,
   opts?: {
     sessionId?: string;
     oldId?: string;
@@ -33,16 +33,16 @@ export function quarantineSupersededEchoes(
   },
 ): number;
 export function queryEntityGraphRecall(
-  db: any,
+  db: unknown,
   opts?: { sessionId?: string; projectKey?: string; query?: string; limit?: number },
-): Record<string, any>[];
+): Record<string, unknown>[];
 export function queryBiTemporalRecall(
-  db: any,
+  db: unknown,
   opts?: { sessionId?: string; projectKey?: string; query?: string; limit?: number },
 ): BiTemporalRecallResult;
 export function fuseRrfRanks(rankLists: Array<Array<{ id?: string; memory_id?: string; weight?: number }>>, k?: number): Map<string, number>;
 export function cosineSimilarity(vecA: number[], vecB: number[]): number;
-export function mergeEmbeddingRecallRrf(opts: Record<string, any>): Promise<Record<string, any>>;
+export function mergeEmbeddingRecallRrf(opts: Record<string, unknown>): Promise<Record<string, unknown>>;
 
 declare const _default: {
   normalizeDateKey: typeof normalizeDateKey;

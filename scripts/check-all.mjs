@@ -423,11 +423,11 @@ function readDtsTransitive(dtsPath, visited = new Set()) {
   return combined;
 }
 
-/** G9: Verify every @resido/core subpath export has a matching declaration in its .d.ts file. */
+/** G9: Verify every @resido/core subpath export has a matching declaration in its .d.ts file and enforce maxDtsAny ratchet. */
 async function checkCoreDtsParity() {
   const issues = [];
   const corePkgPath = path.join(ROOT, "packages", "core", "package.json");
-  if (!fs.existsSync(corePkgPath)) return issues;
+  if (!fs.existsSync(corePkgPath)) return { issues, dtsAny: 0 };
   const pkg = JSON.parse(fs.readFileSync(corePkgPath, "utf8"));
   const exportsMap = pkg && pkg.exports && typeof pkg.exports === "object" ? pkg.exports : {};
   for (const [sub, spec] of Object.entries(exportsMap)) {
@@ -445,7 +445,27 @@ async function checkCoreDtsParity() {
       issues.push(`[G9 dts-parity] ${sub} (${spec.types}) missing exports: ${missing.slice(0, 8).join(", ")}${missing.length > 8 ? ` (+${missing.length - 8})` : ""}`);
     }
   }
-  return issues;
+  let dtsAny = 0;
+  const typesDir = path.join(ROOT, "packages", "core", "types");
+  if (fs.existsSync(typesDir)) {
+    for (const name of fs.readdirSync(typesDir)) {
+      if (!name.endsWith(".d.ts")) continue;
+      const raw = fs.readFileSync(path.join(typesDir, name), "utf8");
+      const clean = raw
+        .replace(/\/\*[\s\S]*?\*\//g, (m) => m.replace(/[^\n]/g, " "))
+        .replace(/(^|[^:\\])\/\/.*$/gm, "$1");
+      const matches = clean.match(/\bany\b/g);
+      if (matches) dtsAny += matches.length;
+    }
+  }
+  const ratchetPath = path.join(ROOT, ".check-ratchet.json");
+  if (fs.existsSync(ratchetPath)) {
+    const ratchet = JSON.parse(fs.readFileSync(ratchetPath, "utf8"));
+    if (ratchet.maxDtsAny !== undefined && dtsAny > Number(ratchet.maxDtsAny)) {
+      issues.push(`[G9 dts-any-ratchet] packages/core/types/*.d.ts has ${dtsAny} any occurrences (ceiling ${ratchet.maxDtsAny})`);
+    }
+  }
+  return { issues, dtsAny };
 }
 
 const files = SCAN_ROOTS.flatMap((rel) => collectFiles(path.join(ROOT, rel))).sort();
@@ -480,15 +500,15 @@ for (const issue of arch.issues) {
   console.error(`[check] ${issue}`);
 }
 
-const dtsIssues = await checkCoreDtsParity();
-for (const issue of dtsIssues) {
+const dtsResult = await checkCoreDtsParity();
+for (const issue of dtsResult.issues) {
   failures += 1;
   console.error(`[check] ${issue}`);
 }
 
 if (failures === 0) {
   console.log(
-    `[check] OK: ${files.length} JS/MJS files syntax-checked + client.js verified + ${checkedLinks} links across ${mdFiles.length} Markdown files valid + G1/G3/G6/G7/G8/G9 passed (${arch.prodCount} prod files, ${arch.totalEmptyCatches} empty catches).`
+    `[check] OK: ${files.length} JS/MJS files syntax-checked + client.js verified + ${checkedLinks} links across ${mdFiles.length} Markdown files valid + G1/G3/G6/G7/G8/G9 passed (${arch.prodCount} prod files, ${arch.totalEmptyCatches} empty catches, ${dtsResult.dtsAny} dts any).`
   );
   process.exit(0);
 } else {
