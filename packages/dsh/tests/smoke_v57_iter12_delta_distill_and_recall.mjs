@@ -201,9 +201,10 @@ console.log("\n[3] 12B 焦点复合线索召回（通道 A）与 FPR=0% 负例�
     cue: "我又做出了一些优化，请重新检查",
     focusHint,
   });
-  ok(rWithFocus.injected === true && rWithFocus.channel === "focus-augmented"
+  ok(rWithFocus.injected === true && rWithFocus.anchorMode === "focus-augmented"
+      && rWithFocus.channel === "fts"
       && rWithFocus.items.some((it) => it.content.includes("tfSampled")),
-    `通道 A 焦点复合线索精准唤醒归档历史（channel=${rWithFocus.channel}, hits=${rWithFocus.items.length}）`);
+    `通道 A 焦点复合线索精准唤醒归档历史（channel=${rWithFocus.channel}, anchorMode=${rWithFocus.anchorMode}, hits=${rWithFocus.items.length}）`);
 
   // 负例铁律：纯寒暄与无关句即使传了 focusHint 也 100% 拒绝注入（FPR = 0%）
   const rGreet = evaluatePushRecall({ store, session: fakeSess, sessionId: sid, cue: "好的，谢谢", focusHint });

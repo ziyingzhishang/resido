@@ -68,7 +68,7 @@ export function runStoreDoctor(opts = {}) {
       dataRoot,
       integrity: { ok: true, result: "no-database" },
       storage: { dbBytes: 0, walBytes: 0, walRatio: 0, schemaVersion: 0, autoVacuum: 0, freelistCount: 0 },
-      entities: { active: 0, archived: 0, total: 0, archivedRatio: 0 },
+      entities: { active: 0, archived: 0, reclaimable: 0, total: 0, archivedRatio: 0 },
       hygiene: { totalIssues: 0, byCategory: {} },
       legacyConfigs: { count: legacyConfigFiles.length, files: legacyConfigFiles },
       embedding,
@@ -107,6 +107,7 @@ export function runStoreDoctor(opts = {}) {
 
     const activeEnt = Number(dbStats.memoryEntitiesActive) || 0;
     const archivedEnt = Number(dbStats.memoryEntitiesArchived) || 0;
+    const reclaimableEnt = Number(dbStats.memoryEntitiesReclaimable) || 0;
     const totalEnt = activeEnt + archivedEnt;
     const archivedRatio = totalEnt > 0 ? Number((archivedEnt / totalEnt).toFixed(4)) : 0;
 
@@ -121,7 +122,9 @@ export function runStoreDoctor(opts = {}) {
     const warnings = [];
     if (!integrity.ok) warnings.push(`SQLite integrity check failed: ${integrity.result}`);
     if (walBytes > 2 * 1024 * 1024 && walRatio > 0.5) warnings.push(`WAL size is elevated (${fmtBytes(walBytes)}, ${(walRatio * 100).toFixed(1)}% of DB)`);
-    if (totalEnt >= 100 && archivedRatio > 0.7) warnings.push(`Archived entity index ratio is high (${(archivedRatio * 100).toFixed(1)}%) — run retention/entity GC`);
+    if ((totalEnt >= 100 && archivedRatio > 0.7 && reclaimableEnt >= Math.max(50, Math.round(archivedEnt * 0.15))) || reclaimableEnt >= 500) {
+      warnings.push(`Archived entity index ratio is high (${(archivedRatio * 100).toFixed(1)}%, ${reclaimableEnt} reclaimable) — run retention/entity GC`);
+    }
     if ((Number(hygieneDiag.totalIssues) || 0) > 0) warnings.push(`${hygieneDiag.totalIssues} memory hygiene issue(s) pending — run 'hygiene' to preview`);
     if (legacyConfigFiles.length > 0) warnings.push(`${legacyConfigFiles.length} legacy config file(s) detected — run 'migrate-config --apply'`);
     if (embedding.enabled && !embedding.baseUrl) warnings.push("Embedding is enabled but baseUrl is empty");
@@ -142,7 +145,7 @@ export function runStoreDoctor(opts = {}) {
         autoVacuum: Number(dbStats.autoVacuum) || 0,
         freelistCount: Number(dbStats.freelistCount) || 0,
       },
-      entities: { active: activeEnt, archived: archivedEnt, total: totalEnt, archivedRatio },
+      entities: { active: activeEnt, archived: archivedEnt, reclaimable: reclaimableEnt, total: totalEnt, archivedRatio },
       hygiene: {
         totalIssues: Number(hygieneDiag.totalIssues) || 0,
         byCategory: hygieneDiag.byCategory || {},

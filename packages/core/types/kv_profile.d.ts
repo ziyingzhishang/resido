@@ -7,9 +7,11 @@ export interface ProviderKvProfile {
   readonly kvPressureBypassRatio: number;
   readonly deadzoneNoiseCapTokens: number;
   readonly minPruneNoiseTokens: number;
+  readonly warmPruneMinIntervalMs: number;
   readonly skipWarmImageOffload: boolean;
 }
 
+export const PRUNE_TO_SUBTURN_COOLDOWN_MS: number;
 export const PROVIDER_KV_PROFILES: Readonly<Record<"anthropic" | "deepseek" | "openai" | "default", ProviderKvProfile>>;
 
 export function resolveProviderKvProfile(modelOrProvider?: string | null): ProviderKvProfile;
@@ -32,6 +34,7 @@ export function shouldDeferWarmImageOffload(opts?: {
 }): boolean;
 
 declare const _default: {
+  PRUNE_TO_SUBTURN_COOLDOWN_MS: number;
   PROVIDER_KV_PROFILES: typeof PROVIDER_KV_PROFILES;
   resolveProviderKvProfile: typeof resolveProviderKvProfile;
   computeTaskChangePoint: typeof computeTaskChangePoint;

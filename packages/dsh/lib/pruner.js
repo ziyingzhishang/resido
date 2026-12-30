@@ -385,7 +385,10 @@ export function createIntraTurnPruner(opts) {
       if (cfg.enabled && skipWarmHighWritePrune) {
         recordKvDefer(sid, "pruner", "kv-warm-high-write", liveModel, 0, tNow);
       }
-      if (cfg.enabled && !skipWarmHighWritePrune && !(cfg.minIntervalMs > 0 && lastAt > 0 && (tNow - lastAt) < cfg.minIntervalMs)) {
+      const effPruneIntervalMs = (cfg.kvGateEnabled !== false && liveCacheHitRatio !== null && liveCacheHitRatio >= KV_WARM_HIT_THRESHOLD)
+        ? Math.max(Number(cfg.minIntervalMs) || 0, Number(provKv.warmPruneMinIntervalMs) || 45000)
+        : (Number(cfg.minIntervalMs) || 0);
+      if (cfg.enabled && !skipWarmHighWritePrune && !(effPruneIntervalMs > 0 && lastAt > 0 && (tNow - lastAt) < effPruneIntervalMs)) {
         const exemptPaths = reReadExemptBySid.get(sid) || null;
         const pruneCfg = {
           ...cfg,
@@ -542,7 +545,7 @@ export function createIntraTurnPruner(opts) {
     return next();
   }
 
-  return { middleware };
+  return { middleware, getLastPruneAt: (sid) => lastPruneAtBySid.get(String(sid || "")) || 0 };
 }
 
 export default {

@@ -100,7 +100,15 @@ export interface ResidoStore {
   getGateSummary(sessionId?: string | null): Record<string, unknown>;
   getRecallSummary(sessionId?: string | null): Record<string, unknown>;
   stats(): Record<string, unknown>;
-  pruneArchivedEntities?(opts?: { now?: number; maxArchivedAgeDays?: number }): { deletedEntities: number; activeEntities: number; archivedEntities: number };
+  pruneArchivedEntities?(opts?: { now?: number; maxArchivedAgeDays?: number; ephemeralArchivedMaxAgeDays?: number }): {
+    deletedEntities: number;
+    deletedOrphan?: number;
+    deletedExpired?: number;
+    deletedEphemeral?: number;
+    deletedOld?: number;
+    activeEntities: number;
+    archivedEntities: number;
+  };
   diagnoseMemoryHygiene?(opts?: { projectKey?: string | null; limit?: number; summaryOnly?: boolean }): Record<string, unknown>;
   applyMemoryHygiene?(opts?: { projectKey?: string | null; apply?: boolean; limit?: number; now?: number }): Record<string, unknown>;
   getRecallChannelSummary?(opts?: { sinceMs?: number; sessionId?: string | null }): Array<{ key: string; count: number; cited: number }>;
@@ -113,6 +121,7 @@ export interface ResidoStore {
 export const VALID_SLOTS: Set<MemorySlot>;
 export const VALID_SCOPES: Set<MemoryScope>;
 export const VALID_STATUSES: Set<MemoryStatus>;
+export const EPHEMERAL_ENTITY_SLOTS: readonly string[];
 export const DEFAULT_RETENTION_CONFIG: Readonly<Record<string, number>>;
 export function resolveDefaultDbPath(root: string): string;
 export function openStore(bridgeDir?: string | null, opts?: OpenStoreOptions): ResidoStore;

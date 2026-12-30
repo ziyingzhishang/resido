@@ -233,14 +233,21 @@ console.log("5. 主力 SNR 劣化 / 高 SNR 短问答不误折 / 容量兜底 / 
   ok(evLong.shouldTrigger && evLong.triggerSource === "capacity-ceiling" && evLong.metrics.snr > 0.85,
      `高 SNR (${evLong.metrics.snr}) 长对话触达体量天花板（newFold=${evLong.metrics.newFoldTokens}）触发 capacity-ceiling`);
 
-  // 5e: 窗口占用兜底（pressureRatio >= 42%）
+  // 5e: 窗口占用兜底（pressureRatio >= 42%，可折叠区间 >= 2K 防空折底线且 < 18K）
+  const capEvents = [checkpointEv(1, "〔生效约束〕\n- 深度推演")];
+  let cq = 2;
+  for (let i = 1; i <= 6; i++) {
+    capEvents.push(realUser(cq++, `议题 ${i}：` + `高密度架构推演与约束讨论_${i}。`.repeat(30)));
+    capEvents.push(assistantText(cq++, `结论 ${i}：` + `详细权衡论证与方案结论_${i}。`.repeat(45)));
+  }
+  const capSurface = makeSurface(capEvents);
   const evCap = evaluateSnrTrigger({
-    nodes: shortQa.nodes, eventAt: shortQa.eventAt,
+    nodes: capSurface.nodes, eventAt: capSurface.eventAt,
     hasPriorCheckpoint: true, lastCheckpointAt: now - 300_000, now,
     pressureTokens: 28000, contextWindow: 64000,
   });
   ok(evCap.shouldTrigger && evCap.triggerSource === "capacity-ceiling" && evCap.reason === "pressure-ratio-ceiling",
-     `窗口占用达 ${Math.round(evCap.pressureRatio * 100)}% (>=42%) 触发 capacity-ceiling`);
+     `窗口占用达 ${Math.round(evCap.pressureRatio * 100)}% (>=42%) 触发 capacity-ceiling（fold=${evCap.metrics.totalFoldTokens}）`);
 }
 
 // ==================== 6. 端到端 distill.js + SQLite v2 + v2_api + client.js ====================

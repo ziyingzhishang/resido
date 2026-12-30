@@ -2,11 +2,11 @@
 /**
  * resido-claude-hook — Fail-soft CLI entrypoint for Claude Code lifecycle hooks.
  *
- * Subcommands: session-start | user-prompt | pre-compact | subagent-start | subagent-stop | status | pin | forget | handoff | statusline
+ * Subcommands: session-start | user-prompt | pre-compact | subagent-start | subagent-stop | stop | status | pin | forget | handoff | statusline | hygiene | doctor
  * Always exits with code 0 so hook failures never block Claude Code.
  */
 import fs from "node:fs";
-import { dispatchClaudeHook } from "../src/hooks.js";
+import { dispatchClaudeHookAsync } from "../src/hooks.js";
 
 const MAX_STDIN_BYTES = 2 * 1024 * 1024;
 const TEXT_SUBCOMMANDS = new Set(["status", "pin", "lock", "forget", "handoff", "statusline", "hygiene", "doctor"]);
@@ -43,7 +43,7 @@ function readStdinBounded() {
 try {
   const { subcommand, opts } = parseArgs(process.argv.slice(2));
   const stdinText = TEXT_SUBCOMMANDS.has(subcommand.toLowerCase()) ? "" : readStdinBounded();
-  const res = dispatchClaudeHook(subcommand, { ...opts, stdinText });
+  const res = await dispatchClaudeHookAsync(subcommand, { ...opts, stdinText });
   if (TEXT_SUBCOMMANDS.has(subcommand.toLowerCase())) {
     if (res && typeof res.text === "string" && res.text.length > 0) {
       process.stdout.write(res.text + "\n");

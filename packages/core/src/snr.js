@@ -1,7 +1,7 @@
 /** lib/snr.js — Resido Foldable-Span SNR & cold-start trigger evaluator (zero-LLM, O(N) <1ms). */
 import { selectShadowSpan, selectSubTurnShadowSpan, isCheckpointEvent, isContextLedgerCheckpointEvent, isRealUserEvent } from "./compact.js";
 import { evaluateKvMutationRoi } from "./tokens.js";
-import { resolveProviderKvProfile, computeTaskChangePoint, detectThrashingLoop, shouldDeferForProviderKv } from "./kv_profile.js";
+import { PRUNE_TO_SUBTURN_COOLDOWN_MS, resolveProviderKvProfile, computeTaskChangePoint, detectThrashingLoop, shouldDeferForProviderKv } from "./kv_profile.js";
 import {
   TOOL_SIGNAL_CAP_CHARS,
   TOOL_CALL_ARGS_CAP_CHARS,
@@ -310,7 +310,12 @@ export function evaluateSnrTrigger(opts) {
     return null;
   };
   // 臂 2（冷启 B 引导）：无 SQLite 换页基线且无表面 checkpoint，基于 live surface 实际噪声/体量/多图软帽立即建基
+  const MIN_CEILING_FOLD_TOKENS = 2000;
   if (coldStart) {
+    const ceilingOnly = hitCeilingCap && metrics.noiseTokens < effectiveThresholds.coldStartNoiseTokens && metrics.totalFoldTokens < effectiveThresholds.coldStartFoldTokens && !hitImageCap;
+    if (ceilingOnly && metrics.totalFoldTokens < MIN_CEILING_FOLD_TOKENS) {
+      return { ...base, metrics, shouldTrigger: false, triggerSource: null, triggerBasis: basisTag, reason: "below-ceiling-min-fold" };
+    }
     if (metrics.noiseTokens >= effectiveThresholds.coldStartNoiseTokens || metrics.totalFoldTokens >= effectiveThresholds.coldStartFoldTokens
         || hitImageCap
         || hitCeilingCap) {
@@ -396,8 +401,11 @@ export function evaluateSnrTrigger(opts) {
     };
   }
 
-  // 臂 3（高信噪比容量兜底）：纯高质量长对话或窗口占用逼近官方 50% 压缩线
+  // 臂 3（高信噪比容量兜底）：纯高质量长对话或窗口占用逼近官方 50% 压缩线（防 <2K 空折）
   if (metrics.newFoldTokens >= effectiveThresholds.maxFoldTokens || hitCeilingCap) {
+    if (metrics.newFoldTokens < effectiveThresholds.maxFoldTokens && hitCeilingCap && metrics.totalFoldTokens < MIN_CEILING_FOLD_TOKENS) {
+      return { ...base, metrics, shouldTrigger: false, triggerSource: null, triggerBasis: basisTag, reason: "below-ceiling-min-fold" };
+    }
     // v0.5：若未逼近容量红线（!hitCeilingCap）、处于热缓存低水位（r < 25%）且未达大窗/2x 巨量折叠体量，走 KV 回本门控避免大窗低水位误折
     const warmVolBypassCap = Math.max(
       effectiveThresholds.maxFoldTokens * 2,
@@ -445,7 +453,7 @@ export function evaluateSubTurnTrigger(opts) {
   const {
     nodes, eventAt, step = 0, config = DEFAULT_SNR_CONFIG, contextWindow = null, pressureTokens = null,
     cacheHitRatio = null, model = null, provider = null, changePointScore = null,
-    lastSubTurnAt = 0, preserveSeqs = null, now = Date.now(),
+    lastSubTurnAt = 0, lastPruneAt = 0, preserveSeqs = null, now = Date.now(),
   } = opts || {};
   const provKv = resolveProviderKvProfile(model || provider);
   const cfg = { ...DEFAULT_SNR_CONFIG, ...(config || {}) };
@@ -457,12 +465,23 @@ export function evaluateSubTurnTrigger(opts) {
   if (!Number.isFinite(curStep) || curStep < earlyStep) {
     return { shouldTrigger: false, reason: "below-min-step", shadow: null, metrics: null };
   }
+  const pressureRatio = (Number(contextWindow) > 0 && Number(pressureTokens) > 0)
+    ? (Number(pressureTokens) / Number(contextWindow)) : null;
+  const hitCeiling = pressureRatio !== null && pressureRatio >= cfg.pressureRatioCeiling;
+  // W17-03: Bidirectional prune → sub-turn cooldown (emergency >= 85% bypasses)
+  if (lastPruneAt > 0 && (now - lastPruneAt) >= 0 && (now - lastPruneAt) < PRUNE_TO_SUBTURN_COOLDOWN_MS
+      && (pressureRatio === null || pressureRatio < 0.85)) {
+    return { shouldTrigger: false, triggerSource: null, kvDeferred: true, reason: "subturn-post-prune-cooldown", shadow: null, metrics: null, pressureRatio };
+  }
   const isEarlyProbe = curStep < cfg.subTurnMinStep;
-  if (cfg.subTurnCooldownSec > 0 && lastSubTurnAt > 0 && ((now - lastSubTurnAt) / 1000) < cfg.subTurnCooldownSec) {
-    return { shouldTrigger: false, reason: "subturn-cooldown", shadow: null, metrics: null };
+  const elasticScale = computeWindowElasticScale(contextWindow, cfg);
+  const effCooldownSec = (elasticScale > 1 && pressureRatio !== null && pressureRatio < 0.22 && !hitCeiling)
+    ? Math.round(cfg.subTurnCooldownSec * 1.5)
+    : cfg.subTurnCooldownSec;
+  if (effCooldownSec > 0 && lastSubTurnAt > 0 && ((now - lastSubTurnAt) / 1000) < effCooldownSec) {
+    return { shouldTrigger: false, reason: "subturn-cooldown", shadow: null, metrics: null, pressureRatio, elasticScale };
   }
   const arr = Array.isArray(nodes) ? nodes : [];
-  const elasticScale = computeWindowElasticScale(contextWindow, cfg);
   const shadow = selectSubTurnShadowSpan(arr, eventAt, {
     retainTailSteps: isEarlyProbe ? Math.min(cfg.subTurnRetainSteps, 3) : cfg.subTurnRetainSteps,
     minFoldSteps: isEarlyProbe ? 3 : Math.max(4, Math.min(6, cfg.subTurnRetainSteps)),
@@ -473,9 +492,6 @@ export function evaluateSubTurnTrigger(opts) {
     return { shouldTrigger: false, reason: isEarlyProbe ? "below-min-step" : "no-subturn-span", shadow: null, metrics: null };
   }
   const metrics = { ...measureSpanSnr(shadow.shadowedSeqs, eventAt), scope: "subturn-shadow" };
-  const pressureRatio = (Number(contextWindow) > 0 && Number(pressureTokens) > 0)
-    ? (Number(pressureTokens) / Number(contextWindow)) : null;
-  const hitCeiling = pressureRatio !== null && pressureRatio >= cfg.pressureRatioCeiling;
   let effectiveCacheHitRatio = (cacheHitRatio !== null && cacheHitRatio !== undefined && Number.isFinite(Number(cacheHitRatio)))
     ? Math.max(0, Math.min(1, Number(cacheHitRatio)))
     : null;

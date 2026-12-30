@@ -50,6 +50,8 @@ export {
   formatDoctorTerminal,
 };
 
+export const EPHEMERAL_ENTITY_SLOTS = Object.freeze(["progress", "next_step"]);
+
 export const VALID_SLOTS = new Set(["goal", "constraint", "decision", "progress", "open_issue", "next_step", "note"]);
 export const VALID_SCOPES = new Set(["session", "project", "global"]);
 export const VALID_STATUSES = new Set(["active", "resolved", "archived", "deleted"]);
@@ -74,6 +76,8 @@ export const DEFAULT_RETENTION_CONFIG = Object.freeze({
   curationLogMaxTotal: 1500,
   curationLogMaxAgeDays: 30,
   curationLogMinKeep: 200,
+  entityArchivedMaxAgeDays: 14,
+  entityEphemeralArchivedMaxAgeDays: 1,
   incrementalVacuumPages: 128,
 });
 
@@ -481,8 +485,8 @@ export function openStore(bridgeDir, opts = {}) {
         return n > 0 ? [{ key: "fts", count: n, cited: Number(r && r.c) || 0 }] : [];
       }
       const sql = sessionId
-        ? "SELECT COALESCE(NULLIF(TRIM(channel), ''), 'fts') AS ch, COUNT(*) AS n, SUM(CASE WHEN cited=1 THEN 1 ELSE 0 END) AS c FROM recall_events WHERE created_at >= ? AND hit_count > 0 AND session_id = ? GROUP BY ch ORDER BY n DESC"
-        : "SELECT COALESCE(NULLIF(TRIM(channel), ''), 'fts') AS ch, COUNT(*) AS n, SUM(CASE WHEN cited=1 THEN 1 ELSE 0 END) AS c FROM recall_events WHERE created_at >= ? AND hit_count > 0 GROUP BY ch ORDER BY n DESC";
+        ? "SELECT CASE WHEN TRIM(COALESCE(channel, '')) IN ('', 'direct') THEN 'fts' ELSE TRIM(channel) END AS ch, COUNT(*) AS n, SUM(CASE WHEN cited=1 THEN 1 ELSE 0 END) AS c FROM recall_events WHERE created_at >= ? AND hit_count > 0 AND session_id = ? GROUP BY ch ORDER BY n DESC"
+        : "SELECT CASE WHEN TRIM(COALESCE(channel, '')) IN ('', 'direct') THEN 'fts' ELSE TRIM(channel) END AS ch, COUNT(*) AS n, SUM(CASE WHEN cited=1 THEN 1 ELSE 0 END) AS c FROM recall_events WHERE created_at >= ? AND hit_count > 0 GROUP BY ch ORDER BY n DESC";
       const rows = sessionId ? db.prepare(sql).all(Number(sinceMs) || 0, String(sessionId)) : db.prepare(sql).all(Number(sinceMs) || 0);
       return rows.map((r) => ({ key: String(r.ch || "fts"), count: Number(r.n) || 0, cited: Number(r.c) || 0 }));
     } catch (_err) { void _err; return []; }
@@ -584,6 +588,7 @@ export function openStore(bridgeDir, opts = {}) {
       const base = eventsApi.stats();
       let memoryEntitiesActive = 0;
       let memoryEntitiesArchived = 0;
+      let memoryEntitiesReclaimable = 0;
       try {
         memoryEntitiesActive = Number(db.prepare(
           "SELECT COUNT(*) AS n FROM memory_entities me JOIN memories m ON m.id = me.memory_id WHERE m.status = 'active'"
@@ -591,8 +596,23 @@ export function openStore(bridgeDir, opts = {}) {
         memoryEntitiesArchived = Number(db.prepare(
           "SELECT COUNT(*) AS n FROM memory_entities me JOIN memories m ON m.id = me.memory_id WHERE m.status = 'archived'"
         ).get()?.n || 0);
+        const nowMs = Date.now();
+        const DAY = 24 * 3600 * 1000;
+        const cutEphemeral = nowMs - (Number(DEFAULT_RETENTION_CONFIG.entityEphemeralArchivedMaxAgeDays) || 1) * DAY;
+        const cutOld = nowMs - (Number(DEFAULT_RETENTION_CONFIG.entityArchivedMaxAgeDays) || 14) * DAY;
+        const slotsSql = EPHEMERAL_ENTITY_SLOTS.map((s) => `'${s}'`).join(", ");
+        memoryEntitiesReclaimable = Number(db.prepare(
+          `SELECT COUNT(*) AS n FROM memory_entities me
+           LEFT JOIN memories m ON m.id = me.memory_id
+           WHERE m.id IS NULL OR m.status = 'deleted'
+              OR (m.status = 'archived' AND (
+                    (m.valid_to IS NOT NULL AND TRIM(m.valid_to) != '')
+                 OR (m.user_locked = 0 AND m.slot IN (${slotsSql}) AND m.updated_at < ?)
+                 OR (m.user_locked = 0 AND m.updated_at < ?)
+              ))`
+        ).get(cutEphemeral, cutOld)?.n || 0);
       } catch (_err) { void _err; }
-      return { ...base, memoryEntitiesActive, memoryEntitiesArchived };
+      return { ...base, memoryEntitiesActive, memoryEntitiesArchived, memoryEntitiesReclaimable };
     },
     diagnoseMemoryHygiene: (o = {}) => _diagnoseMemoryHygiene(db, {
       ...o,

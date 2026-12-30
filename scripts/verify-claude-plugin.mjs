@@ -27,7 +27,7 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(__dirname, "..");
 const CLAUDE_PKG_DIR = path.join(ROOT, "packages", "claude");
 const HOOK_BIN = path.join(CLAUDE_PKG_DIR, "bin", "resido-claude-hook.mjs");
-const EXPECTED_EVENTS = ["SessionStart", "UserPromptSubmit", "PreCompact", "SubagentStart", "SubagentStop"];
+const EXPECTED_EVENTS = ["SessionStart", "UserPromptSubmit", "PreCompact", "SubagentStart", "SubagentStop", "Stop"];
 
 function parseArgs(argv) {
   const opts = {
@@ -283,6 +283,50 @@ async function runChecks(opts) {
       try {
         const rows = st.listMemories({ sessionId: sid, projectKey: normalizeProjectKey(projDir), status: "active", limit: 60 });
         assert(rows.some((m) => m.origin === "subagent" && m.content.includes("zero synchronous execFileSync")), "SubagentStop summary not persisted");
+      } finally {
+        try { st.close(); } catch (_err) { void _err; }
+      }
+    });
+
+    // 6b. stop-closed-loop
+    await checkGroup("stop-closed-loop", "Stop cold-start zero-write, recall citation closure & constraint capture", async (assert) => {
+      // Cold-start zero-write when no DB & no constraints
+      const rc = runHook("stop", {
+        dbPath: coldDb,
+        cwd: projDir,
+        sessionId: sid,
+        payload: { session_id: sid, cwd: projDir, last_assistant_message: "All done." },
+      });
+      assert(rc.status === 0 && !String(rc.stdout || "").trim() && !fs.existsSync(coldDb), "Stop cold-start must be silent and zero-write");
+
+      // Write a transcript containing a new hard constraint not in CLAUDE.md
+      const stopTp = path.join(tmpRoot, "stop-transcript.jsonl");
+      fs.writeFileSync(stopTp, JSON.stringify({
+        type: "user",
+        message: { role: "user", content: "硬约束：所有对外 API 响应绝不允许泄漏内部栈信息。" },
+      }) + "\n", "utf8");
+      const rs = runHook("stop", {
+        dbPath: liveDb,
+        cwd: projDir,
+        sessionId: sid,
+        payload: {
+          session_id: sid,
+          cwd: projDir,
+          transcript_path: stopTp,
+          last_assistant_message: "Confirmed: gate.js tfSampled uses 256-slot tfCache with 1600 head window.",
+        },
+      });
+      assert(rs.status === 0 && !String(rs.stdout || "").trim(), "Stop must emit empty stdout");
+      const coreStoreUrl = pathToFileURL(path.join(ROOT, "packages", "core", "src", "store.js")).href;
+      const { openStore, normalizeProjectKey } = await import(coreStoreUrl);
+      const st = openStore(null, { dataRoot: path.dirname(liveDb), dbPath: liveDb, autoMigrate: false, readOnly: true, bypassSingleton: true });
+      try {
+        const mems = st.listMemories({ sessionId: sid, projectKey: normalizeProjectKey(projDir), status: "active", limit: 100 });
+        assert(mems.some((m) => m.origin === "claude-stop" && m.content.includes("泄漏内部栈")), "Stop did not persist new hard constraint");
+        const recEvs = st.listRecallEvents({ sessionId: sid, injectedOnly: true, limit: 5 });
+        assert(recEvs.length > 0 && recEvs[0].cited === true, "Stop did not close recall_events citation loop");
+        const ch = st.getRecallChannelSummary({ sinceMs: 0, sessionId: sid });
+        assert(Array.isArray(ch) && ch.length > 0 && ch[0].key !== "direct", `UserPromptSubmit channel expected real channel, got ${JSON.stringify(ch)}`);
       } finally {
         try { st.close(); } catch (_err) { void _err; }
       }

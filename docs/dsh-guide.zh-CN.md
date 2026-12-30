@@ -2,7 +2,7 @@
 
 [English](./dsh-guide.md) | **简体中文** · [返回中文 README](../README.zh-CN.md)
 
-本文档说明 **Resido**（`@resido/dsh` / `packages/dsh/`，当前 v0.6.0 / Schema v12，支持 5 语言国际化）在 **DeepSeek Harness（DSH）** 中通过 **npm 一键安装**或**本地开发态挂载**的完整用法，以及配置开关、工作台与 7 个 Agent 工具说明。
+本文档说明 **Resido**（`@resido/dsh` / `packages/dsh/`，当前 v0.7.0 / W17 `0.7.1`，Schema v13，支持 5 语言国际化）在 **DeepSeek Harness（DSH）** 中通过 **npm 一键安装**或**本地开发态挂载**的完整用法，以及配置开关、工作台、`/resido` 命令与 `resido_*` 工具（默认 `toolProfile: "core"` 注册 3 个核心工具，`"full"` 注册全部 7 个）说明。
 
 ---
 
@@ -111,10 +111,10 @@ dsh plugin --profile desktop update @resido/dsh@latest
 - **运作时间线（Timeline）**：换页、轮内瘦身、工具截图卸载、Push 召回（含 `cited` 引用徽章）、守门与人工修订统一时间线，支持同毫秒复合游标分页与**零拷贝双态一键回滚**（精准截断 Zstd 帧、留存 `.tail.zstd` 差分备份并同步还原 SQLite 记忆态）。
 - **策略与冷会话（Settings）**：可视化开关与阈值调节（涵盖多模态图片卸载、当轮用户图硬保护、零拷贝/COW 回滚模式、差分备份与审计轮转上限及一键快照清理）、蒸馏模型策略配置，以及零解压（`~3 ms`）扫描本地未接管 `.jsonl.zstd` 历史冷会话并按需只读精选导入。
 
-### 7 个纯 SQLite Agent 工具
+### Agent 工具（默认 `toolProfile: "core"` 注册 3 个；`"full"` 注册全部 7 个）
 
-经 `@resido/dsh/core` 暴露（受 `plugin_gate` 与 `project_key` 严格隔离）：
-- `resido_status`：查看总闸、Schema v12 单库体积、活跃/锁定/自动保护计数、守门与必保留概况。
+经 `@resido/dsh/core` 暴露（受 `plugin_gate` 与 `project_key` 严格隔离；默认 `core` 仅注册 `resido_recall`、`resido_remember`、`resido_status` 以压降短会话 Schema 税）。原生 `/resido` 命令支持 `pin [project]`、`forget`、`undo`、`why` 与 `handoff`：
+- `resido_status`：查看总闸、Schema v13 单库体积（含 `memoryEntitiesCount`）、活跃/锁定/自动保护计数、守门与必保留概况。
 - `resido_report`：单会话工作集常驻 Token、槽位分布、守门/召回真实统计与冷会话概况（只读）。
 - `resido_recall`：按线索执行 FTS5 + 中文子串双通道召回（严格会话/项目隔离，只读）。
 - `resido_live`：读取当前会话确定性渲染工作集。
@@ -134,7 +134,7 @@ dsh plugin --profile desktop update @resido/dsh@latest
 
 ## 5. 开发、部署与卸载规范
 
-- **前端修改**：只编辑 `packages/dsh/src/client/01-constants.js` 至 `08-workbench.js` 等 10 个源码模块（含 `04-session-cockpit.js` 与 `07a-legacy-banner.js`，**禁止直接手改 `client.js`**），修改后运行 `npm run build:client` 重新组装 `client.js` 并更新 SHA-256 `src-manifest`。Web 端刷新页面即生效。
+- **前端修改**：只编辑 `packages/dsh/src/client/` 下的 16 个源码模块（**禁止直接手改 `client.js`**），修改后运行 `npm run build:client` 重新组装 `client.js` 并更新 SHA-256 `src-manifest`。Web 端刷新页面即生效。
 - **宿主侧修改（`index.js` / `core/` / `lib/`）**：修改后**必须重启 DeepSeek Harness**，避免“新 UI 调用旧路由”引发 404/JSON 解析错误。
 - **零风险 A/B 停用**：在 DSH 插件页关闭插件开关即可即时将 `plugin_gate` 切为 `off`，所有钩子与工具进入零写入停用态。
 - **彻底卸载**：从 `~/.dsh/profiles/desktop/package.json`（及可选 preset `cordis.patch.yml`）移除插件条目，运行 `pnpm install --prefer-offline` 并重启 DSH；`~/.dsh/resido/data/`（或历史 `~/.dsh/contextledger/data/`）下的 SQLite 数据默认保留，按需手动清理即可。

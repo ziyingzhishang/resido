@@ -252,7 +252,7 @@ export function createPushRecall(opts) {
         channel: res.channel || "fts",
       });
       setBounded(pendingCitations, sid, { recallId: rec.id, items: res.items, createdAt: Date.now() }, 512);
-      log(`push-recall[${res.channel || "direct"}] injected: ${res.items.length} items (~${res.injectedTokens} tok, ${res.checkMs}ms)`);
+      log(`push-recall[${res.channel || "fts"}/${res.anchorMode || "direct"}] injected: ${res.items.length} items (~${res.injectedTokens} tok, ${res.checkMs}ms)`);
       return { ...decision, messages: entered };
     } catch {
       /* fail-soft：召回异常绝不阻断出站 */

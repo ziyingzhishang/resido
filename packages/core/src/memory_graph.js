@@ -502,6 +502,7 @@ export async function mergeEmbeddingRecallRrf({
     const recallText = formatRecallBlock(ranked);
     return {
       injected: ranked.length > 0, channel: baseResult.injected ? "rrf-hybrid" : "embedding",
+      anchorMode: baseResult.anchorMode || "direct",
       skipReason: ranked.length > 0 ? null : baseResult.skipReason, candidateCount: uniq.length,
       items: ranked, recallText, injectedTokens: estimateTokensFn(recallText),
       checkMs: Number((performance.now() - t0).toFixed(2)),

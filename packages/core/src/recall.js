@@ -482,15 +482,15 @@ export function evaluatePushRecall({ store, session, sessionId, cue, config, foc
   if (cleanCue !== cleanCueRaw) {
     const nonSecret = cleanCue.replace(/\[REDACTED\]/g, "").replace(/\bBearer\b/gi, "").replace(/[\s:=,'"`]+/g, "");
     if (nonSecret.length < 4) {
-      return { injected: false, channel: anchorMode, skipReason: "trivial-cue", candidateCount: 0, items: [], recallText: "", injectedTokens: 0, checkMs: 0 };
+      return { injected: false, channel: null, anchorMode, skipReason: "trivial-cue", candidateCount: 0, items: [], recallText: "", injectedTokens: 0, checkMs: 0 };
     }
   }
 
   if (!cfg.enabled) {
-    return { injected: false, channel: anchorMode, skipReason: "recall-disabled", candidateCount: 0, items: [], recallText: "", injectedTokens: 0, checkMs: 0 };
+    return { injected: false, channel: null, anchorMode, skipReason: "recall-disabled", candidateCount: 0, items: [], recallText: "", injectedTokens: 0, checkMs: 0 };
   }
   if (!store || typeof store.searchRecallPool !== "function") {
-    return { injected: false, channel: anchorMode, skipReason: "no-store", candidateCount: 0, items: [], recallText: "", injectedTokens: 0, checkMs: 0 };
+    return { injected: false, channel: null, anchorMode, skipReason: "no-store", candidateCount: 0, items: [], recallText: "", injectedTokens: 0, checkMs: 0 };
   }
 
   const sessCwd = (session && session.header && session.header.cwd) || (session && session.cwd) || undefined;
@@ -528,17 +528,17 @@ export function evaluatePushRecall({ store, session, sessionId, cue, config, foc
             idHits: 0, gramHits: 0, tagHits: 0,
           }));
           const recallText = formatRecallBlock(picked);
-          return { injected: true, channel: "bitemporal", skipReason: null, candidateCount: picked.length, items: picked, recallText, injectedTokens: estimateTokens(recallText), suppressFactKeys: bt.suppressFactKeys || [] };
+          return { injected: true, channel: "bitemporal", anchorMode: passMode, skipReason: null, candidateCount: picked.length, items: picked, recallText, injectedTokens: estimateTokens(recallText), suppressFactKeys: bt.suppressFactKeys || [] };
         }
       }
     }
     const passTok = extractCueTokens(passCue);
     const minLen = passMode === "direct" ? 6 : 4;
     if (passCue.length < minLen || (passTok.identifiers.size === 0 && passTok.cjkBigrams.size < 2)) {
-      return { injected: false, channel: passMode, skipReason: "trivial-cue", candidateCount: 0, items: [], recallText: "", injectedTokens: 0 };
+      return { injected: false, channel: null, anchorMode: passMode, skipReason: "trivial-cue", candidateCount: 0, items: [], recallText: "", injectedTokens: 0 };
     }
     if (passMode !== "direct" && passTok.identifiers.size === 0) {
-      return { injected: false, channel: passMode, skipReason: "no-strong-anchor", candidateCount: 0, items: [], recallText: "", injectedTokens: 0 };
+      return { injected: false, channel: null, anchorMode: passMode, skipReason: "no-strong-anchor", candidateCount: 0, items: [], recallText: "", injectedTokens: 0 };
     }
     const candidates = store.searchRecallPool(passCue, {
       sessionId: sid,
@@ -547,6 +547,7 @@ export function evaluatePushRecall({ store, session, sessionId, cue, config, foc
       includeActiveSession: hasSurface,
       limit: 64,
     });
+    const ftsSet = new Set(candidates.map((c) => c && c.id).filter(Boolean));
     // Merge 1-hop entity-graph recall candidates via RRF when available (direct channel)
     let graphRows = [];
     if (passMode === "direct" && typeof store.queryEntityGraphRecall === "function") {
@@ -557,7 +558,7 @@ export function evaluatePushRecall({ store, session, sessionId, cue, config, foc
       }
     }
     if (!candidates.length) {
-      return { injected: false, channel: passMode, skipReason: "empty-pool", candidateCount: 0, items: [], recallText: "", injectedTokens: 0 };
+      return { injected: false, channel: null, anchorMode: passMode, skipReason: "empty-pool", candidateCount: 0, items: [], recallText: "", injectedTokens: 0 };
     }
 
     const minScore = passMode === "tool-discovery"
@@ -585,7 +586,8 @@ export function evaluatePushRecall({ store, session, sessionId, cue, config, foc
     if (!scoredRaw.length) {
       return {
         injected: false,
-        channel: passMode,
+        channel: null,
+        anchorMode: passMode,
         skipReason: "below-threshold",
         candidateCount: candidates.length,
         items: [],
@@ -643,7 +645,8 @@ export function evaluatePushRecall({ store, session, sessionId, cue, config, foc
     if (!picked.length) {
       return {
         injected: false,
-        channel: passMode,
+        channel: null,
+        anchorMode: passMode,
         skipReason: deduped > 0 ? "all-on-surface" : "budget-exhausted",
         candidateCount: candidates.length,
         items: [],
@@ -652,11 +655,17 @@ export function evaluatePushRecall({ store, session, sessionId, cue, config, foc
       };
     }
 
+    const hasFts = picked.some((it) => ftsSet.has(it.id));
+    const hasGraph = picked.some((it) => graphSet.has(it.id));
+    const resolvedChannel = (hasGraph && hasFts)
+      ? "fts+entity-graph"
+      : (hasGraph ? "entity-graph" : "fts");
     const recallText = formatRecallBlock(picked);
     const injectedTokens = estimateTokens(recallText);
     return {
       injected: true,
-      channel: passMode,
+      channel: resolvedChannel,
+      anchorMode: passMode,
       skipReason: null,
       candidateCount: candidates.length,
       items: picked,

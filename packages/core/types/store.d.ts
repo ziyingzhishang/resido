@@ -4,6 +4,7 @@ export {
   VALID_SLOTS,
   VALID_SCOPES,
   VALID_STATUSES,
+  EPHEMERAL_ENTITY_SLOTS,
   DEFAULT_RETENTION_CONFIG,
   resolveDefaultDbPath,
   openStore,

@@ -137,6 +137,7 @@ export function apply(ctx, config) {
     }
   });
   let distillerRef = null;
+  let prunerRef = null;
   let gateRef = null;
   let sharedStore = null;
   let sharedPressureFn = null;
@@ -244,6 +245,7 @@ export function apply(ctx, config) {
       store: v2Enabled ? sharedStore : null,
       resolveSessionCwd,
       beforeFoldFlushFn: () => { try { gateRef?.flush?.(); } catch (_err) { void _err; } },
+      getLastPruneAtFn: (sid) => (prunerRef && typeof prunerRef.getLastPruneAt === "function" ? prunerRef.getLastPruneAt(sid) : 0),
       log: (m) => ctx.logger?.info?.("resido: " + m),
     });
     distillerRef = distiller;
@@ -424,6 +426,7 @@ export function apply(ctx, config) {
         isDistillActiveFn: (sid) => !!(distillerRef && distillerRef.isSessionDistilling(sid)),
         log: (m) => ctx.logger?.info?.("resido: " + m),
       });
+      prunerRef = intraPruner;
       const dPruner = ctx.on("agent/pre-step",
         (payload, next) => intraPruner.middleware(payload, next),
         { global: true });

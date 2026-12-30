@@ -8,6 +8,8 @@
  *   MUST be paired with task change-point alignment (`shouldDeferForProviderKv`).
  */
 
+export const PRUNE_TO_SUBTURN_COOLDOWN_MS = 30000;
+
 export const PROVIDER_KV_PROFILES = Object.freeze({
   anthropic: Object.freeze({
     id: "anthropic",
@@ -18,6 +20,7 @@ export const PROVIDER_KV_PROFILES = Object.freeze({
     kvPressureBypassRatio: 0.62,
     deadzoneNoiseCapTokens: 48000,
     minPruneNoiseTokens: 28000,
+    warmPruneMinIntervalMs: 45000,
     skipWarmImageOffload: true,
   }),
   deepseek: Object.freeze({
@@ -29,6 +32,7 @@ export const PROVIDER_KV_PROFILES = Object.freeze({
     kvPressureBypassRatio: 0.45,
     deadzoneNoiseCapTokens: 24000,
     minPruneNoiseTokens: 12000,
+    warmPruneMinIntervalMs: 45000,
     skipWarmImageOffload: false,
   }),
   openai: Object.freeze({
@@ -40,6 +44,7 @@ export const PROVIDER_KV_PROFILES = Object.freeze({
     kvPressureBypassRatio: 0.48,
     deadzoneNoiseCapTokens: 26000,
     minPruneNoiseTokens: 12000,
+    warmPruneMinIntervalMs: 45000,
     skipWarmImageOffload: false,
   }),
   default: Object.freeze({
@@ -51,6 +56,7 @@ export const PROVIDER_KV_PROFILES = Object.freeze({
     kvPressureBypassRatio: 0.45,
     deadzoneNoiseCapTokens: 24000,
     minPruneNoiseTokens: 12000,
+    warmPruneMinIntervalMs: 45000,
     skipWarmImageOffload: false,
   }),
 });
@@ -189,6 +195,7 @@ export function shouldDeferWarmImageOffload({
 }
 
 export default {
+  PRUNE_TO_SUBTURN_COOLDOWN_MS,
   PROVIDER_KV_PROFILES,
   resolveProviderKvProfile,
   computeTaskChangePoint,

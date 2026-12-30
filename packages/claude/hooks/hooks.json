@@ -50,6 +50,16 @@
           }
         ]
       }
+    ],
+    "Stop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node \"${CLAUDE_PLUGIN_ROOT}/bin/resido-claude-hook.mjs\" stop"
+          }
+        ]
+      }
     ]
   }
 }

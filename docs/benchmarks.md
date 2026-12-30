@@ -25,8 +25,8 @@
 | **Live 14-Q Prompt Cost & p50 Latency** **(B)** | **-76.7% tok · -20.7% p50** | Matching `raw-full` accuracy *(vs. 28.6% generic summary)* |
 | **Plan-Continuity Rate (PCR)** *(real 763-tool, 12-`todo` session)* **(C)** | **100.0%** *(0 drops)* | vs. 19.6% v0.6 baseline *(4 plan drops)* |
 | **1M-Window Fold Reduction & Low-Pressure FTR** *(5 real sessions)* **(C)** | **-35.4% folds · 0.0% LP-FTR** | vs. 17 low-pressure false triggers in v0.6 |
-| **Public 8-Trace KV-Adjusted Cost** *(`npm run bench:public`)* **(A)** | **-44.3% tok · -17.5% DS-V3 / -16.6% GPT-4.1** | Incl. `+750 tok/step` Tool Schema Tax · `0/4` Re-read Miss · `100%` PCR/CSR/Recall@4 · Sonnet-4 `-7.4%` vs official wall |
-| **LongMemEval Mini-60 Clean Accuracy** *(`npm run bench:longmem`)* **(A)** | **`oracle-meta` 100.0% (`0/15` stale · `-97.4%` tok) / `zero-meta` 55.0%** | vs. `75.0%` Full-Context & `1.7%` Extractive Summary *(15/15 stale exposure)* |
+| **Public 8-Trace KV-Adjusted Cost** *(`npm run bench:public`)* **(A)** | **-36.2% tok · -19.1% DS-V3 / -17.4% GPT-4.1** | Incl. `+280 tok/step` Tool Schema Tax (`toolProfile: "core"`) · `74.7%` KV · `0/4` Re-read Miss · `100%` PCR/CSR/Recall@4 · Sonnet-4 `$8.042` (`-11.4%` vs official wall) |
+| **LongMemEval Mini-60 Clean Accuracy** *(`npm run bench:longmem`)* **(A)** | **`oracle-meta` 100.0% (`0/15` stale · `-96.9%` tok) / `zero-meta` 95.0%** | vs. `75.0%` Full-Context & `1.7%` Extractive Summary *(15/15 stale exposure)* |
 | **Hot-Path Overhead** *(SNR probe + 6-rule gate + push recall)* **(C)** | **~2.5 ms total** | Zero LLM calls on the hot path |
 
 ---
@@ -35,20 +35,20 @@
 
 Anyone can reproduce these results locally in ~2 seconds with **zero local session data and zero API keys**:
 
-**A. 8-Trace Engineering Suite — 5-Arm Exact KV-Cache Billing & 5-Module Ablation** (all Resido arms explicitly include **+750 tok/step** static Tool Schema Tax; `official-50%-wall` & `cadence-6` use deterministic 450-tok extractive summaries; see [`public_bench_v0.5.md`](../eval/reports/public_bench_v0.5.md)):
+**A. 8-Trace Engineering Suite — 5-Arm Exact KV-Cache Billing & 5-Module Ablation** (all Resido arms explicitly include **+280 tok/step** static Tool Schema Tax for default `toolProfile: "core"`; `official-50%-wall` & `cadence-6` use deterministic 450-tok extractive summaries; see [`public_bench_v0.5.md`](../eval/reports/public_bench_v0.5.md)):
 
 | Arm / Ablation | Net Prompt Tok (Δ) | KV Hit | DeepSeek-V3 $ | Claude Sonnet 4 $ | GPT-4.1 $ | Wall Hits | PCR | CSR | Recall@4 | Re-read Miss |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
 | `raw-full` *(no governance)* | 9,753.4k *(base)* | 87.4% | $0.955 | $7.529 | $6.915 | 30 | 100.0% | 100.0% | 100.0% | 0/4 |
 | `official-50%-wall` | 8,716.1k *(-10.6%)* | 81.1% | $0.999 *(+4.6%)* | $9.076 *(+20.5%)* | $7.267 *(+5.1%)* | 17 | 100.0% | 70.8% | 20.0% | 0/4 |
 | `cadence-6` | 7,704.3k *(-21.0%)* | 82.5% | $0.862 *(-9.8%)* | $7.665 *(+1.8%)* | $6.264 *(-9.4%)* | 21 | 100.0% | 83.3% | 20.0% | 0/4 |
-| `resido-v0.6-legacy` | 5,726.2k *(-41.3%)* | 47.0% | $1.097 *(+14.8%)* | $13.171 *(+74.9%)* | $8.076 *(+16.8%)* | 17 | 78.9% | 100.0% | 100.0% | 1/4 |
-| **`resido-v0.5` *(Full Engine)*** | **5,434.3k (-44.3%)** | **67.8%** | **$0.788 (-17.5%)** | **$8.400 (-7.4% vs wall)** | **$5.766 (-16.6%)** | **13** | **100.0%** | **100.0%** | **100.0%** | **0/4** |
-| `w/o Tier 0.5` *(ablation)* | 5,433.1k | 67.8% | — | $8.399 | — | 13 | **78.9%** | 100.0% | 100.0% | 0/4 |
-| `w/o Semantic Pruner` *(FIFO)* | 4,611.8k | 49.5% | — | $10.014 | — | 10 | 100.0% | 100.0% | 100.0% | **1/4** |
-| `w/o Elastic SNR & KV Gate` | 5,862.1k | 47.5% | — | **$13.377** | — | 17 | 100.0% | 100.0% | 100.0% | 1/4 |
-| `w/o Pruner & Image Offload` | 6,413.1k | 73.9% | — | $8.541 | — | 13 | 100.0% | 100.0% | 100.0% | 0/4 |
-| `w/o FTS5 Push Recall` | 5,434.3k | 67.8% | — | $8.400 | — | 13 | 100.0% | 100.0% | **20.0%** | 0/4 |
+| `resido-v0.6-legacy` | 5,672.2k *(-41.8%)* | 46.5% | $1.092 *(+14.3%)* | $13.142 *(+74.6%)* | $8.043 *(+16.3%)* | 17 | 78.9% | 100.0% | 100.0% | 1/4 |
+| **`resido-v0.5` *(Full Engine, W17)*** | **6,224.1k (-36.2%)** | **74.7%** | **$0.773 (-19.1%)** | **$8.042 (-11.4% vs wall)** | **$5.714 (-17.4%)** | **13** | **100.0%** | **100.0%** | **100.0%** | **0/4** |
+| `w/o Tier 0.5` *(ablation)* | 5,514.0k | 70.0% | — | $8.085 | — | 12 | **78.9%** | 100.0% | 100.0% | 0/4 |
+| `w/o Semantic Pruner` *(FIFO)* | 5,283.7k | 66.6% | — | $8.395 | — | 12 | 100.0% | 100.0% | 100.0% | **1/4** |
+| `w/o Elastic SNR & KV Gate` | 5,808.0k | 47.0% | — | **$13.347** | — | 17 | 100.0% | 100.0% | 100.0% | 1/4 |
+| `w/o Pruner & Image Offload` | 6,359.1k | 73.7% | — | $8.512 | — | 13 | 100.0% | 100.0% | 100.0% | 0/4 |
+| `w/o FTS5 Push Recall` | 5,515.2k | 70.0% | — | $8.086 | — | 12 | 100.0% | 100.0% | **20.0%** | 0/4 |
 
 **B. LongMemEval-Compatible 60-Question Memory Suite** (`--offline-oracle` reports both `oracle-meta` structured-distiller upper bound & `zero-meta` pure regex honest floor; `naive-summary` uses a deterministic extractive summary; [`longmem_bench_v0.5.md`](../eval/reports/longmem_bench_v0.5.md)):
 
@@ -57,9 +57,8 @@ Anyone can reproduce these results locally in ~2 seconds with **zero local sessi
 | `full-context` | 100.0% | 100.0% *(15/15)* | 75.0% | 4,825 | 289.5k *(base)* |
 | `sliding-window` *(last 4 turns)* | 0.0% | 0.0% | 0.0% | 1,268 | 76.1k *(-73.7%)* |
 | `naive-summary` *(extractive)* | 26.7% | 100.0% *(15/15)* | 1.7% | 90 | 5.4k *(-98.1%)* |
-| **`resido-v0.5` (`oracle-meta`)** | **100.0%** | **0.0% (0/15)** | **100.0%** | **126** | **7.6k (-97.4%)** |
-| `resido-v0.5` (`zero-meta`) | 55.0% | 0.0% *(0/15)* | 55.0% | 82 | 4.9k *(-98.3%)* |
-| `resido-v0.5` (`zero-meta`, regex only) | 36.7% | 80.0% *(12/15)* | 36.7% | 90 | 5.4k *(-98.1%)* |
+| **`resido` (`oracle-meta`, Schema v13)** | **100.0%** | **0.0% (0/15)** | **100.0%** | **149** | **8.9k (-96.9%)** |
+| **`resido` (`zero-meta`, Schema v13)** | **95.0%** | **0.0% (0/15)** | **95.0%** | **146** | **8.8k (-97.0%)** |
 
 ### 1. Five-Arm Real-Trace Replay (4 Production Long Sessions · 118 Turns · 4,995 Steps) (C) — private traces, not publicly reproducible
 
@@ -112,7 +111,7 @@ See [`live_llm_eval_2026-12-04T15-06-59.md`](../eval/reports/live_llm_eval_2026-
 | Production `sub-turn` Delta distillation | **7.8 s avg** *(down from 17.8 s / **-56%**, zero failures)* |
 | Single-file SQLite cold start | **4 KB · 27.5 ms** *(replaced 15,764 fragmented files / 209.5 MB)* |
 | Zero-copy Zstd frame rollback *(75.54 MB live log copy)* | **0 B copy on fold · `23.2 ms` rollback · `303.2 KB` tail (`-99.61%`, byte-identical restore)** |
-| Local automated verification | **152/152 JS/MJS syntax + G1/G3/G6/G7/G8 gates · 51/51 regression suites · 4/4 isolated tarball installs · `verify:dsh` (10/10) · `verify:claude` (6/6) passing** |
+| Local automated verification | **G1–G9 gates (incl. zero-`any` `.d.ts`) · 58/58 regression suites · 4/4 isolated tarball installs · `verify:dsh` (10/10) · `verify:claude` (7/7) passing** |
 
 ---
 

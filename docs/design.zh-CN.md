@@ -59,7 +59,7 @@ Resido 只在受保护的 `system` 与最近 `keepRecentTurns` 真人轮之外�
 
 ## 当前已取得的进展
 
-Resido 核心引擎已在 **DeepSeek Harness（DSH）** 与 **Claude Code** 中完成 **v0.6.0（Ports & Adapters 六边形架构、原生 `@resido/claude` 插件、DSH 官方 API 与 ASAR 契约门禁、Phase 2 统一配置收口、FTS5 召回 7–15× 提速、12 阶段多模型诚实基准、前端 5 语言零硬编码收口，以及 v0.5.0 Pruner KV 门控、Schema v12 闭环遥测、Tier 0.5 与零拷贝回滚）** 落地，同时提供面向通用 AI Agent 的**零依赖 Stdio MCP Server + 生命周期钩子与 `inspect` 诊断 CLI（`@resido/mcp`）**，并在 GitHub Actions CI 中通过 **51 套自动化回归套件（`claude/smoke_claude_plugin` + `core/smoke_core_*` + `smoke_v44`–`smoke_v85` + `smoke_mcp`）** 与零 PII 公开可复现基准（`npm run bench:public`、`npm run bench:longmem`、`npm run eval:drift`）验证：
+Resido 核心引擎已在 **DeepSeek Harness（DSH）** 与 **Claude Code** 中完成 **v0.7.1（Schema v13 实体图与双时态召回、可选 HTTP `EmbeddingPort` + RRF、厂商感知 KV 与双向冷却、记忆卫生与 `resido doctor`、默认 `toolProfile: "core"`、Claude Code `Stop` 自动闭环、G9 `.d.ts` 零 `any` 门禁，以及 v0.6.0 六边形架构底座）** 落地，同时提供面向通用 AI Agent 的**零依赖 Stdio MCP Server + 生命周期钩子、`doctor` 与 `inspect` 诊断 CLI（`@resido/mcp`）**，并通过 **58 套自动化回归套件**与零 PII 公开可复现基准（`npm run bench:public`、`npm run bench:longmem`、`npm run eval:drift`）验证：
 
 | 模块 | 当前状态 | 已落地并验证的能力 |
 |---|---|---|
@@ -74,7 +74,7 @@ Resido 核心引擎已在 **DeepSeek Harness（DSH）** 与 **Claude Code** 中�
 | **引用反馈加权三通道 Push 召回** | ✅ 已完成 | 零 LLM（`1–2 ms`）FTS5 + CJK 2-gram + 语义 `tags` 检索（`direct` / `focus-augmented` / `tool-discovery`），兼容 DSH claimed-batch 契约，自动屏蔽已被替代旧规，引入 `recall_hits`/`recall_cites` 贝叶斯平滑反馈加权与落库前密钥自动脱敏（`[REDACTED]`）。 |
 | **通用 MCP Server（`@resido/mcp`）** | ✅ 已完成 | 零外部依赖 JSON-RPC 2.0 Stdio MCP Server（依赖 `@resido/core`，兼容 `2024-11-05` & `2025-03-26`，同时支持 NDJSON 与 `Content-Length`），暴露 **8 个 `resido_*` 工具**（全面支持 Schema v12 闭环遥测、`kvMutationRoi`、跨会话 `conflictCandidates`、**Tier 0.5 `execution_plan`**、Schema v2 槽位别名、多模态 `mediaOffload` 及 `pre_fold_seq`）、**3 个 `resido://` 资源与 2 个 Prompt 模板**，并内置零依赖 **`hook`（`user-prompt` / `pre-compact`）、`init`（`claude-code` / `cursor`）与 `inspect [--json|--web]`** CLI 子命令。 |
 | **DSH 双态 5 语言工作台（`@resido/dsh`）** | ✅ 已完成 | 前端拆分为 10 个源码模块（`src/client/01..08.js`，含 `04-session-cockpit.js` 与 `07a-legacy-banner.js`）自动构建 `client.js`（带 SHA-256 `src-manifest`），内置完整 **5 语言国际化（`zh-CN` / `en` / `zh-HK` / `zh-TW` / `ja`，每语种 1,365 键）**，12 条带 CSRF/Origin 守卫的 `/api/resido/v2/*` 路由，Tier 0.5 活跃执行计划只读区、驾驶舱低水位静默/KV 延迟防假告警、Token 化语义瘦身交互模拟器与窗口弹性高阶开关，7 个纯 SQLite Agent 工具（`resido_*`），子代理 Push-First 继承与宿主指令只读镜像。 |
-| **公网 npm 四包发布（`@resido/*`）** | ✅ 就绪（`0.6.0`） | `@resido/core`、`@resido/mcp`、`@resido/dsh`、`@resido/claude`（零第三方运行时依赖），CI 内置 **51/51 测试套件**、`verify:dsh` / `verify:claude`、12 阶段抗漂移回归、公开基准 `--assert` 门禁与 `/tmp` 隔离 tarball 安装验证门禁（`npm run pack:verify`）。 |
+| **公网 npm 四包发布（`@resido/*`）** | ✅ 就绪（`0.7.0` / W17 `0.7.1` 待发） | `@resido/core`、`@resido/mcp`、`@resido/dsh`、`@resido/claude`（零第三方运行时依赖），内置 **58/58 测试套件**、`tsc --strict`（零 `any`）、G1–G9 门禁、`verify:dsh` / `verify:claude`、12 阶段抗漂移回归、公开基准 `--assert` 门禁与 `/tmp` 隔离 tarball 安装验证（`npm run pack:verify`）。 |
 
 ---
 

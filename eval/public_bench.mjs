@@ -818,15 +818,20 @@ function runTraceWithArm(trace, arm, providerModelId = null) {
         reReadMisses += 1;
       }
 
-      // Intra-turn governance BEFORE model inference step (respecting production minIntervalMs + real KV prefix gate)
+      // Intra-turn governance BEFORE model inference step (respecting production bidirectional cooldown + warm prune interval + real KV prefix gate)
       const surfTokPre = session.surfaceTokens();
       const pressurePre = surfTokPre / ctxWin;
-      const foldCooldownOk = !(lastCheckpointAtMs > 0 && (simTimeMs - lastCheckpointAtMs) < DEFAULT_PRUNER_CONFIG.minIntervalMs);
+      const obsKvPre = getObservedKvHitRatio();
+      const foldCooldownMs = arm.kvElastic ? Math.max(DEFAULT_PRUNER_CONFIG.minIntervalMs, 60000) : DEFAULT_PRUNER_CONFIG.minIntervalMs;
+      const effPruneIntervalMs = (arm.kvElastic && obsKvPre !== null && obsKvPre >= 0.50)
+        ? Math.max(DEFAULT_PRUNER_CONFIG.minIntervalMs, Number(provKv ? provKv.warmPruneMinIntervalMs : 45000))
+        : DEFAULT_PRUNER_CONFIG.minIntervalMs;
+      const foldCooldownOk = !(lastCheckpointAtMs > 0 && (simTimeMs - lastCheckpointAtMs) < foldCooldownMs);
       const pruneCooldownOk = foldCooldownOk
-        && !(DEFAULT_PRUNER_CONFIG.minIntervalMs > 0 && lastPruneAtMs > 0 && (simTimeMs - lastPruneAtMs) < DEFAULT_PRUNER_CONFIG.minIntervalMs);
+        && !(effPruneIntervalMs > 0 && lastPruneAtMs > 0 && (simTimeMs - lastPruneAtMs) < effPruneIntervalMs);
       let prunedThisStep = false;
       if (pruneCooldownOk && arm.prunerMode === "semantic-waterline" && globalStep >= DEFAULT_PRUNER_CONFIG.minStep) {
-        const obsKv = getObservedKvHitRatio();
+        const obsKv = obsKvPre;
         const skipHighWritePrune = provKv && provKv.highWritePenalty && obsKv !== null && obsKv >= 0.50 && pressurePre < provKv.kvPressureBypassRatio;
         const pRes = skipHighWritePrune
           ? { pruned: false, count: 0, savedTokens: 0 }
@@ -892,6 +897,7 @@ function runTraceWithArm(trace, arm, providerModelId = null) {
           ...(obsKvSub !== null ? { cacheHitRatio: obsKvSub } : {}),
           ...(provKv ? { model: providerModelId } : {}),
           lastSubTurnAt: lastSubTurnAtMs,
+          lastPruneAt: arm.kvElastic ? lastPruneAtMs : 0,
           now: simTimeMs,
           config: {
             ...DEFAULT_SNR_CONFIG,
@@ -1147,12 +1153,12 @@ function renderMarkdownReport(fixture, armSummaries) {
   const pricing = fixture.pricingModels;
 
   const lines = [
-    "# Resido v0.5.0 Public Reproducible Benchmark & Ablation Report",
+    "# Resido v0.7.1 Public Reproducible Benchmark & Ablation Report",
     "",
     `> Generated deterministically by \`npm run bench:public\` on \`${fixture.traces.length}\` zero-PII engineering traces (` +
       `\`eval/fixtures/public_traces.json\`). Every metric below is computed directly by Resido's real core & pruner engines ` +
       `with exact per-step Longest-Common-Prefix KV Cache accounting. All Resido arms explicitly include **+${RESIDO_TOOL_SCHEMA_TOKENS} tok/step** ` +
-      `static Tool Schema Tax (7 default \`resido_*\` tools; \`~320 tok\` with \`toolProfile: "core"\`), paid once on cold write and cached thereafter. ` +
+      `static Tool Schema Tax (default \`toolProfile: "core"\`, 3 core tools; \`~750 tok\` with \`toolProfile: "full"\`), paid once on cold write and cached thereafter. ` +
       `\`official-50%-wall\` & \`cadence-6\` use deterministic extractive summaries (450 tok cap) rather than boilerplate text.`,
     "",
     "## 1. Executive Summary — 5-Arm Head-to-Head (8 Traces Combined)",
@@ -1279,7 +1285,7 @@ function main() {
   }
 
   const raw = armSummaries.find((a) => a.armId === "raw-full");
-  console.log("=== Resido v0.5.0 Public Benchmark (8 Zero-PII Engineering Traces) ===");
+  console.log("=== Resido v0.7.1 Public Benchmark (8 Zero-PII Engineering Traces) ===");
   for (const a of armSummaries) {
     const tokSave = a.armId === "raw-full" ? "base" : fmtSavingsPct(raw.usage.netTotalTokens, a.usage.netTotalTokens);
     const s4Save = a.armId === "raw-full" ? "base" : fmtSavingsPct(raw.costsUsd["claude-sonnet-4"], a.costsUsd["claude-sonnet-4"]);
@@ -1312,11 +1318,11 @@ function verifyPublicBenchAssertions(armSummaries) {
     ["Recall@4 === 100%", full.recallRate === 1, `got ${fmtPct(full.recallRate)}`],
     ["Re-read Misses === 0", full.reReadMisses === 0, `got ${full.reReadMisses}/${full.reReadChecks}`],
     ["User image preserved", full.userImagePreserved === true, `got ${full.userImagePreserved}`],
-    ["KV Hit Rate >= 70%", full.kvHitRate >= 0.70, `got ${fmtPct(full.kvHitRate)}`],
+    ["KV Hit Rate >= 74%", full.kvHitRate >= 0.74, `got ${fmtPct(full.kvHitRate)}`],
     ["Wall Hits < Raw", full.wallHits < raw.wallHits, `got ${full.wallHits} vs raw ${raw.wallHits}`],
     ["DeepSeek-V3 $ < Raw", full.costsUsd["deepseek-v3"] < raw.costsUsd["deepseek-v3"], `${fmtUsd(full.costsUsd["deepseek-v3"])} vs ${fmtUsd(raw.costsUsd["deepseek-v3"])}`],
     ["GPT-4.1 $ < Raw", full.costsUsd["gpt-4.1"] < raw.costsUsd["gpt-4.1"], `${fmtUsd(full.costsUsd["gpt-4.1"])} vs ${fmtUsd(raw.costsUsd["gpt-4.1"])}`],
-    ["Sonnet-4 $ < 8.35", full.costsUsd["claude-sonnet-4"] < 8.35, `${fmtUsd(full.costsUsd["claude-sonnet-4"])}`],
+    ["Sonnet-4 $ < 8.05", full.costsUsd["claude-sonnet-4"] < 8.05, `${fmtUsd(full.costsUsd["claude-sonnet-4"])}`],
     ["Sonnet-4 $ < official-50%-wall", full.costsUsd["claude-sonnet-4"] < official.costsUsd["claude-sonnet-4"], `${fmtUsd(full.costsUsd["claude-sonnet-4"])} vs ${fmtUsd(official.costsUsd["claude-sonnet-4"])}`],
     ["Sonnet-4 $ < resido-v0.6-legacy", full.costsUsd["claude-sonnet-4"] < legacy.costsUsd["claude-sonnet-4"], `${fmtUsd(full.costsUsd["claude-sonnet-4"])} vs ${fmtUsd(legacy.costsUsd["claude-sonnet-4"])}`],
   ];

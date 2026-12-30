@@ -2,7 +2,7 @@
 
 **English** | [简体中文](./dsh-guide.zh-CN.md) · [Back to README](../README.md)
 
-This guide explains how **Resido** (`@resido/dsh` / `packages/dsh/`, v0.6.0 / Schema v12, with 5-language i18n) runs inside **DeepSeek Harness (DSH)** via **npm** or local `link:` development mode, and how to configure its switches, workbench UI, and 7 agent tools.
+This guide explains how **Resido** (`@resido/dsh` / `packages/dsh/`, v0.7.0 / W17 `0.7.1`, Schema v13, with 5-language i18n) runs inside **DeepSeek Harness (DSH)** via **npm** or local `link:` development mode, and how to configure its switches, workbench UI, `/resido` commands, and `resido_*` agent tools (default `toolProfile: "core"` registers 3 tools; `"full"` registers 7).
 
 ---
 
@@ -111,10 +111,10 @@ Once enabled, Resido adds a native theme-aligned sidebar tab with 4 views:
 - **Timeline**: Unified audit stream (folds, tool pruning, screenshot offloads, Push recalls with `cited` badges, gate events, manual curations) with composite same-ms cursor pagination and **one-click zero-copy dual-state rollback** (truncates Zstd frames cleanly with `.tail.zstd` delta backup and restores SQLite memory state).
 - **Settings & Cold Sessions**: Live policy editor (including multimodal image offload / user-image protection controls, zero-copy vs. COW rollback mode, `.tail.zstd` / `audit.jsonl` limits, and one-click snapshot/orphan cleanup), distillation model selector, and zero-decompress discovery (`~3 ms`) + selective read-only import of unmanaged historical `.jsonl.zstd` sessions.
 
-### 7 Pure-SQLite Agent Tools
+### Agent Tools (`toolProfile: "core"` default = 3 tools; `"full"` = 7)
 
-Exposed via `@resido/dsh/core` (gated by `plugin_gate` and strict `project_key` isolation):
-- `resido_status` — Master gate, Schema v12 DB footprint, active/locked/auto-protected counts, gate & must-keep summary.
+Exposed via `@resido/dsh/core` (gated by `plugin_gate` and strict `project_key` isolation; default `core` registers `resido_recall`, `resido_remember`, and `resido_status` to minimize short-session schema tax). Native `/resido` slash commands support `pin [project]`, `forget`, `undo`, `why`, and `handoff`:
+- `resido_status` — Master gate, Schema v13 DB footprint (`memoryEntitiesCount`), active/locked/auto-protected counts, gate & must-keep summary.
 - `resido_report` — Read-only working-set token breakdown, slot distribution, gate/recall stats, and cold session overview.
 - `resido_recall` — Read-only hybrid FTS5 + CJK substring recall (strictly session/project-isolated).
 - `resido_live` — Inspect the deterministic rendered working set for the active session.
@@ -134,7 +134,7 @@ All routes also expose backward-compatible `/api/contextledger/v2/*` aliases. Al
 
 ## 5. Development, Deployment & Rollback Rules
 
-- **Frontend edits**: Edit the 10 modules under `packages/dsh/src/client/01-constants.js` through `08-workbench.js` (incl. `04-session-cockpit.js` and `07a-legacy-banner.js`; never hand-edit `client.js`), then run `npm run build:client` to regenerate `client.js` with an updated SHA-256 `src-manifest`. Reload the DSH web UI to pick up frontend changes.
+- **Frontend edits**: Edit the 16 modules under `packages/dsh/src/client/` (never hand-edit `client.js`), then run `npm run build:client` to regenerate `client.js` with an updated SHA-256 `src-manifest`. Reload the DSH web UI to pick up frontend changes.
 - **Host-side edits (`index.js`, `core/`, `lib/`)**: Always **restart DeepSeek Harness** after modifying host-side code so new routes and schema migrations load cleanly.
 - **Instant A/B disable**: Toggle the plugin off on DSH's Plugins page—`plugin_gate` flips to `off` immediately with zero active hooks or tool mutations.
 - **Clean uninstall**: Remove the package entry from `~/.dsh/profiles/desktop/package.json` (and optional preset `cordis.patch.yml`), run `pnpm install --prefer-offline`, and restart DSH. Your SQLite database under `~/.dsh/resido/data/` (or legacy `~/.dsh/contextledger/data/`) remains intact unless manually deleted.

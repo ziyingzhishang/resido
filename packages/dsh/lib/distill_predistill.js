@@ -65,7 +65,7 @@ export function createPreDistiller(deps) {
     subTurnPreCache, subTurnPreInflight, lastSubTurnAtBySid,
     PRE_DISTILL_TTL_MS, SUBTURN_PRE_TTL_MS,
     sessionIdOf, collectSnapshot, isExecutionPlanProtectEnabled, readToolClassOverrides,
-    writeStatus, getRefreshPipeline, log,
+    writeStatus, getRefreshPipeline, getLastPruneAtFn = null, log,
   } = deps;
 
   function spanMatchesPre(rec, shadow, curMemVersion = null) {
@@ -485,6 +485,7 @@ const SUBTURN_COOLDOWN_TAIL_PREHEAT_SEC = 25;
         cacheHitRatio: snap0.pressure && snap0.pressure.cacheHitRatio,
         model: subTurnModel,
         lastSubTurnAt: lastSubTurnAtBySid.get(sid) || 0,
+        lastPruneAt: typeof getLastPruneAtFn === "function" ? (Number(getLastPruneAtFn(sid)) || 0) : 0,
       });
       if (!ev.shouldTrigger || !ev.shadow) {
         if (ev.kvDeferred) {

@@ -177,13 +177,14 @@ export function createStoreMaintenance({ db, dbPath, inTx, retentionConfig, isCl
     return updated;
   }
 
-  /** 安全清理冗余观测噪声（删守门正常心跳、3 天前旧版超时记录与换页纯跳过记录，绝不动活跃记忆/有效换页快照/撤销链）。 */
+  /** 安全清理冗余观测噪声（删守门正常心跳、3 天前旧版超时记录与换页纯跳过记录，并标准化历史脏 model 字符串，绝不动活跃记忆/有效换页快照/撤销链）。 */
   function pruneNoiseLogs() {
     const nowMs = Date.now();
     const cutoff3d = nowMs - DEFAULT_RETENTION_CONFIG.skippedCheckpointMaxAgeDays * 24 * 3600 * 1000;
     let deletedGate = 0;
     let deletedLegacyTimeout = 0;
     let deletedSkippedCk = 0;
+    let sanitizedKvDeferModels = 0;
     inTx(() => {
       const toDelete = db.prepare(
         "SELECT session_id, count, created_at FROM gate_events WHERE verdict IN ('optimal', 'optimal_agg') OR (verdict = 'timeout' AND created_at < ?)"
@@ -194,19 +195,26 @@ export function createStoreMaintenance({ db, dbPath, inTx, retentionConfig, isCl
       const r1 = db.prepare("DELETE FROM gate_events WHERE verdict IN ('optimal', 'optimal_agg')").run();
       const rTo = db.prepare("DELETE FROM gate_events WHERE verdict = 'timeout' AND created_at < ?").run(cutoff3d);
       const r2 = db.prepare("DELETE FROM checkpoints WHERE status = 'skipped'").run();
+      try {
+        const rKv = db.prepare("UPDATE kv_defer_events SET model = NULL WHERE model = '[object Object]'").run();
+        sanitizedKvDeferModels = Number(rKv && rKv.changes) || 0;
+      } catch (_err) { /* kv_defer_events 懒建表，尚无时忽略 */ void _err; }
       deletedLegacyTimeout = Number(rTo && rTo.changes) || 0;
       deletedGate = (Number(r1 && r1.changes) || 0) + deletedLegacyTimeout;
       deletedSkippedCk = Number(r2 && r2.changes) || 0;
     });
     if (typeof onMutate === "function") onMutate();
-    return { deletedGate, deletedLegacyTimeout, deletedSkippedCk, totalDeleted: deletedGate + deletedSkippedCk };
+    return { deletedGate, deletedLegacyTimeout, deletedSkippedCk, sanitizedKvDeferModels, totalDeleted: deletedGate + deletedSkippedCk };
   }
 
-  /** W14-02: Reclaim stale/orphaned `memory_entities` rows while keeping 100% of active & recent un-expired rows. */
+  /** W14-02 / W17-01: Reclaim stale/orphaned/ephemeral-archived `memory_entities` rows while keeping 100% of active & user-locked rows. */
   function pruneArchivedEntities(opts = {}) {
     const now = Number(opts && opts.now) || Date.now();
-    const maxDays = Math.max(1, Number(opts && opts.maxArchivedAgeDays) || 14);
-    const cutoff = now - maxDays * 24 * 3600 * 1000;
+    const DAY = 24 * 3600 * 1000;
+    const maxDays = Math.max(1, Number(opts && opts.maxArchivedAgeDays) || Number(DEFAULT_RETENTION_CONFIG.entityArchivedMaxAgeDays) || 14);
+    const ephDays = Math.max(0.1, Number(opts && opts.ephemeralArchivedMaxAgeDays) || Number(DEFAULT_RETENTION_CONFIG.entityEphemeralArchivedMaxAgeDays) || 1);
+    const cutoffOld = now - maxDays * DAY;
+    const cutoffEphemeral = now - ephDays * DAY;
     const runBody = () => {
       const rOrphan = db.prepare(
         "DELETE FROM memory_entities WHERE memory_id NOT IN (SELECT id FROM memories WHERE status != 'deleted')"
@@ -216,21 +224,35 @@ export function createStoreMaintenance({ db, dbPath, inTx, retentionConfig, isCl
            SELECT id FROM memories WHERE status = 'archived' AND valid_to IS NOT NULL AND TRIM(valid_to) != ''
          )`
       ).run();
+      const rEph = db.prepare(
+        `DELETE FROM memory_entities WHERE memory_id IN (
+           SELECT id FROM memories WHERE status = 'archived' AND user_locked = 0
+             AND slot IN ('progress', 'next_step') AND updated_at < ?
+         )`
+      ).run(cutoffEphemeral);
       const rOldArch = db.prepare(
         `DELETE FROM memory_entities WHERE memory_id IN (
-           SELECT id FROM memories WHERE status = 'archived' AND updated_at < ?
+           SELECT id FROM memories WHERE status = 'archived' AND user_locked = 0 AND updated_at < ?
          )`
-      ).run(cutoff);
-      return (Number(rOrphan && rOrphan.changes) || 0)
-        + (Number(rExpired && rExpired.changes) || 0)
-        + (Number(rOldArch && rOldArch.changes) || 0);
+      ).run(cutoffOld);
+      const deletedOrphan = Number(rOrphan && rOrphan.changes) || 0;
+      const deletedExpired = Number(rExpired && rExpired.changes) || 0;
+      const deletedEphemeral = Number(rEph && rEph.changes) || 0;
+      const deletedOld = Number(rOldArch && rOldArch.changes) || 0;
+      return {
+        deletedEntities: deletedOrphan + deletedExpired + deletedEphemeral + deletedOld,
+        deletedOrphan,
+        deletedExpired,
+        deletedEphemeral,
+        deletedOld,
+      };
     };
-    let deletedEntities = 0;
+    let counts = { deletedEntities: 0, deletedOrphan: 0, deletedExpired: 0, deletedEphemeral: 0, deletedOld: 0 };
     try {
-      deletedEntities = opts && opts.inExistingTx ? runBody() : inTx(runBody);
+      counts = opts && opts.inExistingTx ? runBody() : inTx(runBody);
     } catch (_err) {
       void _err;
-      return { deletedEntities: 0, activeEntities: 0, archivedEntities: 0 };
+      return { ...counts, activeEntities: 0, archivedEntities: 0 };
     }
     let activeEntities = 0;
     let archivedEntities = 0;
@@ -242,8 +264,8 @@ export function createStoreMaintenance({ db, dbPath, inTx, retentionConfig, isCl
         "SELECT COUNT(*) AS n FROM memory_entities me JOIN memories m ON m.id = me.memory_id WHERE m.status = 'archived'"
       ).get()?.n || 0);
     } catch (_err) { void _err; }
-    if (deletedEntities > 0 && !opts.inExistingTx && typeof onMutate === "function") onMutate();
-    return { deletedEntities, activeEntities, archivedEntities };
+    if (counts.deletedEntities > 0 && !opts.inExistingTx && typeof onMutate === "function") onMutate();
+    return { ...counts, activeEntities, archivedEntities };
   }
 
   /** 四层有界滚动保留清理（防止 SQLite 单调递增无控制增长；100% 豁免 user_locked=1 人工锁定记忆）。 */
@@ -392,10 +414,11 @@ export function createStoreMaintenance({ db, dbPath, inTx, retentionConfig, isCl
          AND session_id NOT IN (SELECT session_id FROM session_snapshots ORDER BY sampled_at DESC LIMIT 500)`
       ).run(cutoff30d);
 
-      // 7b) W14-02: 清理失效/超龄归档记忆关联的 memory_entities 索引行（100% 保留活跃记忆实体）
+      // 7b) W14-02 / W17-01: 清理失效/超龄/瞬态归档记忆关联的 memory_entities 索引行（100% 保留活跃与 user_locked 记忆实体）
       const entRes = pruneArchivedEntities({
         now,
         maxArchivedAgeDays: Number(cfg.entityArchivedMaxAgeDays) || 14,
+        ephemeralArchivedMaxAgeDays: Number(cfg.entityEphemeralArchivedMaxAgeDays) || 1,
         inExistingTx: true,
       });
       summary.deletedArchivedEntities = entRes.deletedEntities;

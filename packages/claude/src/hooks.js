@@ -18,7 +18,8 @@ import {
   memorySimilarity,
   redactSecrets,
 } from "@resido/core/store";
-import { evaluatePushRecall, DEFAULT_RECALL_CONFIG } from "@resido/core/recall";
+import { evaluatePushRecall, evaluatePushRecallAsync, DEFAULT_RECALL_CONFIG } from "@resido/core/recall";
+import { readEmbeddingConfig, createHttpEmbeddingPort, createCachedEmbeddingPort } from "@resido/core/embedding-http";
 import { renderWorkingSet, DEFAULT_WORKSET_MAX_TOKENS } from "@resido/core/workset";
 import {
   extractExecutionStateFromWorkingSet,
@@ -30,6 +31,7 @@ import { resolveClaudeDbPath } from "./adapter.js";
 import { readClaudeMdRules, readAuthorityRuleTexts } from "./authority.js";
 import { readClaudeTranscriptTail, extractClaudeTranscriptSnapshot } from "./transcript.js";
 import { handleClaudePin, handleClaudeForget, handleClaudeHandoff, handleClaudeStatusline, handleClaudeHygiene, handleClaudeDoctor } from "./cli_commands.js";
+import { handleStop } from "./stop_capture.js";
 
 function parseStdinJson(stdinText) {
   const raw = String(stdinText || "").trim();
@@ -214,6 +216,7 @@ export function handleUserPromptSubmit(opts = {}) {
             items: (res.items || []).map((it) => ({ id: it.id, slot: it.slot, scope: it.scope, score: it.score })),
             injectedTokens: Number(res.injectedTokens) || 0,
             checkMs: Number(res.checkMs) || 0,
+            channel: res.channel || "fts",
           });
         }
       } finally {
@@ -226,6 +229,84 @@ export function handleUserPromptSubmit(opts = {}) {
     return {
       ok: true,
       injected: true,
+      channel: res.channel || "fts",
+      anchorMode: res.anchorMode || "direct",
+      itemCount: (res.items || []).length,
+      injectedTokens: Number(res.injectedTokens) || 0,
+      output: hookOutput("UserPromptSubmit", res.recallText),
+    };
+  } catch (err) {
+    return { ok: true, injected: false, reason: "fail-soft-error", error: String((err && err.message) || err), output: null };
+  }
+}
+
+/** 2b. Async `UserPromptSubmit` — optional HTTP `EmbeddingPort` RRF fusion (fail-soft to sync FTS). */
+export async function handleUserPromptSubmitAsync(opts = {}) {
+  try {
+    const payload = parseStdinJson(opts.stdinText);
+    const prompt = String(payload.prompt ?? payload.user_prompt ?? payload.message ?? "").trim();
+    if (!prompt) return { ok: true, injected: false, reason: "empty-prompt", output: null };
+    const { dbPath, projectKey, sessionId } = resolveContextMeta(opts, payload);
+    if (!dbExists(dbPath)) return { ok: true, injected: false, reason: "no-db", output: null };
+    const dataRoot = dbPath === ":memory:" ? undefined : path.dirname(path.resolve(dbPath));
+    let embCfg = null;
+    try { embCfg = readEmbeddingConfig(dataRoot); } catch (_err) { void _err; }
+    if (!opts.embeddingPort && (!embCfg || !embCfg.enabled || !embCfg.baseUrl)) {
+      return handleUserPromptSubmit(opts);
+    }
+    const store = openReadOnlyIfExists(dbPath);
+    if (!store) return { ok: true, injected: false, reason: "no-db", output: null };
+    let res = null;
+    try {
+      const cfg = {
+        ...DEFAULT_RECALL_CONFIG,
+        enabled: true,
+        maxItems: Math.max(1, Math.min(8, Number(opts.maxItems) || DEFAULT_RECALL_CONFIG.maxItems)),
+        maxTokens: Math.max(120, Math.min(1200, Number(opts.maxTokens) || DEFAULT_RECALL_CONFIG.maxTokens)),
+        minScore: opts.minScore != null && Number.isFinite(Number(opts.minScore)) ? Number(opts.minScore) : 0.30,
+      };
+      let embPort = opts.embeddingPort || null;
+      if (!embPort && embCfg && embCfg.enabled && embCfg.baseUrl) {
+        const httpPort = createHttpEmbeddingPort(embCfg);
+        embPort = embCfg.cacheEnabled ? createCachedEmbeddingPort(httpPort, store) : httpPort;
+      }
+      res = embPort
+        ? await evaluatePushRecallAsync({ store, session: { id: sessionId, header: { cwd: projectKey } }, sessionId, cue: prompt, config: cfg, embeddingPort: embPort })
+        : evaluatePushRecall({ store, session: { id: sessionId, header: { cwd: projectKey } }, sessionId, cue: prompt, config: cfg });
+    } catch (_err) {
+      void _err;
+      try { store.close(); } catch (_e) { void _e; }
+      return handleUserPromptSubmit(opts);
+    } finally {
+      try { store.close(); } catch (_err) { void _err; }
+    }
+    if (!res || !res.injected || !res.recallText) {
+      return { ok: true, injected: false, reason: (res && res.skipReason) || "no-hit", output: null };
+    }
+    try {
+      const rw = openReadWrite(dbPath);
+      try {
+        if (typeof rw.recordRecallEvent === "function") {
+          rw.recordRecallEvent({
+            sessionId,
+            cue: prompt.slice(0, 160),
+            candidateCount: Number(res.candidateCount) || 0,
+            hitCount: (res.items || []).length,
+            items: (res.items || []).map((it) => ({ id: it.id, slot: it.slot, scope: it.scope, score: it.score })),
+            injectedTokens: Number(res.injectedTokens) || 0,
+            checkMs: Number(res.checkMs) || 0,
+            channel: res.channel || "fts",
+          });
+        }
+      } finally {
+        try { rw.close(); } catch (_err) { void _err; }
+      }
+    } catch (_err) { void _err; }
+    return {
+      ok: true,
+      injected: true,
+      channel: res.channel || "fts",
+      anchorMode: res.anchorMode || "direct",
       itemCount: (res.items || []).length,
       injectedTokens: Number(res.injectedTokens) || 0,
       output: hookOutput("UserPromptSubmit", res.recallText),
@@ -495,6 +576,8 @@ export function dispatchClaudeHook(eventName, opts = {}) {
     case "subagent-stop":
     case "subagentstop":
       return handleSubagentStop(opts);
+    case "stop":
+      return handleStop(opts, { resolveContextMeta, dbExists, openReadOnlyIfExists, openReadWrite });
     case "status":
       return handleStatus(opts);
     case "pin":
@@ -515,12 +598,23 @@ export function dispatchClaudeHook(eventName, opts = {}) {
   }
 }
 
+/** Async dispatcher enabling optional HTTP `EmbeddingPort` RRF on `UserPromptSubmit`. */
+export async function dispatchClaudeHookAsync(eventName, opts = {}) {
+  const key = String(eventName || "").trim().toLowerCase().replace(/[_\s]+/g, "-");
+  if (key === "user-prompt" || key === "user-prompt-submit" || key === "userpromptsubmit") {
+    return handleUserPromptSubmitAsync(opts);
+  }
+  return dispatchClaudeHook(eventName, opts);
+}
+
 export default {
   handleSessionStart,
   handleUserPromptSubmit,
+  handleUserPromptSubmitAsync,
   handlePreCompact,
   handleSubagentStart,
   handleSubagentStop,
   handleStatus,
   dispatchClaudeHook,
+  dispatchClaudeHookAsync,
 };

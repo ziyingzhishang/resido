@@ -407,10 +407,7 @@ export function createDistiller(opts) {
     llmDistillFn = null,          // 测试可注入替身（缺省走 llm_distill.distillWithLlm）
     store = null,                 // v2 SQLite 存储实例（唯一生产引擎，零 Python 子进程）
     mustKeepFn = null,            // 测试可注入替身（缺省走 lib/mustkeep.readMustKeep）
-    resolveSessionCwd = null,     // 链式反查会话 cwd（供 mustkeep.js 严格隔离同/异项目未结项）
-    beforeFoldFlushFn = null,     // 换页提交前回调（供 index.js 触发 gate.flush 消除换页前步数时间戳漂移）
-    auditFn = null,
-    log = () => {},
+    resolveSessionCwd = null, beforeFoldFlushFn = null, getLastPruneAtFn = null, auditFn = null, log = () => {},
   } = opts || {};
   const pressureFn = _rawPressureFn || (tokenMeterPort?.isAvailable?.() ? createCompatPressureFn(tokenMeterPort) : null);
 
@@ -459,7 +456,7 @@ export function createDistiller(opts) {
     subTurnPreCache, subTurnPreInflight, lastSubTurnAtBySid,
     PRE_DISTILL_TTL_MS, SUBTURN_PRE_TTL_MS,
     sessionIdOf, collectSnapshot, isExecutionPlanProtectEnabled, readToolClassOverrides,
-    writeStatus, getRefreshPipeline, onSubTurnRollingRefresh: () => _noteRollingRefreshRef?.(), log,
+    writeStatus, getRefreshPipeline, getLastPruneAtFn, onSubTurnRollingRefresh: () => _noteRollingRefreshRef?.(), log,
   });
 
   // 节奏自证（WI-150 断点定位）：双信号计数——轮起点(user/message)已实证送达；

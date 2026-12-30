@@ -2,7 +2,7 @@
 
 [English](./architecture.md) | **简体中文** · [返回中文 README](../README.zh-CN.md) · [参与贡献](../CONTRIBUTING.zh-CN.md)
 
-本文梳理 Resido 三包 Monorepo 拓扑、在线热路径数据流、SQLite Schema v12 表结构、DSH 前端模块拆分与回归套件索引（快照；当前清单见 `scripts/run-tests.mjs`），帮助新贡献者在 5 分钟内定位任意子系统。
+本文梳理 Resido 四包 Monorepo 拓扑、在线热路径数据流、SQLite Schema v13 表结构、DSH 前端模块拆分与回归套件索引（当前清单见 `scripts/run-tests.mjs`），帮助新贡献者在 5 分钟内定位任意子系统。
 
 ---
 
@@ -16,7 +16,8 @@
   - 统一策略文件 `settings.json`（`schemaVersion: 1`）+ `SETTINGS_BOUNDS` 边界唯一真源 + `statSig`/`atomicWriteFileSync`/`boundMap`/`boundSet` 热路径原语。
   - 三个历史巨型文件已完成无环拆分：`store.js` → `store_memories.js` / `store_memories_ops.js` / `store_events.js`；`v2_api.js` → `v2_api_sessions.js` / `v2_api_memories.js` / `v2_api_settings.js` / `v2_api_cockpit.js`；`distill.js` → `distill_rewrite.js` / `distill_pipeline.js` / `distill_predistill.js` / `distill_adopt.js`。
   - DSH 必保留适配器已抽离至 `packages/dsh/lib/dsh_mustkeep_provider.js`；`compact.js` 与 `execution.js` 新增结构化协议锚点（`source.residoMeta`、`<!-- resido:meta ... -->`、`<!-- resido:exec ... -->`）。
-- **旧独立配置文件 3 阶段废弃与移除路线**：Phase 1（v0.5.x，当前）双读双写兼容桥（较新旧文件 mtime 优先，`RESIDO_LEGACY_CONFIG_MIRROR=0` 可关闭镜像）→ Phase 2（v0.6.0，≥90 天废弃期）默认只写 `settings.json` 并在 `inspect`/设置页展示非阻塞废弃提示 + `migrateLegacyConfigs({ archive: true })` → Phase 3（v1.0.0）最后一次启动自动归档至 `.legacy-config-backup/` 后彻底移除 11 个旧独立策略文件读口（运行态文件 `plugin_gate`/`distill_status.json`/`.auto-prune.json` 保持独立）。
+- **旧独立配置文件 3 阶段废弃与移除路线**：Phase 1（v0.5.x，已完成）双读兼容桥 → Phase 2（v0.6.0–v0.7.x，当前，≥90 天废弃期）默认只写 `settings.json` 并在 `inspect`/设置页展示非阻塞废弃提示 + `migrateLegacyConfigs({ archive: true })` → Phase 3（v1.0.0）最后一次启动自动归档至 `.legacy-config-backup/` 后彻底移除 11 个旧独立策略文件读口（运行态文件 `plugin_gate`/`distill_status.json`/`.auto-prune.json` 保持独立）。
+- **Wave 11–17 演进亮点**：Schema v13 实体共现图与双时态召回（`@resido/core/memory-graph`）、零依赖可选 HTTP `EmbeddingPort` + RRF 混合召回（`@resido/core/embedding-http`）、厂商感知 KV 定价/拐点门控与双向 `fold ↔ prune ↔ sub-turn` 冷却（`@resido/core/kv-profile`）、只读 `runStoreDoctor`（`@resido/core/doctor`）、记忆卫生治理（`diagnoseMemoryHygiene` / `applyMemoryHygiene`）、Claude Code `Stop` 闭环钩子（`@resido/claude/src/stop_capture.js`）及后端模块无环拆分（`llm_distill_{parse,input}.js`、`snr_metrics.js`、`store_{sessions,analytics_roi,memories_delta}.js`）。
 - 延伸图示：[三平面注意力预算架构](./paper/figures/fig1-attention-budget-architecture.zh-CN.svg) · [可折叠区间 SNR 与三类冷启状态机](./paper/figures/fig2-snr-trigger-coldstart.zh-CN.svg)。
 
 ---
@@ -29,8 +30,8 @@
    - 检查超长单轮是否需要分段折叠（`selectSubTurnShadowSpan`，并按 `protectUserTurnImages` 硬保护当轮首条含图用户消息）、通过原生 `image/offload` 批量卸载已消费历史工具截图（`pruner.js` + `@resido/core/media`），并对已消费超大文本工具输出执行批量瘦身；与在途异步蒸馏共享互斥锁（`isSessionDistilling`）避免自造 `surface-changed`。
 2. **6 判据出站宪法守门（`agent/pre-step`，均值 `~1 ms`）**：
    - 校验 Tier 0a（人工锁定）、Tier 0b（首轮自动保护）、未结必保留项（`mustKeep`）、工作集预算、冗余度与近轮完整性。
-3. **三通道 Push 自动召回 + 人工修订即时下发（`agent/pre-step`，`1–2 ms`）**：
-   - 通过 FTS5 + 中文 2-gram + 语义标签从归档/跨会话池自动注入 `<resido-recall>`（`direct` / `focus-augmented` / `tool-discovery`），并结合引用反馈贝叶斯加权。
+3. **多通道 Push 自动召回（`fts` / `entity-graph` / `fts+entity-graph` / `bitemporal` / `rrf-hybrid`）+ 人工修订即时下发（`agent/pre-step`，`1–2 ms`）**：
+   - 彻底解耦触发模式 `anchorMode`（`direct` / `focus-augmented` / `tool-discovery`）与真实检索通道 `channel`（`fts` / `entity-graph` / `fts+entity-graph` / `bitemporal` / `embedding` / `rrf-hybrid`），结合引用反馈贝叶斯加权。
    - 尚未换页的活会话通过 `<resido-live-memory hash="...">` 即时下发工作台刚锁定的规则；子代理首步自动注入父会话精简工作集（`<resido-parent-workset>`，`≤900 tok`）。
 4. **多模态 SNR 探针、Delta v2 增量蒸馏与零拷贝回滚（`session/event`，`0.35 ms` 探针 / 异步 LLM）**：
    - 评估可折叠区间 SNR（计入视觉 Token `mediaNoiseTokens` 与活跃图片上限 `maxShadowImages`）及三类冷启态（`snr.js` + `media.js`）；
@@ -38,13 +39,16 @@
 
 ---
 
-## 3. SQLite Schema v12 表结构速查（`@resido/core/store`）
+## 3. SQLite Schema v13 表结构速查（`@resido/core/store`）
 
 单文件 SQLite（`WAL` + `FTS5` + 新库默认 `PRAGMA auto_vacuum = INCREMENTAL` + 自动 `WAL TRUNCATE` 与 `DEFAULT_RETENTION_CONFIG` 有界清理），全新安装默认落 `~/.dsh/resido/data/resido.db`，若检测到存量 `~/.dsh/contextledger/data/ledger.db` 则自动无损沿用。四层有界持久化防单调膨胀：`skipped` 换页记录 3 天清理，`checkpoints` 每会话 50 条 / 全局 1,500 条封顶，`memories_snapshot_json` 仅保最新 3 条且 ≤7 天，`working_set`/`diff_json` 仅保最新 10 条且 ≤14 天；超 30 天无活动会话的非锁定活跃记忆自动归档，`project` 活跃记忆每项目封顶 30 条（`user_locked=1` 100% 豁免）；`curation_log` 30 天 / 1,500 条封顶（保底留最新 200 条）；每次维护执行非阻塞 `PRAGMA incremental_vacuum(128)`：
 
 | 数据表 | 职责 | 核心字段 |
 |---|---|---|
-| `memories` | 结构化工作记忆与演化血缘链 | `id`、`session_id`、`scope`（`session`/`project`/`global`）、`project_key`、`slot`（7 槽位）、`content`、`tags`、`status`、`user_locked`、`auto_protected`、`survival_count`、`supersedes_id`、`source_seqs`、`recall_hits`、`recall_cites` |
+| `memories` | 结构化工作记忆与演化血缘链 | `id`、`session_id`、`scope`、`project_key`、`slot`、`content`、`tags`、`status`、`user_locked`、`auto_protected`、`survival_count`、`supersedes_id`、`source_seqs`、`recall_hits`、`recall_cites`、`event_time`、`valid_from`、`valid_to`、`fact_key` |
+| `memory_entities` | 实体共现图索引（Schema v13；归档瞬态 `progress`/`next_step` 1 天 GC，耐久槽位 14 天 GC） | `memory_id`、`entity_key` |
+| `memory_embeddings` | 懒建向量缓存（仅在 `embedding.enabled=true` 时创建） | `memory_id`、`model_id`、`content_hash`、`vec_json`、`updated_at` |
+| `kv_defer_events` | 懒建 KV 缓存延迟遥测（`pruner` / `image-offload` / `snr` / `sub-turn`） | `id`、`session_id`、`kind`、`reason`、`model`、`saved_est`、`created_at` |
 | `memories_fts` | FTS5 全文虚拟索引 | 由触发器与 `memories` 自动同步，配合中文 `LIKE` 兜底 |
 | `checkpoints` | 换页/瘦身/卸载留痕与可逆记忆快照 | `id`、`session_id`、`trigger_source`、`distill_mode`、`status`、`before_tokens`、`after_tokens`、`snr_before`、`llm_input_tokens`、`llm_output_tokens`、`llm_cached_tokens`、`usage_source`、`memories_snapshot_json`、`snapshot_path`、`pre_fold_seq`、`rollback_kind`、`diff_json` |
 | `gate_events` | 6 判据出站守门遥测 | `session_id`、`verdict`、`count`、`reasons_json`、`criteria_json`、`check_ms`（7 天滚动保留） |
@@ -56,7 +60,7 @@
 
 ## 4. DSH 前端模块化架构（`packages/dsh/src/client/`）
 
-**严禁直接修改 `packages/dsh/client.js`**。它由 `packages/dsh/scripts/build-client.mjs` 从 10 个源码模块 + 5 语言字典（`zh-CN`、`en`、`zh-HK`、`zh-TW`、`ja`，每语种 1,365 键）确定性组装：
+**严禁直接修改 `packages/dsh/client.js`**。它由 `packages/dsh/scripts/build-client.mjs` 从 **16 个源码模块** + 5 语言字典（`zh-CN`、`en`、`zh-HK`、`zh-TW`、`ja`，每语种 1,378 键）确定性组装，含拆分后的 `03b-canvas-stock.js`、`03c-canvas-charts.js`、`04a-cockpit-widgets.js`、`06b-settings-controls.js`、`07a-legacy-banner.js`、`07c-settings-panes.js`。
 
 - `01-constants.js`：5 语言 i18n 运行时、宿主语言同步、持久化键（`resido-*` 兼容 `cl-v2-*`）
 - `02-styles.js`：单例宿主令牌样式表（`--dsw-alias-*`、`--dsh-frame-top-clearance`、Container Queries）
@@ -73,7 +77,7 @@
 
 ## 5. 回归测试套件索引（历史快照；当前清单见 `scripts/run-tests.mjs`）
 
-通过 `npm test`（`scripts/run-tests.mjs`）一键运行。本表为历史分组索引；当前共 **51 套回归套件**（`1 Claude + 6 Core + 43 DSH + 1 MCP`，含 `core/smoke_arch_invariants.mjs` 与 `dsh/smoke_v82`–`smoke_v85`），以 runner 实时输出为准。
+通过 `npm test`（`scripts/run-tests.mjs`）自动发现并运行全部 **58 套回归套件**（覆盖 `claude/`、`core/`、`dsh/`、`mcp/`，含 `smoke_v86`–`smoke_v89`），以 runner 实时输出为准。
 
 | 分组 | 套件 | 验证范围 |
 |---|---|---|
