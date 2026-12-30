@@ -12,7 +12,7 @@ export function percentileSorted(arr, p) {
   return Math.round(arr[idx] * 100) / 100;
 }
 
-export function createStoreAnalytics({ db, retentionConfig, parseJsonSafe, normalizeProjectKey, getSessionProjectKey, sharedScopeFilter, stats, getKvDeferSummary = null }) {
+export function createStoreAnalytics({ db, retentionConfig, parseJsonSafe, normalizeProjectKey, getSessionProjectKey, sharedScopeFilter, stats, getKvDeferSummary = null, getRecallChannelSummary = null }) {
   const DEFAULT_RETENTION_CONFIG = retentionConfig;
 
   /**
@@ -904,6 +904,7 @@ export function createStoreAnalytics({ db, retentionConfig, parseJsonSafe, norma
       kvDeferred: typeof getKvDeferSummary === "function" ? getKvDeferSummary({ sinceMs, sessionId: sid || null }) : { total: 0, pruner: 0, imageOffload: 0, snr: 0, subTurn: 0, savedEst: 0 },
       recall: {
         funnel: recallFunnel,
+        channels: typeof getRecallChannelSummary === "function" ? getRecallChannelSummary({ sinceMs, sessionId: sid || null }) : [],
         skipReasons: [...recSkipMap.entries()].map(([key, count]) => ({ key, count })).sort((a, b) => b.count - a.count).slice(0, 6),
       },
       memories: {

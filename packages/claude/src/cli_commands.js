@@ -5,6 +5,7 @@
  * Cold-start contract: `handoff` and `statusline` are strictly read-only and never create a DB.
  */
 import { renderWorkingSet } from "@resido/core/workset";
+import { runStoreDoctor, formatDoctorTerminal } from "@resido/core/store";
 import { readClaudeMdRules } from "./authority.js";
 
 function joinArgs(opts) {
@@ -197,10 +198,28 @@ export function handleClaudeHygiene(opts, deps) {
   }
 }
 
+/** `doctor [--json]` — Strictly read-only health check (zero disk writes when DB missing). */
+export function handleClaudeDoctor(opts, deps) {
+  const { resolveContextMeta, openReadOnlyIfExists } = deps;
+  const { dbPath, projectKey } = resolveContextMeta(opts, {});
+  const wantJson = Boolean(opts && opts.json === true);
+  const rep = runStoreDoctor({
+    dbPath,
+    projectKey,
+    openStoreFn: (p) => openReadOnlyIfExists(p),
+  });
+  return {
+    ...rep,
+    dbExists: Boolean(rep.exists),
+    text: wantJson ? JSON.stringify(rep) : formatDoctorTerminal(rep).trimEnd(),
+  };
+}
+
 export default {
   handleClaudePin,
   handleClaudeForget,
   handleClaudeHandoff,
   handleClaudeStatusline,
   handleClaudeHygiene,
+  handleClaudeDoctor,
 };

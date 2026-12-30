@@ -79,6 +79,8 @@ export const SETTINGS_BOUNDS = Object.freeze({
   tailMaxMb: Object.freeze([4, 512]),
   tailMaxPerSess: Object.freeze([1, 20]),
   auditMaxMb: Object.freeze([1, 20]),
+  embTimeoutMs: Object.freeze([200, 30000]),
+  embMaxBatch: Object.freeze([1, 64]),
 });
 
 const _textCache = new Map();

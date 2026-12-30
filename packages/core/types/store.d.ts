@@ -25,3 +25,7 @@ export function normalizeTags(...args: any[]): any;
 export function isSingleSessionTaskDirective(text: string): boolean;
 export function diagnoseMemoryHygiene(...args: any[]): any;
 export function applyMemoryHygiene(...args: any[]): any;
+
+// Wave 15 doctor declarations
+export function runStoreDoctor(...args: any[]): any;
+export function formatDoctorTerminal(...args: any[]): string;

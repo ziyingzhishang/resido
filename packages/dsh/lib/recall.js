@@ -249,6 +249,7 @@ export function createPushRecall(opts) {
           score: it.score, sourceSeqs: it.sourceSeqs, content: it.content,
         })),
         checkMs: res.checkMs,
+        channel: res.channel || "fts",
       });
       setBounded(pendingCitations, sid, { recallId: rec.id, items: res.items, createdAt: Date.now() }, 512);
       log(`push-recall[${res.channel || "direct"}] injected: ${res.items.length} items (~${res.injectedTokens} tok, ${res.checkMs}ms)`);

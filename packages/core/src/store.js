@@ -24,7 +24,8 @@ import {
   extractConflictFeatures,
   detectMemoryConflict,
 } from "./store_conflict.js";
-import { createStoreMaintenance } from "./store_maintenance.js";
+import { createStoreMaintenance, getTableColumns } from "./store_maintenance.js";
+import { runStoreDoctor, formatDoctorTerminal } from "./doctor.js";
 import {
   isSingleSessionTaskDirective,
   diagnoseMemoryHygiene as _diagnoseMemoryHygiene,
@@ -45,6 +46,8 @@ export {
   isSingleSessionTaskDirective,
   _diagnoseMemoryHygiene as diagnoseMemoryHygiene,
   _applyMemoryHygiene as applyMemoryHygiene,
+  runStoreDoctor,
+  formatDoctorTerminal,
 };
 
 export const VALID_SLOTS = new Set(["goal", "constraint", "decision", "progress", "open_issue", "next_step", "note"]);
@@ -455,6 +458,36 @@ export function openStore(bridgeDir, opts = {}) {
     } catch (_err) { void _err; return false; }
   };
 
+  let _recallHasChannelCol = null;
+  const ensureRecallChannelColumn = () => {
+    if (_recallHasChannelCol === true) return true;
+    try {
+      const cols = getTableColumns(db, "recall_events");
+      if (cols.has("channel")) { _recallHasChannelCol = true; return true; }
+      if (readOnly) { _recallHasChannelCol = false; return false; }
+      db.exec("ALTER TABLE recall_events ADD COLUMN channel TEXT");
+      _recallHasChannelCol = true;
+      return true;
+    } catch (_err) { void _err; return false; }
+  };
+  const getRecallChannelSummary = ({ sinceMs = 0, sessionId = null } = {}) => {
+    try {
+      const hasCol = getTableColumns(db, "recall_events").has("channel");
+      if (!hasCol) {
+        const r = sessionId
+          ? db.prepare("SELECT COUNT(*) AS n, SUM(CASE WHEN cited=1 THEN 1 ELSE 0 END) AS c FROM recall_events WHERE created_at >= ? AND hit_count > 0 AND session_id = ?").get(Number(sinceMs) || 0, String(sessionId))
+          : db.prepare("SELECT COUNT(*) AS n, SUM(CASE WHEN cited=1 THEN 1 ELSE 0 END) AS c FROM recall_events WHERE created_at >= ? AND hit_count > 0").get(Number(sinceMs) || 0);
+        const n = Number(r && r.n) || 0;
+        return n > 0 ? [{ key: "fts", count: n, cited: Number(r && r.c) || 0 }] : [];
+      }
+      const sql = sessionId
+        ? "SELECT COALESCE(NULLIF(TRIM(channel), ''), 'fts') AS ch, COUNT(*) AS n, SUM(CASE WHEN cited=1 THEN 1 ELSE 0 END) AS c FROM recall_events WHERE created_at >= ? AND hit_count > 0 AND session_id = ? GROUP BY ch ORDER BY n DESC"
+        : "SELECT COALESCE(NULLIF(TRIM(channel), ''), 'fts') AS ch, COUNT(*) AS n, SUM(CASE WHEN cited=1 THEN 1 ELSE 0 END) AS c FROM recall_events WHERE created_at >= ? AND hit_count > 0 GROUP BY ch ORDER BY n DESC";
+      const rows = sessionId ? db.prepare(sql).all(Number(sinceMs) || 0, String(sessionId)) : db.prepare(sql).all(Number(sinceMs) || 0);
+      return rows.map((r) => ({ key: String(r.ch || "fts"), count: Number(r.n) || 0, cited: Number(r.c) || 0 }));
+    } catch (_err) { void _err; return []; }
+  };
+
   const { getCockpitAnalytics } = createStoreAnalytics({
     db,
     retentionConfig: DEFAULT_RETENTION_CONFIG,
@@ -464,6 +497,7 @@ export function openStore(bridgeDir, opts = {}) {
     sharedScopeFilter,
     stats: eventsApi.stats,
     getKvDeferSummary,
+    getRecallChannelSummary,
   });
 
   function close() {
@@ -484,6 +518,26 @@ export function openStore(bridgeDir, opts = {}) {
     getCockpitAnalytics,
     recordKvDeferral,
     getKvDeferSummary,
+    getRecallChannelSummary,
+    recordRecallEvent: (ev) => {
+      const rec = eventsApi.recordRecallEvent(ev);
+      const ch = ev && ev.channel ? String(ev.channel).trim().slice(0, 32) : "";
+      if (rec && rec.id && ch && !readOnly && ensureRecallChannelColumn()) {
+        try { db.prepare("UPDATE recall_events SET channel = ? WHERE id = ?").run(ch, rec.id); }
+        catch (_err) { void _err; }
+        return { ...rec, channel: ch };
+      }
+      return rec;
+    },
+    quickCheck: () => {
+      try {
+        const rows = db.prepare("PRAGMA quick_check;").all();
+        const res = rows.map((r) => String(Object.values(r || {})[0] || "")).filter(Boolean).join("; ");
+        return { ok: res.toLowerCase() === "ok", result: res || "unknown" };
+      } catch (e) {
+        return { ok: false, result: String((e && e.message) || e).slice(0, 160) };
+      }
+    },
     queryEntityGraphRecall: (opts = {}) => {
       const pk = normalizeProjectKey(opts.projectKey ?? opts.cwd) || "";
       return _queryEntityGraphRecall(db, { sessionId: opts.sessionId, projectKey: pk, query: opts.query, limit: opts.limit }).map(hydrateMemory);

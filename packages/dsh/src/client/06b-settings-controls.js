@@ -43,6 +43,12 @@
       recMaxItems: 4,
       recMaxTok: 500,
       recMinScore: 32,
+      embEnabled: false,
+      embBaseUrl: "",
+      embModel: "text-embedding-3-small",
+      embApiKeyEnv: "RESIDO_EMBEDDING_API_KEY",
+      embTimeoutMs: 2500,
+      embCacheEnabled: true,
       rollbackMode: "zero-copy",
       tailMaxMb: 32,
       tailMaxPerSess: 5,
@@ -288,6 +294,12 @@
         recMaxItems: { label: t("st.field.recMaxItems"), pane: "recall", fmt: (v) => v + " " + t("common.unitItemShort") },
         recMaxTok: { label: t("st.field.recMaxTok"), pane: "recall", fmt: (v) => v + " tok" },
         recMinScore: { label: t("st.field.recMinScore"), pane: "recall", fmt: (v) => v + "%" },
+        embEnabled: { label: t("st.field.embEnabled"), pane: "recall", fmt: onOff },
+        embBaseUrl: { label: t("st.field.embBaseUrl"), pane: "recall", fmt: (v) => v || t("common.unfilled") },
+        embModel: { label: t("st.field.embModel"), pane: "recall", fmt: (v) => v || t("common.unfilled") },
+        embApiKeyEnv: { label: t("st.field.embApiKeyEnv"), pane: "recall", fmt: (v) => v || t("common.unfilled") },
+        embTimeoutMs: { label: t("st.field.embTimeoutMs"), pane: "recall", fmt: (v) => v + " ms" },
+        embCacheEnabled: { label: t("st.field.embCacheEnabled"), pane: "recall", fmt: onOff },
         rollbackMode: { label: t("st.field.rollbackMode"), pane: "data", fmt: (v) => (v === "cow-snapshot" ? t("st.val.rbCow") : t("st.val.rbZeroCopy")) },
         tailMaxMb: { label: t("st.field.tailMaxMb"), pane: "data", fmt: (v) => v + " MB" },
         tailMaxPerSess: { label: t("st.field.tailMaxPerSess"), pane: "data", fmt: (v) => String(v) },
@@ -321,6 +333,7 @@
       const b = bounds || (j && j.bounds) || null;
       const tr = (j && (j.trigger || j.cadence)) || {};
       const rc = (j && j.recall) || {};
+      const emb = (j && j.embedding) || {};
       const pr = (j && j.pruner) || {};
       const ld = (j && j.llmDistill) || {};
       const sg = (j && j.storage) || {};
@@ -375,6 +388,12 @@
         recMaxItems: clampSettingBound(b, "recMaxItems", rc.maxItems, fb.recMaxItems, 1, 10),
         recMaxTok: clampSettingBound(b, "recMaxTok", rc.maxTokens, fb.recMaxTok, 100, 2000),
         recMinScore: clampSettingBound(b, "recMinScore", rc.minScore !== undefined ? Number(rc.minScore) * 100 : fb.recMinScore, fb.recMinScore, 10, 90),
+        embEnabled: emb.enabled !== undefined ? !!emb.enabled : fb.embEnabled,
+        embBaseUrl: String(emb.baseUrl !== undefined ? emb.baseUrl : fb.embBaseUrl),
+        embModel: String(emb.model !== undefined ? emb.model : fb.embModel),
+        embApiKeyEnv: String(emb.apiKeyEnv !== undefined ? emb.apiKeyEnv : fb.embApiKeyEnv),
+        embTimeoutMs: clampSettingBound(b, "embTimeoutMs", emb.timeoutMs, fb.embTimeoutMs, 200, 30000),
+        embCacheEnabled: emb.cacheEnabled !== undefined ? emb.cacheEnabled !== false : fb.embCacheEnabled,
         rollbackMode: sg.rollbackMode === "cow-snapshot" ? "cow-snapshot" : (sg.rollbackMode === "zero-copy" ? "zero-copy" : fb.rollbackMode),
         tailMaxMb: clampSettingBound(b, "tailMaxMb", sg.tailBackupMaxTotalMb, fb.tailMaxMb, 4, 512),
         tailMaxPerSess: clampSettingBound(b, "tailMaxPerSess", sg.tailBackupMaxPerSession, fb.tailMaxPerSess, 1, 20),

@@ -18,6 +18,8 @@
       const [coldQ, setColdQ] = useState("");
       const [coldPage, setColdPage] = useState(1);
       const [adoptingSid, setAdoptingSid] = useState("");
+      const [embTesting, setEmbTesting] = useState(false);
+      const [embTestResult, setEmbTestResult] = useState(null);
       const [loadErr, setLoadErr] = useState("");
       const pruneTimerRef = useRef(null);
       const snapPruneTimerRef = useRef(null);
@@ -139,6 +141,14 @@
                 maxItems: cb("recMaxItems", form.recMaxItems, 1, 10),
                 maxTokens: cb("recMaxTok", form.recMaxTok, 100, 2000),
                 minScore: cb("recMinScore", form.recMinScore, 10, 90) / 100,
+              },
+              embedding: {
+                enabled: !!form.embEnabled,
+                baseUrl: String(form.embBaseUrl || "").trim(),
+                model: String(form.embModel || "").trim(),
+                apiKeyEnv: String(form.embApiKeyEnv || "").trim(),
+                timeoutMs: cb("embTimeoutMs", form.embTimeoutMs, 200, 30000),
+                cacheEnabled: !!form.embCacheEnabled,
               },
               pruner: {
                 enabled: form.pruneEnabled,
@@ -546,8 +556,33 @@
                   h("span", { className: "clv2-pill" }, t("st.llm.guard3"))))));
         }
 
+        const onTestEmbedding = async () => {
+          if (embTesting) return;
+          setEmbTesting(true);
+          setEmbTestResult(null);
+          try {
+            const res = await apiJson("/api/resido/v2/settings", {
+              method: "POST",
+              headers: { "content-type": "application/json" },
+              body: JSON.stringify({
+                action: "test-embedding",
+                embedding: {
+                  baseUrl: String(form.embBaseUrl || "").trim(),
+                  model: String(form.embModel || "").trim(),
+                  apiKeyEnv: String(form.embApiKeyEnv || "").trim(),
+                  timeoutMs: Number(form.embTimeoutMs) || 2500,
+                },
+              }),
+            });
+            setEmbTestResult(res);
+          } catch (e) {
+            setEmbTestResult({ reachable: false, error: String((e && e.message) || e).slice(0, 120) });
+          } finally {
+            setEmbTesting(false);
+          }
+        };
         if (activePane === "pruner") return renderSettingsPrunerPane({ form, serverBounds, changedKeys, setField });
-        if (activePane === "recall") return renderSettingsRecallPane({ form, serverBounds, changedKeys, setField });
+        if (activePane === "recall") return renderSettingsRecallPane({ form, serverBounds, changedKeys, setField, embTesting, embTestResult, onTestEmbedding });
         if (activePane === "scope") {
           const gateTone = form.gateMode === "act" ? "ok" : (form.gateMode === "check" ? "warn" : "crit");
           return h("section", { className: "clst-pane", role: "tabpanel" },

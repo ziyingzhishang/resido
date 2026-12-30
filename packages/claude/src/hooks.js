@@ -29,7 +29,7 @@ import { extractEventPlainText } from "@resido/core/transcript";
 import { resolveClaudeDbPath } from "./adapter.js";
 import { readClaudeMdRules, readAuthorityRuleTexts } from "./authority.js";
 import { readClaudeTranscriptTail, extractClaudeTranscriptSnapshot } from "./transcript.js";
-import { handleClaudePin, handleClaudeForget, handleClaudeHandoff, handleClaudeStatusline, handleClaudeHygiene } from "./cli_commands.js";
+import { handleClaudePin, handleClaudeForget, handleClaudeHandoff, handleClaudeStatusline, handleClaudeHygiene, handleClaudeDoctor } from "./cli_commands.js";
 
 function parseStdinJson(stdinText) {
   const raw = String(stdinText || "").trim();
@@ -508,6 +508,8 @@ export function dispatchClaudeHook(eventName, opts = {}) {
       return handleClaudeStatusline(opts, { resolveContextMeta, openReadOnlyIfExists });
     case "hygiene":
       return handleClaudeHygiene(opts, { resolveContextMeta, openReadOnlyIfExists, openReadWrite });
+    case "doctor":
+      return handleClaudeDoctor(opts, { resolveContextMeta, openReadOnlyIfExists });
     default:
       return { ok: true, injected: false, reason: `unknown-event:${key}`, output: null };
   }

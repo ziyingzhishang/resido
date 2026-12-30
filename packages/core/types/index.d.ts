@@ -103,6 +103,8 @@ export interface ResidoStore {
   pruneArchivedEntities?(opts?: { now?: number; maxArchivedAgeDays?: number }): { deletedEntities: number; activeEntities: number; archivedEntities: number };
   diagnoseMemoryHygiene?(opts?: { projectKey?: string | null; limit?: number; summaryOnly?: boolean }): Record<string, unknown>;
   applyMemoryHygiene?(opts?: { projectKey?: string | null; apply?: boolean; limit?: number; now?: number }): Record<string, unknown>;
+  getRecallChannelSummary?(opts?: { sinceMs?: number; sessionId?: string | null }): Array<{ key: string; count: number; cited: number }>;
+  quickCheck?(): { ok: boolean; result: string };
   walCheckpoint(mode?: "PASSIVE" | "FULL" | "RESTART" | "TRUNCATE"): { ok: boolean; mode?: string; error?: string };
   close(): void;
 }

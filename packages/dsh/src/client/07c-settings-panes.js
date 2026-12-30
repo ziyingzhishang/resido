@@ -130,7 +130,7 @@
     }
 
     function renderSettingsRecallPane(ctx) {
-      const { form, serverBounds, changedKeys, setField } = ctx;
+      const { form, serverBounds, changedKeys, setField, embTesting = false, embTestResult = null, onTestEmbedding = null } = ctx;
           const recBadge = form.recMinScore < 28
             ? h("span", { className: "clst-badge warn" }, t("st.rec.badgeLoose"))
             : (form.recMinScore <= 48 ? h("span", { className: "clst-badge ok" }, t("st.rec.badgeBal")) : h("span", { className: "clst-badge acc" }, t("st.rec.badgeStrict")));
@@ -178,7 +178,39 @@
                   t("st.rec.rule1"), h("b", null, form.recMaxItems + " " + t("common.unitItemShort")),
                   t("st.rec.rule2"), h("b", null, form.recMaxTok + " tok"),
                   t("st.rec.rule3"), h("b", null, form.recMinScore + "%"),
-                  t("st.rec.rule4")))));
+                  t("st.rec.rule4")),
+
+                h("div", { className: "clst-card", style: { marginTop: 10, display: "flex", flexDirection: "column", gap: 8 } },
+                  h("div", { className: "clst-feat-row" },
+                    h("div", null,
+                      h("div", { className: "clst-feat-t" },
+                        t("st.rec.embTitle"),
+                        h("span", { className: "clv2-pill", style: form.embEnabled ? { color: "var(--cl-ok)" } : undefined },
+                          form.embEnabled ? t("common.enabled") : t("common.disabled"))),
+                      h("div", { className: "clst-feat-d" }, t("st.rec.embDesc"))),
+                    h(ToggleSwitch, { checked: !!form.embEnabled, onChange: (v) => setField("embEnabled", v), tone: "ok", title: t("st.rec.embTitle") })),
+                  h("div", { style: { display: "flex", gap: 6, flexWrap: "wrap", alignItems: "center" } },
+                    h("button", { type: "button", className: "clv2-btn sm", onClick: () => { setField("embBaseUrl", "http://127.0.0.1:11434/v1"); setField("embModel", "nomic-embed-text"); } }, t("st.rec.embPresetOllama")),
+                    h("button", { type: "button", className: "clv2-btn sm", onClick: () => { setField("embBaseUrl", "https://api.openai.com/v1"); setField("embModel", "text-embedding-3-small"); } }, t("st.rec.embPresetOpenai")),
+                    typeof onTestEmbedding === "function" ? h("button", { type: "button", className: "clv2-btn sm", disabled: embTesting || !String(form.embBaseUrl || "").trim(), onClick: onTestEmbedding }, t(embTesting ? "st.rec.embTesting" : "st.rec.embTestBtn")) : null,
+                    embTestResult ? h("span", { className: "clv2-pill " + (embTestResult.reachable ? "ok" : "crit") },
+                      embTestResult.reachable
+                        ? t("st.rec.embTestOk", { ms: embTestResult.ms || 0, dim: embTestResult.dimensions || 0 })
+                        : t("st.rec.embTestFail", { err: embTestResult.error || "unreachable" })) : null),
+                  h("div", { className: "clst-grid" },
+                    h("div", { style: { display: "flex", flexDirection: "column", gap: 4 } },
+                      h("span", { style: { fontSize: 11.5, fontWeight: 600 } }, t("st.field.embBaseUrl")),
+                      h("input", { type: "text", className: "clv2-input ck-mono", value: form.embBaseUrl, placeholder: "http://127.0.0.1:11434/v1", onChange: (e) => setField("embBaseUrl", e.target.value) })),
+                    h("div", { style: { display: "flex", flexDirection: "column", gap: 4 } },
+                      h("span", { style: { fontSize: 11.5, fontWeight: 600 } }, t("st.field.embModel")),
+                      h("input", { type: "text", className: "clv2-input ck-mono", value: form.embModel, placeholder: "text-embedding-3-small", onChange: (e) => setField("embModel", e.target.value) })),
+                    h("div", { style: { display: "flex", flexDirection: "column", gap: 4 } },
+                      h("span", { style: { fontSize: 11.5, fontWeight: 600 } }, t("st.field.embApiKeyEnv")),
+                      h("input", { type: "text", className: "clv2-input ck-mono", value: form.embApiKeyEnv, placeholder: "RESIDO_EMBEDDING_API_KEY", onChange: (e) => setField("embApiKeyEnv", e.target.value) })),
+                    h("div", { style: { display: "flex", flexDirection: "column", gap: 4 } },
+                      h("span", { style: { fontSize: 11.5, fontWeight: 600 } }, t("st.field.embTimeoutMs")),
+                      h("input", { type: "number", className: "clv2-input ck-mono", min: 200, max: 30000, step: 100, value: form.embTimeoutMs, onChange: (e) => { const v = Number(e.target.value); if (Number.isFinite(v)) setField("embTimeoutMs", Math.max(200, Math.min(30000, Math.round(v)))); } }))),
+                  h("div", { className: "clst-hint" }, t("st.rec.embSecretHint"))))));
     }
 
     function renderSettingsDataPane(ctx) {

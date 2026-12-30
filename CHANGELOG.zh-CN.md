@@ -10,7 +10,7 @@
 
 ## [0.7.0] - 2026-12-29
 
-收口 Wave 11~14 全部迭代：SQLite Schema v13 实体图谱与双时态召回、零依赖可选 HTTP `EmbeddingPort` + RRF 混合召回、Provider 感知 KV 画像与切换点门控 + `kvDeferred` 遥测、默认 `toolProfile: "core"`、预设优先可滚动设置页、跨宿主 `@resido/mcp` / `@resido/claude` 齐平、G9 `.d.ts` 覆盖率门禁、4 个存量超大文件无损拆分、记忆卫生治理与实体索引 GC，以及 `sub-turn` 滚动预蒸馏刷新。
+收口 Wave 11~15 全部迭代：SQLite Schema v13 实体图谱与双时态召回、零依赖可选 HTTP `EmbeddingPort` + RRF 混合召回（含设置页 UI 与召回通道遥测）、Provider 感知 KV 画像与切换点门控 + `kvDeferred` 遥测、默认 `toolProfile: "core"`、预设优先可滚动设置页、跨宿主 `@resido/mcp` / `@resido/claude` 齐平、统一只读诊断 `resido doctor`、G9 `.d.ts` 覆盖率门禁、存量超大文件无损拆分、记忆卫生治理与实体索引 GC，以及 `sub-turn` 滚动预蒸馏刷新。
 
 ### 新增（Added）
 - **Schema v13 实体图谱、双时态召回与回声隔离（`@resido/core/memory-graph`、`@resido/core/plan-parser`）**：
@@ -33,6 +33,9 @@
 - **记忆卫生治理与实体索引 GC（Wave 14）**：
   - 新增纯只读 `diagnoseMemoryHygiene()`（默认 `dry-run`）与显式可撤销 `applyMemoryHygiene({ apply: true })`（`@resido/core/store`），100% 豁免 `user_locked=1`；全链路接入 `resido-mcp hygiene`、`resido-claude-hook hygiene`（冷启动只读零建库）、DSH `GET /api/resido/v2/hygiene` / `POST /api/resido/v2/actions { action: "run-hygiene" }` 及设置页 `MemoryHygieneBanner`（5 套语言包同步）。
   - 新增 `pruneArchivedEntities()` 与严格活跃口径 DF/IDF（`memory_graph.js`），将 `projectActiveMaxPerKey` 淘汰排序改为引用优先（`recall_cites DESC, updated_at DESC, survival_count DESC`），并允许 Delta `retirements` 退役非锁定、非硬约束的历史伪约束。
+- **Embedding 设置闭环、召回通道遥测与统一 `resido doctor`（Wave 15）**：
+  - DSH `GET/POST /api/resido/v2/settings` 与 Recall 设置面板暴露可选 `embedding` 配置（Ollama / OpenAI 快捷填入、只读 `test-embedding` 连通探测，写盘严格剥离明文 `apiKey`）；`recall_events` 惰性补列记录 `channel`（`fts / entity-graph / bitemporal / embedding / rrf-hybrid`），在驾驶舱与 `resido-mcp inspect` 轻投影聚合展示（不扫描 `items_json`、不升 Schema）。
+  - 新增跨端统一只读诊断 `runStoreDoctor`（`resido-mcp doctor` / `resido-claude-hook doctor`，冷启动零建库），汇总 SQLite `PRAGMA quick_check`、WAL 膨胀比、实体归档占比、记忆卫生计数、旧配置残留与脱敏 Embedding 状态。
 
 ### 变更（Changed）
 - **DSH 默认 `toolProfile: "core"`**：默认仅注册 3 个高频工具（`resido_recall`、`resido_remember`、`resido_status`），显著降低短会话 Schema Token 税（`toolProfile: "full"` 保留全部 7 工具）。
@@ -48,6 +51,7 @@
 - 修复设置页展开「高级参数」时缺少垂直滚动条的问题，并修正预设卡与折叠按钮中未定义的 `--cl-bg2`/`--cl-ink1` 样式变量。
 - 跨会话硬约束晋升门控（阻断单会话规则污染项目域）与同事务 `fact_key` 回声去重（`store_memories.js`）。
 - `sub-turn` 低覆盖滚动预蒸馏刷新（覆盖率 `<65%` 时后台刷新旧缓存并上报 `subTurnPreStats.rollingRefreshes`）与 `snr-degraded` 前置竞态门控（`0ms` 跳过过期请求，不影响 `gate-deferred` 记忆落库）。
+- 拆分 `store_memories_delta.js`（`store_memories.js` `797 → 487` 行）并补齐 `rawReplacements` 防污染继承护栏（阻断非用户 Delta 替换继承历史 `project/constraint` + `auto_protected=1` 或插入活墓碑）；`.check-ratchet.json` `maxEmptyCatches` 由 `234 → 188` 锁死。
 - 修复 `evaluateSnrTrigger`/`evaluateSubTurnTrigger` 未返回 `kvProfile`/`changePoint`/`thrashing` 以及误读 `.provider`（应为 `.id`）的问题。
 - 在 `@resido/core/store` 补充封装方法（`countMemoryEntities`、`getCachedEmbedding`、`putCachedEmbedding`）替代裸 `store.db` 访问，并修复 `v07_helpers.mjs` 中 `asksHistorical` 漏判 `intent.beforeDate > 0`。
 - 修复 `smoke_v86_wave11_v07.mjs` 未传 `gateStateFn: () => "on"` 导致的测试假绿，真正验证 Anthropic 热缓存拦截与 `kvDeferred` 入库。

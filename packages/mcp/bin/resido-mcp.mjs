@@ -27,7 +27,7 @@ const [
   { createResidoMcpServer, SERVER_INFO },
   { DEFAULT_DB_PATH },
   { runUserPromptHook, runPreCompactHook, runInitCommand },
-  { collectInspectSnapshot, formatInspectTerminal, startInspectWebServer, runMigrateConfigCommand, runHygieneCommand },
+  { collectInspectSnapshot, formatInspectTerminal, startInspectWebServer, runMigrateConfigCommand, runHygieneCommand, runDoctorCommand, formatDoctorTerminal },
 ] = await Promise.all([
   import("../lib/server.mjs"),
   import("../lib/handlers.mjs"),
@@ -144,7 +144,8 @@ function formatHelp() {
     `  resido-mcp init --client <claude-code|cursor> [opts]  Preview (--dry-run, default) or --apply client hook/rule setup\n` +
     `  resido-mcp inspect [options]                          Inspect local SQLite DB (CLI summary, --json, or --web on 127.0.0.1)\n` +
     `  resido-mcp migrate-config [options]                   Migrate legacy flat policy files to settings.json (--dry-run default)\n` +
-    `  resido-mcp hygiene [options]                          Diagnose/clean polluted memories (--dry-run default, --apply to fix)\n\n` +
+    `  resido-mcp hygiene [options]                          Diagnose/clean polluted memories (--dry-run default, --apply to fix)\n` +
+    `  resido-mcp doctor [options]                           Unified read-only health check (integrity, WAL, entities, hygiene)\n\n` +
     `Options:\n` +
     `  --db <path>       SQLite database path (default: $RESIDO_DB or ${DEFAULT_DB_PATH})\n` +
     `  --project <dir>   Project workspace key for strict isolation (default: $RESIDO_PROJECT or cwd)\n` +
@@ -315,6 +316,15 @@ if (opts.version) {
     }
   } catch (err) {
     writeAndExit(process.stderr, `[resido-mcp hygiene] ${String((err && err.message) || err)}\n`, 1);
+  }
+} else if (cmd === "doctor") {
+  // ── Subcommand: doctor [--db <path>] [--project <dir>] [--json] (read-only) ─
+  try {
+    const rep = runDoctorCommand({ dbPath: opts.dbPath, projectKey: opts.projectKey });
+    const out = opts.json ? (JSON.stringify(rep, null, 2) + "\n") : formatDoctorTerminal(rep);
+    writeAndExit(process.stdout, out, rep.ok ? 0 : 1);
+  } catch (err) {
+    writeAndExit(process.stderr, `[resido-mcp doctor] ${String((err && err.message) || err)}\n`, 1);
   }
 } else if (cmd) {
   writeAndExit(

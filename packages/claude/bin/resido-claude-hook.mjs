@@ -9,7 +9,7 @@ import fs from "node:fs";
 import { dispatchClaudeHook } from "../src/hooks.js";
 
 const MAX_STDIN_BYTES = 2 * 1024 * 1024;
-const TEXT_SUBCOMMANDS = new Set(["status", "pin", "lock", "forget", "handoff", "statusline", "hygiene"]);
+const TEXT_SUBCOMMANDS = new Set(["status", "pin", "lock", "forget", "handoff", "statusline", "hygiene", "doctor"]);
 
 function parseArgs(argv) {
   const subcommand = String(argv[0] || "status").trim();

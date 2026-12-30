@@ -9,7 +9,7 @@ import fs from "node:fs";
 import http from "node:http";
 import os from "node:os";
 import path from "node:path";
-import { openStore, normalizeProjectKey } from "@resido/core/store";
+import { openStore, normalizeProjectKey, runStoreDoctor, formatDoctorTerminal } from "@resido/core/store";
 import { detectLegacyConfigFiles, migrateLegacyConfigs, settingsFilePath } from "@resido/core/config";
 import { MCP_VERSION } from "./handlers.mjs";
 import { resolveMcpDbPath } from "./legacy_paths.mjs";
@@ -228,6 +228,7 @@ export function collectInspectSnapshot(opts = {}) {
         cited: Number(rec.cited) || 0,
         citationRate: rec.citationRate ?? null,
         avgMs: Number(rec.avgMs) || 0,
+        channels: Array.isArray(analytics && analytics.recall && analytics.recall.channels) ? analytics.recall.channels : [],
       },
       invariants,
       conflicts,
@@ -681,4 +682,17 @@ export function runHygieneCommand(opts = {}) {
   }
 }
 
-export { escapeHtml };
+export function runDoctorCommand(opts = {}) {
+  const dbPath = resolveMcpDbPath({ dbPath: opts.dbPath, dataRoot: opts.dataRoot });
+  const rawProject = opts.projectKey !== undefined ? opts.projectKey : null;
+  const projectKey = rawProject ? normalizeProjectKey(rawProject) : null;
+  const dataRoot = dbPath === ":memory:" ? os.tmpdir() : path.dirname(path.resolve(dbPath));
+  return runStoreDoctor({
+    dbPath,
+    dataRoot,
+    projectKey,
+    openStoreFn: (p, r) => openStore(null, { dataRoot: r, dbPath: p, autoMigrate: false, readOnly: true }),
+  });
+}
+
+export { escapeHtml, formatDoctorTerminal };

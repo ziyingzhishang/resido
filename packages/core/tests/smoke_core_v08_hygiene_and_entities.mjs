@@ -160,6 +160,47 @@ try {
   ok(store.getMemory(oldHighSurv.id).status === "archived", "uncited old memory evicted before cited memory");
   void activeEntMem;
 
+  // [6] W15-02: rawReplacements anti-pollution inheritance (reproduces mem_f8e3f4653a2c)
+  const repPk = "/tmp/w15-rep-proj";
+  const oldLegacyProj = store.createMemory({
+    sessionId: "s-rep-old", scope: "project", projectKey: repPk, slot: "constraint",
+    content: "M6c 重构与 R4-5a 基线归档：40 项断言通过", origin: "llm",
+  });
+  store.updateMemory(oldLegacyProj.id, { autoProtected: true, recordLog: false });
+  const repRes = store.applyDistilledSlots("s-rep-new", {
+    replacements: [{
+      oldId: oldLegacyProj.id,
+      slot: "constraint",
+      content: "M6c 重构与 R4-5a 基线双归档：47 项离线断言通过，证据 docs/evidence/r4-5a/",
+      factKey: "m6c_r45a_baseline",
+    }],
+  }, { projectKey: repPk, archiveMissing: false, applyReplacements: true });
+  const newRepId = repRes.diff.replaced[0]?.id;
+  const newRepMem = newRepId ? store.getMemory(newRepId) : null;
+  ok(
+    newRepMem && newRepMem.slot === "progress" && newRepMem.scope === "session" && newRepMem.autoProtected === false,
+    `W15-02 replacement demotes polluted constraint (slot=${newRepMem?.slot}, scope=${newRepMem?.scope}, ap=${newRepMem?.autoProtected})`,
+  );
+
+  // Replacement producing a retirement tombstone archives old item with zero new active tombstone
+  const oldActiveRule = store.createMemory({
+    sessionId: "s-rep-tomb", scope: "project", projectKey: repPk, slot: "constraint",
+    content: "旧约束待退役", origin: "llm",
+  });
+  const tombRes = store.applyDistilledSlots("s-rep-tomb", {
+    replacements: [{
+      oldId: oldActiveRule.id,
+      slot: "constraint",
+      content: "macOS Seatbelt 旧约束已退役，不再作为当前活跃指导依据",
+    }],
+  }, { projectKey: repPk, archiveMissing: false, applyReplacements: true });
+  ok(
+    store.getMemory(oldActiveRule.id).status === "archived"
+    && tombRes.diff.retired.length === 1
+    && tombRes.diff.replaced.length === 0,
+    `W15-02 tombstone replacement archives old item without inserting live tombstone (retired=${tombRes.diff.retired.length}, replaced=${tombRes.diff.replaced.length})`,
+  );
+
   store.close();
   console.log(`[smoke_core_v08_hygiene_and_entities] PASS (${passed} assertions)`);
 } finally {

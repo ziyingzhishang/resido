@@ -18,6 +18,12 @@ import {
 import { DEFAULT_SNR_CONFIG, readTriggerConfig, writeTriggerConfig } from "./snr.js";
 import { DEFAULT_RECALL_CONFIG, readRecallConfig, writeRecallConfig } from "./recall.js";
 import { DEFAULT_PRUNER_CONFIG, readPrunerConfig, writePrunerConfig } from "./pruner.js";
+import {
+  DEFAULT_EMBEDDING_CONFIG,
+  readEmbeddingConfig,
+  writeEmbeddingConfig,
+  createHttpEmbeddingPort,
+} from "@resido/core/embedding-http";
 
 export function registerV2SettingsRoutes(deps) {
   const {
@@ -86,6 +92,7 @@ export function registerV2SettingsRoutes(deps) {
             gateMode: readGateModeFile(bridgeDir),
             trigger: readTriggerConfig(bridgeDir, { defaultMode: "snr" }),
             recall: readRecallConfig(bridgeDir),
+            embedding: readEmbeddingConfig(bridgeDir),
             pruner: readPrunerConfig(bridgeDir),
             storage: readStorageConfig(bridgeDir),
             snapshotsSummary,
@@ -97,6 +104,7 @@ export function registerV2SettingsRoutes(deps) {
               observeMode: "global",
               trigger: DEFAULT_SNR_CONFIG,
               recall: DEFAULT_RECALL_CONFIG,
+              embedding: DEFAULT_EMBEDDING_CONFIG,
               pruner: DEFAULT_PRUNER_CONFIG,
               storage: DEFAULT_STORAGE_CONFIG,
               llmDistill: DEFAULT_LLM_DISTILL_CONFIG,
@@ -113,6 +121,34 @@ export function registerV2SettingsRoutes(deps) {
         }
         const body = await request.json();
         fs.mkdirSync(root, { recursive: true });
+        if (body && body.action === "test-embedding") {
+          const savedEmb = readEmbeddingConfig(bridgeDir);
+          const raw = (body.embedding && typeof body.embedding === "object") ? body.embedding : {};
+          const probeCfg = {
+            enabled: true,
+            baseUrl: String(raw.baseUrl !== undefined ? raw.baseUrl : savedEmb.baseUrl).trim(),
+            model: String(raw.model !== undefined ? raw.model : savedEmb.model).trim() || DEFAULT_EMBEDDING_CONFIG.model,
+            apiKeyEnv: String(raw.apiKeyEnv !== undefined ? raw.apiKeyEnv : savedEmb.apiKeyEnv).trim() || DEFAULT_EMBEDDING_CONFIG.apiKeyEnv,
+            timeoutMs: Math.min(2500, Math.max(200, Number(raw.timeoutMs || savedEmb.timeoutMs || 2500))),
+            maxBatch: 1,
+            cacheEnabled: false,
+          };
+          if (!/^https?:\/\//i.test(probeCfg.baseUrl)) {
+            return json({ ok: false, reachable: false, ms: 0, dimensions: 0, model: probeCfg.model, error: "Invalid baseUrl protocol (only http:// and https:// allowed)" }, 400);
+          }
+          const t0 = Date.now();
+          try {
+            const port = createHttpEmbeddingPort({ ...probeCfg, store: null });
+            const vecs = await port.embed(["resido embedding connectivity probe"]);
+            const ms = Date.now() - t0;
+            if (Array.isArray(vecs) && Array.isArray(vecs[0]) && vecs[0].length > 0) {
+              return json({ ok: true, reachable: true, ms, dimensions: vecs[0].length, model: probeCfg.model, error: null });
+            }
+            return json({ ok: false, reachable: false, ms, dimensions: 0, model: probeCfg.model, error: "Endpoint returned empty embedding vector" });
+          } catch (e) {
+            return json({ ok: false, reachable: false, ms: Date.now() - t0, dimensions: 0, model: probeCfg.model, error: String((e && e.message) || e).slice(0, 160) });
+          }
+        }
         if (body && body.action === "migrate-legacy-configs") {
           const res = migrateLegacyConfigs(bridgeDir, { archive: true });
           cockpitCache.clear();
@@ -150,6 +186,9 @@ export function registerV2SettingsRoutes(deps) {
         if (body.recall && typeof body.recall === "object") {
           writeRecallConfig(bridgeDir, body.recall);
         }
+        if (body.embedding && typeof body.embedding === "object") {
+          writeEmbeddingConfig(bridgeDir, body.embedding);
+        }
         if (body.pruner && typeof body.pruner === "object") {
           writePrunerConfig(bridgeDir, body.pruner);
         }
@@ -181,6 +220,7 @@ export function registerV2SettingsRoutes(deps) {
           gateMode: readGateModeFile(bridgeDir),
           trigger: readTriggerConfig(bridgeDir, { defaultMode: "snr" }),
           recall: readRecallConfig(bridgeDir),
+          embedding: readEmbeddingConfig(bridgeDir),
           pruner: readPrunerConfig(bridgeDir),
           storage: readStorageConfig(bridgeDir),
           snapshotsSummary: inspectSnapshotsUsage(bridgeDir),

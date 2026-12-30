@@ -10,7 +10,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [0.7.0] - 2026-12-29
 
-Delivers Waves 11–14: SQLite Schema v13 entity graph & bi-temporal recall, optional zero-dep HTTP `EmbeddingPort` + RRF hybrid recall, provider-aware KV Cache + change-point gating with `kvDeferred` telemetry, default `toolProfile: "core"`, preset-first scrollable Settings UI, cross-host `@resido/mcp` / `@resido/claude` parity, G9 `.d.ts` coverage gate, modular splitting of 4 oversized files, memory hygiene governance & entity GC, and sub-turn rolling pre-distill refresh.
+Delivers Waves 11–15: SQLite Schema v13 entity graph & bi-temporal recall, optional zero-dep HTTP `EmbeddingPort` + RRF hybrid recall (with Settings UI & recall channel telemetry), provider-aware KV Cache + change-point gating with `kvDeferred` telemetry, default `toolProfile: "core"`, preset-first scrollable Settings UI, cross-host `@resido/mcp` / `@resido/claude` parity, unified `resido doctor`, G9 `.d.ts` coverage gate, modular splitting of oversized files, memory hygiene governance & entity GC, and sub-turn rolling pre-distill refresh.
 
 ### Added
 - **Schema v13 Entity Graph, Bi-Temporal Recall & Echo Quarantine (`@resido/core/memory-graph`, `@resido/core/plan-parser`)**:
@@ -33,6 +33,9 @@ Delivers Waves 11–14: SQLite Schema v13 entity graph & bi-temporal recall, opt
 - **Memory Hygiene Governance & Entity GC (Wave 14)**:
   - Added read-only `diagnoseMemoryHygiene()` (`dry-run` default) and explicit reversible `applyMemoryHygiene({ apply: true })` (`@resido/core/store`) strictly exempting `user_locked=1` rows; wired across `resido-mcp hygiene`, `resido-claude-hook hygiene` (cold-start zero-write safe), DSH `GET /api/resido/v2/hygiene` / `POST /api/resido/v2/actions { action: "run-hygiene" }`, and the Settings `MemoryHygieneBanner` across all 5 locales.
   - Added `pruneArchivedEntities()` + active-only DF/IDF scoring in `memory_graph.js`, switched `projectActiveMaxPerKey` eviction to citation-first order (`recall_cites DESC, updated_at DESC, survival_count DESC`), and allowed Delta `retirements` to retire non-locked non-hard-constraint pseudo-constraints.
+- **Embedding Settings SSOT, Recall Channel Telemetry & Unified `resido doctor` (Wave 15)**:
+  - DSH `GET/POST /api/resido/v2/settings` & Recall settings pane expose optional `embedding` config (Ollama / OpenAI presets, read-only `test-embedding` connectivity probe, raw `apiKey` strictly stripped); `recall_events` lazily records `channel` (`fts / entity-graph / bitemporal / embedding / rrf-hybrid`) surfaced in cockpit analytics & `resido-mcp inspect` without scanning `items_json` or bumping schema.
+  - Added unified read-only `runStoreDoctor` (`resido-mcp doctor` / `resido-claude-hook doctor`, cold-start zero-write) checking SQLite `PRAGMA quick_check`, WAL ratio, entity archive ratio, hygiene issues, legacy configs, and sanitized embedding status.
 
 ### Changed
 - **Default DSH `toolProfile: "core"`**: Registers 3 essential tools (`resido_recall`, `resido_remember`, `resido_status`) by default to cut short-session schema token tax by >60% (`toolProfile: "full"` preserves all 7 tools).
@@ -48,6 +51,7 @@ Delivers Waves 11–14: SQLite Schema v13 entity graph & bi-temporal recall, opt
 - Fixed Settings modal missing vertical scrollbar when expanding Advanced Settings and undefined `--cl-bg2`/`--cl-ink1` CSS tokens in preset cards.
 - Cross-session constraint auto-promotion guard (eliminates single-session project pollution) & same-transaction `fact_key` echo dedup (`store_memories.js`).
 - Sub-turn rolling pre-distill refresh (refreshes stale low-coverage `<65%` cache to cut `low-coverage` sync stalls, with `subTurnPreStats.rollingRefreshes` telemetry) & `snr-degraded` pre-LLM race guard (skips stale surface/turn-progressed calls at `0ms` without blocking `gate-deferred` persistence).
+- Extracted `store_memories_delta.js` (`store_memories.js` `797 → 487` lines) with `rawReplacements` anti-pollution guard (prevents non-user Delta replacements from inheriting legacy `project/constraint` + `auto_protected=1` or inserting live tombstones) and tightened `.check-ratchet.json` `maxEmptyCatches` from `234 → 188`.
 - Fixed `evaluateSnrTrigger`/`evaluateSubTurnTrigger` omitting `kvProfile`/`changePoint`/`thrashing` return metadata and reading `.provider` instead of `.id`.
 - Fixed encapsulated store access in `embedding_http.js` and `v07_helpers.mjs` (added `countMemoryEntities`, `getCachedEmbedding`, `putCachedEmbedding` to `@resido/core/store`), plus `asksHistorical` checking `intent.beforeDate > 0`.
 - Fixed `smoke_v86_wave11_v07.mjs` test fixture missing `gateStateFn: () => "on"` so the Anthropic warm high-write KV guard and `kvDeferred` recording are genuinely exercised.
