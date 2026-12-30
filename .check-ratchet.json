@@ -1,14 +1,9 @@
 {
   "maxNewFileLines": 800,
-  "maxEmptyCatches": 188,
+  "maxEmptyCatches": 186,
   "fileLineCeilings": {
     "packages/core/src/execution.js": 1014,
-    "packages/core/src/llm_distill.js": 1420,
     "packages/core/src/pruner.js": 986,
-    "packages/core/src/snr.js": 1135,
-    "packages/core/src/store_analytics.js": 956,
-    "packages/core/src/store_events.js": 814,
-    "packages/dsh/lib/distill.js": 815,
     "packages/dsh/lib/gate.js": 920,
     "packages/dsh/src/client/02-styles.js": 2034,
     "packages/dsh/src/client/04-session-cockpit.js": 887,

@@ -20,10 +20,10 @@ import {
 export function createDistillPipeline(deps) {
   const {
     bridgeDir, config, gateStateFn, sessionGateFn, sessionFileFn, llm, llmDistillFn,
-    mustKeepFn, resolveSessionCwd, beforeFoldFlushFn, isV2Mode, getV2Store,
+    mustKeepFn, resolveSessionCwd, beforeFoldFlushFn, getV2Store,
     isInComp, activeSessions, mine, preDistillCache, preDistillInflight,
     subTurnPreCache, subTurnPreInflight, lastSubTurnAtBySid, lastFoldAtBySid,
-    PRE_DISTILL_TTL_MS, KEEP_RECENT_TURNS, DISTILL_VER,
+    PRE_DISTILL_TTL_MS, KEEP_RECENT_TURNS,
     spanMatchesPre, matchSubTurnPre, sessionIdOf, isRealUserTurnEvent,
     isExecutionPlanProtectEnabled, readToolClassOverrides, shadowPriceTokens,
     estimateTokens, watermarkLine, writeStatus, audit, scheduleDeferred, log,
@@ -51,7 +51,6 @@ export function createDistillPipeline(deps) {
   async function refreshPipeline(session, snap, triggerBasis, deadline = null, abortSignal = null, extraOpts = {}) {
     const t0 = Date.now();
     const sid = sessionIdOf(session);
-    const v2 = isV2Mode();
     const forceApplyMemories = !!(extraOpts && extraOpts.forceApplyMemories);
     const bypassMinInterval = !!(extraOpts && extraOpts.bypassMinInterval);
     const keepTurns = (extraOpts && Number.isInteger(extraOpts.keepRecentTurns) && extraOpts.keepRecentTurns >= 1)
@@ -62,32 +61,30 @@ export function createDistillPipeline(deps) {
       audit({ action: "distill-skip", session: sid, officialCompactionId: null,
               triggerSource: snap.triggerSource, triggerBasis, pressure: snap.pressure,
               reason, memoriesPersisted: !!ex.memoriesPersisted, error: ex.error || null });
-      if (v2) {
-        try {
-          const pInfo = snap && snap.pressure;
-          const pRatio = (pInfo && Number(pInfo.contextWindow) > 0 && Number.isFinite(Number(pInfo.pressureTokens)))
-            ? Number(pInfo.pressureTokens) / Number(pInfo.contextWindow) : null;
-          const snrVal = (snap && snap.snr && Number.isFinite(Number(snap.snr.snr)))
-            ? Number(snap.snr.snr) : null;
-          getV2Store().recordCheckpoint({
-            id: "skip-" + Date.now() + "-" + Math.random().toString(36).slice(2, 6),
-            sessionId: sid,
-            triggerSource: snap.triggerSource,
-            triggerBasis,
-            distillMode: ex.distillMode || (forceApplyMemories ? "manual-apply" : "llm"),
-            provider: (ex.llmMeta && ex.llmMeta.provider) || null,
-            model: (ex.llmMeta && ex.llmMeta.model) || null,
-            reasoningEffort: (ex.llmMeta && ex.llmMeta.reasoningEffort) || null,
-            status: "skipped",
-            skipReason: ex.memoriesPersisted ? (reason + ":memories-saved") : reason,
-            workingSet: ex.workingSet || null,
-            diff: ex.diff || null,
-            durationMs: Date.now() - t0,
-            snrBefore: snrVal,
-            pressureRatioBefore: pRatio,
-          });
-        } catch { /* 留痕失败不阻断 */ }
-      }
+      try {
+        const pInfo = snap && snap.pressure;
+        const pRatio = (pInfo && Number(pInfo.contextWindow) > 0 && Number.isFinite(Number(pInfo.pressureTokens)))
+          ? Number(pInfo.pressureTokens) / Number(pInfo.contextWindow) : null;
+        const snrVal = (snap && snap.snr && Number.isFinite(Number(snap.snr.snr)))
+          ? Number(snap.snr.snr) : null;
+        getV2Store().recordCheckpoint({
+          id: "skip-" + Date.now() + "-" + Math.random().toString(36).slice(2, 6),
+          sessionId: sid,
+          triggerSource: snap.triggerSource,
+          triggerBasis,
+          distillMode: ex.distillMode || (forceApplyMemories ? "manual-apply" : "llm"),
+          provider: (ex.llmMeta && ex.llmMeta.provider) || null,
+          model: (ex.llmMeta && ex.llmMeta.model) || null,
+          reasoningEffort: (ex.llmMeta && ex.llmMeta.reasoningEffort) || null,
+          status: "skipped",
+          skipReason: ex.memoriesPersisted ? (reason + ":memories-saved") : reason,
+          workingSet: ex.workingSet || null,
+          diff: ex.diff || null,
+          durationMs: Date.now() - t0,
+          snrBefore: snrVal,
+          pressureRatioBefore: pRatio,
+        });
+      } catch { /* 留痕失败不阻断 */ }
       return { applied: false, reason, memoriesPersisted: !!ex.memoriesPersisted };
     };
     if (abortSignal && abortSignal.aborted) return skip("aborted");
@@ -97,7 +94,6 @@ export function createDistillPipeline(deps) {
     activeSessions.add(sid);
     try {
       const sessionPath = sessionFileFn(sid);
-      if (!sessionPath && !v2) return skip("session-path-unknown");
       if (sessionPath) {
         const g = sessionGateFn(bridgeDir, sessionPath);
         if (!g || !g.allowed) return skip("whitelist-miss");
@@ -145,7 +141,7 @@ export function createDistillPipeline(deps) {
             ...(tailBudgetPipe > 0 ? { tailTokenBudget: tailBudgetPipe } : {}),
           });
       // 面板点击「立即应用已编辑记忆」时，即使近期回合数不足，若已有 checkpoint 节点可直接原地更新最新 checkpoint
-      if ((!shadow || shadow.skipped) && v2 && forceApplyMemories) {
+      if ((!shadow || shadow.skipped) && forceApplyMemories) {
         let cpIdx = -1;
         for (let i = nodes.length - 1; i >= 0; i--) {
           if (isCheckpointEvent(eventAt(nodes[i]))) { cpIdx = i; break; }
@@ -162,13 +158,13 @@ export function createDistillPipeline(deps) {
       if (shadow.skipped) return skip(shadow.reason);
       if (deadline && Date.now() > deadline) return skip("deadline");
 
-      const curMemVersion = (v2 && v2Store && typeof v2Store.getMemoryVersion === "function")
+      const curMemVersion = (v2Store && typeof v2Store.getMemoryVersion === "function")
         ? v2Store.getMemoryVersion(sid, { projectKey: sessCwd })
         : null;
       let preDistillHit = false;
       let preSnappedDr = null;
       // v0.5 Iter 1：sub-turn 精确前缀预蒸馏复用（先合流在途请求，再将 shadow 精确收敛至预热前缀，保证下游 price/execState/回滚 100% 对齐）
-      if (v2 && shadow.subTurn && !forceApplyMemories) {
+      if (shadow.subTurn && !forceApplyMemories) {
         const targetNoise = (snap && snap.snr && Number(snap.snr.noiseTokens)) || 0;
         const inflightSub = subTurnPreInflight.get(sid);
         if (inflightSub && matchSubTurnPre(inflightSub, shadow, eventAt, curMemVersion, targetNoise)) {
@@ -202,7 +198,7 @@ export function createDistillPipeline(deps) {
       const checkpointExecState = (execState && execState.shouldRender && !execState.inTail) ? execState : null;
 
       let chosenWs = "";
-      let distillMode = v2 ? "sqlite-fallback" : "rules";
+      let distillMode = "sqlite-fallback";
       let llmMeta = null;
       let wmTag = "";
       let diffObj = null;
@@ -235,18 +231,18 @@ export function createDistillPipeline(deps) {
         return false;
       };
 
-      if (v2 && forceApplyMemories) {
+      if (forceApplyMemories) {
         const rendered = renderWorkingSet({ mustKeep: v2Mk, memories: v2PrevMems, executionState: checkpointExecState });
         chosenWs = rendered.text || buildFallbackWorkingSet({ mustKeep: v2Mk, memories: v2PrevMems, executionState: checkpointExecState, shadow, eventAt }).text;
         distillMode = "manual-apply";
         wmTag = "🔒apply";
       } else if (snap.triggerSource !== "gate" || !deadline || (deadline - Date.now()) >= 5000) {
-        const lockedMems = v2 ? v2PrevMems.filter((m) => m.userLocked) : null;
-        const unlockedMems = v2 ? v2PrevMems.filter((m) => !m.userLocked) : null;
+        const lockedMems = v2PrevMems.filter((m) => m.userLocked);
+        const unlockedMems = v2PrevMems.filter((m) => !m.userLocked);
         try {
           // Iter 6 + Phase 1 + v0.5 Iter 1：优先复用后台预蒸馏（跨轮精确匹配 / sub-turn 精确前缀收敛）
           let dr = preSnappedDr;
-          if (!dr && v2 && !shadow.subTurn) {
+          if (!dr && !shadow.subTurn) {
             const inflightPre = preDistillInflight.get(sid);
             if (inflightPre && spanMatchesPre(inflightPre, shadow, curMemVersion)) {
               try { await inflightPre.promise; } catch { /* 预蒸馏异常回退现算 */ }
@@ -291,7 +287,7 @@ export function createDistillPipeline(deps) {
               });
             }
             pendingLlmDr = dr;
-            if (!v2 || !dr.parsed) {
+            if (!dr.parsed) {
               chosenWs = dr.workingSet;
             }
             distillMode = preDistillHit ? "llm-predistill" : (dr.deltaMode ? "llm-delta" : "llm");
@@ -317,7 +313,7 @@ export function createDistillPipeline(deps) {
         // Phase 1 防失忆硬护栏：G2 守门 2s 紧预算无法跑 LLM 蒸馏时，绝不允许用旧轮次 sqlite-fallback 盲折未蒸馏新对话！
         // 改为跳过同步折叠并延后异步发起完整 LLM 蒸馏换页（不丢新进展、不阻断出站）。
         llmMeta = { used: false, reason: "gate-deadline-skip" };
-        if (v2 && !shadow.anchored) {
+        if (!shadow.anchored) {
           // 推导当前活跃轮起点 seq 传入 gate-deferred：防止延迟异步蒸馏耗时数秒后在轮中途改写 surface 劈断热 KV 缓存
           let activeUserSeq = null;
           for (let i = nodes.length - 1; i >= 0; i--) {
@@ -335,7 +331,7 @@ export function createDistillPipeline(deps) {
         }
       }
 
-      if (!chosenWs && !(v2 && pendingLlmDr && pendingLlmDr.parsed)) {
+      if (!chosenWs && !(pendingLlmDr && pendingLlmDr.parsed)) {
         // Iter 8 防失忆硬护栏：单轮分段换页折叠的是当前轮尚未入库的新步骤，
         // 若 LLM 蒸馏超时/失败，绝不允许用旧轮次 sqlite-fallback 覆盖并抹掉本轮前 N 步进展！
         if (shadow.subTurn) {
@@ -348,19 +344,14 @@ export function createDistillPipeline(deps) {
         const pInfoGuard = snap && snap.pressure;
         const pRatioGuard = (pInfoGuard && Number(pInfoGuard.contextWindow) > 0 && Number.isFinite(Number(pInfoGuard.pressureTokens)))
           ? (Number(pInfoGuard.pressureTokens) / Number(pInfoGuard.contextWindow)) : 0;
-        if (v2 && llmTransientFail
+        if (llmTransientFail
             && (snap.triggerSource === "snr-coldstart" || snap.triggerSource === "snr-degraded")
             && pRatioGuard < 0.70) {
           const llmErr = `${llmMeta.reason || "err"}:${llmMeta.error || ""}`;
           return skip("llm-failed-skip", { distillMode: "llm", llmMeta, error: llmErr });
         }
-        if (v2) {
-          chosenWs = buildFallbackWorkingSet({ mustKeep: v2Mk, memories: v2PrevMems, executionState: checkpointExecState, shadow, eventAt }).text;
-          distillMode = "sqlite-fallback";
-        } else {
-          chosenWs = ck.workingSet;
-          distillMode = "rules";
-        }
+        chosenWs = buildFallbackWorkingSet({ mustKeep: v2Mk, memories: v2PrevMems, executionState: checkpointExecState, shadow, eventAt }).text;
+        distillMode = "sqlite-fallback";
       }
 
       // 写回前二次校验（Phase 1 消除 SQLite/Surface 状态撕裂）：
@@ -370,7 +361,7 @@ export function createDistillPipeline(deps) {
       const persistMemoriesNonDestructive = () => {
         let nonDestructiveDiff = null;
         let savedWs = chosenWs || null;
-        if (v2 && pendingLlmDr && pendingLlmDr.parsed) {
+        if (pendingLlmDr && pendingLlmDr.parsed) {
           try {
             const applied = v2Store.applyDistilledSlots(sid, pendingLlmDr.parsed, {
               checkpointId: compactionId,
@@ -395,7 +386,7 @@ export function createDistillPipeline(deps) {
       if (!surfaceIntact) {
         const { nonDestructiveDiff, savedWs } = persistMemoriesNonDestructive();
         return skip("surface-changed", {
-          memoriesPersisted: !!(v2 && nonDestructiveDiff),
+          memoriesPersisted: !!nonDestructiveDiff,
           diff: nonDestructiveDiff,
           workingSet: savedWs,
           distillMode,
@@ -409,7 +400,7 @@ export function createDistillPipeline(deps) {
       if (turnProgressed) {
         const { nonDestructiveDiff, savedWs } = persistMemoriesNonDestructive();
         return skip("turn-in-flight", {
-          memoriesPersisted: !!(v2 && nonDestructiveDiff),
+          memoriesPersisted: !!nonDestructiveDiff,
           diff: nonDestructiveDiff,
           workingSet: savedWs,
           distillMode,
@@ -430,7 +421,7 @@ export function createDistillPipeline(deps) {
       if (postBackupProgressed) {
         const { nonDestructiveDiff, savedWs } = persistMemoriesNonDestructive();
         return skip("turn-in-flight", {
-          memoriesPersisted: !!(v2 && nonDestructiveDiff),
+          memoriesPersisted: !!nonDestructiveDiff,
           diff: nonDestructiveDiff,
           workingSet: savedWs,
           distillMode,
@@ -441,7 +432,7 @@ export function createDistillPipeline(deps) {
         if (!checkSurfaceIntact()) {
           const { nonDestructiveDiff, savedWs } = persistMemoriesNonDestructive();
           return skip("surface-changed", {
-            memoriesPersisted: !!(v2 && nonDestructiveDiff),
+            memoriesPersisted: !!nonDestructiveDiff,
             diff: nonDestructiveDiff,
             workingSet: savedWs,
             distillMode,
@@ -455,11 +446,11 @@ export function createDistillPipeline(deps) {
         : (nodes.length ? nodes[nodes.length - 1] : null);
 
       let preMemoriesSnapshot = null;
-      if (v2 && v2Store && typeof v2Store.captureSessionMemoriesSnapshot === "function") {
+      if (v2Store && typeof v2Store.captureSessionMemoriesSnapshot === "function") {
         try { preMemoriesSnapshot = v2Store.captureSessionMemoriesSnapshot(sid, { projectKey: sessCwd }); }
         catch { preMemoriesSnapshot = null; }
       }
-      if (v2 && pendingLlmDr && pendingLlmDr.parsed) {
+      if (pendingLlmDr && pendingLlmDr.parsed) {
         const applied = v2Store.applyDistilledSlots(sid, pendingLlmDr.parsed, {
           checkpointId: compactionId,
           projectKey: sessCwd,
@@ -480,14 +471,10 @@ export function createDistillPipeline(deps) {
       }
 
       // 统一同口径（被折叠区间 price → 替换工作集 worksetTok，并单独落盘 retainedTailTokens 供 KV 折损核算）：
-      const worksetTok = (v2 || distillMode.startsWith("llm"))
-        ? estimateTokens(chosenWs)
-        : (Number(ck && ck.stats && ck.stats.residentTokens) || 0);
-      const surfaceBeforeTok = v2
-        ? Math.max(price, Number(snap && snap.pressure && snap.pressure.pressureTokens) || shadowPriceTokens(eventAt, nodes))
-        : (Number(ck && ck.stats && ck.stats.fullTokens) || 0);
-      const retainedTailTok = v2 ? Math.max(0, surfaceBeforeTok - price) : 0;
-      const beforeTok = v2 ? (price > 0 ? price : surfaceBeforeTok) : surfaceBeforeTok;
+      const worksetTok = estimateTokens(chosenWs);
+      const surfaceBeforeTok = Math.max(price, Number(snap && snap.pressure && snap.pressure.pressureTokens) || shadowPriceTokens(eventAt, nodes));
+      const retainedTailTok = Math.max(0, surfaceBeforeTok - price);
+      const beforeTok = price > 0 ? price : surfaceBeforeTok;
       const afterTok = worksetTok;
       const watermarked = watermarkLine({
         triggerSource: snap.triggerSource,
@@ -508,13 +495,13 @@ export function createDistillPipeline(deps) {
         provider: DISTILL_PROVIDER,
         model: distillMode.startsWith("llm") && llmMeta && llmMeta.model
           ? ("cl-llm:" + llmMeta.model)
-          : (v2 ? ("cl-v2-" + distillMode) : ("cl-distill-" + DISTILL_VER)),
+          : ("cl-v2-" + distillMode),
         turn: null,
         focusId: null,
       });
       if (!r || !r.ok) {
         // Phase 3D 原子补偿：若 surface 提交失败，立即用换页前快照还原 SQLite，避免台账与表面分裂
-        if (v2 && v2Store && preMemoriesSnapshot && typeof v2Store.restoreMemoriesFromSnapshotJson === "function") {
+        if (v2Store && preMemoriesSnapshot && typeof v2Store.restoreMemoriesFromSnapshotJson === "function") {
           try { v2Store.restoreMemoriesFromSnapshotJson(sid, preMemoriesSnapshot, compactionId, { recordCuration: false }); }
           catch { /* ignore */ }
         }
@@ -527,7 +514,7 @@ export function createDistillPipeline(deps) {
       boundMap(lastFoldAtBySid, sid, foldNowTs, 512);
       if (shadow.subTurn) boundMap(lastSubTurnAtBySid, sid, foldNowTs, 512);
 
-      if (v2 && v2Store) {
+      if (v2Store) {
         try {
           let snrBefore = (snap && snap.snr && Number.isFinite(Number(snap.snr.snr)))
             ? Number(snap.snr.snr) : null;

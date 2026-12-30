@@ -13,7 +13,7 @@ import { isZstdFile, maybeAutoPrune, snapshotSession } from "./distill_storage.j
 export function createAdoptAndRollback(deps) {
   const {
     bridgeDir, config, gateStateFn, sessionGateFn, sessionFileFn, llm, llmDistillFn,
-    isV2Mode, getV2Store, isDistillSwitchExplicitlyOff, isInComp, activeSessions,
+    getV2Store, isDistillSwitchExplicitlyOff, isInComp, activeSessions,
     adoptedSessions, sessionIdOf, isRealUserTurnEvent, writeStatus, audit, log,
   } = deps;
 
@@ -124,7 +124,7 @@ export function createAdoptAndRollback(deps) {
   async function adoptExistingSession(session, opts = {}) {
     const t0 = Date.now();
     try {
-      if (!session || !isV2Mode()) return { adopted: false, reason: "not-v2" };
+      if (!session) return { adopted: false, reason: "no-session" };
       const sid = sessionIdOf(session);
       if (!sid) return { adopted: false, reason: "no-sid" };
       if (!opts.force && adoptedSessions.has(sid)) return { adopted: false, reason: "already-adopted" };

@@ -60,7 +60,7 @@ export function recordKvDeferThrottled(store, sid, kind, reason, model, savedEst
 export function createPreDistiller(deps) {
   const {
     bridgeDir, config, gateStateFn, sessionGateFn, sessionFileFn, pressureFn,
-    llm, llmDistillFn, isV2Mode, getV2Store, isDistillSwitchExplicitlyOff,
+    llm, llmDistillFn, getV2Store, isDistillSwitchExplicitlyOff,
     isInComp, activeSessions, inflight, preDistillCache, preDistillInflight,
     subTurnPreCache, subTurnPreInflight, lastSubTurnAtBySid,
     PRE_DISTILL_TTL_MS, SUBTURN_PRE_TTL_MS,
@@ -123,7 +123,7 @@ const SUBTURN_COOLDOWN_TAIL_PREHEAT_SEC = 25;
 
   async function maybePreDistill(session) {
     try {
-      if (!session || !isV2Mode()) return { started: false, reason: "not-v2" };
+      if (!session) return { started: false, reason: "no-session" };
       const sid = sessionIdOf(session);
       if (!sid) return { started: false, reason: "no-sid" };
       if (gateStateFn(bridgeDir) !== "on") return { started: false, reason: "gate-off" };
@@ -297,7 +297,7 @@ const SUBTURN_COOLDOWN_TAIL_PREHEAT_SEC = 25;
   /** v0.5 Iter 1：超长单轮 sub-turn 后台精确前缀预蒸馏（不加 activeSessions 锁、零阻塞工具执行与 pruner）。 */
   function maybeSubTurnPreDistill(session, opts = {}) {
     try {
-      if (!session || !isV2Mode()) return { started: false, reason: "not-v2" };
+      if (!session) return { started: false, reason: "no-session" };
       if (isInternalSystemSession(session)) return { started: false, reason: "internal-system-session" };
       const sid = sessionIdOf(session);
       if (!sid) return { started: false, reason: "no-sid" };
@@ -453,7 +453,7 @@ const SUBTURN_COOLDOWN_TAIL_PREHEAT_SEC = 25;
    *  同步置位 activeSessions 锁（在首个 await 前），保证同步内的 pruner.js 自动避让零碰撞。 */
   function maybeSubTurnRefresh(session, opts = {}) {
     try {
-      if (!session || !isV2Mode()) return { triggered: false, reason: "not-v2" };
+      if (!session) return { triggered: false, reason: "no-session" };
       if (isInternalSystemSession(session)) return { triggered: false, reason: "internal-system-session" };
       const sid = sessionIdOf(session);
       if (!sid) return { triggered: false, reason: "no-sid" };
@@ -487,7 +487,7 @@ const SUBTURN_COOLDOWN_TAIL_PREHEAT_SEC = 25;
         lastSubTurnAt: lastSubTurnAtBySid.get(sid) || 0,
       });
       if (!ev.shouldTrigger || !ev.shadow) {
-        if (ev.kvDeferred && isV2Mode()) {
+        if (ev.kvDeferred) {
           recordKvDeferThrottled(getV2Store(), sid, "sub-turn", ev.reason || "subturn-kv-roi-deferred", subTurnModel, (ev.metrics && ev.metrics.totalFoldTokens) || 0);
         }
         // v0.5 Iter 1 + W7-02：未达正式分段线时（含冷却尾窗 ≤25s，排除 KV 延迟态），静默触发后台预蒸馏

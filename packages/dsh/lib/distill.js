@@ -4,36 +4,26 @@
  */
 import fs from "node:fs";
 import path from "node:path";
-import {
-  applyContextRefresh, selectShadowSpan, selectSubTurnShadowSpan, makeCompactionId,
-  isCheckpointEvent, isInternalSystemSession, eventDelta, DISTILL_PROVIDER,
-} from "./compact.js";
+import { isCheckpointEvent, isInternalSystemSession, eventDelta } from "./compact.js";
 import { gateState, sessionGateCheck } from "../core/tools.js";
 import { resolveDataRoot, auditLogPath, resolveDshHome } from "../core/paths.js";
 import {
   atomicWriteFileSync, boundMap, boundSet, readCachedText, readConfigSection,
   readSectionMtimeNs, statMtimeNs,
 } from "@resido/core/config";
-import {
-  effectiveLlmDistillSwitch, readLlmDistillConfig, distillWithLlm,
-  LLM_DISTILL_TAG, OFFICIAL_PRESERVED_TAG,
-} from "./llm_distill.js";
 import { openStore } from "./store.js";
-import { readMustKeep, readRecentSettledTasks } from "./mustkeep.js";
-import { renderWorkingSet, buildFallbackWorkingSet, prependDeterministicGuards } from "./workset.js";
-import { reduceExecutionState, ensureExecutionStateMaterialized, normalizeToolClassOverrides } from "./execution.js";
+import { normalizeToolClassOverrides } from "./execution.js";
 import { readPrunerConfig } from "@resido/core/pruner";
 import {
   readTriggerConfig, writeTriggerConfig, evaluateSnrTrigger, evaluateSubTurnTrigger,
-  measureSpanSnr, computeWindowElasticScale, measureSurfaceUsage, resolveEffectiveCacheHitRatio,
+  measureSpanSnr, measureSurfaceUsage, resolveEffectiveCacheHitRatio,
 } from "./snr.js";
 import { estimateTokens as _estimateTokens } from "./tokens.js";
-import { rollbackZstdSessionToCompaction, restoreFromTailBackup } from "./zstd_rollback.js";
+import { restoreFromTailBackup } from "./zstd_rollback.js";
 import {
   DEFAULT_STORAGE_CONFIG, readStorageConfig, writeStorageConfig, isZstdFile, maybeRotateAuditLog,
   snapMinIntervalSec, SNAP_MIN_INTERVAL_ENV, LEGACY_SNAP_MIN_INTERVAL_ENV, snapBeforeMode,
-  lastSnapshotTs, inspectSnapshotsUsage, pruneSnapshotsNative, maybeAutoPrune,
-  prepareFoldRollbackBackup, snapshotSession, readCompactions,
+  lastSnapshotTs, inspectSnapshotsUsage, pruneSnapshotsNative, maybeAutoPrune, readCompactions,
 } from "./distill_storage.js";
 import { createDistillRewriter } from "./distill_rewrite.js";
 import { createDistillPipeline } from "./distill_pipeline.js";
@@ -425,7 +415,6 @@ export function createDistiller(opts) {
   const pressureFn = _rawPressureFn || (tokenMeterPort?.isAvailable?.() ? createCompatPressureFn(tokenMeterPort) : null);
 
   let _lazyStore = null;
-  const isV2Mode = () => true;
   const getV2Store = () => {
     if (store) return store;
     if (!_lazyStore) _lazyStore = openStore(bridgeDir);
@@ -465,7 +454,7 @@ export function createDistiller(opts) {
 
   const { spanMatchesPre, matchSubTurnPre, maybePreDistill, maybeSubTurnPreDistill, maybeSubTurnRefresh } = createPreDistiller({
     bridgeDir, config, gateStateFn, sessionGateFn, sessionFileFn, pressureFn,
-    llm, llmDistillFn, isV2Mode, getV2Store, isDistillSwitchExplicitlyOff,
+    llm, llmDistillFn, getV2Store, isDistillSwitchExplicitlyOff,
     isInComp, activeSessions, inflight, preDistillCache, preDistillInflight,
     subTurnPreCache, subTurnPreInflight, lastSubTurnAtBySid,
     PRE_DISTILL_TTL_MS, SUBTURN_PRE_TTL_MS,
@@ -502,7 +491,7 @@ export function createDistiller(opts) {
 
   const { rewrite } = createDistillRewriter({
     bridgeDir, config, gateStateFn, sessionGateFn, sessionFileFn, sessionIdOf,
-    mustKeepFn, resolveSessionCwd, beforeFoldFlushFn, isV2Mode, getV2Store,
+    mustKeepFn, resolveSessionCwd, beforeFoldFlushFn, getV2Store,
     activeSessions, lastFoldAtBySid, mine, writeStatus, findOfficialSummary, shadowPriceTokens,
     isExecutionPlanProtectEnabled, readToolClassOverrides, estimateTokens,
     watermarkLine, audit, log,
@@ -527,10 +516,10 @@ export function createDistiller(opts) {
 
   const { refreshPipeline, noteSubTurnRollingRefresh } = createDistillPipeline({
     bridgeDir, config, gateStateFn, sessionGateFn, sessionFileFn, llm, llmDistillFn,
-    mustKeepFn, resolveSessionCwd, beforeFoldFlushFn, isV2Mode, getV2Store,
+    mustKeepFn, resolveSessionCwd, beforeFoldFlushFn, getV2Store,
     isInComp, activeSessions, mine, preDistillCache, preDistillInflight,
     subTurnPreCache, subTurnPreInflight, lastSubTurnAtBySid, lastFoldAtBySid,
-    PRE_DISTILL_TTL_MS, KEEP_RECENT_TURNS, DISTILL_VER,
+    PRE_DISTILL_TTL_MS, KEEP_RECENT_TURNS,
     spanMatchesPre, matchSubTurnPre, sessionIdOf, isRealUserTurnEvent,
     isExecutionPlanProtectEnabled, readToolClassOverrides, shadowPriceTokens,
     estimateTokens, watermarkLine, writeStatus, audit, scheduleDeferred, log,
@@ -583,7 +572,7 @@ export function createDistiller(opts) {
 
   const { adoptExistingSession, rollbackCheckpoint } = createAdoptAndRollback({
     bridgeDir, config, gateStateFn, sessionGateFn, sessionFileFn, llm, llmDistillFn,
-    isV2Mode, getV2Store, isDistillSwitchExplicitlyOff, isInComp, activeSessions,
+    getV2Store, isDistillSwitchExplicitlyOff, isInComp, activeSessions,
     adoptedSessions, sessionIdOf, isRealUserTurnEvent, writeStatus, audit, log,
   });
 
@@ -597,7 +586,7 @@ export function createDistiller(opts) {
       if (event.type === "compaction/end") { inComp.delete(sid); return; }
       // ---- Iter 6 后台预蒸馏触发点：助手刚完成一轮最终回复（无未决 tool-call）进入用户阅读空窗 ----
       if (event.type === "assistant/message") {
-        if (eventDelta(event) === 0 && isV2Mode()) {
+        if (eventDelta(event) === 0) {
           scheduleDeferred(() => maybePreDistill(session));
         }
         return;
@@ -614,8 +603,7 @@ export function createDistiller(opts) {
         // 避免每次系统注入都同步读写状态文件并误推触发评估。
         if (!isRealUserTurnEvent(event)) return;
         cadenceSelf.userTurnSeen += 1;
-        const v2 = isV2Mode();
-        const trigCfg = readTriggerConfig(bridgeDir, { defaultMode: v2 ? "snr" : "turns" });
+        const trigCfg = readTriggerConfig(bridgeDir, { defaultMode: "snr" });
         if (!trigCfg.enabled || isDistillSwitchExplicitlyOff(bridgeDir)) {
           const c = (turnCounts.get(sid) || 0) + 1;
           boundMap(turnCounts, sid, c, 512);
@@ -630,17 +618,13 @@ export function createDistiller(opts) {
           const snap0 = collectSnapshot(session, { seq: null, data: {} }, {}, pressureFn);
           let hasPriorCheckpoint = false;
           let lastCkAt = lastSnapshotTs(bridgeDir, sid);
-          if (v2) {
-            try {
-              const prevCk = getV2Store().getLatestCheckpoint(sid, "applied");
-              if (prevCk) {
-                hasPriorCheckpoint = true;
-                if (prevCk.createdAt > lastCkAt) lastCkAt = prevCk.createdAt;
-              }
-            } catch { /* 查库异常按冷启处理 */ }
-          } else {
-            hasPriorCheckpoint = lastCkAt > 0;
-          }
+          try {
+            const prevCk = getV2Store().getLatestCheckpoint(sid, "applied");
+            if (prevCk) {
+              hasPriorCheckpoint = true;
+              if (prevCk.createdAt > lastCkAt) lastCkAt = prevCk.createdAt;
+            }
+          } catch { /* 查库异常按冷启处理 */ }
           // 兼容 RESIDO_SNAP_MIN_INTERVAL_SEC / CL_SNAP_MIN_INTERVAL_SEC 环境变量（如测试中置 0）
           const envMinRaw = process.env && (process.env[SNAP_MIN_INTERVAL_ENV] ?? process.env[LEGACY_SNAP_MIN_INTERVAL_ENV]);
           const effectiveMinInterval = (envMinRaw !== undefined && envMinRaw !== "")
@@ -653,7 +637,7 @@ export function createDistiller(opts) {
             cacheHitRatio: snap0.pressure && snap0.pressure.cacheHitRatio,
             config: { ...trigCfg, minIntervalSec: effectiveMinInterval },
           });
-          if (ev.kvDeferred && v2) recordKvDeferThrottled(getV2Store(), sid, "snr", ev.reason || "kv-roi-deferred", sessModel, (ev.metrics && ev.metrics.totalFoldTokens) || 0);
+          if (ev.kvDeferred) recordKvDeferThrottled(getV2Store(), sid, "snr", ev.reason || "kv-roi-deferred", sessModel, (ev.metrics && ev.metrics.totalFoldTokens) || 0);
           writeStatus(bridgeDir, {
             triggerMode: "snr",
             lastSnrEval: {
@@ -678,7 +662,7 @@ export function createDistiller(opts) {
           if (!ev.shouldTrigger) {
             // Iter 8 Day-0 Shadow-First 只读建基：
             // 仅针对真正既有历史会话（已被官方压缩过的 B 类，或重启首次接管时即已有 >=3 轮历史的非全新会话）后台只读建基。
-            if (v2 && ev.coldStart && !adoptedSessions.has(sid) && !freshSessions.has(sid)
+            if (ev.coldStart && !adoptedSessions.has(sid) && !freshSessions.has(sid)
                 && (ev.hasOfficialCheckpointOnly || ev.realTurns >= 3)) {
               scheduleDeferred(() => adoptExistingSession(session));
             }

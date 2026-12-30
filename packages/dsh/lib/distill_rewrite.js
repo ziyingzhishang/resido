@@ -17,7 +17,7 @@ import { prepareFoldRollbackBackup } from "./distill_storage.js";
 export function createDistillRewriter(deps) {
   const {
     bridgeDir, config, gateStateFn, sessionGateFn, sessionFileFn, sessionIdOf,
-    mustKeepFn, resolveSessionCwd, beforeFoldFlushFn, isV2Mode, getV2Store,
+    mustKeepFn, resolveSessionCwd, beforeFoldFlushFn, getV2Store,
     activeSessions, lastFoldAtBySid, mine, writeStatus, findOfficialSummary, shadowPriceTokens,
     isExecutionPlanProtectEnabled, readToolClassOverrides, estimateTokens,
     watermarkLine, audit, log,
@@ -46,13 +46,9 @@ export function createDistillRewriter(deps) {
     activeSessions.add(sid);
     try {
       const sessionPath = sessionFileFn(sid);
-      const v2 = isV2Mode();
       // ---- 闸门（缺一即回退）----
       if (gateStateFn(bridgeDir) !== "on") {
         return { applied: false, reason: "gate-off" };
-      }
-      if (!sessionPath && !v2) {
-        return { applied: false, reason: "session-path-unknown" };
       }
       if (sessionPath) {
         const g = sessionGateFn(bridgeDir, sessionPath);
