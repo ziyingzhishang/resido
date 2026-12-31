@@ -24,3 +24,10 @@ export function resolveEffectiveCacheHitRatio(usageSnap?: {
   cacheHitRatio?: number | null;
   recentPeakCacheHitRatio?: number | null;
 } | null): number | null;
+export function estimateInvalidatedTailTokens(
+  arr: number[],
+  shadow: { endIdx?: number } | null | undefined,
+  eventAt: (seq: number) => unknown,
+  prefixTok: number,
+  totalFoldTokens: number,
+): number;

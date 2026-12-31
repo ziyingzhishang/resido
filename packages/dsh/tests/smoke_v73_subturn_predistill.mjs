@@ -136,7 +136,9 @@ const distiller = createDistiller({
   sessionGateFn: () => ({ allowed: true }),
   sessionFileFn: () => null,
   mustKeepFn: () => ({ status: "no-source", lines: [], markers: [], peerLines: [] }),
-  pressureFn: () => ({ contextWindow: 200000, pressureTokens: 60000 }),
+  // Wave 18: 0.40 (>= ASYNC_ONLY_PRESSURE_CEILING=0.38) tests the sync/inflight-coalescing pre-distill contract;
+  // <0.38 async-only non-blocking & post-snap η deferral are tested in smoke_v90_wave18.mjs.
+  pressureFn: () => ({ contextWindow: 200000, pressureTokens: 80000 }),
   llmDistillFn: fakeLlmDistill,
   auditFn: (e) => auditEvents.push(e),
 });

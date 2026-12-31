@@ -657,6 +657,46 @@ T_{\mathrm{new\_fold}} = \max\big(0,\; T_{\mathrm{fold}} - T_{\mathrm{checkpoint
    - **3 步滑窗回读误杀检测（`re_read_misses`）**：`pruner.js` 记录本批被截断的规范化文件路径（`re_read_targets_json`），在随后 3 步内扫描新增助手 `read_file`/`view_file` 调用（排除写/改文件调用且按路径去重），一旦命中刚被瘦身的同一文件即原子递增 `checkpoints.re_read_misses`，首次实现线上可观测的 False-Prune 惩罚闭环。
    - **全局唯一真源（SSOT）**：全仓设置默认值与合法钳制边界统一由后端 `DEFAULT_*_CONFIG` 与 `GET /api/resido/v2/settings`（`defaults + bounds`）单点下发，彻底消除前后端双写与死旋钮。
 
+### 8.10 v0.9 / Resido v0.7–v0.8 理论深化：四维最优停时、前缀收敛收益不变式与非紧急异步无感换页
+
+> **状态声明**：本节实证数据来自本机生产会话与离线反事实回放（已验证）；对应的 Wave 18 运行时代码门禁待审阅批准后实施。
+
+在 1M 超大窗口、`deepseek-v4-flash` 真实生产运行（`session-e610` 尾部 `13,668` 条事件 / `1,882` 步毫秒级 `stream[0].time` 与 `audit.jsonl` 全量 `482` 次真实换页）上进行的法证分析，推翻了“冷 Prefill 本身拖慢 5–15 秒”的直觉假设，并揭示了此前被均值指标掩盖的两个真正延迟元凶与一个隐蔽的“前缀收敛后 KV-ROI 旁路”漏洞：
+
+1. **1,882 步真机毫秒级法证与双真凶定位**：
+   - **冷 Prefill 并非主因（证伪）**：换页后第 1 步虽使未缓存输入跃升 35×（`1.1K → 46.7K`，极端 `60K+`），但在高吞吐 `deepseek-v4-flash` 上实测纯 LLM TTFT 仅从 p50 `848 ms`（avg `931 ms`）变为 `816–895 ms`（avg `976–989 ms`），净增仅 `~45–90 ms`；反之，稳态热缓存 TTFT 随总上下文 `totIn` 单调恶化（`<80K`: `770 ms` → `200K+`: `1,061 ms`，每步慢 `+291 ms`）。且相邻两次换页真实间隔 `p50 = 36` / `avg = 41` 步，总缓存命中率高达 `97.62%`——证明**一刀切“大窗低水位禁折”反而会让稳态每步变慢且多付缓存读费**。
+   - **真凶 A — 预蒸馏未命中同步卡顿长尾**：`N = 482` 次换页中，`preDistill=miss` 占 `79/482`（`16.4%`），其中 **`78/79` 耗时 `≥ 3s`（`p50 = 10.8s`、`p90 = 15.5s`、`max = 18.5s`）**，对比命中态 `p50 = 3 ms` / `foldStall = 47 ms`；且 **`100%`（`78/78`）均发生在 `< 38%` 窗口占用下**。
+   - **真凶 B — 换页后思维链重思考膨胀（Decode Expansion）**：换页后第 1 步（`postFoldTool`, `N = 44`）的自回归 `reasoningChunks` 中位数暴涨 **`+83%`**（`150 → 275`）、`outputTokens` 均值涨 **`+40%`**（`713 → 1,000`），串行 `decodeMs` 抬升 **`+776 ms`**（p50 `1,247 → 2,023 ms`，p90 `+1.9s`，全步 `wallMs` p90 从 `6.95s` 拉长至 `16.75s`）。
+
+2. **根因揭示：`diagnoseSubTurnPreMatch` 前缀收敛导致 KV-ROI 旁路失真**：
+   对 `audit.jsonl` 全量 `482` 次换页按 `preDistillHit` 分层后呈现出决定性证据：
+
+   | 分层 | 样本数 | `snrFold / beforeTokens` (p50 / p90 / max) | 几何收益比 $\eta = \frac{L_{\mathrm{saved}}}{L_{\mathrm{saved}}+L_{\mathrm{tail}}}$ (p50) | 低收益折 $\eta < 0.50$ | `llmMs ≥ 3s` 同步卡顿 |
+   |---|---:|---:|---:|---:|---:|
+   | `preDistill = miss` | 79 | **`1.00 / 1.00 / 1.00`** | **`0.70`** | **`0/79 (0.0%)`** | **`78/79` (p50 `10.8s`)** |
+   | `preDistill = hit` | 403 | **`1.38 / 1.67 / 2.78`** | **`0.50`** | **`189/403 (46.9%)`** | `7/403` (p50 `3 ms`) |
+
+   **精确根因**：`diagnoseSubTurnPreMatch` 采用宽松的合取跳过条件 `if (seqRatio < 0.5 && noiseRatio < 0.55)`，导致只要旧缓存覆盖了一半节点数（即使尾部刚涌入巨量噪声、`noiseRatio` 远低于 `0.55`），就会在 **KV-ROI 门控放行之后** 将 `shadow` 强行收缩 `1.38×–2.78×`，把大量本已可折叠的噪声倒回失效尾部，使实际回本步数 $H_{\mathrm{real}}$ 相对门控估计 $H_{\mathrm{est}}$ 膨胀 **`1.78×`（p50）～ `2.62×`（p90）**（`H_real` p50=`10.46`、max=`48.13`），并制造了全部 `189` 次 `tail > saved` 的低效换页。
+
+3. **四维联合最优停时与非紧急异步无感换页（式 20–21）**：
+   将一次换页形式化为带切换成本的更新报酬（Renewal-Reward）最优停时问题，同时耦合 **(1) 读/写/蒸馏美元成本**、**(2) 稳态 TTFT 收益 vs. 同步停顿 $T_{\mathrm{stall}}$ 与重思考膨胀 $\Delta T_{\mathrm{rethink}}$**、**(3) 注意力衰减（Context Rot）甜蜜带** 与 **(4) 提交前缀真实几何收益比 $\eta$**：
+
+   ```math
+   \eta(\mathrm{shadow}_{\mathrm{commit}}) = \frac{L_{\mathrm{saved}}}{L_{\mathrm{saved}} + L_{\mathrm{tail}}} \ge \eta_{\min}
+   \qquad \text{（}\eta_{\min}=0.50\text{，高写惩罚模型 }0.55\text{；当 }r < \theta_{\mathrm{sync}} = 0.38\text{）} \qquad \text{式(20)}
+   ```
+
+   ```math
+   \text{Async-Only-Until-Wall:}\quad
+   r < \theta_{\mathrm{sync}} \implies \mathrm{commit}\iff
+   \mathrm{preDistillHit} \land \eta_{\mathrm{post\text{-}snap}} \ge \eta_{\min} \land H_{\mathrm{post\text{-}snap}} \le H_{\max}
+   \qquad \text{式(21)}
+   ```
+
+   - **离线反事实回放验证（Wave 18 决策依据）**：
+     - 在 `482` 次真实生产换页上：式(21) 将 `≥ 3s` 同步蒸馏卡顿从 **`78 → 0`（`-100%`）**，并延迟合并 **`188/482`（`39.0%`）** 低收益比（$\eta < 0.50$）折叠；
+     - 在 `eval/public_bench.mjs` 8 场景 × 3 模型精确 LCP 计费矩阵上：叠加 V4（$\eta \ge 0.50$ + 非紧急 `< 0.38` Async-Only）使 Claude Sonnet 4 由 `\$8.036 → \$8.015`（`+6.5%`）、KV 命中率由 **`74.7% → 76.8%`（`+2.1pp`）**、总换页次数由 **`11 → 10`**，且 DeepSeek-V3（`\$0.775 / -18.8%`）、GPT-4.1（`\$5.727 / -17.2%`）、`wallHits = 13`、`RR-Miss = 0/4` 与 `PCR / CSR / Recall@4 = 100%` 均保持稳定无退化。
+
 ---
 
 ## 9 理论与复杂度分析
@@ -674,6 +714,8 @@ T_{\mathrm{new\_fold}} = \max\big(0,\; T_{\mathrm{fold}} - T_{\mathrm{checkpoint
 **（6）过程控制状态空间上界与复杂度（v0.7 理论分析）**：按式(14)对 `STATE_MUTATION` 流执行状态归约仅需单趟 $O(|\text{surface}|)$ 扫描（零 LLM 开销），可将 $k$ 次连续变更产生的 $O(k \cdot m)$ 历史调用体积收敛为 $O(m_{\mathrm{active}})$ 唯一最新投影（且最新变更仍在尾窗内时附加开销为 `0`），在避免 `preserve-crosses-shadow` 折叠死锁的前提下将过程连续性损失项 $\lambda_4$ 结构性压低。
 
 **（7）弹性多因子打分与 KV 前缀稳定性（v0.7 理论分析）**：在 $N = |\text{surface}|$ 节点上计算 $V(e)$ 与水线优先排序的时间复杂度为 $O(N \log N)$（典型长会话内存计算耗时 `<1–2 ms`）；由于水线批量淘汰与 KV 摊销门控（式(15)–式(18)）仅在批量/冷却窗边界生效，不会引发逐轮散点改写导致的前缀缓存抖动，同时硬容量天花板熔断 $r \ge \theta_{\mathrm{cap}}$ 保证了最坏情况下的窗口安全边界。
+
+**（8）前缀收敛后收益不变式与非紧急异步停时保障（v0.9 理论分析）**：在式(20)–式(21)约束下，对拟提交的 `shadow_commit`（无论是否经历预蒸馏前缀收敛）执行二次 $\eta_{\mathrm{post\text{-}snap}}$ 与 $H_{\mathrm{post\text{-}snap}}$ 校验仅需 $O(1)$ 算术运算（复用既有区间度量结果），消除“门控按全 span 放行、提交按缩水前缀击穿 KV”的状态分裂；在 $r < \theta_{\mathrm{sync}}$ 区间内同步蒸馏等待严格有界为 `0`，而当 $r \ge \theta_{\mathrm{sync}}$（逼近硬墙）时仍允许同步兜底，确保最坏情况下的上下文安全性不退化。
 
 ---
 
@@ -762,7 +804,7 @@ T_{\mathrm{new\_fold}} = \max\big(0,\; T_{\mathrm{fold}} - T_{\mathrm{checkpoint
 
 1. **多模型与超长周期多阶段连续蒸馏**：已完成 `deepseek-v4-flash` 单模型 14 题三臂实测（42 次调用）与 3 阶段零预填连续蒸馏四臂实测（`DR = 0.0%`，净总省 `83.8%`），但 3 阶段短链路下同模型滚动摘要亦可达 `9/10`，10–30 阶段超长周期与跨模型家族（Claude / GPT / 开源长上下文模型）真实编程任务盲评仍待扩展。
 2. **高阶认知层按需触发边界**：当前实测记忆规模（数百条量级）下，增量 Delta v2 + `Tier-0b` 自动保护已将真网连续蒸馏漂移率压至 **`DR = 0.0%`**，表明后台 LLM 梦验、图谱 RWR/Leiden 与在线 Bandit 在中小记忆库上并非瓶颈，应保持极简 SQLite 主干，待跨项目记忆库突破数千条后再按需启用。
-3. **超高写/读比缓存模型与长周期真网盲评**：v0.8 统一 KV 改写门控已在 DeepSeek-V3（`-17.5%`）与 GPT-4.1（`-16.6%`）取得显著真实美元净省，并在 12.5× 缓存写/读比的 Claude Sonnet 4 上击败所有受治理基线（`$8.400` vs 官方 50% 墙 `$9.076` 与 v0.6 `$13.171`）；但相比理想化永不撞墙、永不过期缓存的 `raw-full`（`$7.529`，撞墙 30 次）仍有 `+11.6%` 缓存重建溢价——这说明在 12.5× 极端缓存定价下，任何短会话的在线前缀改写均存在固有热力学下界。此外，LongMemEval 60 题当前汇报的是零方差的 `--offline-oracle` 上下文保真结果（双报 `oracle-meta` 上界与 `zero-meta` 纯正则下界），跨模型家族 `--live` 500 题官方 LongMemEval-S 真网盲评仍是下一阶段核心工作。
+3. **超高写/读比缓存模型与长周期真网盲评**：经过 v0.7 / Wave 17 的 Schema v13 实体图/双时态、默认 `toolProfile: "core"`（`+280 tok/step`）与双向冷却精调后，公开 8 场景基准已在 DeepSeek-V3（`-19.1%`，`\$0.773`）与 GPT-4.1（`-17.4%`，`\$5.714`）取得显著真实美元净省，并将 Claude Sonnet 4 费用压降至 **`\$8.042`（`+6.8%` vs 理想无墙基线，KV 命中率 `74.7%`，撞墙步 `30 → 13`）**，远优于官方 50% 墙（`\$9.076`）与 v0.6（`\$13.142`）；LongMemEval 60 题 `--offline-oracle` 亦已将诚实下界 `zero-meta` 提升至 **`95.0%`**（`oracle-meta = 100.0%`，`Stale = 0/15`）。但相比 12.5× 极端定价下永不撞墙、永不过期缓存的 `raw-full`（`\$7.529`）仍存在固有重建下界；跨模型家族 `--live` 500 题官方 LongMemEval-S 真网盲评仍是下一阶段核心工作。
 4. **审慎延后子项边界**：§8.8 与 §8.9 的绝大多数机制（含 Tier 0.5、语义水线瘦身、200k 锚点弹性 SNR、跨轮动态尾窗 `tailTokenBudget`、统一 KV 前缀改写门控、Schema v12 闭环 `snr_after` 与 `re_read_misses`）均已在 Resido v0.5.0 完整落地并通过 `36/36` 回归套件实证；仅保留 3 项高复杂度扩展审慎延后：AST/符号锚点存活度 $W_{\mathrm{live}}$、`Tier 0-Ledger` 接入 `gate.js` 以及离线标定零增量收益的式(17) $\mathrm{SNR}_w$。
 
 ---

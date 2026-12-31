@@ -5,6 +5,7 @@ export { DEFAULT_WORKSET_MAX_TOKENS, normalizeSlotName, renderWorkingSet, estima
 // Wave 11 G9 parity declarations (strictly typed, zero any)
 export const DEFAULT_SLOT_CAPS: Readonly<Record<string, number>>;
 export const LOCKED_HEADER: string;
+export const CONTINUITY_ANCHOR_LINE: string;
 export const SLOT_ALIAS_MAP: Readonly<Record<string, MemorySlot>>;
 export const SLOT_META: ReadonlyArray<{ key: MemorySlot; label?: string; title?: string; header?: string }>;
 export function buildFallbackWorkingSet(opts: {

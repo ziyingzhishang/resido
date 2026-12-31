@@ -9,6 +9,14 @@
  */
 
 export const PRUNE_TO_SUBTURN_COOLDOWN_MS = 30000;
+export const POST_SNAP_MIN_YIELD_ETA = 0.50;
+export const ASYNC_ONLY_PRESSURE_CEILING = 0.38;
+export const SUBTURN_PRE_MIN_SEQ_RATIO = 0.50;
+export const SUBTURN_PRE_MIN_NOISE_RATIO = 0.60;
+export const SUBTURN_PRE_ROLLING_SEQ_RATIO = 0.65;
+export const SUBTURN_PRE_ROLLING_NOISE_RATIO = 0.65;
+export const PRE_DISTILL_MAX_CONSECUTIVE_FAILS = 2;
+export const PRE_DISTILL_FAIL_WINDOW_MS = 300000;
 
 export const PROVIDER_KV_PROFILES = Object.freeze({
   anthropic: Object.freeze({
@@ -194,12 +202,68 @@ export function shouldDeferWarmImageOffload({
   return Number(activeImageCount) <= Number(maxShadowImages) + 2;
 }
 
+/**
+ * Post-snap net yield invariant (Wave 18 / Eq. 21):
+ *   eta = savedTokens / (savedTokens + retainedTailTokens)
+ * Bypasses unconditionally at pressureRatio >= pressureCeiling or when denom <= 0.
+ */
+export function evaluatePostSnapYield({
+  savedTokens = 0,
+  retainedTailTokens = 0,
+  pressureRatio = null,
+  pressureCeiling = ASYNC_ONLY_PRESSURE_CEILING,
+  minEta = POST_SNAP_MIN_YIELD_ETA,
+} = {}) {
+  const saved = Math.max(0, Number(savedTokens) || 0);
+  const tail = Math.max(0, Number(retainedTailTokens) || 0);
+  const denom = saved + tail;
+  const eta = denom > 0 ? Number((saved / denom).toFixed(4)) : 1;
+  const pRatio = (pressureRatio !== null && pressureRatio !== undefined && Number.isFinite(Number(pressureRatio)))
+    ? Number(pressureRatio)
+    : null;
+  if ((pRatio !== null && pRatio >= Number(pressureCeiling)) || denom <= 0) {
+    return { ok: true, bypassed: true, eta, savedTokens: saved, retainedTailTokens: tail, minEta: Number(minEta) };
+  }
+  return { ok: eta >= Number(minEta), bypassed: false, eta, savedTokens: saved, retainedTailTokens: tail, minEta: Number(minEta) };
+}
+
+/**
+ * Async-only-until-wall gate (Wave 18):
+ * Only defers sync distillation for `sub-turn` / `snr-degraded` when pre-distill + LLM distill are enabled,
+ * failure circuit breaker is closed, AND finite pressureRatio < pressureCeiling is observed.
+ */
+export function shouldDeferAsyncOnly({
+  triggerSource = "",
+  pressureRatio = null,
+  preDistillEnabled = true,
+  llmDistillEnabled = true,
+  consecutiveFails = 0,
+  pressureCeiling = ASYNC_ONLY_PRESSURE_CEILING,
+  maxFails = PRE_DISTILL_MAX_CONSECUTIVE_FAILS,
+} = {}) {
+  if (triggerSource !== "sub-turn" && triggerSource !== "snr-degraded") return false;
+  if (preDistillEnabled !== true || llmDistillEnabled !== true) return false;
+  if (Number(consecutiveFails) >= Number(maxFails)) return false;
+  if (pressureRatio === null || pressureRatio === undefined || !Number.isFinite(Number(pressureRatio))) return false;
+  return Number(pressureRatio) < Number(pressureCeiling);
+}
+
 export default {
   PRUNE_TO_SUBTURN_COOLDOWN_MS,
+  POST_SNAP_MIN_YIELD_ETA,
+  ASYNC_ONLY_PRESSURE_CEILING,
+  SUBTURN_PRE_MIN_SEQ_RATIO,
+  SUBTURN_PRE_MIN_NOISE_RATIO,
+  SUBTURN_PRE_ROLLING_SEQ_RATIO,
+  SUBTURN_PRE_ROLLING_NOISE_RATIO,
+  PRE_DISTILL_MAX_CONSECUTIVE_FAILS,
+  PRE_DISTILL_FAIL_WINDOW_MS,
   PROVIDER_KV_PROFILES,
   resolveProviderKvProfile,
   computeTaskChangePoint,
   detectThrashingLoop,
   shouldDeferForProviderKv,
   shouldDeferWarmImageOffload,
+  evaluatePostSnapYield,
+  shouldDeferAsyncOnly,
 };

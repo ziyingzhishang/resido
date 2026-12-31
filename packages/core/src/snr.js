@@ -1,7 +1,15 @@
 /** lib/snr.js — Resido Foldable-Span SNR & cold-start trigger evaluator (zero-LLM, O(N) <1ms). */
 import { selectShadowSpan, selectSubTurnShadowSpan, isCheckpointEvent, isContextLedgerCheckpointEvent, isRealUserEvent } from "./compact.js";
 import { evaluateKvMutationRoi } from "./tokens.js";
-import { PRUNE_TO_SUBTURN_COOLDOWN_MS, resolveProviderKvProfile, computeTaskChangePoint, detectThrashingLoop, shouldDeferForProviderKv } from "./kv_profile.js";
+import {
+  PRUNE_TO_SUBTURN_COOLDOWN_MS,
+  ASYNC_ONLY_PRESSURE_CEILING,
+  resolveProviderKvProfile,
+  computeTaskChangePoint,
+  detectThrashingLoop,
+  shouldDeferForProviderKv,
+  evaluatePostSnapYield,
+} from "./kv_profile.js";
 import {
   TOOL_SIGNAL_CAP_CHARS,
   TOOL_CALL_ARGS_CAP_CHARS,
@@ -42,7 +50,7 @@ export {
  * Exclude untouched static system+tools prefix (~15k-45k tok) from KV suffix invalidation penalty
  * while preserving synthetic unit tests where `pressureTokens` >> stub event sizes.
  */
-function estimateInvalidatedTailTokens(arr, shadow, eventAt, prefixTok, totalFoldTokens) {
+export function estimateInvalidatedTailTokens(arr, shadow, eventAt, prefixTok, totalFoldTokens) {
   const rawSuffixTok = Math.max(0, prefixTok - totalFoldTokens);
   if (!shadow || !Number.isInteger(shadow.endIdx) || !Array.isArray(arr) || shadow.endIdx + 1 >= arr.length) return rawSuffixTok;
   const tailSeqs = arr.slice(shadow.endIdx + 1);
@@ -506,35 +514,47 @@ export function evaluateSubTurnTrigger(opts) {
   const stCp = changePointScore != null ? Number(changePointScore) : (stObsSample && stObsSample.length >= 6 ? computeTaskChangePoint(stObsSample) : null);
   const stThrash = (stObsSample && stObsSample.length >= 6) ? detectThrashingLoop(stObsSample) : null;
   const stMeta = { kvProfile: provKv, changePoint: stCp != null ? { score: stCp } : null, thrashing: stThrash ? { detected: !!stThrash.thrashing } : null };
-  // Wave A：热缓存低水位 sub-turn KV-ROI 保护（仅实测 cacheHitRatio >= 0.50 且未逼近压力天花板时介入）
+  // Wave A：热缓存低水位 sub-turn KV-ROI 与 Wave 18 净产出率 η 保护（仅实测 cacheHitRatio >= 0.50 且未逼近压力天花板时介入）
   const maybeDeferSubTurnKv = () => {
     if (hitCeiling || cfg.kvRoiGateEnabled === false) return null;
     if (effectiveCacheHitRatio === null || effectiveCacheHitRatio < 0.50) return null;
+    const retainedTailTok = estimateInvalidatedTailTokens(arr, shadow, eventAt, Number(pressureTokens) || 0, metrics.totalFoldTokens);
+    const cpEst = Math.min(2000, Math.max(400, Math.round(metrics.signalTokens * 0.6)));
+    const savedEst = Math.max(1, metrics.totalFoldTokens - cpEst);
     const isLargeWindow = elasticScale > 1 && Number(contextWindow) > 0;
     const lowLargeWin = isLargeWindow
       && pressureRatio !== null && pressureRatio < 0.28
       && metrics.noiseTokens < Math.round(Number(contextWindow) * 0.20);
     const lowNormalWin = pressureRatio !== null && pressureRatio < 0.25
       && metrics.noiseTokens < Math.round(cfg.subTurnNoiseTokens * elasticScale * 2);
-    if (!lowLargeWin && !lowNormalWin) return null;
-    const retainedTailTok = estimateInvalidatedTailTokens(arr, shadow, eventAt, Number(pressureTokens) || 0, metrics.totalFoldTokens);
-    const cpEst = Math.min(2000, Math.max(400, Math.round(metrics.signalTokens * 0.6)));
-    const distillCostTokens = Math.min(16000, Math.round(metrics.totalFoldTokens * 0.65)) + cpEst * 3;
-    const roi = evaluateKvMutationRoi({
-      invalidatedSuffixTokens: retainedTailTok + cpEst, savedTokens: Math.max(1, metrics.totalFoldTokens - cpEst),
-      distillCostTokens, cacheHitRatio: effectiveCacheHitRatio, cacheWriteMultiplier: provKv.cacheWriteMult, isPrune: false,
-    });
-    const maxH = Math.max(1, Number(cfg.kvBreakEvenMaxTurns) || DEFAULT_SNR_CONFIG.kvBreakEvenMaxTurns);
-    const cpDef = (provKv.highWritePenalty && effectiveCacheHitRatio >= 0.50) ? shouldDeferForProviderKv({
-      profile: provKv, cacheHitRatio: effectiveCacheHitRatio, pressureRatio: pressureRatio ?? 0,
-      changePointScore: stCp != null ? stCp : 0, isThrashing: Boolean(stThrash && stThrash.thrashing), hardCeiling: OFFICIAL_HARD_CEILING,
-    }) : false;
-    if (cpDef || roi.breakEvenSteps > maxH) {
-      return {
-        shouldTrigger: false, triggerSource: null, kvDeferred: true, kvBreakEvenSteps: roi.breakEvenSteps, ...stMeta,
-        triggerBasis: `kv-defer-subturn(H=${roi.breakEvenSteps}):` + basisTag, reason: "subturn-kv-roi-deferred",
-        shadow: null, metrics, pressureRatio, elasticScale,
-      };
+    if (lowLargeWin || lowNormalWin) {
+      const distillCostTokens = Math.min(16000, Math.round(metrics.totalFoldTokens * 0.65)) + cpEst * 3;
+      const roi = evaluateKvMutationRoi({
+        invalidatedSuffixTokens: retainedTailTok + cpEst, savedTokens: savedEst,
+        distillCostTokens, cacheHitRatio: effectiveCacheHitRatio, cacheWriteMultiplier: provKv.cacheWriteMult, isPrune: false,
+      });
+      const maxH = Math.max(1, Number(cfg.kvBreakEvenMaxTurns) || DEFAULT_SNR_CONFIG.kvBreakEvenMaxTurns);
+      const cpDef = (provKv.highWritePenalty && effectiveCacheHitRatio >= 0.50) ? shouldDeferForProviderKv({
+        profile: provKv, cacheHitRatio: effectiveCacheHitRatio, pressureRatio: pressureRatio ?? 0,
+        changePointScore: stCp != null ? stCp : 0, isThrashing: Boolean(stThrash && stThrash.thrashing), hardCeiling: OFFICIAL_HARD_CEILING,
+      }) : false;
+      if (cpDef || roi.breakEvenSteps > maxH) {
+        return {
+          shouldTrigger: false, triggerSource: null, kvDeferred: true, kvBreakEvenSteps: roi.breakEvenSteps, ...stMeta,
+          triggerBasis: `kv-defer-subturn(H=${roi.breakEvenSteps}):` + basisTag, reason: "subturn-kv-roi-deferred",
+          shadow: null, metrics, pressureRatio, elasticScale,
+        };
+      }
+    }
+    if (pressureRatio !== null && pressureRatio < ASYNC_ONLY_PRESSURE_CEILING) {
+      const yieldRes = evaluatePostSnapYield({ savedTokens: savedEst, retainedTailTokens: retainedTailTok, pressureRatio });
+      if (!yieldRes.ok) {
+        return {
+          shouldTrigger: false, triggerSource: null, kvDeferred: true, postSnapEta: yieldRes.eta, ...stMeta,
+          triggerBasis: `kv-defer-subturn(eta=${yieldRes.eta}):` + basisTag, reason: "subturn-kv-roi-deferred",
+          shadow: null, metrics, pressureRatio, elasticScale,
+        };
+      }
     }
     return null;
   };
@@ -597,6 +617,7 @@ export default {
   measureSurfaceUsage,
   resolveEffectiveCacheHitRatio,
   classifyContextHealthBand,
+  estimateInvalidatedTailTokens,
   evaluateSnrTrigger,
   evaluateSubTurnTrigger,
 };

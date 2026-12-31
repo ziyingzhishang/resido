@@ -161,6 +161,8 @@
   "skip.llm-timeout-fallback": "LLM タイムアウト代替",
   "skip.llm-failed-skip": "LLM 異常により保護スキップ",
   "skip.preserve-crosses-shadow": "保護区間と圧縮範囲が重複",
+  "skip.post-snap-low-yield": "切詰め後の純効率不足（η<50%）、統合のため延期",
+  "skip.async-only-awaiting-predistill": "低水位でバックグラウンド事前蒸留待機中（非同期）",
   "recallSkip.trivial-cue": "短い相槌（非干渉）",
   "recallSkip.all-on-surface": "画面上に既出のため重複除外",
   "recallSkip.below-threshold": "関連度が閾値未満",

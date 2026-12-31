@@ -161,6 +161,8 @@
   "skip.llm-timeout-fallback": "LLM timeout fallback",
   "skip.llm-failed-skip": "Skipped on LLM error",
   "skip.preserve-crosses-shadow": "Protected span overlaps fold",
+  "skip.post-snap-low-yield": "Post-snap yield too low (η<50%), deferred to coalesce",
+  "skip.async-only-awaiting-predistill": "Low-pressure async pre-distill pending (non-blocking)",
   "recallSkip.trivial-cue": "Trivial cue (DND)",
   "recallSkip.all-on-surface": "Already on surface",
   "recallSkip.below-threshold": "Below relevance threshold",

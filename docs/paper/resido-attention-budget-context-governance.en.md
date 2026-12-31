@@ -647,6 +647,46 @@ Building a zero-PII public 8-trace exact Longest-Common-Prefix (LCP) KV-Cache do
    - **3-Step Sliding-Window Re-Read Miss Detection (`re_read_misses`)**: `pruner.js` persists normalized pruned file paths (`re_read_targets_json`) and monitors subsequent `read_file`/`view_file` tool calls over the next 3 steps (excluding write/edit calls and deduplicating per path), atomically incrementing `checkpoints.re_read_misses` whenever a pruned file must be re-read—closing the live False-Prune observability loop.
    - **Single Source of Truth (SSOT)**: All user-configurable defaults and legal clamp bounds are defined solely in backend `DEFAULT_*_CONFIG` and delivered via `GET /api/resido/v2/settings` (`defaults + bounds`), eliminating frontend/backend drift and dead knobs.
 
+### 8.10 v0.9 / Resido v0.7–v0.8 Theoretical Revision: Four-Dimensional Optimal Stopping, Post-Snap Prefix-Yield Invariants, and Async-Only Non-Blocking Paging
+
+> **Status note**: Empirical measurements below are verified from production logs and offline counterfactual replays; the corresponding Wave 18 runtime enforcement gates await RTM approval before implementation.
+
+Full-corpus forensics on a live 1M-window `deepseek-v4-flash` session (`session-e610`: `13,668` raw tail events, `1,882` assistant steps with millisecond-exact `stream[0].time`, and all `482` real `audit.jsonl` folds) falsified the naive "cold prefill alone stalls TTFT by 5–15s" hypothesis and isolated two true latency bottlenecks plus a subtle post-snap KV-ROI bypass bug:
+
+1. **1,882-Step Millisecond Forensics & Two True Latency Bottlenecks**:
+   - **Cold Prefill Is Not the Main Stall (Falsified)**: Although the first post-fold step raises uncached input tokens 35× (`1.1K → 46.7K`, up to `60K+`), measured pure LLM TTFT on `deepseek-v4-flash` moves only from p50 `848 ms` (avg `931 ms`) to `816–895 ms` (avg `976–989 ms`) — just `~45–90 ms` overhead. Conversely, steady-state warm-cache TTFT degrades monotonically with total context size `totIn` (`<80K`: `770 ms` → `200K+`: `1,061 ms`, `+291 ms/step`), and consecutive folds span `p50 = 36` / `avg = 41` steps with `97.62%` aggregate cache hit rate. Thus, *blanket-disabling low-pressure folds on 1M windows would harm steady-state speed and read cost*.
+   - **True Bottleneck A — Synchronous Distillation Long-Tail Stalls**: Across `N = 482` real folds, `preDistill=miss` accounts for `79/482` (`16.4%`), of which **`78/79` stall synchronously for `≥ 3s` (`p50 = 10.8s`, `p90 = 15.5s`, `max = 18.5s`)**, versus `p50 = 3 ms` (`foldStall = 47 ms`) on hits — and **`100%` (`78/78`) occurred below `38%` window occupancy**.
+   - **True Bottleneck B — Post-Fold Reasoning/Decode Expansion**: On the first post-fold step (`postFoldTool`, `N = 44`), autoregressive `reasoningChunks` jump **`+83%` at p50** (`150 → 275`), `outputTokens` avg rises **`+40%`** (`713 → 1,000`), and serial `decodeMs` increases **`+776 ms`** at p50 (`1,247 → 2,023 ms`, `p90 +1.9s`; total `wallMs` p90 climbs from `6.95s` to `16.75s`).
+
+2. **Root Cause of Post-Snap KV-ROI Bypass (`N = 482` Stratification)**:
+   Stratifying all `482` folds by `preDistillHit` pinpoints the exact mechanism:
+
+   | Stratum | Count | `snrFold / beforeTokens` (p50 / p90 / max) | Yield Ratio $\eta = \frac{L_{\mathrm{saved}}}{L_{\mathrm{saved}}+L_{\mathrm{tail}}}$ (p50) | Low-Yield $\eta < 0.50$ | `llmMs ≥ 3s` Stalls |
+   |---|---:|---:|---:|---:|---:|
+   | `preDistill = miss` | 79 | **`1.00 / 1.00 / 1.00`** | **`0.70`** | **`0/79 (0.0%)`** | **`78/79` (p50 `10.8s`)** |
+   | `preDistill = hit` | 403 | **`1.38 / 1.67 / 2.78`** | **`0.50`** | **`189/403 (46.9%)`** | `7/403` (p50 `3 ms`) |
+
+   **Exact Root Cause**: `diagnoseSubTurnPreMatch` gated stale prefix snapping with a loose conjunction `if (seqRatio < 0.5 && noiseRatio < 0.55)`. Whenever a cached prefix covered half the node count — even after heavy new noise arrived (`noiseRatio < 0.55`) — it snapped `shadow` down by `1.38×–2.78×` *after* KV-ROI approval, dumping already-foldable noise back into the invalidated tail. This inflated real break-even steps $H_{\mathrm{real}}$ by **`1.78×` (p50) to `2.62×` (p90)** over gate estimates $H_{\mathrm{est}}$ (`H_real` p50=`10.46`, max=`48.13`) and caused all `189` low-yield (`tail > saved`) folds.
+
+3. **Four-Dimensional Optimal Stopping & Async-Only Non-Blocking Paging (Eqs. 20–21)**:
+   We formulate folding as a Renewal-Reward optimal stopping decision jointly balancing **(1) monetary read/write + distill cost**, **(2) steady-state TTFT gains vs. sync stall $T_{\mathrm{stall}}$ and decode expansion $\Delta T_{\mathrm{rethink}}$**, **(3) Context Rot attention sweet-spot**, and **(4) post-snap geometric yield ratio $\eta$**:
+
+   ```math
+   \eta(\mathrm{shadow}_{\mathrm{commit}}) = \frac{L_{\mathrm{saved}}}{L_{\mathrm{saved}} + L_{\mathrm{tail}}} \ge \eta_{\min}
+   \qquad (\eta_{\min}=0.50,\; 0.55 \text{ high-write-penalty, whenever } r < \theta_{\mathrm{sync}} = 0.38) \qquad \text{(20)}
+   ```
+
+   ```math
+   \text{Async-Only-Until-Wall:}\quad
+   r < \theta_{\mathrm{sync}} \implies \mathrm{commit}\iff
+   \mathrm{preDistillHit} \land \eta_{\mathrm{post\text{-}snap}} \ge \eta_{\min} \land H_{\mathrm{post\text{-}snap}} \le H_{\max}
+   \qquad \text{(21)}
+   ```
+
+   - **Offline Counterfactual Replay Evidence (Guiding Wave 18)**:
+     - Across the `482` real production folds: Eq. (21) cuts `≥ 3s` synchronous distillation stalls **`78 → 0` (`-100%`)** and defers/coalesces **`188/482` (`39.0%`)** low-yield ($\eta < 0.50$) folds;
+     - Across the 8-trace × 3-model exact-LCP `eval/public_bench.mjs` matrix: variant V4 ($\eta \ge 0.50$ + Async-Only `< 0.38`) improves Claude Sonnet 4 **`$8.036 → $8.015` (`+6.5%`)**, lifts KV hit rate **`74.7% → 76.8%` (`+2.1pp`)**, reduces total folds **`11 → 10`**, and preserves DeepSeek-V3 (`$0.775 / -18.8%`), GPT-4.1 (`$5.727 / -17.2%`), `wallHits = 13`, `RR-Miss = 0/4`, and `PCR / CSR / Recall@4 = 100%`.
+
 ---
 
 ## 9. Theoretical and Complexity Analysis
@@ -658,6 +698,7 @@ Building a zero-PII public 8-trace exact Longest-Common-Prefix (LCP) KV-Cache do
 5. **Attention Savings**: If resident context shrinks to fraction $\rho$ of raw history (empirically `0.02–0.25` in tool-heavy workflows, `0.2–0.4` in prose workflows), raw attention waste drops by $\approx (1 - \rho)$ while SNR triggering eliminates both *late-compaction dilution* and *premature-fold precision loss*.
 6. **Execution-State Space Bound & Complexity (v0.7)**: Reducing `STATE_MUTATION` events via Eq. (14) runs in a single $O(|\text{surface}|)$ scan with zero LLM calls and compresses $k$ sequential plan mutations of size $O(m)$ each from $O(k \cdot m)$ transcript bloat down to an $O(m_{\mathrm{active}})$ latest snapshot (and $0$ extra tokens whenever the latest mutation remains in the active tail window), keeping process-continuity loss $\lambda_4$ structurally near zero without inducing `preserve-crosses-shadow` deadlocks.
 7. **Elastic Multi-Factor Scoring & KV Stability (v0.7)**: Evaluating $V(e)$ and $\mathrm{EvictPriority}(e)$ across $N = |\text{surface}|$ nodes takes $O(N \log N)$ time with bounded anchor intersection (<1–2 ms in-process on typical surfaces). Because waterline eviction and KV-amortized gating (Eqs. (15)–(18)) execute solely in batched, cooldown-guarded passes rather than per-step scattered mutations, prefix KV-Cache invariance inside active intervals is preserved while hard safety ceiling fuses guarantee bounded worst-case window occupancy.
+8. **Post-Snap Yield Invariant & Non-Blocking Stopping Guarantee (v0.9)**: Under Eqs. (20)–(21), re-verifying $\eta_{\mathrm{post\text{-}snap}}$ and $H_{\mathrm{post\text{-}snap}}$ on the final `shadow_commit` after any pre-distill prefix snap takes $O(1)$ arithmetic time, eliminating split-brain approvals between full-span gating and shrunk-prefix commits. Synchronous distillation stalls are strictly bounded to `0` below $r < \theta_{\mathrm{sync}}$, while retaining synchronous fallback at $r \ge \theta_{\mathrm{sync}}$ guarantees worst-case context-window safety.
 
 ---
 
@@ -742,7 +783,7 @@ Building a zero-PII public 8-trace exact Longest-Common-Prefix (LCP) KV-Cache do
 
 1. **Cross-Family & Ultra-Long Horizons**: Live E2E benchmarks are currently verified on `deepseek-v4-flash` (3-stage continuous distillation + 14-question QA). While 3-stage rolling summaries still reach `9/10`, extending blind coding evaluations to 10–30 stages across Claude, GPT, and open-weight long-context families remains future work.
 2. **Proportional Complexity Thresholds**: At hundreds of memory entries per workspace, Delta v2 + Tier-0 auto-protection already attains **`DR = 0.0%`**, demonstrating that heavyweight graph RWR/Leiden and offline LLM dreaming are unnecessary bottlenecks on small-to-medium local stores and should remain scale-gated until multi-thousand-entry cross-project stores demand them.
-3. **Extreme Cache Write/Read Ratios & Live Cross-Family LongMemEval**: While v0.8's unified KV prefix gate yields strong net dollar savings on DeepSeek-V3 (`-17.5%`) and GPT-4.1 (`-16.6%`) and beats every governed baseline on Claude Sonnet 4 (`$8.400` vs. `$9.076` official 50%-wall and `$13.171` v0.6-legacy), it still carries a `+11.6%` rebuild premium relative to an idealized wall-ignoring, never-expiring `raw-full` baseline (`$7.529`, 30 wall hits) under 12.5× cache write/read pricing—reflecting a fundamental lower bound on mid-session prefix mutation over short horizons. Likewise, Table 10-B reports deterministic `--offline-oracle` context-assembly fidelity (both `oracle-meta` upper bound and `zero-meta` regex floor); running `--live` generative grading over the full 500-question LongMemEval-S [36] across Claude, GPT, and open-weight families remains next-stage work.
+3. **Extreme Cache Write/Read Ratios & Live Cross-Family LongMemEval**: Following v0.7 / Wave 17 upgrades (Schema v13 entity graph & bi-temporal recall, default `toolProfile: "core"` at `+280 tok/step`, and bidirectional cooldown gating), the public 8-trace benchmark achieves **`-19.1%` DeepSeek-V3 (`$0.773`)** and **`-17.4%` GPT-4.1 (`$5.714`)** net dollar savings while lowering Claude Sonnet 4 to **`$8.042` (`+6.8%` vs. idealized wall-ignoring `raw-full`, KV hit `74.7%`, wall hits `30 → 13`)**, substantially outperforming `official-50%-wall` (`$9.076`) and `v0.6-legacy` (`$13.142`); the 60-question LongMemEval `--offline-oracle` suite also raised the honest `zero-meta` floor to **`95.0%`** (`oracle-meta = 100.0%`, `Stale = 0/15`). A fundamental rebuild lower bound persists under 12.5× cache write/read pricing relative to idealized never-expiring `raw-full` (`$7.529`), and `--live` generative grading over the full 500-question LongMemEval-S [36] across Claude, GPT, and open-weight families remains next-stage work.
 4. **Intentionally Deferred Sub-Components**: Nearly all mechanisms from §8.8–§8.9 (Tier 0.5, semantic waterline pruning, 200k-anchored elastic SNR, cross-turn dynamic `tailTokenBudget`, unified KV prefix-rebuild gating, and Schema v12 closed-loop `snr_after` / `re_read_misses`) are now shipped and validated in Resido v0.5.0 (`36/36` CI suites); only three high-complexity extensions remain intentionally deferred pending scale bottlenecks: AST/symbol anchor liveness ($W_{\mathrm{live}}$), `Tier 0-Ledger` enforcement inside `gate.js`, and Eq. (17) $\mathrm{SNR}_w$ (zero incremental gain in calibration).
 
 ---

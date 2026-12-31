@@ -2,7 +2,7 @@
  * llm_distill_parse.js — Structured 6-slot & delta JSON parsing, seq grounding, and working-set rendering.
  * Split from llm_distill.js (Wave 16A) with zero circular imports.
  */
-import { normalizeSlotName } from "./workset.js";
+import { normalizeSlotName, CONTINUITY_ANCHOR_LINE } from "./workset.js";
 import { formatExecutionStateSection } from "./execution.js";
 import { groundEventTime, normalizeFactKey } from "./memory_graph.js";
 
@@ -583,7 +583,8 @@ export function renderDistilledWorkingSet(parsed, ckWorkingSet, extra = null) {
     sections.push("〔待确认事项〕 open_questions:\n" + parsed.open_issues.map((x) => "  - " + x).join("\n"));
   }
   if (parsed.next_step) {
-    sections.push("〔下一步〕 next_action:\n  - " + parsed.next_step);
+    const anchor = parsed.progress.length && !String(parsed.next_step).includes("[续航]") ? `\n${CONTINUITY_ANCHOR_LINE}` : "";
+    sections.push("〔下一步〕 next_action:\n  - " + parsed.next_step + anchor);
   }
   if (Array.isArray(parsed.notes) && parsed.notes.length) {
     sections.push("〔补充备忘〕 notes:\n" + parsed.notes.map((x) => "  - " + x).join("\n"));

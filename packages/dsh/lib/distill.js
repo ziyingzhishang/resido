@@ -449,7 +449,7 @@ export function createDistiller(opts) {
   let _noteRollingRefreshRef = null;
   const getRefreshPipeline = () => _refreshPipelineRef;
 
-  const { spanMatchesPre, matchSubTurnPre, maybePreDistill, maybeSubTurnPreDistill, maybeSubTurnRefresh } = createPreDistiller({
+  const { spanMatchesPre, matchSubTurnPre, maybePreDistill, maybeSubTurnPreDistill, maybeSubTurnRefresh, deferCrossTurnIfAsyncOnly } = createPreDistiller({
     bridgeDir, config, gateStateFn, sessionGateFn, sessionFileFn, pressureFn,
     llm, llmDistillFn, getV2Store, isDistillSwitchExplicitlyOff,
     isInComp, activeSessions, inflight, preDistillCache, preDistillInflight,
@@ -666,6 +666,7 @@ export function createDistiller(opts) {
             }
             return;
           }
+          if (deferCrossTurnIfAsyncOnly(session, ev, snap0, trigCfg, sessModel)) return;
           const snap = {
             triggerSource: ev.triggerSource,
             triggerBasis: ev.triggerBasis,

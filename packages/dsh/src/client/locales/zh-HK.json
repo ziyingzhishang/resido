@@ -161,6 +161,8 @@
   "skip.llm-timeout-fallback": "LLM 蒸餾逾時降級",
   "skip.llm-failed-skip": "LLM 異常保護跳過",
   "skip.preserve-crosses-shadow": "保護段橫跨摺疊區",
+  "skip.post-snap-low-yield": "截斷後淨產出過低（η<50%），已延遲合併",
+  "skip.async-only-awaiting-predistill": "低水位等待後台預蒸餾（零阻塞）",
   "recallSkip.trivial-cue": "短確認語免打擾",
   "recallSkip.all-on-surface": "已在目前屏去重",
   "recallSkip.below-threshold": "相關性低於門檻",

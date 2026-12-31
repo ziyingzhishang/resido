@@ -7,6 +7,7 @@ import {
   DISTILL_PROVIDER,
 } from "./compact.js";
 import { boundSet, boundMap } from "@resido/core/config";
+import { evaluatePostSnapYield, SUBTURN_PRE_MIN_SEQ_RATIO, SUBTURN_PRE_MIN_NOISE_RATIO } from "@resido/core/kv-profile";
 import { distillWithLlm, LLM_DISTILL_TAG } from "./llm_distill.js";
 import { readMustKeep, readRecentSettledTasks } from "./mustkeep.js";
 import { renderWorkingSet, buildFallbackWorkingSet } from "./workset.js";
@@ -44,7 +45,8 @@ export function createDistillPipeline(deps) {
     const snapped = targetShadow.shadowedSeqs.slice(0, endPos + 1);
     const seqRatio = snapped.length / Math.max(1, targetShadow.shadowedSeqs.length);
     const noiseRatio = (targetNoise > 0 && rec.noiseTokens > 0) ? (rec.noiseTokens / targetNoise) : 0;
-    if (seqRatio < 0.5 && noiseRatio < 0.55) return "low-coverage";
+    if (seqRatio < SUBTURN_PRE_MIN_SEQ_RATIO) return "low-seq-coverage";
+    if (targetNoise > 0 && Number(rec.noiseTokens) > 0 && noiseRatio < SUBTURN_PRE_MIN_NOISE_RATIO) return "low-noise-coverage";
     return "unbalanced";
   };
 
@@ -189,6 +191,16 @@ export function createDistillPipeline(deps) {
       const compactionId = makeCompactionId();
       boundSet(mine, compactionId, 512);
       const price = shadowPriceTokens(eventAt, shadow.shadowedSeqs);
+      if (shadow.subTurn && !forceApplyMemories && snap.triggerSource !== "panel" && snap.triggerSource !== "gate" && snap.triggerSource !== "capacity-ceiling") {
+        const pInfo = snap && snap.pressure;
+        const pRatio = (pInfo && Number(pInfo.contextWindow) > 0 && Number.isFinite(Number(pInfo.pressureTokens)))
+          ? Number(pInfo.pressureTokens) / Number(pInfo.contextWindow) : null;
+        const estSurfaceTok = Math.max(price, (pInfo && Number(pInfo.pressureTokens)) || shadowPriceTokens(eventAt, nodes));
+        const estRetainedTail = Math.max(0, estSurfaceTok - price);
+        const estSaved = Math.max(0, price - 800);
+        const postYield = evaluatePostSnapYield({ savedTokens: estSaved, retainedTailTokens: estRetainedTail, pressureRatio: pRatio });
+        if (!postYield.ok) return skip("post-snap-low-yield", { postSnapEta: postYield.eta });
+      }
       const deriveMsg = (session && typeof session.deriveEventMessage === "function")
         ? (e) => session.deriveEventMessage(e) : null;
       const execState = !isExecutionPlanProtectEnabled(bridgeDir, config)
@@ -571,6 +583,9 @@ export function createDistillPipeline(deps) {
         } catch (e) { log("checkpoint-applied-record-failed: " + String((e && e.message) || e).slice(0, 100)); }
       }
 
+      const savedActual = Math.max(0, beforeTok - afterTok);
+      const postSnapEta = (savedActual + retainedTailTok) > 0
+        ? Number((savedActual / (savedActual + retainedTailTok)).toFixed(3)) : 1;
       audit({
         action: "distill-checkpoint", session: sid, sessionPath,
         compactionId, officialCompactionId: null,
@@ -590,6 +605,7 @@ export function createDistillPipeline(deps) {
         worksetTokens: worksetTok,
         foldedTokens: price,
         retainedTailTokens: retainedTailTok,
+        postSnapEta,
         snapshotPath: (snapRec && snapRec.backup) || null,
         preFoldSeq,
         rollbackKind,
@@ -604,6 +620,7 @@ export function createDistillPipeline(deps) {
         shadowedCount: shadow.shadowedSeqs.length,
         beforeTokens: beforeTok,
         afterTokens: afterTok,
+        postSnapEta,
         diff: diffObj,
       };
     } finally {

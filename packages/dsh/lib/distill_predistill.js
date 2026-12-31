@@ -4,10 +4,19 @@
  */
 import { selectSubTurnShadowSpan, isInternalSystemSession, eventDelta } from "./compact.js";
 import { boundMap } from "@resido/core/config";
-import { distillWithLlm } from "./llm_distill.js";
+import {
+  evaluatePostSnapYield,
+  shouldDeferAsyncOnly,
+  SUBTURN_PRE_MIN_SEQ_RATIO,
+  SUBTURN_PRE_MIN_NOISE_RATIO,
+  SUBTURN_PRE_ROLLING_SEQ_RATIO,
+  SUBTURN_PRE_ROLLING_NOISE_RATIO,
+  PRE_DISTILL_FAIL_WINDOW_MS,
+} from "@resido/core/kv-profile";
+import { distillWithLlm, effectiveLlmDistillSwitch } from "./llm_distill.js";
 import { readRecentSettledTasks } from "./mustkeep.js";
 import { reduceExecutionState } from "./execution.js";
-import { readTriggerConfig, evaluateSnrTrigger, evaluateSubTurnTrigger, measureSpanSnr, computeWindowElasticScale } from "./snr.js";
+import { readTriggerConfig, evaluateSnrTrigger, evaluateSubTurnTrigger, measureSpanSnr, computeWindowElasticScale, estimateInvalidatedTailTokens } from "./snr.js";
 
 /** Extract a clean model ID string from a string or DSH model descriptor object (never "[object Object]"). */
 function extractModelString(val) {
@@ -68,6 +77,28 @@ export function createPreDistiller(deps) {
     writeStatus, getRefreshPipeline, getLastPruneAtFn = null, log,
   } = deps;
 
+  const preDistillFails = new Map();
+  const getPreFailCount = (sid) => {
+    const rec = preDistillFails.get(sid);
+    if (!rec) return 0;
+    if ((Date.now() - rec.lastAt) > PRE_DISTILL_FAIL_WINDOW_MS) {
+      preDistillFails.delete(sid);
+      return 0;
+    }
+    return rec.count;
+  };
+  const notePreResult = (sid, ok) => {
+    if (ok) preDistillFails.delete(sid);
+    else boundMap(preDistillFails, sid, { count: getPreFailCount(sid) + 1, lastAt: Date.now() }, 128);
+  };
+  const pressureRatioOf = (snap0, fallback = null) => {
+    if (fallback !== null && fallback !== undefined && Number.isFinite(Number(fallback))) return Number(fallback);
+    const p = snap0 && snap0.pressure;
+    const cw = Number(p && p.contextWindow);
+    const pt = Number(p && p.pressureTokens);
+    return (cw > 0 && Number.isFinite(pt) && pt > 0) ? (pt / cw) : null;
+  };
+
   function spanMatchesPre(rec, shadow, curMemVersion = null) {
     if (!(rec && shadow && Array.isArray(shadow.shadowedSeqs)
       && rec.startSeq === shadow.startSeq
@@ -98,10 +129,13 @@ const SUBTURN_COOLDOWN_TAIL_PREHEAT_SEC = 25;
     let bal = 0;
     for (const sq of snappedSeqs) bal += eventDelta(eventAt(sq));
     if (bal !== 0) return { matched: null, reason: "unbalanced" };
-    // 覆盖率底线：至少覆盖当前可折叠区 50% 节点或 55% 噪声，避免复用过小陈旧前缀
+    // 覆盖率底线（W18-01 双门槛 || 语义）：seq 覆盖与（可用时）噪声覆盖均需达标，避免高 seq/低噪声陈旧前缀截断折叠区
     const seqRatio = snappedSeqs.length / Math.max(1, targetShadow.shadowedSeqs.length);
     const noiseRatio = (targetNoiseTokens > 0 && rec.noiseTokens > 0) ? (rec.noiseTokens / targetNoiseTokens) : 0;
-    if (seqRatio < 0.5 && noiseRatio < 0.55) return { matched: null, reason: "low-coverage" };
+    if (seqRatio < SUBTURN_PRE_MIN_SEQ_RATIO) return { matched: null, reason: "low-seq-coverage" };
+    if (targetNoiseTokens > 0 && Number(rec.noiseTokens) > 0 && noiseRatio < SUBTURN_PRE_MIN_NOISE_RATIO) {
+      return { matched: null, reason: "low-noise-coverage" };
+    }
     return {
       matched: {
         shadow: {
@@ -121,7 +155,7 @@ const SUBTURN_COOLDOWN_TAIL_PREHEAT_SEC = 25;
     return diagnoseSubTurnPreMatch(rec, targetShadow, eventAt, curMemVersion, targetNoiseTokens).matched;
   }
 
-  async function maybePreDistill(session) {
+  async function maybePreDistill(session, opts = {}) {
     try {
       if (!session) return { started: false, reason: "no-session" };
       const sid = sessionIdOf(session);
@@ -139,25 +173,31 @@ const SUBTURN_COOLDOWN_TAIL_PREHEAT_SEC = 25;
         if (!g || !g.allowed) return { started: false, reason: "whitelist-miss" };
       }
       let nodes = [];
-      try { nodes = Array.from((session.surface && session.surface.nodes) || []); } catch { nodes = []; }
-      const eventAt = (seq) => { try { return session.eventAt(seq); } catch { return undefined; } };
-      // 关键几何对齐：当前轮刚结束时的 keepRecentTurns-1 恰好等于下轮真人输入到达后的 keepRecentTurns！
-      const lookaheadKeep = Math.max(1, (trigCfg.keepRecentTurns || 2) - 1);
+      try { nodes = Array.from((session.surface && session.surface.nodes) || []); } catch (_err) { void _err; }
+      const eventAt = (seq) => { try { return session.eventAt(seq); } catch (_err) { void _err; return undefined; } };
       const snap0 = collectSnapshot(session, { seq: null, data: {} }, {}, pressureFn);
-      let hasPriorCheckpoint = false;
-      try { hasPriorCheckpoint = !!getV2Store().getLatestCheckpoint(sid, "applied"); } catch { /* ignore */ }
-      const ev = evaluateSnrTrigger({
-        nodes,
-        eventAt,
-        hasPriorCheckpoint,
-        lastCheckpointAt: 0,
-        pressureTokens: snap0.pressure && snap0.pressure.pressureTokens,
-        contextWindow: snap0.pressure && snap0.pressure.contextWindow,
-        cacheHitRatio: snap0.pressure && snap0.pressure.cacheHitRatio,
-        model: resolveSessionModel(session, snap0),
-        config: { ...trigCfg, keepRecentTurns: lookaheadKeep, minIntervalSec: 0 },
-      });
-      let shadow = (ev.shouldTrigger && ev.shadow && !ev.shadow.skipped) ? ev.shadow : null;
+      let ev = { reason: "not-needed", realTurns: 0, shouldTrigger: false, shadow: null };
+      let shadow = (opts && opts.overrideShadow && Array.isArray(opts.overrideShadow.shadowedSeqs) && opts.overrideShadow.shadowedSeqs.length > 0)
+        ? opts.overrideShadow
+        : null;
+      if (!shadow) {
+        // 关键几何对齐：当前轮刚结束时的 keepRecentTurns-1 恰好等于下轮真人输入到达后的 keepRecentTurns！
+        const lookaheadKeep = Math.max(1, (trigCfg.keepRecentTurns || 2) - 1);
+        let hasPriorCheckpoint = false;
+        try { hasPriorCheckpoint = !!getV2Store().getLatestCheckpoint(sid, "applied"); } catch (_err) { void _err; }
+        ev = evaluateSnrTrigger({
+          nodes,
+          eventAt,
+          hasPriorCheckpoint,
+          lastCheckpointAt: 0,
+          pressureTokens: snap0.pressure && snap0.pressure.pressureTokens,
+          contextWindow: snap0.pressure && snap0.pressure.contextWindow,
+          cacheHitRatio: snap0.pressure && snap0.pressure.cacheHitRatio,
+          model: resolveSessionModel(session, snap0),
+          config: { ...trigCfg, keepRecentTurns: lookaheadKeep, minIntervalSec: 0 },
+        });
+        shadow = (ev.shouldTrigger && ev.shadow && !ev.shadow.skipped) ? ev.shadow : null;
+      }
       // Iter 8 冷启第 1 轮早轮风暴预热：接入 elasticScale 与热缓存低水位门控，避免 1M 窗低水位白烧预蒸馏 LLM
       if (!shadow && ev.realTurns === 1 && nodes.length >= 2) {
         const preCw = Number(snap0.pressure && snap0.pressure.contextWindow) || 0;
@@ -251,10 +291,12 @@ const SUBTURN_COOLDOWN_TAIL_PREHEAT_SEC = 25;
               dr,
               createdAt: Date.now(),
             }, 128);
+            notePreResult(sid, true);
             writeStatus(bridgeDir, {
               lastPreDistill: {
                 at: new Date().toISOString(),
                 session: sid,
+                kind: "cross-turn",
                 status: "ready",
                 ms: dr.ms || 0,
                 span: [shadow.startSeq, shadow.endSeq],
@@ -263,17 +305,24 @@ const SUBTURN_COOLDOWN_TAIL_PREHEAT_SEC = 25;
             log(`pre-distill ready: sid=${sid.slice(0, 12)} span=[${shadow.startSeq}..${shadow.endSeq}] (${dr.ms || 0}ms)`);
             return { ok: true, cached: true };
           }
+          notePreResult(sid, false);
           writeStatus(bridgeDir, {
             lastPreDistill: {
               at: new Date().toISOString(),
               session: sid,
-              status: "skip",
+              kind: "cross-turn",
+              status: "failed",
               reason: (dr && dr.reason) || "llm-unused",
             },
           });
           return { ok: false, reason: (dr && dr.reason) || "llm-unused" };
         } catch (e) {
-          return { ok: false, reason: "exception", error: String((e && e.message) || e).slice(0, 120) };
+          notePreResult(sid, false);
+          const errMsg = String((e && e.message) || e).slice(0, 120);
+          writeStatus(bridgeDir, {
+            lastPreDistill: { at: new Date().toISOString(), session: sid, kind: "cross-turn", status: "failed", reason: "exception" },
+          });
+          return { ok: false, reason: "exception", error: errMsg };
         } finally {
           const cur = preDistillInflight.get(sid);
           if (cur && cur.promise === promise) preDistillInflight.delete(sid);
@@ -345,7 +394,7 @@ const SUBTURN_COOLDOWN_TAIL_PREHEAT_SEC = 25;
       const preVolMin = Math.round(trigCfg.subTurnHardFoldTokens * elasticScale * 0.58);
       const noiseWarm = preMetrics.snr < Math.max(trigCfg.snrThreshold, 0.45) && preMetrics.noiseTokens >= preNoiseMin;
       const volWarm = preMetrics.newFoldTokens >= preVolMin;
-      if (!noiseWarm && !volWarm) {
+      if (opts.forceTrigger !== true && !noiseWarm && !volWarm) {
         return { started: false, reason: "below-preheat-threshold", noiseTokens: preMetrics.noiseTokens, preNoiseMin };
       }
 
@@ -365,7 +414,9 @@ const SUBTURN_COOLDOWN_TAIL_PREHEAT_SEC = 25;
           : 1;
         const minAgeMs = opts.rollingRefreshMinAgeMs != null ? Number(opts.rollingRefreshMinAgeMs) : 15000;
         const ageMs = Date.now() - (Number(curCached.createdAt) || 0);
-        if (cachedSeqRatio < 0.65 && cachedNoiseRatio < 0.65 && ageMs >= minAgeMs) {
+        const coverageStale = cachedSeqRatio < SUBTURN_PRE_ROLLING_SEQ_RATIO
+          || (preMetrics.noiseTokens > 0 && Number(curCached.noiseTokens) > 0 && cachedNoiseRatio < SUBTURN_PRE_ROLLING_NOISE_RATIO);
+        if (opts.forceRollingRefresh || (coverageStale && ageMs >= minAgeMs)) {
           isRollingRefresh = true;
           if (typeof deps.onSubTurnRollingRefresh === "function") deps.onSubTurnRollingRefresh();
         } else {
@@ -411,6 +462,7 @@ const SUBTURN_COOLDOWN_TAIL_PREHEAT_SEC = 25;
               dr,
               createdAt: Date.now(),
             }, 128);
+            notePreResult(sid, true);
             writeStatus(bridgeDir, {
               lastPreDistill: {
                 at: new Date().toISOString(),
@@ -425,8 +477,16 @@ const SUBTURN_COOLDOWN_TAIL_PREHEAT_SEC = 25;
             log(`sub-turn pre-distill ready: sid=${sid.slice(0, 12)} span=[${preShadow.startSeq}..${preShadow.endSeq}] (${dr.ms || 0}ms)`);
             return { ok: true, cached: true };
           }
+          notePreResult(sid, false);
+          writeStatus(bridgeDir, {
+            lastPreDistill: { at: new Date().toISOString(), session: sid, kind: "sub-turn", status: "failed", reason: (dr && dr.reason) || "llm-unused" },
+          });
           return { ok: false, reason: (dr && dr.reason) || "llm-unused" };
         } catch (e) {
+          notePreResult(sid, false);
+          writeStatus(bridgeDir, {
+            lastPreDistill: { at: new Date().toISOString(), session: sid, kind: "sub-turn", status: "failed", reason: "exception" },
+          });
           return { ok: false, reason: "exception", error: String((e && e.message) || e).slice(0, 120) };
         } finally {
           const cur = subTurnPreInflight.get(sid);
@@ -471,8 +531,8 @@ const SUBTURN_COOLDOWN_TAIL_PREHEAT_SEC = 25;
         if (!g || !g.allowed) return { triggered: false, reason: "whitelist-miss" };
       }
       let nodes = [];
-      try { nodes = Array.from((session.surface && session.surface.nodes) || []); } catch { nodes = []; }
-      const eventAt = (seq) => { try { return session.eventAt(seq); } catch { return undefined; } };
+      try { nodes = Array.from((session.surface && session.surface.nodes) || []); } catch (_err) { void _err; }
+      const eventAt = (seq) => { try { return session.eventAt(seq); } catch (_err) { void _err; return undefined; } };
       const snap0 = collectSnapshot(session, { seq: null, data: {} }, {}, pressureFn);
       const subTurnModel = resolveSessionModel(session, snap0);
       const ev = evaluateSubTurnTrigger({
@@ -497,6 +557,59 @@ const SUBTURN_COOLDOWN_TAIL_PREHEAT_SEC = 25;
         }
         return { triggered: false, reason: ev.reason || "subturn-healthy" };
       }
+      // Wave 18 (W18-02 + W18-03): 前置 Async-Only 与 Post-Snap η 门控（在进入 refreshPipeline 之前，零 activeSessions 死锁、零 Timeline 废卡）
+      const pRatio = pressureRatioOf(snap0, ev.pressureRatio);
+      const asyncOnly = shouldDeferAsyncOnly({
+        triggerSource: "sub-turn",
+        pressureRatio: pRatio,
+        preDistillEnabled: trigCfg.preDistillEnabled !== false,
+        llmDistillEnabled: effectiveLlmDistillSwitch(bridgeDir, config),
+        consecutiveFails: getPreFailCount(sid),
+      });
+      if (asyncOnly) {
+        const v2Store = getV2Store();
+        const cwd = (session && session.header && session.header.cwd) || (session && session.cwd) || undefined;
+        const curMemVersion = (v2Store && typeof v2Store.getMemoryVersion === "function")
+          ? v2Store.getMemoryVersion(sid, { projectKey: cwd })
+          : null;
+        const cachedSub = subTurnPreCache.get(sid);
+        const matchRes = diagnoseSubTurnPreMatch(cachedSub, ev.shadow, eventAt, curMemVersion, (ev.metrics && ev.metrics.noiseTokens) || 0);
+        if (!matchRes.matched || !matchRes.matched.dr) {
+          const forceRoll = matchRes.reason === "low-noise-coverage" || matchRes.reason === "low-seq-coverage";
+          maybeSubTurnPreDistill(session, { step, nodes, eventAt, trigCfg, snap0, forceTrigger: true, forceRollingRefresh: forceRoll });
+          recordKvDeferThrottled(v2Store, sid, "sub-turn", "async-only-awaiting-predistill", subTurnModel, (ev.metrics && ev.metrics.totalFoldTokens) || 0);
+          writeStatus(bridgeDir, {
+            lastSubTurn: {
+              at: new Date().toISOString(), session: sid, step, model: subTurnModel || null,
+              kvProfile: (ev.kvProfile && (ev.kvProfile.id || ev.kvProfile.provider)) || null,
+              changePointScore: (ev.changePoint && ev.changePoint.score != null) ? ev.changePoint.score : null,
+              thrashingDetected: Boolean(ev.thrashing && ev.thrashing.detected),
+              triggerBasis: ev.triggerBasis,
+              decision: "defer:async-only-awaiting-predistill",
+              missReason: matchRes.reason || "no-cache",
+            },
+          });
+          return { triggered: false, reason: "async-only-awaiting-predistill", missReason: matchRes.reason || "no-cache" };
+        }
+        const snapped = matchRes.matched.shadow;
+        const snappedMetrics = measureSpanSnr(snapped.shadowedSeqs, eventAt);
+        const estWsTok = Math.min(2000, Math.max(400, Math.round((snappedMetrics.signalTokens || 0) * 0.6)));
+        const snappedSavedTok = Math.max(0, (snappedMetrics.totalFoldTokens || 0) - estWsTok);
+        const snappedRetainedTail = estimateInvalidatedTailTokens(nodes, snapped, eventAt, Number(snap0.pressure && snap0.pressure.pressureTokens) || 0, snappedMetrics.totalFoldTokens || 0);
+        const yieldRes = evaluatePostSnapYield({ savedTokens: snappedSavedTok, retainedTailTokens: snappedRetainedTail, pressureRatio: pRatio });
+        if (!yieldRes.ok) {
+          maybeSubTurnPreDistill(session, { step, nodes, eventAt, trigCfg, snap0, forceTrigger: true, forceRollingRefresh: true });
+          recordKvDeferThrottled(v2Store, sid, "sub-turn", "post-snap-low-yield", subTurnModel, snappedSavedTok);
+          writeStatus(bridgeDir, {
+            lastSubTurn: {
+              at: new Date().toISOString(), session: sid, step, model: subTurnModel || null,
+              triggerBasis: ev.triggerBasis, decision: "defer:post-snap-low-yield", eta: yieldRes.eta,
+            },
+          });
+          return { triggered: false, reason: "post-snap-low-yield", eta: yieldRes.eta };
+        }
+      }
+
       const snap = {
         triggerSource: "sub-turn",
         triggerBasis: ev.triggerBasis,
@@ -539,5 +652,42 @@ const SUBTURN_COOLDOWN_TAIL_PREHEAT_SEC = 25;
    *  轻扫其历史事件流（历次真人 user/message + 历次 compaction/summary + 当前表面关键对话），
    *  后台只读提炼结构化记忆写入 SQLite（origin='adopted'），绝不立刻强改 session.surface（保 KV Cache、零扰动）。 */
 
-  return { spanMatchesPre, matchSubTurnPre, diagnoseSubTurnPreMatch, maybePreDistill, maybeSubTurnPreDistill, maybeSubTurnRefresh };
+  function deferCrossTurnIfAsyncOnly(session, ev, snap0, trigCfg, sessModel) {
+    try {
+      if (!session || !ev || !ev.shadow || ev.shadow.skipped) return false;
+      const sid = sessionIdOf(session);
+      if (!sid) return false;
+      const pRatio = pressureRatioOf(snap0, ev.pressureRatio);
+      if (!shouldDeferAsyncOnly({
+        triggerSource: ev.triggerSource,
+        pressureRatio: pRatio,
+        preDistillEnabled: trigCfg.preDistillEnabled !== false,
+        llmDistillEnabled: effectiveLlmDistillSwitch(bridgeDir, config),
+        consecutiveFails: getPreFailCount(sid),
+      })) return false;
+      const v2Store = getV2Store();
+      const cwd = (session && session.header && session.header.cwd) || (session && session.cwd) || undefined;
+      const curMemVersion = (v2Store && typeof v2Store.getMemoryVersion === "function")
+        ? v2Store.getMemoryVersion(sid, { projectKey: cwd })
+        : null;
+      const cached = preDistillCache.get(sid);
+      if (cached && spanMatchesPre(cached, ev.shadow, curMemVersion) && (Date.now() - cached.createdAt) < PRE_DISTILL_TTL_MS) {
+        return false;
+      }
+      maybePreDistill(session, { overrideShadow: ev.shadow });
+      recordKvDeferThrottled(v2Store, sid, "snr", "async-only-awaiting-predistill", sessModel, (ev.metrics && ev.metrics.totalFoldTokens) || 0);
+      writeStatus(bridgeDir, {
+        lastCadence: {
+          at: new Date().toISOString(), mode: "snr", triggerSource: ev.triggerSource,
+          triggerBasis: ev.triggerBasis, decision: "defer:async-only-awaiting-predistill",
+        },
+      });
+      return true;
+    } catch (_err) {
+      void _err;
+      return false;
+    }
+  }
+
+  return { spanMatchesPre, matchSubTurnPre, diagnoseSubTurnPreMatch, maybePreDistill, maybeSubTurnPreDistill, maybeSubTurnRefresh, deferCrossTurnIfAsyncOnly };
 }

@@ -11,6 +11,7 @@ import { estimateTokens } from "./tokens.js";
 import { EXECUTION_STATE_HEADER, formatExecutionStateSection } from "./execution.js";
 
 export const LOCKED_HEADER = "〔人工锁定·永不丢失〕";
+export const CONTINUITY_ANCHOR_LINE = "  - [续航] 以上已验证进展无需重复核查，直接沿下一步与尾窗原文继续。";
 
 /** 严格 6 槽工作集 Schema v2 单槽硬基数上限（user_locked 与 auto_protected 硬约束天然豁免淘汰）。 */
 export const DEFAULT_SLOT_CAPS = Object.freeze({
@@ -189,7 +190,10 @@ export function renderWorkingSet({ mustKeep, memories = [], executionState = nul
   if (decs.length) sections.push("〔关键决策〕 decisions:\n" + decs.map((m) => "  - " + m.content).join("\n"));
   if (progs.length) sections.push("〔已验证进展〕 verified_state:\n" + progs.map((m) => "  - " + m.content).join("\n"));
   if (opens.length) sections.push("〔待确认事项〕 open_questions:\n" + opens.map((m) => "  - " + m.content).join("\n"));
-  if (nexts.length) sections.push("〔下一步〕 next_action:\n" + nexts.map((m) => "  - " + m.content).join("\n"));
+  if (nexts.length) {
+    const anchor = progs.length && !nexts.some((m) => String(m.content || "").includes("[续航]")) ? `\n${CONTINUITY_ANCHOR_LINE}` : "";
+    sections.push("〔下一步〕 next_action:\n" + nexts.map((m) => "  - " + m.content).join("\n") + anchor);
+  }
   if (notes.length) sections.push("〔补充备忘〕 notes:\n" + notes.map((m) => "  - " + m.content).join("\n"));
 
   // Iter 13：同项目其他会话未结项弱参考区（放工作集末尾、不进 Tier 0、不入 Gate 强校验、不抢占本会话核心预算）

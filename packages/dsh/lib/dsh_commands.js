@@ -225,8 +225,13 @@ export function registerResidoCommands(ctx, opts = {}) {
                     if (lt.kvProfile) ltParts.push(`kvProfile=${lt.kvProfile}`);
                     if (lt.changePointScore != null) ltParts.push(`cp=${lt.changePointScore}`);
                     if (lt.thrashingDetected) ltParts.push("thrashing=true");
+                    if (lt.eta != null) ltParts.push(`eta=${lt.eta}`);
                     const ltSuffix = ltParts.length ? `, ${ltParts.join(", ")}` : "";
                     lines.push(`• 最近 sub-turn：decision=${lt.decision || "-"}, basis=${lt.triggerBasis || "-"}${ltSuffix}`);
+                  }
+                  if (st.lastPreDistill) {
+                    const lp = st.lastPreDistill;
+                    lines.push(`• 最近后台预蒸馏：status=${lp.status || "-"}, kind=${lp.kind || "cross-turn"}${lp.ms != null ? `, ${lp.ms}ms` : ""}${lp.reason ? `, reason=${lp.reason}` : ""}`);
                   }
                   if (st.lastGateCheck) {
                     lines.push(`• 最近守门：verdict=${st.lastGateCheck.verdict || "-"}, checkMs=${st.lastGateCheck.checkMs ?? "-"}ms`);

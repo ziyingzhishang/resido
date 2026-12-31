@@ -161,6 +161,8 @@
   "skip.llm-timeout-fallback": "LLM 蒸馏超时降级",
   "skip.llm-failed-skip": "LLM 异常保护跳过",
   "skip.preserve-crosses-shadow": "宪法段横跨折叠区",
+  "skip.post-snap-low-yield": "截断后净产出过低（η<50%），已延迟合并",
+  "skip.async-only-awaiting-predistill": "低水位等待后台预蒸馏（零阻塞）",
   "recallSkip.trivial-cue": "短确认语免打扰",
   "recallSkip.all-on-surface": "已在当前屏去重",
   "recallSkip.below-threshold": "相关性低于门槛",
